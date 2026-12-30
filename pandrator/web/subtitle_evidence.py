@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
 import re
 import shutil
@@ -22,6 +23,7 @@ from sqlalchemy import select
 
 from pandrator.logic.audio_evidence import transcribe_audio_evidence
 from pandrator.logic.cancellable_process import ProcessCancelled
+from pandrator.logic.dubbing.cloud_stt import CloudSTTError
 from pandrator.logic.dubbing.crispasr import MODELS as CRISPASR_MODELS
 from pandrator.logic.dubbing.languages import normalize_language_code
 from pandrator.logic.dubbing.stt_backends import (
@@ -48,6 +50,8 @@ from pandrator.logic.dubbing.transcription import (
 
 from .access.contracts import AccessDenied
 from .accounts.actor_authorization import ActorAuthorizationDenied
+from .accounts.execution_actor import HostActor
+from .accounts.installation_mode import installation_mode_in_session
 from .artifacts import ArtifactService, registered_content_hash, sha256_file
 from .credentials import hydrate_stt_settings
 from .database import Database
@@ -73,6 +77,8 @@ from .provider_identity import (
 from .provider_settings import build_llm_settings
 from .stt_providers import stt_catalogue_snapshot
 from .subtitle_media import artifact_accessible_in_session, resolve_subtitle_media
+
+logger = logging.getLogger(__name__)
 
 
 def _iso_utc(value: datetime | None) -> str | None:
@@ -115,6 +121,41 @@ def evidence_resource_keys(evidence_id: str, routes: Sequence[str]) -> list[str]
     ):
         keys.extend(("service:stt", "gpu:default"))
     return keys
+
+
+class SourceMissing(FileNotFoundError):
+    """The recording a check listens to is not on the disk any more."""
+
+
+class NoSpeechFound(ValueError):
+    """A recogniser answered, and nothing it heard belongs to the caption."""
+
+
+_MODEL_MISSING = re.compile(r"not installed|not downloaded|no such model|model .*not found", re.IGNORECASE)
+_SIGN_IN = re.compile(r"api key|credential|unauthori[sz]ed|authenticat", re.IGNORECASE)
+
+
+def _failure_category(error: BaseException) -> str:
+    """The kind of failure, without names, addresses or paths of the installation."""
+    text = str(error)
+    status = getattr(error, "status_code", None)
+    if isinstance(error, NoSpeechFound):
+        return "No speech was found at this caption."
+    if status in {401, 403} or _SIGN_IN.search(text):
+        return "The service did not accept its key. The person who runs Pandrator can check it."
+    if isinstance(error, SourceMissing):
+        return (
+            "The recording that belongs to these subtitles is missing. Add it to the project "
+            "again. If the subtitles were transcribed from it here, transcribe the new file "
+            "too, then repeat the check."
+        )
+    if isinstance(error, FileNotFoundError) or _MODEL_MISSING.search(text):
+        return "The model for this check is not installed."
+    if "language" in text.lower():
+        return "This check does not support the language of the recording."
+    if isinstance(error, CloudSTTError) or status is not None:
+        return "The service did not answer or refused the request. Try again later."
+    return "This check could not be completed."
 
 
 EVIDENCE_ROUTES = frozenset((*evidence_stt_routes(), "audio_llm"))
@@ -782,6 +823,26 @@ class SubtitleEvidenceService:
             r"(?<![A-Za-z0-9])(?:[A-Za-z]:[\\/]|/)[^\s,;]+", "<managed-path>", message
         )
         return message[:1000]
+
+    def _failure_text(
+        self, error: BaseException, evidence_id: str, stage: str, execution: EvidenceExecution | None
+    ) -> str:
+        """Log the cause, and give the person as much of it as is theirs to see."""
+        cause = self._safe_error(error, self.jobs)
+        logger.warning(
+            "Subtitle evidence %s failed at %s: %s: %s",
+            evidence_id, stage, type(error).__name__, cause,
+        )
+        if execution is None or type(execution.actor) is HostActor:
+            return cause
+        with self.database.session() as session:
+            alone = installation_mode_in_session(session).mode == "solo"
+        return cause if alone else _failure_category(error)
+
+    def _route_failure(
+        self, error: BaseException, evidence_id: str, route: str, execution: EvidenceExecution | None
+    ) -> str:
+        return self._failure_text(error, evidence_id, f"route {route}", execution)
 
     @staticmethod
     def _legacy_mai_v2_config(settings: dict[str, Any]) -> dict[str, Any]:
@@ -1695,14 +1756,19 @@ class SubtitleEvidenceService:
                 _execution=_execution,
             )
         except Exception as error:
-            _execution.failure_metadata()
+            canceled = isinstance(error, (ProcessCancelled, InterruptedError))
+            refused = isinstance(error, (AccessDenied, ActorAuthorizationDenied))
+            if canceled:
+                message = "The check was cancelled."
+            elif refused:
+                message = "The check could not be completed."
+            else:
+                message = self._failure_text(error, evidence_id, "preparation", _execution)
+            _execution.failure_metadata(message)
             _execution.cleanup_attempt()
-            if isinstance(
-                error,
-                (AccessDenied, ActorAuthorizationDenied, ProcessCancelled, InterruptedError),
-            ):
+            if canceled or refused:
                 raise error from None
-            raise RuntimeError("Subtitle evidence execution failed.") from None
+            raise RuntimeError(message) from None
 
     def _run_request(
         self,
@@ -1764,7 +1830,7 @@ class SubtitleEvidenceService:
             if _execution is not None:
                 _execution.check()
             if not source_path.is_file():
-                raise FileNotFoundError(source_path)
+                raise SourceMissing(source_path)
             media_sha256 = self._media_sha256(media, source_path, cancel_event)
             root = Path(self.session_dir_resolver(session_id)) / "subtitle-evidence" / evidence_id
             if _execution is not None:
@@ -1944,7 +2010,7 @@ class SubtitleEvidenceService:
                         transcript, clip_start_ms, clip_end_ms
                     )
                     if not rebased_segments:
-                        raise ValueError("The route returned no timed transcript segments.")
+                        raise NoSpeechFound("The route returned no timed transcript segments.")
                     context_text = " ".join(item["text"] for item in rebased_segments).strip()
                     cue_text, selection_method = self._cue_text(
                         rebased_segments,
@@ -1953,7 +2019,7 @@ class SubtitleEvidenceService:
                         cue_end_ms,
                     )
                     if not cue_text:
-                        raise ValueError("The route returned no speech overlapping this cue.")
+                        raise NoSpeechFound("The route returned no speech overlapping this cue.")
                     timing_method = self._timing_method(route, transcript, runtime_settings)
                     candidate = {
                         "id": self._candidate_id(route),
@@ -2028,9 +2094,7 @@ class SubtitleEvidenceService:
                             "id": self._candidate_id(route),
                             "route": route,
                             "status": "failed",
-                            "error": "Evidence route failed."
-                            if _execution is not None
-                            else self._safe_error(error, self.jobs),
+                            "error": self._route_failure(error, evidence_id, route, _execution),
                         }
                     )
                     self._persist_candidates(
@@ -2280,9 +2344,9 @@ class SubtitleEvidenceService:
                         "provider": (
                             str(runtime["provider_label"]) if runtime is not None else None
                         ),
-                        "error": "Evidence route failed."
-                        if _execution is not None
-                        else self._safe_error(error, self.jobs),
+                        "error": self._route_failure(
+                            error, evidence_id, "audio_llm", _execution
+                        ),
                     }
                     partial = getattr(error, "result", None)
                     if partial is not None:

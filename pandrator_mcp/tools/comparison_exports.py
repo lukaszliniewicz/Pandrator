@@ -6,7 +6,7 @@ import inspect
 from typing import Annotated, Any, Literal
 
 from ..context import McpRuntime
-from ..errors import NextAction
+from ..next_steps import follow_work
 from ..results import ToolOutcome
 from ..schemas.comparison_exports import ComparisonExportInput
 from ..work_mapping import application_work_reference
@@ -56,11 +56,7 @@ def create_comparison_export(
     )
     next_actions = (
         [
-            NextAction(
-                tool="pandrator_get_work",
-                arguments={"work_id": work.id},
-                reason="Inspect this comparison-export job and its published audio and manifest artifacts.",
-            )
+            follow_work(work.id, reason="Inspect this comparison-export job and its published audio and manifest artifacts.")
         ]
         if work is not None and work.id
         else []

@@ -19,7 +19,12 @@ from .access.voice_policy import require_current_voice_library_read
 from .database import Database
 from .generation_cast_runtime import saved_reference_is_refused
 from .generation_rendering import is_strict_single_voice
-from .project_speech_reference_capture import _current_owner, capture_speech_selection
+from .project_choices import acts_for_guest
+from .project_speech_reference_capture import (
+    _current_owner,
+    capture_speech_selection,
+    guest_built_in,
+)
 from .project_speech_references import (
     list_project_speech_references,
     put_project_speech_reference,
@@ -197,7 +202,8 @@ class GenerationSpeechPreparation:
         key = canonical_json({"selector": selector, "settings": settings})
         if key in self._selections:
             return self._selections[key].value
-        self._guard(session, source=True)
+        # A voice built into the model is not in the library, which a guest may not read.
+        self._guard(session, source=not guest_built_in(selector, settings))
         if self._before_io is not None:
             self._before_io()
         core, binding = capture_speech_selection(session, self._paths, self._owner, selector, settings)
@@ -267,7 +273,8 @@ class GenerationSpeechPreparation:
             return
         if session_id != self._owner.session_id or revision_id != self._revision_id:
             raise SpeechInputError("Prepared run speech input has a different owner or revision.")
-        self._guard(session, source=True)
+        needs_files = any(item.core.requires_files for item in self._materials.values())
+        self._guard(session, source=needs_files or not acts_for_guest())
         if _surface(snapshot) != self._frozen_surface:
             raise SpeechInputError("Prepared run speech snapshot changed before publication.")
         # Every prepared descriptor must still occur on the sealed finite surface.

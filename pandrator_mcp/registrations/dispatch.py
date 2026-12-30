@@ -9,6 +9,7 @@ from pydantic import Field
 
 from ..context import McpRuntime
 from ..native_text import NativeNullableString, NativeResponseText
+from ..schemas.common import IdempotencyKey
 from ..schemas.delegation import DelegationContextCapsuleInput, DelegationContextDeltaInput
 from ..schemas.dispatch import (
     ClaimDispatchBatchInput,
@@ -78,7 +79,7 @@ def register_dispatch_lifecycle_tools(
         expected_status: str,
         action: Literal["cancelled", "superseded"],
         reason: str,
-        idempotency_key: str,
+        idempotency_key: IdempotencyKey,
         replacement_run_id: NativeNullableString = None,
     ) -> dict[str, Any]:
         """Terminate an open correction/translation run, retaining accepted work. Retry with the same key."""
@@ -112,14 +113,7 @@ def register_dispatch_run_tools(
     def dispatch_create_tool(
         session_id: str,
         kind: Literal["correction", "translation"],
-        idempotency_key: Annotated[
-            str,
-            Field(
-                min_length=8,
-                max_length=200,
-                pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$",
-            ),
-        ],
+        idempotency_key: IdempotencyKey,
         instructions: Annotated[str, Field(max_length=16_000)] = "",
         source_artifact_id: Annotated[
             NativeNullableString,
@@ -243,14 +237,7 @@ def register_dispatch_batch_tools(
     )
     def dispatch_claim_tool(
         run_id: str,
-        idempotency_key: Annotated[
-            str,
-            Field(
-                min_length=8,
-                max_length=200,
-                pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$",
-            ),
-        ],
+        idempotency_key: IdempotencyKey,
         lease_seconds: Annotated[int, Field(ge=30, le=3_600)] = 900,
         packet_format: Literal["standard", "compact"] = "compact",
         known_manifest_hash: Annotated[
@@ -280,14 +267,7 @@ def register_dispatch_batch_tools(
     def dispatch_renew_tool(
         batch_id: str,
         lease_token: Annotated[str, Field(min_length=1, max_length=160)],
-        idempotency_key: Annotated[
-            str,
-            Field(
-                min_length=8,
-                max_length=200,
-                pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$",
-            ),
-        ],
+        idempotency_key: IdempotencyKey,
         lease_seconds: Annotated[int, Field(ge=30, le=3_600)] = 900,
     ) -> dict[str, Any]:
         """Renew only the matching batch lease; keep lease_token scoped to this batch."""
@@ -312,14 +292,7 @@ def register_dispatch_batch_tools(
     def dispatch_release_tool(
         batch_id: str,
         lease_token: Annotated[str, Field(min_length=1, max_length=160)],
-        idempotency_key: Annotated[
-            str,
-            Field(
-                min_length=8,
-                max_length=200,
-                pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$",
-            ),
-        ],
+        idempotency_key: IdempotencyKey,
     ) -> dict[str, Any]:
         """Release a claimed batch with its matching lease_token before retrying later."""
 
@@ -342,14 +315,7 @@ def register_dispatch_batch_tools(
     def dispatch_submit_tool(
         batch_id: str,
         lease_token: Annotated[str, Field(min_length=1, max_length=160)],
-        idempotency_key: Annotated[
-            str,
-            Field(
-                min_length=8,
-                max_length=200,
-                pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$",
-            ),
-        ],
+        idempotency_key: IdempotencyKey,
         result: DispatchStructuredResultInput | None = None,
         context_delta: DelegationContextDeltaInput | None = None,
         response_text: NativeResponseText = None,

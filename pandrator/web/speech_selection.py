@@ -25,6 +25,7 @@ from . import models as m
 from . import performance_entries, plan_blocks
 from . import performance_plans as plans
 from .generation_controls import get_generation_controls
+from .guest_choices import require_guest_markup
 from .performance_schemas import PerformancePlanCreateRequest
 from .settings_policy import RevisionConflict, stable_hash
 from .source_management import assert_session_idle
@@ -421,6 +422,9 @@ def _resolve_state(
         text=text,
         characters=characters,
         values=values,
+    )
+    require_guest_markup(
+        _service(services, "database"), session, session_id, (candidate_xml, source_xml)
     )
     workspace = _service(services, "workspace_settings")
     tts_snapshot = workspace.get_in_session(session, session_id, "tts")

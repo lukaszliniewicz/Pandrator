@@ -53,11 +53,20 @@ Word anchors retain Unicode code-point ranges and quoted occurrence identity.
 Caret selection inside a word anchors the complete word. The spoken transcript
 uses TTS-optimized text when present, so display text cannot silently supply a
 different timing reference. Repeated or changed words can require placement
-review.
+review. `after_word` and `next_pause` exist in audiobooks only; a timed project
+takes the boundary of a segment or a time in the source.
 
 Playback supports insertion or overlay, offset, gain, trim and short fades.
-A new music cue defaults to overlay; existing cue modes remain unchanged.
-Reduce its gain and trim it to the available project audio for background music.
+A new music cue defaults to overlay at -12 dB, so that the speech over it stays
+clear; existing cues remain unchanged. An overlay that is longer than the rest of
+the recording ends with it and fades out over up to two seconds. One that would
+start where the recording ends is refused by name.
+
+Where speech and sounds together would exceed 16 bits, the mix is lowered smoothly
+around the peak to 1 dB below full scale. Everything else keeps its exact level.
+The mix records how much of a sound was left out (`shortened_cues`) and how many
+samples would have been cut (`limited_samples`).
+
 An audiobook sound effect defaults to insertion. It shifts later narration, chapter offsets
 and generated captions together. Overlay does not lengthen the narration.
 Timed voiceovers use overlays, preserving source duration and subtitle windows.
@@ -66,11 +75,15 @@ projects retain sound metadata without synthesizing speech or adding captions.
 
 Cue changes create a version of the project sound plan. They invalidate the mix,
 preserving speech takes. Split/merge/resegment, selected-plan replacement and
-forking preserve variant pins; ambiguous internal boundaries become **Needs
-placement**. An included unresolved cue blocks mixing. Explicitly exclude it or
-change its placement rather than expecting it to disappear from the output.
+forking preserve variant pins; at ambiguous internal boundaries a sound loses its
+place. **Project sounds & music** says why, and **Place again** asks for the new
+place in the list of passages. An included sound without a place blocks mixing.
+Explicitly exclude it rather than expecting it to disappear from the output.
 
-**Render sound mix** builds a derived output from a base assembly. Generation keeps
+A mix that failed, and an assembly that had to leave the sounds out, say why in
+the panel, above the assembled recording, and in `error` of the mix status.
+
+**Mix the sounds into the recording** builds a derived output from a base assembly. Generation keeps
 the dry assembly ID and returns a separate mixed artifact ID. The assembly
 player/download uses a current mix when one exists; sequential **Play speech**
 auditions the speech takes. Output's `include_sounds` option defaults to true.
@@ -79,7 +92,7 @@ unchanged. Missing/stale mixes are not presented as current outputs.
 
 ## Word resolution and acoustic safety
 
-**Resolve word placements** is a durable job, with at most 20 word cues per batch.
+**Find the words in the recordings** is a durable job, with at most 20 word cues per batch.
 Default selection processes pending cues first, then ready cues whose take or
 transcript pins became stale. Current ready pins are skipped. Re-read the plan
 after completion and continue if `remaining_count` is nonzero.

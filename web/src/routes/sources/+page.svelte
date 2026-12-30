@@ -16,7 +16,7 @@
     Trash2,
     X
   } from '@lucide/svelte';
-  import { uploadManagedFile } from '$lib/api';
+  import { uploadFailure, uploadManagedFile, uploadsInParts } from '$lib/api';
   import { sourceApi } from '$lib/domain-api';
   import type { SourceAsset, SourceReferencesPage } from '$lib/api-models';
   import {
@@ -45,6 +45,8 @@
   let request = 0;
   let showTrash = $state(false);
   let uploading = $state(false);
+  // Set while the file is being sent; what the server does with it is not stopped.
+  let sending = $state<AbortController>();
   let progress = $state(0);
   let error = $state('');
   let message = $state('');
@@ -119,21 +121,37 @@
     const input = event.currentTarget as HTMLInputElement;
     const file = input.files?.[0];
     if (!file) return;
+    const stop = new AbortController();
+    const inParts = uploadsInParts(file);
+    if (inParts) sending = stop;
     uploading = true;
+    progress = 0;
     error = '';
     try {
       await uploadManagedFile(
         file,
         undefined,
-        (value) => (progress = value),
-        workspaceId
+        (value) => {
+          progress = value;
+          // It starts to send again when the server has lost a part.
+          sending = inParts && value < 1 ? stop : undefined;
+        },
+        workspaceId,
+        { signal: stop.signal }
       );
       message = 'Reusable source added.';
       await load();
     } catch (caught) {
-      error = errorMessage(caught);
+      if (!stop.signal.aborted)
+        error = [
+          errorMessage(caught),
+          sending ? uploadFailure(caught, file) : ''
+        ]
+          .filter(Boolean)
+          .join(' ');
     } finally {
       uploading = false;
+      sending = undefined;
       input.value = '';
     }
   }
@@ -177,6 +195,12 @@
   });
 </script>
 
+<svelte:window
+  onbeforeunload={(event) => {
+    if (uploading) event.preventDefault();
+  }}
+/>
+
 <div class="mx-auto max-w-7xl">
   <header class="flex flex-wrap items-end justify-between gap-5">
     <div>
@@ -194,9 +218,13 @@
           : 'Add source'}<input
           type="file"
           class="sr-only"
+          disabled={uploading}
           onchange={upload}
         /></label
-      ><button
+      >{#if sending}<button
+          class="btn btn-secondary"
+          onclick={() => sending?.abort()}>Stop upload</button
+        >{/if}<button
         type="button"
         role="switch"
         aria-checked={showTrash}

@@ -12,9 +12,12 @@ import unicodedata
 
 import requests
 from pydub import AudioSegment
+from pydub.exceptions import CouldntDecodeError
 
 from .file_names import safe_file_stem
+from .network_reach import network_reach_scope
 
+# Set by whoever runs this computer, so every workspace may use it.
 RVC_API_URL = os.environ.get("PANDRATOR_RVC_API_URL", "http://127.0.0.1:8050").rstrip("/")
 RVC_HEALTH_TIMEOUT_SECONDS = 1.0
 RVC_REQUEST_TIMEOUT_SECONDS = 600.0
@@ -29,37 +32,83 @@ def _response_error_message(response: requests.Response) -> str:
         return response.text or f"HTTP {response.status_code}"
 
 
+@network_reach_scope(None)
 def is_rvc_available() -> bool:
-    """Return whether the selected RVC service is online and ready."""
+    """Return whether the selected RVC service is online."""
     try:
         response = requests.get(f"{RVC_API_URL}/health", timeout=RVC_HEALTH_TIMEOUT_SECONDS)
         response.raise_for_status()
         return bool(response.json().get("ready"))
+    except requests.ReadTimeout:
+        # It answers one request at a time: it is there, and busy converting.
+        return True
     except (requests.RequestException, ValueError):
         return False
 
 
+def require_rvc(settings: dict) -> None:
+    """Refuse a conversion that cannot succeed, before anything is spoken for it."""
+    model_name = _required_model(settings)
+    if not is_rvc_available():
+        raise RuntimeError(
+            "The voice conversion service (RVC) could not be reached. Start it in "
+            "Pandrator Manager, or switch voice conversion off, and try again."
+        )
+    listed = _models_of_the_service()
+    if listed is not None and model_name not in listed:
+        raise ValueError(
+            f"The voice conversion model (RVC) \u201c{model_name}\u201d is not there any "
+            "more. Choose another one, or switch voice conversion off, and try again."
+        )
+
+
+@network_reach_scope(None)
+def _models_of_the_service() -> list[str] | None:
+    """The models the service has now; None where it cannot say, as while it converts."""
+    try:
+        response = requests.get(f"{RVC_API_URL}/v1/models", timeout=RVC_HEALTH_TIMEOUT_SECONDS)
+        response.raise_for_status()
+        models = response.json()["models"]
+        return [str(model) for model in models]
+    except (requests.RequestException, ValueError, KeyError, TypeError):
+        return None
+
+
+def _required_model(settings: dict) -> str:
+    model_name = str(settings.get("rvc_model") or "").strip()
+    if not model_name:
+        raise ValueError("Choose a voice conversion model (RVC) first.")
+    return model_name
+
+
+_listed_models: list[str] = []
+
+
+@network_reach_scope(None)
 def get_rvc_models() -> list[str]:
-    """Return model names reported by the RVC service."""
+    """Return model names reported by the RVC service, or the last ones while it converts."""
     try:
         response = requests.get(
             f"{RVC_API_URL}/v1/models",
             timeout=RVC_HEALTH_TIMEOUT_SECONDS,
         )
         response.raise_for_status()
-        return [str(model) for model in response.json().get("models", [])]
+        _listed_models[:] = [str(model) for model in response.json().get("models", [])]
+        return list(_listed_models)
+    except requests.ReadTimeout:
+        return list(_listed_models)
     except (requests.RequestException, ValueError) as exc:
         logging.warning("Could not list RVC models from %s: %s", RVC_API_URL, exc)
         return []
 
 
+@network_reach_scope(None)
 def process_with_rvc(audio_segment: AudioSegment, settings: dict) -> AudioSegment:
-    """Convert an audio segment using the selected model and parameters."""
-    model_name = str(settings.get("rvc_model") or "").strip()
-    if not model_name:
-        logging.warning("No RVC model selected. Skipping RVC processing.")
-        return audio_segment
+    """Convert an audio segment using the selected model and parameters.
 
+    Raises where the conversion fails: the recording it was given is no answer.
+    """
+    model_name = _required_model(settings)
     audio_buffer = io.BytesIO()
     audio_segment.export(audio_buffer, format="wav")
     audio_buffer.seek(0)
@@ -82,14 +131,21 @@ def process_with_rvc(audio_segment: AudioSegment, settings: dict) -> AudioSegmen
             data=data,
             timeout=RVC_REQUEST_TIMEOUT_SECONDS,
         )
-        if not response.ok:
-            raise RuntimeError(_response_error_message(response))
+    except requests.ConnectionError as exc:
+        raise RuntimeError(
+            "The voice conversion service (RVC) stopped answering. Look at it in "
+            "Pandrator Manager; the recordings converted so far are kept."
+        ) from exc
+    except requests.RequestException as exc:
+        raise RuntimeError(f"The voice conversion (RVC) failed: {exc}") from exc
+    if not response.ok:
+        raise RuntimeError(
+            f"The voice conversion (RVC) failed: {_response_error_message(response)}"
+        )
+    try:
         return AudioSegment.from_file(io.BytesIO(response.content), format="wav")
-    except (requests.RequestException, RuntimeError, ValueError) as exc:
-        logging.error("RVC processing failed: %s", exc)
-        if settings.get("raise_on_error"):
-            raise RuntimeError(f"RVC processing failed: {exc}") from exc
-        return audio_segment
+    except (CouldntDecodeError, OSError, ValueError) as exc:
+        raise RuntimeError("The voice conversion (RVC) gave no readable recording.") from exc
 
 
 def _clean_model_name(value: str) -> str:
@@ -191,6 +247,7 @@ def restore_replaced_rvc_model(rvc_models_dir: str, model_name: str) -> None:
     _refresh_rvc_models()
 
 
+@network_reach_scope(None)
 def _refresh_rvc_models() -> None:
     try:
         response = requests.post(

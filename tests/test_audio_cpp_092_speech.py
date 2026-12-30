@@ -194,8 +194,11 @@ def test_voxtral_output_frames_are_not_reported_as_text_or_input_limits():
 
 def test_voxtral_rejects_unsupported_speed_and_legacy_instruction_options():
     model = "voxtral_4b_tts_2603_q8_0"
+    assert "speed" not in _build_audio_cpp_audio_payload(
+        "Hello.", {"model": model, "speed": 1.2}, {}
+    )
     with pytest.raises(ValueError, match="Voxtral speed is unsupported"):
-        _build_audio_cpp_audio_payload("Hello.", {"model": model, "speed": 1.2}, {})
+        _build_audio_cpp_audio_payload("Hello.", {"model": model, "audio_cpp_speed": 1.2}, {})
     with pytest.raises(ValueError, match="Unknown.*instruction"):
         _build_audio_cpp_audio_payload(
             "Hello.", {"model": model, "audio_cpp_options": {"instruction": "Whisper."}}, {}

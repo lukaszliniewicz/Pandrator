@@ -17,6 +17,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from pandrator.logic import llm_handler
+from pandrator.logic.network_reach import is_public_address
 
 from .database import Database
 from .models import ResearchCacheEntry, utcnow
@@ -154,7 +155,7 @@ def _safe_public_url(value: object, blocked_domains: tuple[str, ...] = ()) -> st
         address = ipaddress.ip_address(hostname)
     except ValueError:
         address = None
-    if address is not None and not address.is_global:
+    if address is not None and not is_public_address(hostname):
         raise ValueError(
             "Private, loopback, and reserved IP addresses are not allowed."
         )

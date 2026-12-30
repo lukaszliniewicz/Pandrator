@@ -617,6 +617,117 @@ test('Create export keeps the selected audio version when saved effective defaul
   expect(selectedExportCalls).toBe(1);
 });
 
+test('the recordings chosen now are exported unless a run is picked', async ({
+  page
+}) => {
+  await signIn(page);
+  const { session } = await createSession(page, 'audiobook');
+  const answers = (path: string, body: () => unknown) =>
+    page.route(`**/api/v1/sessions/${session.id}/${path}`, (route) =>
+      route.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify(body())
+      })
+    );
+  await answers('generation-runs*', () => ({
+    items: [
+      {
+        id: 'run-two',
+        sequence_number: 2,
+        status: 'completed',
+        label: 'Run 2: One passage again'
+      }
+    ]
+  }));
+  let missing = 0;
+  let unread = 0;
+  let failing = false;
+  await page.route(
+    `**/api/v1/sessions/${session.id}/export-audio`,
+    async (route) => {
+      if (failing) {
+        unread += 1;
+        await route.fulfill({
+          status: 503,
+          json: { error: { code: 'busy', message: 'Try again in a moment.' } }
+        });
+      } else
+        await route.fulfill({
+          json: {
+            status: 'none',
+            version: null,
+            candidates: [],
+            current_recordings: { passages: 12, without_recording: missing }
+          }
+        });
+    }
+  );
+  const submitted: Record<string, unknown>[] = [];
+  await page.route(
+    `**/api/v1/sessions/${session.id}/stages/export/run`,
+    async (route) => {
+      submitted.push(route.request().postDataJSON() as Record<string, unknown>);
+      await route.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify({
+          id: `export-${submitted.length}`,
+          kind: 'export.variant',
+          session_id: session.id,
+          status: 'completed',
+          progress: 1,
+          created_at: new Date().toISOString()
+        })
+      });
+    }
+  );
+
+  await page.goto(`/sessions/${session.id}/output`);
+  const version = page.getByRole('combobox', {
+    name: 'Audio version',
+    exact: true
+  });
+  await expect(version).toHaveValue('current', { timeout: 20_000 });
+  await expect(version.locator('option')).toHaveText([
+    'Your current recordings',
+    'Run 2: One passage again'
+  ]);
+  await page.getByRole('button', { name: 'Create export' }).click();
+  await expect.poll(() => submitted.length).toBe(1);
+  expect(submitted[0]).toMatchObject({ current_recordings: true });
+  expect(submitted[0]).not.toHaveProperty('generation_run_id');
+
+  // The page reads again after an export. If that fails, the choice stays.
+  failing = true;
+  await page.getByRole('button', { name: 'Create export' }).click();
+  await expect.poll(() => submitted.length).toBe(2);
+  await expect.poll(() => unread).toBeGreaterThan(0);
+  await expect(version).toHaveValue('current');
+  await page.getByRole('button', { name: 'Create export' }).click();
+  await expect.poll(() => submitted.length).toBe(3);
+  expect(submitted[2]).toMatchObject({ current_recordings: true });
+  failing = false;
+  await page.reload();
+  await expect(version).toHaveValue('current', { timeout: 20_000 });
+
+  await version.selectOption('run-two');
+  await expect(
+    page.getByText('Recordings you chose by hand afterwards are left out.')
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Create export' }).click();
+  await expect.poll(() => submitted.length).toBe(4);
+  expect(submitted[3]).toMatchObject({ generation_run_id: 'run-two' });
+  expect(submitted[3]).not.toHaveProperty('current_recordings');
+
+  // An unfinished book: the newest run comes first, and what is missing is named.
+  missing = 3;
+  await page.reload();
+  await expect(version).toHaveValue('run-two', { timeout: 20_000 });
+  await expect(version.locator('option').first()).toHaveText(
+    'Your current recordings · 3 missing'
+  );
+  await expect(version.locator('option').first()).toHaveAttribute('disabled');
+});
+
 test('with no audio version selected the page names the version an export would use', async ({
   page
 }) => {

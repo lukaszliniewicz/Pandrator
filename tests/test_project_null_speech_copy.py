@@ -87,7 +87,7 @@ def test_explicit_null_narrator_selection_is_a_copyable_current_state(design):
     snapshot = capture_source(f, source)
     assert snapshot.ready, snapshot.blockers
     state = json.loads(snapshot.state_json)
-    assert state["schema_version"] == COPY_STATE_VERSION == 16
+    assert state["schema_version"] == COPY_STATE_VERSION == 17
     references = state["rows"]["project_speech_references"]
     assert len(references) == 1 and references[0]["slot_key"] == "tts"
     assert references[0]["binding_json"]["voice"] == "saved-null-narrator"

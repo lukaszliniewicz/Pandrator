@@ -9,6 +9,7 @@ from typing import Annotated, Any, Literal, Protocol, cast
 
 from ..context import McpRuntime
 from ..errors import NextAction, PandratorMcpError
+from ..next_steps import export_plan, follow_generation_operation
 from ..results import ToolOutcome
 from ..schemas.common import WorkReference
 from ..schemas.generation_operations import (
@@ -201,21 +202,12 @@ def _next_actions(
     operation_id = summary["id"]
     if state not in _TERMINAL_STATES:
         return [
-            NextAction(
-                tool="pandrator_get_generation_operation",
-                arguments={
-                    "operation_id": operation_id,
-                    "wait_seconds": max(
-                        1,
-                        min(
-                            wait_seconds or ceiling,
-                            ceiling,
-                            _MAX_FOLLOW_UP_WAIT_SECONDS,
-                        ),
-                    ),
-                    "include_coverage": include_coverage,
-                },
-                reason="Continue polling the same stable generation operation until it reaches a terminal state.",
+            follow_generation_operation(
+                operation_id,
+                wait_seconds=max(
+                    1, min(wait_seconds or ceiling, ceiling, _MAX_FOLLOW_UP_WAIT_SECONDS)
+                ),
+                include_coverage=include_coverage,
             )
         ]
 
@@ -236,13 +228,10 @@ def _next_actions(
             )
         )
         return [
-            NextAction(
-                tool="pandrator_plan_export_variant",
-                arguments={
-                    "session_id": session_id,
-                    "generation_run_id": run_id,
-                    "audio_version_side": side,
-                },
+            export_plan(
+                session_id,
+                run_id,
+                audio_version_side=side,
                 reason=(
                     "The selected run has current audio artifacts with stored files for every "
                     f"included segment; plan the desired export variant.{repaired}"

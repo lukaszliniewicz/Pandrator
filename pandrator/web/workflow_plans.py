@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import ipaddress
 import json
 import logging
 import uuid
+from collections.abc import Iterable, Mapping
 from datetime import timedelta
 from pathlib import Path
 from typing import Any, Callable
-from urllib.parse import parse_qsl, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urlsplit
 
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, load_only
@@ -30,6 +30,7 @@ from .database import Database
 from .export_audio_version import (
     active_plan_assemblies,
     bind_expected_assembly,
+    describe_assemblies,
     describe_export_audio,
     named_version_artifact_id,
     run_can_be_exported,
@@ -39,6 +40,7 @@ from .export_audio_version import (
 from .export_contract import (
     export_requires_generation_assembly,
     export_uses_generated_audio,
+    exports_current_recordings,
 )
 from .generation_audio_versions import audio_version_take_ids
 from .generation_history_reads import GenerationHistoryReader
@@ -65,7 +67,15 @@ from .models import (
     generation_revision_blocks_table,
     utcnow,
 )
-from .outcome_plans import resolve_workflow_inputs
+from .outcome_plans import apply_outcome_to_settings, resolve_workflow_inputs
+from .plan_disclosures import (
+    data_sent,
+    is_external,
+    required_confirmations,
+    safe_endpoint,
+    step_services,
+    uses_language_model,
+)
 from .provider_identity import provider_namespace
 from .speech_plan_state import PreparationSettingsChanged
 from .work import WorkService
@@ -93,32 +103,6 @@ EXPORT_PLAN_TARGET_STAGE = "export"
 EXPORT_OUTPUT_ROLE = "export"
 EXPORT_OUTPUT_ROLE_PREFIX = "export_"
 
-LOCAL_PROVIDER_IDS = frozenset(
-    {
-        "audio.cpp",
-        "audio_cpp",
-        "chatterbox",
-        "crispasr",
-        "faster-whisper",
-        "fishs2",
-        "kokoro",
-        "kobold_qwen",
-        "koboldcpp",
-        "local",
-        "lm-studio",
-        "magpie",
-        "moss",
-        "ollama",
-        "parakeet",
-        "silero",
-        "stable-ts",
-        "voxcpm",
-        "voxtral",
-        "whisper",
-        "xtts",
-    }
-)
-
 
 def canonical_json(value: Any) -> str:
     """Serialize a plan deterministically for hashing and comparison."""
@@ -135,6 +119,9 @@ def canonical_json(value: Any) -> str:
 def canonical_digest(value: Any) -> str:
     return hashlib.sha256(canonical_json(value).encode("utf-8")).hexdigest()
 
+
+# The audio of the current recordings that a plan described, for its execution only.
+_DESCRIBED_RECORDINGS = "_described_recordings_artifact_id"
 
 # Step decisions whose work the executor performs rather than reusing a
 # stored artifact.
@@ -167,33 +154,6 @@ _SPEECH_INPUT_STAGES = {
 def _usable_language_value(value: object) -> str:
     normalized = str(value or "").strip()
     return "" if normalized.lower() in {"", "auto", "und", "unknown"} else normalized
-
-
-def _safe_endpoint(value: object) -> str | None:
-    """Return a disclosure-safe origin/path without credentials or queries."""
-
-    raw = str(value or "").strip()
-    if not raw:
-        return None
-    parsed = urlsplit(raw)
-    if not parsed.scheme or not parsed.hostname:
-        return None
-    host = parsed.hostname
-    if ":" in host and not host.startswith("["):
-        host = f"[{host}]"
-    try:
-        port = f":{parsed.port}" if parsed.port is not None else ""
-    except ValueError:
-        return None
-    return urlunsplit(
-        (
-            parsed.scheme.lower(),
-            f"{host.lower()}{port}",
-            parsed.path or "",
-            "",
-            "",
-        )
-    )
 
 
 def _contains_url_credentials(value: Any) -> bool:
@@ -349,7 +309,7 @@ def _reviewable_settings(value: Any) -> Any:
     if isinstance(value, list):
         return [_reviewable_settings(item) for item in value]
     if isinstance(value, str) and "://" in value:
-        return _safe_endpoint(value) or "[configured endpoint]"
+        return safe_endpoint(value) or "[configured endpoint]"
     return value
 
 
@@ -749,85 +709,21 @@ class WorkflowExecutionPlanService:
         )
 
     @staticmethod
-    def _provider_disclosures(
-        resolved: ResolvedWorkflowStage,
-    ) -> list[dict[str, Any]]:
-        snapshot = resolved.payload.get("resolved_settings_snapshot")
-        if not isinstance(snapshot, dict):
-            return []
-        active_service_kinds = {
-            value.split(":", 2)[1]
-            for value in resolved.resource_keys
-            if value.startswith("service:") and len(value.split(":", 2)) >= 2
-        }
-        section_service_kind = {
-            "stt": "stt",
-            "tts": "tts",
-            "translation": "llm",
-            "correction": "llm",
-            "source_cleaning": "llm",
-            "text": "llm",
-        }
-        disclosures: list[dict[str, Any]] = []
-        for section, raw in sorted(snapshot.items()):
-            if not isinstance(raw, dict):
-                continue
-            required_kind = section_service_kind.get(str(section))
-            if required_kind and required_kind not in active_service_kinds:
-                continue
-            provider = str(
-                raw.get("provider")
-                or raw.get("provider_id")
-                or raw.get("service")
-                or raw.get("tts_service")
-                or raw.get("stt_engine")
-                or raw.get("stt_backend")
-                or raw.get("backend")
-                or ""
-            ).strip()
-            model = str(
-                raw.get("model") or raw.get("model_id") or raw.get("llm_model") or ""
-            ).strip()
-            base_url = str(
-                raw.get("base_url")
-                or raw.get("api_base")
-                or raw.get("endpoint")
-                or next(
-                    (
-                        value
-                        for key, value in sorted(raw.items())
-                        if key.endswith(("_base_url", "_server_url"))
-                        and isinstance(value, str)
-                        and value.strip()
-                    ),
-                    "",
-                )
-                or ""
-            ).strip()
-            if not any((provider, model, base_url)):
-                continue
-            disclosures.append(
-                {
-                    "section": str(section),
-                    "provider": provider or None,
-                    "model": model or None,
-                    "base_url": _safe_endpoint(base_url),
-                }
-            )
-        return disclosures
-
-    @staticmethod
-    def _is_external(disclosure: dict[str, Any]) -> bool:
-        provider = str(disclosure.get("provider") or "").strip().lower()
-        base_url = str(disclosure.get("base_url") or "").strip()
-        if base_url:
-            host = str(urlsplit(base_url).hostname or "")
-            try:
-                address = ipaddress.ip_address(host)
-                return not (address.is_loopback or address.is_private)
-            except ValueError:
-                return host not in {"localhost", "host.docker.internal"}
-        return bool(provider and provider not in LOCAL_PROVIDER_IDS)
+    def _step_settings(
+        resolved: ResolvedWorkflowStage, stages: Iterable[str], target_stage: str
+    ) -> dict[str, dict[str, Any]]:
+        """The settings with which each of these steps will run."""
+        payload = resolved.payload
+        captured = payload.get("stage_settings")
+        captured = captured if isinstance(captured, dict) else {}
+        own = payload.get("settings")
+        settings: dict[str, dict[str, Any]] = {}
+        for stage in stages:
+            settings[stage] = {
+                **(captured.get(stage) or {}),
+                **(own if stage == target_stage and isinstance(own, dict) else {}),
+            }
+        return settings
 
     def _may_download_models(self, context: AccessContext) -> bool:
         """Whether a run by this plan's actor may fetch a missing model.
@@ -1096,7 +992,22 @@ class WorkflowExecutionPlanService:
             workflow_kind=resolved.workflow_kind,
             settings=settings,
         )
-        if target_stage == "export" and needs_assembly:
+        if target_stage == "export" and needs_assembly and exports_current_recordings(settings):
+            # Resolving the stage has found the assembly already, where there is one.
+            assembled = resolved.source_artifact_id
+            steps.append(
+                {
+                    "order": 1,
+                    "stage": "assemble_audio",
+                    "title": "Assemble audio",
+                    "decision": "reuse_if_unchanged" if assembled else "run",
+                    "current_status": "completed" if assembled else "ready",
+                    "artifact_id": assembled,
+                    "generation_run_id": None,
+                }
+            )
+            execution_job_kind = "export.variant"
+        elif target_stage == "export" and needs_assembly:
             snapshot = resolved.payload.get("resolved_settings_snapshot")
             snapshot = snapshot if isinstance(snapshot, dict) else {}
             from .workspace import find_matching_output_assembly
@@ -1231,7 +1142,9 @@ class WorkflowExecutionPlanService:
         source_id = ""
         try:
             with self.database.snapshot_session() as db_session:
-                if run_id:
+                if exports_current_recordings(settings):
+                    assembly = self._assembly_of(db_session, resolved.source_artifact_id)
+                elif run_id:
                     run = db_session.get(GenerationRun, run_id)
                     if run is None or run.session_id != session_id:
                         return None
@@ -1360,6 +1273,15 @@ class WorkflowExecutionPlanService:
         )
         try:
             with self.database.snapshot_session() as db_session:
+                if exports_current_recordings(settings):
+                    # Resolving the stage has found the assembly of the recordings
+                    # chosen now; another one says nothing about this export.
+                    assembly = self._assembly_of(db_session, resolved.source_artifact_id)
+                    if assembly is None:
+                        return {"status": "will_be_made", "version": None, "candidates": []}
+                    artifact = db_session.get_one(Artifact, assembly.artifact_id)
+                    version = describe_assemblies(db_session, session_id, (artifact,))[0]
+                    return {"status": "named", "version": version, "candidates": []}
                 if not run_id:
                     described = describe_export_audio(db_session, session_id)
                     version = described["version"] or {}
@@ -1448,6 +1370,22 @@ class WorkflowExecutionPlanService:
                 exc_info=True,
             )
             return None
+
+    @staticmethod
+    def _assembly_of(db_session: Session, artifact_id: str | None) -> OutputAssembly | None:
+        """The completed assembly that made this file."""
+
+        if not artifact_id:
+            return None
+        return db_session.scalar(
+            select(OutputAssembly)
+            .where(
+                OutputAssembly.artifact_id == artifact_id,
+                OutputAssembly.status == "completed",
+            )
+            .order_by(OutputAssembly.created_at.desc(), OutputAssembly.id.desc())
+            .limit(1)
+        )
 
     @staticmethod
     def _current_session_assembly(
@@ -1625,8 +1563,8 @@ class WorkflowExecutionPlanService:
         self,
         steps: list[dict[str, Any]],
         session_id: str,
-        supplied: dict[str, Any],
         *,
+        speech_is_overridden: bool,
         chosen_source_artifact_id: str | None = None,
     ) -> list[str]:
         """Say when a run would synthesise takes the speech plan already holds.
@@ -1637,7 +1575,7 @@ class WorkflowExecutionPlanService:
         so a plan that overrides speech settings is not judged by it.
         """
 
-        if supplied.get("tts") or not any(
+        if speech_is_overridden or not any(
             step["stage"] == "generate_audio" and _step_will_run(step)
             for step in steps
         ):
@@ -1810,8 +1748,7 @@ class WorkflowExecutionPlanService:
         steps: list[dict[str, Any]],
         *,
         session_id: str,
-        resolved: ResolvedWorkflowStage,
-        supplied: dict[str, Any],
+        speech: Mapping[str, Any],
     ) -> None:
         """Tell the plan how long synthesis should take, when history can say.
 
@@ -1823,22 +1760,12 @@ class WorkflowExecutionPlanService:
         from .generation_estimates import block_count, plan_time_estimate
         from .settings_identity import settings_workspace_id
 
-        snapshot = resolved.payload.get("resolved_settings_snapshot")
-        snapshot = snapshot if isinstance(snapshot, dict) else {}
-        sections = resolved.payload.get("settings")
-        sections = sections if isinstance(sections, dict) else {}
-        tts_override = supplied.get("tts")
-        tts = dict(sections.get("tts") or {})
-        if isinstance(tts_override, dict):
-            tts.update(tts_override)
-        if not tts:
-            tts = dict(snapshot.get("tts") or {})
         with self.database.snapshot_session() as session:
             blocks = block_count(session, session_id)
             estimate = plan_time_estimate(
                 session,
                 workspace_id=settings_workspace_id(session, session_id=session_id),
-                settings={"tts": tts},
+                settings={"tts": dict(speech)},
                 blocks=blocks,
             )
         for step in steps:
@@ -2112,6 +2039,9 @@ class WorkflowExecutionPlanService:
                 "reuse_stages and rerun_stages apply only to continuation plans.",
                 422,
             )
+        if target_stage == "generate_audio":
+            # It always runs with the steps before it, so the plan has to name them.
+            continuation = True
         if requested_reuse_stages & requested_rerun_stages:
             conflict = sorted(requested_reuse_stages & requested_rerun_stages)[0]
             raise WorkflowPlanError(
@@ -2244,6 +2174,13 @@ class WorkflowExecutionPlanService:
             # figures and their binding describe none of what the plan lists.
             speech_timing = None
             reviewed_assembly_artifact_id = ""
+        planned_export = resolved.payload.get("settings")
+        described_recordings = ""
+        if isinstance(planned_export, dict) and exports_current_recordings(planned_export):
+            # The export job binds what it assembles or finds; see the resolution.
+            # The audio described here is only asked for again when the plan runs.
+            described_recordings = named_artifact_id or ""
+            reviewed_assembly_artifact_id = ""
         chosen_run = (
             export_audio.get("chosen_run")
             if export_audio is not None and export_audio.get("status") == "chosen_run"
@@ -2256,42 +2193,6 @@ class WorkflowExecutionPlanService:
                 speech_timing.get("assembly_id") or ""
             ):
                 speech_timing = None
-        disclosures = self._provider_disclosures(resolved)
-        external = [item for item in disclosures if self._is_external(item)]
-        resource_services = [
-            value.split(":", 1)[1]
-            for value in resolved.resource_keys
-            if value.startswith("service:")
-        ]
-        data_categories: list[str] = []
-        if any(value.startswith("llm") for value in resource_services):
-            data_categories.append("document_or_subtitle_text")
-        if any(value.startswith("stt") for value in resource_services):
-            data_categories.append("source_audio_or_video")
-        if any(value.startswith("tts") for value in resource_services):
-            data_categories.extend(["narration_text", "voice_reference_if_configured"])
-        network_services = {
-            value.split(":", 1)[0]
-            for value in resource_services
-            if value.split(":", 1)[0] in {"llm", "stt", "tts"}
-        }
-        disclosed_sections = {str(item.get("section") or "") for item in disclosures}
-        for service in sorted(network_services):
-            if not any(service in section for section in disclosed_sections):
-                external.append(
-                    {
-                        "section": service,
-                        "provider": "unresolved",
-                        "model": None,
-                        "base_url": None,
-                        "classification": "unknown",
-                    }
-                )
-        confirmations: list[str] = []
-        if external:
-            confirmations.append("external_provider")
-        if external or any(value.startswith("llm") for value in resource_services):
-            confirmations.append("estimated_cost_unknown")
         plan_id = str(uuid.uuid4())
         now = utcnow()
         expires_at = now + timedelta(minutes=max(1, min(int(expires_in_minutes), 60)))
@@ -2444,6 +2345,32 @@ class WorkflowExecutionPlanService:
                 target_stage=target_stage,
                 resolved=resolved,
             )
+        running = {str(step.get("stage") or "") for step in steps if _step_will_run(step)}
+        step_settings = self._step_settings(resolved, sorted(running), target_stage)
+        with execution_actor_scope(context.actor), self.database.snapshot_session() as db_session:
+            transformations = workflow_transformations(
+                db_session,
+                session_id,
+                db_session.scalar(
+                    select(OutcomePlan).where(OutcomePlan.session_id == session_id)
+                ),
+                self.database,
+            )
+        for stage, values in step_settings.items():
+            apply_outcome_to_settings(stage, values, transformations)
+        with execution_actor_scope(context.actor):
+            services = step_services(
+                self.database,
+                self.handlers.paths if self.handlers is not None else None,
+                step_settings,
+                session_id=session_id,
+            )
+        external = [item for item in services if is_external(item)]
+        confirmations = required_confirmations(services)
+        resource_keys = list(resolved.resource_keys)
+        if any(uses_language_model(*item) for item in step_settings.items()):
+            resource_keys.append("service:llm")
+        resource_keys = list(dict.fromkeys(resource_keys))
         warnings.extend(self._document_optimisation_warnings(session_id, steps))
         for step in steps:
             if step["decision"] == "run" and step["stage"] in upstream_reruns:
@@ -2497,6 +2424,11 @@ class WorkflowExecutionPlanService:
                     "those changes. To export the repaired version, plan the export "
                     f"with generation_run_id {used['repaired_generation_run_id']}."
                 )
+        if (export_audio or {}).get("status") == "will_be_made":
+            warnings.append(
+                "The audio of your current recordings will be made when the export runs, "
+                "so there are no measurements of it yet."
+            )
         if speech_timing is not None:
             tail = speech_timing.get("tail")
             if (
@@ -2512,14 +2444,16 @@ class WorkflowExecutionPlanService:
             self._apply_generation_estimate(
                 steps,
                 session_id=session_id,
-                resolved=resolved,
-                supplied=supplied,
+                speech=step_settings.get("generate_audio") or {},
             )
             with execution_actor_scope(context.actor):
                 reusable_takes = self._reusable_takes_warnings(
                     steps,
                     session_id,
-                    supplied,
+                    speech_is_overridden=bool(
+                        supplied.get("tts")
+                        or _flat_speech_override_of(supplied, resolved.payload)
+                    ),
                     chosen_source_artifact_id=(
                         resolved.source_artifact_id
                         if target_stage == "generate_audio"
@@ -2534,11 +2468,7 @@ class WorkflowExecutionPlanService:
                 session_id,
                 supplied,
                 resolved,
-                {
-                    str(step.get("stage") or "")
-                    for step in steps
-                    if _step_will_run(step)
-                },
+                running,
             )
         if effective_stage:
             warnings.extend(
@@ -2551,11 +2481,7 @@ class WorkflowExecutionPlanService:
                     session_id=session_id,
                     resolved=resolved,
                     effective_stage=effective_stage,
-                    stages_to_run={
-                        str(step.get("stage") or "")
-                        for step in steps
-                        if _step_will_run(step)
-                    },
+                    stages_to_run=running,
                 )
             warnings.extend(speech_warnings)
         effective_settings = {**effective_stage, **(effective_export or {})}
@@ -2616,10 +2542,10 @@ class WorkflowExecutionPlanService:
                 for item in steps
                 if item["decision"].startswith("reuse")
             ],
-            "selected_providers": disclosures,
-            "resource_locks": list(resolved.resource_keys),
+            "selected_providers": services,
+            "resource_locks": resource_keys,
             "external_services": external,
-            "data_categories": list(dict.fromkeys(data_categories)),
+            "data_categories": data_sent(step_settings),
             "estimated_cost": {
                 "currency": "USD",
                 "amount": None,
@@ -2745,6 +2671,8 @@ class WorkflowExecutionPlanService:
             planned_settings if isinstance(planned_settings, dict) else {},
             reviewed_assembly_artifact_id,
         )
+        if described_recordings:
+            execution_payload[_DESCRIBED_RECORDINGS] = described_recordings
         if continuation:
             reused = {
                 str(item["stage"])
@@ -2770,7 +2698,7 @@ class WorkflowExecutionPlanService:
             "_execution": {
                 "job_kind": execution_job_kind,
                 "payload": execution_payload,
-                "resource_keys": list(resolved.resource_keys),
+                "resource_keys": resource_keys,
             },
         }
         digest = canonical_digest(public_plan)
@@ -2986,6 +2914,21 @@ class WorkflowExecutionPlanService:
                         "plan_stale",
                         "The assembled audio this export plan measured was "
                         "replaced or removed. Plan the export again.",
+                    )
+            described = str(execution_payload.get(_DESCRIBED_RECORDINGS) or "")
+            if described:
+                execution_payload = {
+                    key: value
+                    for key, value in execution_payload.items()
+                    if key != _DESCRIBED_RECORDINGS
+                }
+                # Choosing another recording marks this audio outdated.
+                recordings = db_session.get(Artifact, described)
+                if recordings is None or recordings.state != "current":
+                    raise WorkflowPlanError(
+                        "plan_stale",
+                        "Another recording was chosen after this export was planned. "
+                        "Plan the export again.",
                     )
             if execution_guard is not None:
                 execution_guard(db_session)

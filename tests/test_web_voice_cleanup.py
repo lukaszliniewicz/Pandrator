@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import types
 import unittest
 import wave
@@ -32,6 +33,7 @@ from pandrator.web.api import create_app
 from pandrator.web.artifacts import ArtifactService, sha256_file
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.database import Database
+from pandrator.web.media_process import MediaProcessCancelled, run_media_process
 from pandrator.web.models import Artifact, ArtifactEdge, Job, Voice, VoiceSample
 from pandrator.web.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import prepare_web_test_data_root
@@ -633,7 +635,7 @@ def test_normalization_owner_runs_with_explicit_standalone_context(
         _scaled_progress_callback=_scaled_progress_callback,
     )
     raw = case.source.read_bytes()
-    with mock.patch("pandrator.web.workflow_handlers.subprocess.run", fake_normalization):
+    with mock.patch("pandrator.web.workflow_voice.run_media_process", fake_normalization):
         result = normalize_voice_recording(context, case.payload, lambda *_args: None, threading.Event())
     artifact, output = handlers.artifacts.resolve(result["artifact_id"])
     assert artifact.role == "voice_sample"
@@ -689,7 +691,7 @@ def test_normalization_failure_removes_only_uncommitted_output(
             raise RuntimeError("S2 commit rejected")
 
     with ExitStack() as stack:
-        stack.enter_context(mock.patch("pandrator.web.workflow_handlers.subprocess.run", ffmpeg))
+        stack.enter_context(mock.patch("pandrator.web.workflow_voice.run_media_process", ffmpeg))
         stack.enter_context(mock.patch.dict(sys.modules, {
             "pandrator.logic.audio_cpp_processing": stub_cleanup_module({})
         }))
@@ -724,7 +726,7 @@ def test_postcommit_failure_preserves_new_normalized_sample(normalization_case, 
 
     raw = case.source.read_bytes()
     with (
-        mock.patch("pandrator.web.workflow_handlers.subprocess.run", fake_normalization),
+        mock.patch("pandrator.web.workflow_voice.run_media_process", fake_normalization),
         mock.patch("pandrator.web.workflow_voice.remove_managed_files", remove),
         pytest.raises(OSError, match=f"S2 {failure} failed"),
     ):
@@ -760,7 +762,7 @@ def test_canceled_normalization_preserves_existing_reference(normalization_case,
         return result
 
     with (
-        mock.patch("pandrator.web.workflow_handlers.subprocess.run", ffmpeg),
+        mock.patch("pandrator.web.workflow_voice.run_media_process", ffmpeg),
         mock.patch.dict(sys.modules, {
             "pandrator.logic.audio_cpp_processing": stub_cleanup_module({})
         }),
@@ -772,3 +774,43 @@ def test_canceled_normalization_preserves_existing_reference(normalization_case,
     assert result == {}
     assert normalization_state(case) == before
     assert {p: p.read_bytes() for p in case.paths.root.rglob("*.wav")} == original_files
+
+
+def test_a_broken_recording_says_what_is_wrong(normalization_case, host_execution_actor):
+    case = normalization_case
+    case.source.write_bytes(b"This is a letter and no recording. " * 40)
+    with pytest.raises(ValueError, match="could not be read: it is damaged") as failed:
+        case.handlers.normalize_voice_recording(
+            case.payload, lambda *_args: None, threading.Event()
+        )
+    # FFmpeg's own words stay in the log, without the lines on how it was built.
+    assert "Invalid data found" in str(failed.value.__cause__)
+    assert "configuration:" not in str(failed.value.__cause__)
+
+
+def test_preparing_a_recording_can_be_cancelled(normalization_case, host_execution_actor, tmp_path):
+    case = normalization_case
+    cancelled = threading.Event()
+    started = tmp_path / "started"
+    # It would go on for a minute.
+    slow = "import pathlib, time; pathlib.Path(%r).touch(); time.sleep(60)" % str(started)
+
+    def ffmpeg(command, **options):
+        return run_media_process([sys.executable, "-c", slow], **options)
+
+    def cancel_once_started():
+        while not started.exists():
+            time.sleep(0.02)
+        cancelled.set()
+
+    waiting = threading.Thread(target=cancel_once_started, daemon=True)
+    waiting.start()
+    began = time.monotonic()
+    with (
+        mock.patch("pandrator.web.workflow_voice.run_media_process", ffmpeg),
+        pytest.raises(MediaProcessCancelled),
+    ):
+        case.handlers.normalize_voice_recording(case.payload, lambda *_args: None, cancelled)
+    assert time.monotonic() - began < 30
+    voice_dir = case.paths.voices / case.payload["voice_id"]
+    assert not list(voice_dir.glob("sample-*.wav"))

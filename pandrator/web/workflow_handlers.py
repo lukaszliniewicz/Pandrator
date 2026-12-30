@@ -8,7 +8,6 @@ import json
 import logging
 import os as os  # Preserve the shared module seam for preview monkeypatches.
 import re
-import subprocess as subprocess
 import threading
 import time
 import unicodedata
@@ -78,7 +77,9 @@ from .models import (
     new_id,
     utcnow,
 )
-from .outcome_plans import resolve_workflow_inputs
+from .outcome_plans import apply_outcome_to_settings, resolve_workflow_inputs
+from .project_choices import VOICES_STAY, acts_for_guest
+from .settings_policy import selected_translation_backend
 from .source_urls import parse_source_url
 from .subtitle_sources import labels_left_in_text
 from .workflow_audio_preview import AudioPreviewContext
@@ -550,7 +551,10 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
 
         from pandrator.logic import tts_handler
         from pandrator.logic.tts_io_policy import TtsIoDenied, tts_io_scope
-        from pandrator.logic.tts_service_identity import normalize_service_id
+        from pandrator.logic.tts_service_identity import (
+            SERVICE_ADDRESS_SETTINGS,
+            normalize_service_id,
+        )
 
         from .credential_identity import credential_namespace
         from .speech_input_contracts import SpeechInputOwner, validate_speech_input_pin
@@ -640,13 +644,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
         )
         adapter_id = self.tts_providers.service_id_for_settings(settings)
         api_base = str(settings.get("preview_api_base") or "").strip()
-        url_key = {
-            "audio_cpp": "audio_cpp_base_url", "xtts": "xtts_base_url",
-            "voxcpm": "voxcpm_base_url", "fishs2": "fishs2_base_url",
-            "voxtral": "voxtral_base_url", "kokoro": "kokoro_base_url",
-            "silero": "silero_base_url", "chatterbox": "chatterbox_base_url",
-            "kobold_qwen": "kobold_qwen_base_url", "magpie": "magpie_base_url",
-        }.get(adapter_id)
+        url_key = SERVICE_ADDRESS_SETTINGS.get(adapter_id)
         if url_key and api_base:
             urls[url_key] = api_base
         with self.jobs.secret_redactor.scoped_values((credential_value,)):
@@ -671,7 +669,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                     before_io()
                     self._ensure_qwen_cloned_voice(
                         settings, base_url=urls["kobold_qwen_base_url"], verified=set(),
-                        cancel_event=cancel_event, workspace_id=workspace_id,
+                        workspace_id=workspace_id,
                     )
                     before_io()
                     audio = self.tts_providers.synthesize(
@@ -768,22 +766,15 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
 
     @staticmethod
     def _validate_download_url(raw_url: str) -> str:
-        import ipaddress
-        import socket
+        """Check the address that was given; ``yt-dlp`` follows redirects by itself."""
+        from pandrator.logic.network_reach import is_public_address, resolved_addresses
 
         parsed = parse_source_url(raw_url)
-        for _family, _type, _proto, _canon, address in socket.getaddrinfo(
-            parsed.hostname, parsed.port or 443
-        ):
-            ip = ipaddress.ip_address(address[0])
-            if (
-                ip.is_private
-                or ip.is_loopback
-                or ip.is_link_local
-                or ip.is_reserved
-                or ip.is_multicast
-            ):
-                raise ValueError("Source URL resolves to a non-public network address.")
+        addresses = resolved_addresses(str(parsed.hostname), parsed.port or 443)
+        if not addresses:
+            raise ValueError(f"The address of {parsed.hostname} could not be found.")
+        if not all(is_public_address(address) for address in addresses):
+            raise ValueError("Source URL resolves to a non-public network address.")
         return parsed.geturl()
 
     def _source_workflow_context(self) -> SourceWorkflowContext:
@@ -1005,10 +996,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             )
             if definition.key == target_key:
                 settings = {**settings, **direct_settings}
-            if definition.key == "generate_audio":
-                settings["llm_tts_optimization"] = bool(
-                    transformations.get("llm_tts_optimization")
-                )
+            apply_outcome_to_settings(definition.key, settings, transformations)
             deferred_export_assembly = (
                 definition.key == "export"
                 and export_requires_generation_assembly(
@@ -1736,12 +1724,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
     ) -> bool:
         if has_price:
             return True
-        if (
-            str(
-                settings.get("translation_backend") or settings.get("backend") or ""
-            ).lower()
-            == "deepl"
-        ):
+        if selected_translation_backend(settings) == "deepl":
             return True
         provider = model.split("/", 1)[0].lower() if "/" in model else ""
         if provider in {"ollama", "lm_studio", "local", "custom_local"}:
@@ -1815,13 +1798,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             or settings.get("default_model")
             or "default"
         )
-        if (
-            stage == "translation"
-            and str(
-                settings.get("translation_backend") or settings.get("backend") or ""
-            ).lower()
-            == "deepl"
-        ):
+        if stage == "translation" and selected_translation_backend(settings) == "deepl":
             model = "deepl"
         provider = model.split("/", 1)[0] if "/" in model else "default"
         commercial = self._llm_usage_is_commercial(settings, model, cost is not None)
@@ -2786,10 +2763,13 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
         *,
         base_url: str,
         verified: set[str],
-        cancel_event,
         workspace_id: str | None = None,
     ) -> None:
-        """Restore a stale managed Qwen voice once, without silent fallback."""
+        """Refuse a cloned Qwen voice that the speech server does not have.
+
+        A job may only use a voice. Sending its sample to the server again is a job of its
+        own, which a person starts in the Voice Library.
+        """
         from pandrator.logic import tts_handler
 
         from .voice_identity import voice_creation_workspace
@@ -2816,8 +2796,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             return
         # A remote catalogue entry or a verified-cache hit cannot authorize a
         # managed reference registered only in another workspace.
-        managed_voice_id = ""
-        metadata_service_id = "kobold_qwen"
+        managed = False
         foreign_match = False
 
         def matching_provider(name, metadata):
@@ -2833,27 +2812,34 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                     str(record.get("voice_id") or name).removesuffix(".wav").lower()
                 )
                 if provider_voice == voice_key:
-                    return str(provider_id)
-            return None
+                    return True
+            return False
 
         with self.database.session() as session:
-            for managed_voice in voices_in_workspace(session, workspace_id=workspace_id):
-                provider_id = matching_provider(managed_voice.name, managed_voice.metadata_json)
-                if provider_id is not None:
-                    managed_voice_id = managed_voice.id
-                    metadata_service_id = provider_id
-                    break
-            if not managed_voice_id:
+            managed = any(
+                matching_provider(voice.name, voice.metadata_json)
+                for voice in voices_in_workspace(session, workspace_id=workspace_id)
+            )
+            if not managed:
                 foreign_match = any(
-                    matching_provider(name, metadata) is not None
+                    matching_provider(name, metadata)
                     for name, metadata in session.execute(
                         select(Voice.name, Voice.metadata_json).where(
                             Voice.workspace_id != workspace_id
                         )
                     )
                 )
+        # Whether a library has the name is its owner's affair: a guest gets one answer.
+        guest_refusal = (
+            f"{VOICES_STAY} The speech server does not have this one. Ask the owner of the"
+            " project to prepare it again."
+            if acts_for_guest()
+            else ""
+        )
         if foreign_match:
-            raise ValueError("The Qwen voice reference is unavailable in this workspace.")
+            raise ValueError(
+                guest_refusal or "The Qwen voice reference is unavailable in this workspace."
+            )
         verified_key = json.dumps([workspace_id, voice_key], separators=(",", ":"))
         if verified_key in verified:
             return
@@ -2875,34 +2861,15 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             verified.add(verified_key)
             return
 
-        if not managed_voice_id:
-            raise ValueError(
-                f"Qwen voice reference '{requested_voice}' is not installed and "
-                "has no managed sample to restore. Publish it from the Voice Library."
+        raise ValueError(
+            guest_refusal
+            or f"The speech server no longer has the Qwen voice '{requested_voice}'. "
+            + (
+                "Prepare it again in the Voice Library, then try again."
+                if managed
+                else "Add a voice with a recording in the Voice Library and prepare it for Qwen."
             )
-        if cancel_event is not None and cancel_event.is_set():
-            return
-        if current_tts_io_policy() is not None:
-            raise ValueError(
-                "The selected Qwen reference is no longer installed. Prepare it in the Voice Library before auditioning."
-            )
-        logger.info(
-            "Qwen voice '%s' is absent from the live catalogue; republishing managed voice %s.",
-            requested_voice,
-            managed_voice_id,
         )
-        self.publish_voice(
-            {
-                "voice_id": managed_voice_id,
-                "workspace_id": workspace_id,
-                "service_id": metadata_service_id,
-                "service": "Qwen3 TTS",
-                "base_url": base_url,
-            },
-            lambda _value, detail=None: logger.info("%s", detail) if detail else None,
-            cancel_event,
-        )
-        verified.add(verified_key)
 
     @staticmethod
     def _optimization_text_hash(text: str) -> str:
@@ -3235,6 +3202,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                 if (
                     session_record is None
                     or session_record.workflow_kind != "audiobook"
+                    or result.get("outdated")
                     or assembly_settings.get("include_sounds", True) is False
                 ):
                     return result
@@ -3395,25 +3363,42 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
         progress,
         cancel_event: threading.Event,
     ) -> str | None:
-        """Reuse or synchronously build the exact assembly required by an export plan."""
+        """Reuse or synchronously build the exact assembly required by an export plan.
+
+        Without a run it is the assembly of the recordings chosen now.
+        """
 
         from .access.assembly_execution_policy import require_export_assembly_job
-        from .workspace import find_matching_output_assembly
+        from .workspace import find_current_recordings_assembly, find_matching_output_assembly
+        from .workspace_settings import WorkspaceSettingsService
 
         cached_artifact_id = None
         assembly_id = None
         with self.database.immediate_session() as session:
             parent_job_id = require_export_assembly_job(session, session_id)
-            run = session.get(GenerationRun, generation_run_id)
-            if run is None or run.session_id != session_id:
+            run = session.get(GenerationRun, generation_run_id) if generation_run_id else None
+            if generation_run_id and (run is None or run.session_id != session_id):
                 raise ValueError("The selected generation run does not belong to this session.")
-            if run.status != "completed" and run.audio_version_json is None:
-                raise ValueError("Only a completed generation run can be exported.")
-            existing, assembly_snapshot, settings_hash = find_matching_output_assembly(
-                session, session_id=session_id, run=run,
-                resolved_settings_snapshot=resolved_settings_snapshot,
-                audio_version_side=audio_version_side,
-            )
+            if run is None:
+                tts_settings = WorkspaceSettingsService(self.database).resolve_in_session(
+                    session, session_id, ["tts"]
+                )[0]["tts"]
+                existing, assembly_snapshot, settings_hash, plan_revision_id = (
+                    find_current_recordings_assembly(
+                        session, session_id=session_id,
+                        resolved_settings_snapshot=resolved_settings_snapshot,
+                        tts_settings=tts_settings,
+                    )
+                )
+            else:
+                if run.status != "completed" and run.audio_version_json is None:
+                    raise ValueError("Only a completed generation run can be exported.")
+                plan_revision_id = run.plan_revision_id
+                existing, assembly_snapshot, settings_hash = find_matching_output_assembly(
+                    session, session_id=session_id, run=run,
+                    resolved_settings_snapshot=resolved_settings_snapshot,
+                    audio_version_side=audio_version_side,
+                )
             if existing is not None and existing.artifact_id:
                 output = resolved_settings_snapshot.get("output", {})
                 record = session.get(SessionRecord, session_id)
@@ -3431,11 +3416,11 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                     session, session_id, run, audio_version_side,
                 )
                 assembly = OutputAssembly(
-                    session_id=session_id, generation_run_id=generation_run_id,
+                    session_id=session_id, generation_run_id=run.id if run else None,
                     job_id=parent_job_id, status="queued",
                     settings_json={
                         "resolved": assembly_snapshot,
-                        "plan_revision_id": run.plan_revision_id,
+                        "plan_revision_id": plan_revision_id,
                         **(selection or {}),
                     },
                     settings_hash=settings_hash,
@@ -3444,7 +3429,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                 session.flush()
                 assembly_id = assembly.id
         if cached_artifact_id is not None:
-            progress(0.68, "Using the selected generation run assembly")
+            progress(0.68, "Using the audio that was assembled before")
             return cached_artifact_id
         assert assembly_id is not None
         result = self.assemble_generation_output(
@@ -3455,11 +3440,18 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             return None
         artifact_id = str((result or {}).get("artifact_id") or "")
         if not artifact_id:
-            raise ValueError("The selected generation run could not be assembled for export.")
+            raise ValueError("The selected recordings could not be assembled for export.")
+        if not generation_run_id:
+            with self.database.session() as session:
+                state = session.scalar(select(Artifact.state).where(Artifact.id == artifact_id))
+            if state != "current":
+                raise ValueError(
+                    "The recordings were changed while this file was being made. Export again."
+                )
         return artifact_id
 
     def export_variant(self, payload, progress, cancel_event):
-        """Assemble the selected completed generation run when needed, then export once."""
+        """Assemble the chosen recordings when needed, then export once."""
 
         from .access.delivery_execution_policy import (
             capture_delivery_execution,
@@ -3494,11 +3486,16 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             export_progress = _scaled_progress_callback(progress, 0.7, 1.0)
         else:
             export_progress = progress
+        # A run's assembly is found again by its run; the current recordings have none,
+        # so the export is bound to the file by its ID, as a planned export is.
+        binding = (
+            "pinned_assembly_artifact_id" if generation_run_id else "expected_assembly_artifact_id"
+        )
         export_payload = (
             {
                 **payload,
                 "resolved_settings_snapshot": resolved_snapshot,
-                "pinned_assembly_artifact_id": pinned_assembly_artifact_id,
+                binding: pinned_assembly_artifact_id,
             }
             if pinned_assembly_artifact_id
             else payload

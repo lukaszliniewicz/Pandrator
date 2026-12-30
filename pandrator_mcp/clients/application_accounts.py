@@ -7,6 +7,7 @@ import re
 from typing import Any
 from urllib.parse import quote
 
+from ..schemas.common import IDEMPOTENCY_KEY_PATTERN
 from .application_requests import ApplicationRequests
 
 _LIST_FIELDS = frozenset()
@@ -14,7 +15,7 @@ _CREATE_FIELDS = frozenset({"login_name", "display_name", "role", "idempotency_k
 _UPDATE_FIELDS = frozenset({"user_id", "expected_auth_revision", "changes", "idempotency_key"})
 _RESET_FIELDS = frozenset({"user_id", "expected_auth_revision"})
 _CHANGE_FIELDS = frozenset({"display_name", "role", "is_active"})
-_IDEMPOTENCY_KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$")
+_IDEMPOTENCY_KEY = re.compile(IDEMPOTENCY_KEY_PATTERN)
 _MAX_REQUEST_BYTES = 16 * 1024
 
 

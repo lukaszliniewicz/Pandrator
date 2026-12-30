@@ -43,6 +43,9 @@ from .copy_connections import (
 )
 from .copy_contracts import (
     COPY_STATE_VERSION,
+    COPYABLE_WORKFLOWS,
+    PRONUNCIATION_FIELDS,
+    RECORDING_TIMING_REVIEW,
     CopyFileSource,
     CopySettingsReader,
     ProjectCopyError,
@@ -141,6 +144,8 @@ _SUPPORTED = frozenset(
         "performance_plans",
         # 0093 owns a speaker plan's entries; they travel inside their plan.
         "performance_entries",
+        # Reviewed ones are copied, suggestions stay behind.
+        "pronunciation_entries",
     }
 )
 _OPERATIONAL = frozenset(
@@ -298,6 +303,19 @@ def _settings(
     return value
 
 
+def _without_ids(value: Any, ids: set[str]) -> Any:
+    """``value`` without the entries that name one of these removed files."""
+    if isinstance(value, dict):
+        return {
+            key: _without_ids(item, ids)
+            for key, item in value.items()
+            if key not in ids and not (isinstance(item, str) and item in ids)
+        }
+    if isinstance(value, list):
+        return [_without_ids(item, ids) for item in value if not (isinstance(item, str) and item in ids)]
+    return value
+
+
 def _artifact_closure(
     session: Session, context: AccessContext, seeds: set[str], *,
     sound_artifact_ids: set[str] | None = None, source_project_id: str | None = None,
@@ -308,6 +326,9 @@ def _artifact_closure(
     sound_artifact_ids = sound_artifact_ids or set()
     pending = set(seeds)
     edges: list[dict[str, Any]] = []
+    # An export outlives the narration it was made from. What was removed is no part of
+    # the copy, and neither is the link to it.
+    removed_parents: set[str] = set()
     while pending:
         if len(retained_ids) + len(pending) > MAX_ARTIFACTS:
             raise _error("copy_limit_exceeded")
@@ -319,9 +340,13 @@ def _artifact_closure(
                     select(m.Artifact.id, m.Artifact.state, m.Artifact.role).where(m.Artifact.id.in_(chunk))
                 )
             }
-            if set(pointers) != set(chunk) or any(state == "deleted" for state, _role in pointers.values()):
+            deleted = {identifier for identifier, (state, _role) in pointers.items() if state == "deleted"}
+            if set(pointers) != set(chunk) or deleted & seeds:
                 raise _error("copy_graph_invalid")
-            retained_ids.update(chunk)
+            removed_parents |= deleted
+            for identifier in deleted:
+                del pointers[identifier]
+            retained_ids.update(pointers)
             traversable = [identifier for identifier, (_state, role) in pointers.items()
                            if role not in {"assembled_audio", SAVED_SPEECH_ROLE, SOUND_MIX_ROLE}
                            and identifier not in sound_artifact_ids]
@@ -329,7 +354,9 @@ def _artifact_closure(
                        if traversable else [])
             edges.extend(parents)
             next_ids.update(row["parent_artifact_id"] for row in parents)
-        pending = next_ids - retained_ids
+        pending = next_ids - retained_ids - removed_parents
+    if removed_parents:
+        edges = [row for row in edges if row["parent_artifact_id"] not in removed_parents]
     retained: dict[str, dict[str, Any]] = {}
     for chunk in _chunks(retained_ids):
         visible = set(
@@ -344,6 +371,8 @@ def _artifact_closure(
             raise AccessDenied()
         ordinary = set(chunk) - sound_artifact_ids
         for row in (_rows(session, m.Artifact, m.Artifact.id.in_(ordinary)) if ordinary else []):
+            if removed_parents:
+                row["metadata_json"] = _without_ids(row["metadata_json"], removed_parents)
             if row["role"] in {"assembled_audio", SAVED_SPEECH_ROLE, SOUND_MIX_ROLE}:
                 try:
                     row = freeze_saved_speech_output(row, allow_sound_mix=True)
@@ -942,7 +971,7 @@ def capture_current_project(
             raise _error("copy_limit_exceeded")
         ids = {row["id"] for row in active}
         blockers: set[tuple[str, str]] = set()
-        if any(row["workflow_kind"] not in {"subtitles", "media_edit", "voiceover"} for row in active):
+        if any(row["workflow_kind"] not in COPYABLE_WORKFLOWS for row in active):
             blockers.add(("unsupported_state", "workflow_kind"))
         if any(row["trashed_at"] is not None and row["target_language"] for row in sessions):
             blockers.add(("unsupported_state", "trashed_language_versions"))
@@ -1285,6 +1314,14 @@ def capture_current_project(
             "subtitle_evidence": list(evidence_rows.values()),
             "project_speech_references": [],
         }
+        pronunciations = _select_chunks(
+            session, m.PronunciationEntry, m.PronunciationEntry.session_id, ids
+        )
+        rows["pronunciation_entries"] = [
+            {key: row[key] for key in PRONUNCIATION_FIELDS}
+            for row in pronunciations
+            if row["status"] == "reviewed"
+        ]
         rows.update(document_rows)
         rows.update(sound_rows)
         source_media_rows = {
@@ -1551,6 +1588,20 @@ def capture_current_project(
                 )
                 if removed:
                     binding_fields[f"{row['session_id']}:multilingual_setup"] = removed
+            elif row["section"] == RECORDING_TIMING_REVIEW:
+                # Only a review that is still to be done says something.
+                if (row["value_json"] or {}).get("required"):
+                    media_id = row["value_json"].get("media_artifact_id")
+                    settings_rows.append(
+                        {
+                            "session_id": row["session_id"],
+                            "section": RECORDING_TIMING_REVIEW,
+                            "value_json": {
+                                "required": True,
+                                "media_artifact_id": media_id if media_id in artifacts else None,
+                            },
+                        }
+                    )
             elif row["section"] not in SETTING_SECTIONS and row["value_json"]:
                 blockers.add(("unsupported_state", "custom_settings"))
         rows["session_settings"] = settings_rows
@@ -1588,8 +1639,13 @@ def capture_current_project(
             "unsupported_counts": _unsupported(session, ids, blockers, copied_cast, uncaptured_plans),
         }
         if unsupported_audio_count:
-            state["unsupported_counts"]["audio_takes"] = unsupported_audio_count
-            blockers.add(("unsupported_state", "audio_takes"))
+            converted = sum(row["kind"] in {"rvc", "tts_rvc"} for row in active_take_headers)
+            if converted:
+                state["unsupported_counts"]["converted_takes"] = converted
+                blockers.add(("unsupported_state", "converted_takes"))
+            if unsupported_audio_count > converted:
+                state["unsupported_counts"]["audio_takes"] = unsupported_audio_count - converted
+                blockers.add(("unsupported_state", "audio_takes"))
         if uncaptured_sounds:
             state["unsupported_counts"]["project_sound_plans"] = uncaptured_sounds
         if uncaptured_performance:
@@ -1639,4 +1695,5 @@ def capture_current_project(
             tuple(sorted(blockers)),
             active_jobs,
             json.dumps(options, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
+            suggestions_left=sum(row["status"] == "proposed" for row in pronunciations),
         )

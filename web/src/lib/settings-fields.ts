@@ -793,6 +793,31 @@ export function optionsFor(
   return CHOICES[key] ?? null;
 }
 
+/** XTTS settings without a value of Pandrator's: XTTS decides until somebody does. */
+const XTTS_DECIDES: Record<string, 'number' | 'boolean'> = {
+  temperature: 'number',
+  length_penalty: 'number',
+  repetition_penalty: 'number',
+  top_k: 'number',
+  top_p: 'number',
+  do_sample: 'boolean',
+  num_beams: 'number',
+  enable_text_splitting: 'boolean',
+  stream_chunk_size: 'number',
+  gpt_cond_len: 'number',
+  gpt_cond_chunk_len: 'number',
+  max_ref_len: 'number',
+  sound_norm_refs: 'boolean',
+  overlap_wav_len: 'number'
+};
+
+export function modelDecides(
+  section: string,
+  key: string
+): 'number' | 'boolean' | null {
+  return section === 'tts' ? (XTTS_DECIDES[key] ?? null) : null;
+}
+
 export function isMultiline(key: string): boolean {
   return MULTILINE_KEYS.has(key);
 }

@@ -10,6 +10,7 @@ from typing import Any
 from ..compact_packets import compact_manifest_packet
 from ..context import McpRuntime
 from ..errors import NextAction
+from ..next_steps import what_is_next
 from ..results import ToolOutcome
 from ..schemas import (
     ClaimDispatchBatchInput,
@@ -641,12 +642,10 @@ def get_dispatch_run(
     arguments: GetDispatchRunInput,
 ) -> ToolOutcome:
     payload = runtime.require_application().get_dispatch_run(arguments.run_id)
-    return ToolOutcome(
-        result=_metadata(payload),
-        next_actions=[
-            action for action in (_filler_action(payload),) if action is not None
-        ],
-    )
+    actions = [action for action in (_filler_action(payload),) if action is not None]
+    if not actions and _status(payload) == "completed" and payload.get("session_id"):
+        actions = [what_is_next(str(payload["session_id"]))]
+    return ToolOutcome(result=_metadata(payload), next_actions=actions)
 
 
 def inspect_dispatch_split_boundaries(

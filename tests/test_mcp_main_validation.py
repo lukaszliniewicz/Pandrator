@@ -166,7 +166,7 @@ CASES = [
         "import_local_source",
         {
             "session_id": "session-1",
-            "root": "approved",
+            "root_name": "approved",
             "relative_path": "clip.wav",
             "expected_session_revision": 1,
             "idempotency_key": "guard:main:1",

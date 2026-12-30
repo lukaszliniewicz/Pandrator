@@ -121,7 +121,10 @@
       await loadSourceProfile();
     },
     customize: () => void openWorkflowCustomizer(),
-    assignFolders: () => (assigningFolders = true)
+    // Folders belong to the people who own the library, never to a guest.
+    assignFolders: appState.projectLink
+      ? undefined
+      : () => (assigningFolders = true)
   };
   setContext(SESSION_CONTEXT, contextState);
   const sourceContext: SessionContext = {
@@ -183,6 +186,11 @@
       Boolean(sourceSession?.project_id) &&
       Boolean(sourceSession?.allowed_actions?.includes('edit')) &&
       Boolean(appState.principal?.scopes.includes('app.run'))
+  );
+  const copyRefusal = $derived(
+    sourceSession?.workflow_kind === 'audiobook'
+      ? 'Audiobook projects cannot be copied yet.'
+      : undefined
   );
   const canUsePublicLinks = $derived(
     appState.publicLinksConfigured &&
@@ -674,11 +682,17 @@
         </div>
       </div>
       <div class="flex flex-wrap items-end gap-3">
-        {#if canCopyProject}<button
-            class="btn btn-secondary"
-            onclick={() => void openCopying()}
-            ><Copy size={16} />Copy to workspace</button
-          >{/if}
+        {#if canCopyProject}<div>
+            {#if copyRefusal}<p class="muted mb-1 text-xs" id="copy-refusal">
+                {copyRefusal}
+              </p>{/if}<button
+              class="btn btn-secondary"
+              disabled={copyRefusal !== undefined}
+              aria-describedby={copyRefusal ? 'copy-refusal' : undefined}
+              onclick={() => void openCopying()}
+              ><Copy size={16} />Copy to workspace</button
+            >
+          </div>{/if}
         {#if canManageViewing || canUsePublicLinks}<button
             class="btn btn-secondary"
             onclick={() =>
@@ -731,9 +745,7 @@
       </p>{/if}
     {#if currentSuffix}<div class="mt-4 flex justify-end">
         <ProjectActions
-          onfolders={appState.projectLink
-            ? undefined
-            : contextState.assignFolders}
+          onfolders={contextState.assignFolders}
           oncustomize={contextState.customize}
         />
       </div>{/if}

@@ -9,6 +9,8 @@
     RefreshCw
   } from '@lucide/svelte';
   import LocalModelPicker from './LocalModelPicker.svelte';
+  import OwnerChoice from './OwnerChoice.svelte';
+  import { guestInProject } from './owner-choices';
   import ElevenLabsModelSettings from './ElevenLabsModelSettings.svelte';
   import LanguageSelect from './LanguageSelect.svelte';
   import ParameterLabel from './ParameterLabel.svelte';
@@ -115,46 +117,49 @@
   </p>{/if}
 <div class="grid gap-2">
   <div class="flex items-center justify-between gap-3">
-    <span class="text-sm font-semibold">TTS service</span><button
-      type="button"
-      onclick={actions.refreshSpeechServices}
-      disabled={activity.refreshingTtsServices ||
-        !speechCatalogues.catalogue.can_refresh}
-      class="flex items-center gap-2 rounded-lg border border-[var(--line)] px-3 py-2 text-xs font-semibold disabled:opacity-50"
-      ><RefreshCw
-        size={14}
-        class={activity.refreshingTtsServices ? 'animate-spin' : ''}
-      /> Refresh service availability</button
-    >
+    <span class="text-sm font-semibold">TTS service</span
+    >{#if !guestInProject()}<button
+        type="button"
+        onclick={actions.refreshSpeechServices}
+        disabled={activity.refreshingTtsServices ||
+          !speechCatalogues.catalogue.can_refresh}
+        class="flex items-center gap-2 rounded-lg border border-[var(--line)] px-3 py-2 text-xs font-semibold disabled:opacity-50"
+        ><RefreshCw
+          size={14}
+          class={activity.refreshingTtsServices ? 'animate-spin' : ''}
+        /> Refresh service availability</button
+      >{/if}
   </div>
-  <select
-    value={ttsSelection.selectedTtsService?.id ?? draft.ttsService}
-    onchange={(event) => actions.chooseTtsService(event.currentTarget.value)}
-    class="input w-full"
-    aria-label="TTS service"
-    >{#if ttsSelection.availableTtsServices.length}<optgroup label="Available"
-        >{#each ttsSelection.availableTtsServices as service}<option
-            value={service.id}>{service.name} · available</option
-          >{/each}</optgroup
-      >{/if}{#if ttsSelection.uncheckedTtsServices.length}<optgroup
-        label="Not checked yet"
-        >{#each ttsSelection.uncheckedTtsServices as service}<option
-            value={service.id}>{service.name}</option
-          >{/each}</optgroup
-      >{/if}{#if ttsSelection.unavailableTtsServices.length}<optgroup
-        label="Unavailable"
-        >{#each ttsSelection.unavailableTtsServices as service}<option
-            value={service.id}
-            disabled
-            class="text-[var(--muted)]">{service.name} · unavailable</option
-          >{/each}</optgroup
-      >{/if}</select
+  <OwnerChoice
+    ><select
+      value={ttsSelection.selectedTtsService?.id ?? draft.ttsService}
+      onchange={(event) => actions.chooseTtsService(event.currentTarget.value)}
+      class="input w-full"
+      aria-label="TTS service"
+      >{#if ttsSelection.availableTtsServices.length}<optgroup label="Available"
+          >{#each ttsSelection.availableTtsServices as service}<option
+              value={service.id}>{service.name} · available</option
+            >{/each}</optgroup
+        >{/if}{#if ttsSelection.uncheckedTtsServices.length}<optgroup
+          label="Not checked yet"
+          >{#each ttsSelection.uncheckedTtsServices as service}<option
+              value={service.id}>{service.name}</option
+            >{/each}</optgroup
+        >{/if}{#if ttsSelection.unavailableTtsServices.length}<optgroup
+          label="Unavailable"
+          >{#each ttsSelection.unavailableTtsServices as service}<option
+              value={service.id}
+              disabled
+              class="text-[var(--muted)]">{service.name} · unavailable</option
+            >{/each}</optgroup
+        >{/if}</select
+    ></OwnerChoice
   >{#if speechCatalogues.checkingServices.includes(ttsSelection.selectedTtsService?.id ?? '')}<span
       class="muted flex items-center gap-2 text-xs"
       role="status"
       ><LoaderCircle size={14} class="animate-spin" /> Checking the selected provider
       and its voices…</span
-    >{:else if ttsSelection.selectedTtsService && ttsSelection.selectedTtsService.available == null}<span
+    >{:else if !guestInProject() && ttsSelection.selectedTtsService && ttsSelection.selectedTtsService.available == null}<span
       class="muted text-xs"
       role="status">Provider availability has not been checked yet.</span
     >{:else if ttsSelection.selectedTtsService && !ttsSelection.selectedTtsServiceUsable}<span
@@ -162,56 +167,65 @@
       role="status"
       >{ttsSelection.selectedTtsService.availability_reason ||
         `${ttsSelection.selectedTtsService.name} is unavailable. Refresh availability or choose another provider.`}</span
-    >{/if}<span class="muted text-xs"
-    >Available means Pandrator can use the provider. Cloud providers can be
-    available without a local process.</span
-  >
+    >{/if}{#if !guestInProject()}<span class="muted text-xs"
+      >Available means Pandrator can use the provider. Cloud providers can be
+      available without a local process.</span
+    >{/if}
 </div>
 {#if ttsSelection.selectedTtsService?.voice_catalogue_warning}
   <p class="muted text-xs" role="status">
     {ttsSelection.selectedTtsService.voice_catalogue_warning}
   </p>
 {/if}
-{#if ttsSelection.selectedTtsServiceId === 'audio_cpp'}
+{#if ttsSelection.selectedTtsServiceId === 'audio_cpp' && !guestInProject()}
   <p class="muted text-xs">
     audio.cpp runs several local speech models through one provider. Choose the
     model below. You can install more model packages under Providers &amp;
     services.
   </p>
 {/if}
-<div class="flex flex-wrap items-center justify-between gap-3">
-  <p class="muted text-xs">
-    The preferred available service is selected automatically. Your selected
-    unavailable service remains visible until it is ready.
-  </p>
-  <button
-    type="button"
-    onclick={actions.openTtsServices}
-    class="text-xs font-semibold text-[var(--accent)]">Manage services</button
-  >
-</div>
+{#if !guestInProject()}
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <p class="muted text-xs">
+      The preferred available service is selected automatically. Your selected
+      unavailable service remains visible until it is ready.
+    </p>
+    <button
+      type="button"
+      onclick={actions.openTtsServices}
+      class="text-xs font-semibold text-[var(--accent)]">Manage services</button
+    >
+  </div>
+{/if}
 {#if ttsSelection.selectedTtsServiceId === 'audio_cpp' && ttsSelection.selectedTtsService?.model_catalog?.some( (item) => Boolean(item.family) )}
-  <LocalModelPicker
-    id="session-tts-model"
-    label="TTS model"
-    value={draft.ttsModel}
-    catalog={ttsSelection.selectedTtsService.model_catalog}
-    listedIds={ttsSelection.ttsModels}
-    modelVoiceModes={ttsSelection.selectedTtsService.model_voice_modes ?? {}}
-    onchange={actions.chooseTtsModel}
-  />
-{:else}
-  <label class="text-sm font-semibold"
-    >{ttsSelection.selectedTtsServiceId === 'kobold_qwen'
-      ? 'Voice type'
-      : 'Model'}<select
+  <OwnerChoice
+    ><LocalModelPicker
+      id="session-tts-model"
+      label="TTS model"
       value={draft.ttsModel}
-      onchange={(event) => actions.chooseTtsModel(event.currentTarget.value)}
-      class="input mt-2 w-full"
-      aria-label="TTS model"
-      >{#each ttsSelection.ttsModels as item}<option value={item}>{item}</option
-        >{/each}</select
-    ></label
+      catalog={ttsSelection.selectedTtsService.model_catalog}
+      listedIds={ttsSelection.ttsModels}
+      modelVoiceModes={ttsSelection.selectedTtsService.model_voice_modes ?? {}}
+      onchange={actions.chooseTtsModel}
+    /></OwnerChoice
+  >
+{:else}
+  <OwnerChoice
+    ><label class="text-sm font-semibold"
+      >{ttsSelection.selectedTtsServiceId === 'kobold_qwen'
+        ? 'Voice type'
+        : 'Model'}<select
+        value={draft.ttsModel}
+        onchange={(event) => actions.chooseTtsModel(event.currentTarget.value)}
+        class="input mt-2 w-full"
+        aria-label="TTS model"
+        >{#if guestInProject() && !draft.ttsModel}<option value=""
+            >Default model of the service</option
+          >{/if}{#each ttsSelection.ttsModels as item}<option value={item}
+            >{item}</option
+          >{/each}</select
+      ></label
+    ></OwnerChoice
   >
 {/if}
 {#if ttsSelection.ttsModelAcquisitionHint}

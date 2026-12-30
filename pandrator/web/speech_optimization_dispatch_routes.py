@@ -10,6 +10,7 @@ from .auth import Principal
 from .dispatch import DispatchError
 from .dispatch_termination import terminate_editing_dispatch_run_in_session
 from .domain_blueprints import DomainBlueprints
+from .guest_run_choices import require_guest_run_choices
 from .idempotency import IdempotencyConflict, IdempotencyInProgress
 from .route_context import RouteContext
 from .schemas import (
@@ -136,6 +137,11 @@ def register_speech_optimization_dispatch_routes(
                     replay = replay_response(reservation)
                     if replay is not None:
                         return replay
+                if payload.tts_service:
+                    # Only a new request is held to the project's present choice.
+                    require_guest_run_choices(
+                        database, session_id, {"tts": {"service": payload.tts_service}}
+                    )
                 result = dispatch.create_in_session(
                     db_session,
                     session_id=session_id,

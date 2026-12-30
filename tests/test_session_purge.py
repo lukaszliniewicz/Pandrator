@@ -28,12 +28,28 @@ from pandrator.web.models import (
     ApiIdempotency,
     Artifact,
     ArtifactEdge,
+    DispatchBatch,
+    DispatchRun,
+    Document,
+    DocumentRevision,
+    GenerationPlan,
+    GenerationPlanRevision,
+    GenerationRun,
     Job,
+    MediaEditDispatchBatch,
+    MediaEditDispatchRun,
+    MediaEditPlan,
+    MediaEditPlanRevision,
     OutputAssembly,
     SessionPurge,
     SessionRecord,
     SessionSource,
     SourceAsset,
+    SourceCleaningDispatchBatch,
+    SourceCleaningDispatchRun,
+    SpeechOptimizationDispatchBatch,
+    SpeechOptimizationDispatchRun,
+    SubtitleEvidence,
     TranslationProject,
     TranslationProjectBranch,
     TranslationProjectOperation,
@@ -1878,7 +1894,7 @@ except UploadBusy:
         _uploads(harness).write_chunk(upload["id"], 0, io.BytesIO(b"abcdefghij"))
 
 
-def test_complete_preserves_chunks_if_registration_transaction_fails(harness, monkeypatch):
+def test_complete_keeps_the_upload_if_registration_transaction_fails(harness, monkeypatch):
     database, paths, _sessions, _purge = harness
     record, _ = _session(harness)
     uploads, upload, directory = _upload(harness, record)
@@ -1894,7 +1910,7 @@ def test_complete_preserves_chunks_if_registration_transaction_fails(harness, mo
     monkeypatch.setattr(database, "immediate_session", fail_before_commit)
     with pytest.raises(OSError, match="commit interrupted"):
         uploads.complete(upload["id"])
-    assert (directory / "00000000.part").read_bytes() == b"1234567890"
+    assert (directory / "assembled.part").read_bytes() == b"1234567890"
     assert not list(paths.uploads.iterdir())
     with database.session() as session:
         assert session.get(UploadSessionRecord, upload["id"]).state == "open"
@@ -2043,7 +2059,7 @@ def test_expiry_skips_busy_activity_and_retries_after_release(harness):
     assert uploads.cleanup_expired() == 1 and not directory.exists()
 
 
-def test_complete_revalidates_after_preparation_and_preserves_chunks_on_trash(harness, monkeypatch):
+def test_complete_revalidates_after_preparation_and_keeps_the_upload_on_trash(harness, monkeypatch):
     database, paths, sessions, purge = harness
     record, _ = _session(harness)
     other, _ = _session(harness, "other")
@@ -2076,9 +2092,168 @@ def test_complete_revalidates_after_preparation_and_preserves_chunks_on_trash(ha
     monkeypatch.setattr(uploads.artifacts, "prepare_registration", prepare)
     with pytest.raises(ValueError, match="trashed or purging"):
         uploads.complete(upload["id"])
-    assert (directory / "00000000.part").read_bytes() == b"1234567890"
+    assert (directory / "assembled.part").read_bytes() == b"1234567890"
     assert not list(directory.glob("assembled-*.part")) and not list(paths.uploads.iterdir())
     with database.session() as session:
         assert session.get(UploadSessionRecord, upload["id"]).state == "open"
     preview = purge.preview(record.id)
     assert purge.purge(record.id, preview["revision"], preview["impact_token"])["state"] == "complete"
+
+
+ASSISTANT_RUNS = {
+    "dispatch_runs": (DispatchRun, DispatchBatch),
+    "source_cleaning_dispatch_runs": (SourceCleaningDispatchRun, SourceCleaningDispatchBatch),
+    "speech_optimization_dispatch_runs": (
+        SpeechOptimizationDispatchRun,
+        SpeechOptimizationDispatchBatch,
+    ),
+    "media_edit_dispatch_runs": (MediaEditDispatchRun, MediaEditDispatchBatch),
+}
+
+
+def _assistant_run(harness, record, folder, table, *, status, batch):
+    """A run as an assistant leaves it: its project, its source and one batch."""
+    path = folder / "source.srt"
+    path.write_text("source")
+    _artifact(harness, record, path, "assistant-source")
+    run_model, batch_model = ASSISTANT_RUNS[table]
+    digest = "a" * 64
+    run = {"source_content_hash": digest, "input_hash": digest, "status": status, "batch_count": 1}
+    if run_model is not MediaEditDispatchRun:
+        run["source_artifact_id"] = "assistant-source"
+    with harness[0].session() as session:
+        if run_model is DispatchRun:
+            session.add(Document(id="document", session_id=record.id, stage="transcription"))
+            session.flush()
+            session.add(DocumentRevision(
+                id="revision", document_id="document", revision_number=1, content_hash=digest,
+            ))
+            run |= {"kind": "correction", "output_role": "correction", "source_revision_id": "revision"}
+        elif run_model is MediaEditDispatchRun:
+            session.add(MediaEditPlan(id="edit", session_id=record.id))
+            session.flush()
+            session.add(MediaEditPlanRevision(
+                id="edit-revision", plan_id="edit", revision_number=1, duration_ms=1000,
+                source_media_artifact_id="assistant-source", content_hash=digest,
+                editorial_transcript_artifact_id="assistant-source",
+            ))
+            run |= {"source_revision_id": "edit-revision", "source_revision_number": 1}
+        else:
+            run |= {"source_format": "srt"}
+        session.flush()
+        session.add(run_model(id="assistant-run", session_id=record.id, **run))
+        session.flush()
+        more = {"phase": "structure"} if batch_model is SourceCleaningDispatchBatch else {}
+        session.add(batch_model(
+            id="assistant-batch", dispatch_run_id="assistant-run", ordinal=0, input_hash=digest,
+            **more, **batch,
+        ))
+
+
+@pytest.mark.parametrize("table", ASSISTANT_RUNS)
+@pytest.mark.parametrize(
+    ("status", "batch"),
+    [
+        ("ready", {"status": "ready"}),
+        ("superseded", {"status": "superseded"}),
+        ("running", {"status": "leased", "lease_token": "gone", "lease_expires_at": -60}),
+        ("finalizing", {"status": "completed", "updated_at": -3600}),
+    ],
+    ids=["never_claimed", "superseded", "abandoned", "result_never_written"],
+)
+def test_a_run_no_assistant_works_on_does_not_keep_a_project_for_ever(harness, table, status, batch):
+    database, _paths, _sessions, purge = harness
+    record, folder = _session(harness, "left half way")
+    batch = {
+        key: utcnow() + timedelta(seconds=value) if isinstance(value, int) else value
+        for key, value in batch.items()
+    }
+    _assistant_run(harness, record, folder, table, status=status, batch=batch)
+    _trashed(harness, record)
+    preview = purge.preview(record.id)
+    assert preview["blockers"] == []
+    assert purge.purge(record.id, preview["revision"], preview["impact_token"]) == {"state": "complete"}
+    with database.session() as session:
+        assert session.get(ASSISTANT_RUNS[table][0], "assistant-run") is None
+        assert session.get(SessionRecord, record.id) is None
+
+
+@pytest.mark.parametrize("table", ASSISTANT_RUNS)
+@pytest.mark.parametrize("status", ["running", "finalizing"])
+def test_a_run_an_assistant_works_on_still_blocks(harness, table, status):
+    database, _paths, _sessions, purge = harness
+    record, folder = _session(harness, "at work")
+    batch = (
+        {"status": "leased", "lease_token": "held", "lease_expires_at": utcnow() + timedelta(minutes=5)}
+        if status == "running"
+        else {"status": "completed", "updated_at": utcnow()}
+    )
+    _assistant_run(harness, record, folder, table, status=status, batch=batch)
+    _trashed(harness, record)
+    preview = purge.preview(record.id)
+    assert preview["blockers"] == [f"unfinished:{table}:{status}"]
+    with pytest.raises(PurgeBlocked):
+        purge.purge(record.id, preview["revision"], preview["impact_token"])
+    with database.session() as session:
+        assert session.get(ASSISTANT_RUNS[table][0], "assistant-run") is not None
+
+
+@pytest.mark.parametrize(("status", "blocks"), [("paused", False), ("running", True), ("pausing", True)])
+def test_a_paused_voiceover_does_not_keep_a_project_for_ever(harness, status, blocks):
+    database, _paths, _sessions, purge = harness
+    record, _folder = _session(harness, "paused")
+    with database.session() as session:
+        session.add(GenerationPlan(id="plan", session_id=record.id))
+        session.flush()
+        session.add(GenerationPlanRevision(
+            id="plan-revision", plan_id="plan", revision_number=1, content_hash="a" * 64,
+        ))
+        session.flush()
+        session.add(GenerationRun(
+            id="voiceover", session_id=record.id, plan_revision_id="plan-revision", status=status,
+        ))
+    _trashed(harness, record)
+    assert purge.preview(record.id)["blockers"] == (
+        [f"unfinished:generation_runs:{status}"] if blocks else []
+    )
+
+
+def test_a_finished_run_and_checked_evidence_go_with_their_project(harness):
+    database, _paths, _sessions, purge = harness
+    record, folder = _session(harness, "finished")
+    _assistant_run(
+        harness, record, folder, "dispatch_runs", status="completed", batch={"status": "completed"}
+    )
+    with database.session() as session:
+        session.add(SubtitleEvidence(
+            id="evidence", session_id=record.id, source_artifact_id="assistant-source",
+            source_media_artifact_id="assistant-source", source_revision_id="revision",
+            cue_id=1, start_ms=0, end_ms=1, clip_start_ms=0, clip_end_ms=1, reason="unclear",
+        ))
+    _trashed(harness, record)
+    preview = purge.preview(record.id)
+    assert preview["blockers"] == []
+    assert purge.purge(record.id, preview["revision"], preview["impact_token"]) == {"state": "complete"}
+    with database.session() as session:
+        assert session.get(SubtitleEvidence, "evidence") is None
+        assert session.get(Artifact, "assistant-source") is None
+
+
+def test_a_run_of_another_project_keeps_its_source(harness):
+    database, _paths, _sessions, purge = harness
+    record, folder = _session(harness, "source")
+    other, _folder = _session(harness, "other")
+    _assistant_run(
+        harness, record, folder, "source_cleaning_dispatch_runs",
+        status="completed", batch={"status": "completed"},
+    )
+    with database.session() as session:
+        session.get(SourceCleaningDispatchRun, "assistant-run").session_id = other.id
+    _trashed(harness, record)
+    preview = purge.preview(record.id)
+    assert "external_reference:source_cleaning_dispatch_runs.source_artifact_id" in preview["blockers"]
+    with pytest.raises(PurgeBlocked):
+        purge.purge(record.id, preview["revision"], preview["impact_token"])
+    with database.session() as session:
+        assert session.get(SourceCleaningDispatchRun, "assistant-run") is not None
+        assert session.get(Artifact, "assistant-source") is not None

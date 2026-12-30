@@ -8,7 +8,7 @@
     Upload,
     X
   } from '@lucide/svelte';
-  import { uploadManagedFile } from './api';
+  import { uploadFailure, uploadManagedFile, uploadsInParts } from './api';
   import { sessionApi, sourceApi } from './domain-api';
   import type { SourceAsset } from './api-models';
   import SearchReplaceBar from './SearchReplaceBar.svelte';
@@ -182,6 +182,8 @@
       : null
   );
   let closeRefused = $state(false);
+  // Set while the file is being sent; what the server does with it is not stopped.
+  let sending = $state<AbortController>();
   // Closing would not stop the upload, and the project would change later on.
   function close() {
     if (busy) closeRefused = true;
@@ -224,14 +226,23 @@
         const projectStaging = Boolean(
           appState.projectLink && (onpick || role !== 'primary')
         );
+        const stop = new AbortController();
+        const inParts = uploadsInParts(file);
+        if (inParts) sending = stop;
         const uploaded = await uploadManagedFile(
           file,
           (role === 'primary' && !onpick) || appState.projectLink
             ? sessionId
             : undefined,
-          (value) => (progress = value),
+          (value) => {
+            progress = value;
+            // It starts to send again when the server has lost a part.
+            sending = inParts && value < 1 ? stop : undefined;
+            progressDetail =
+              value < 1 ? 'Uploading source' : 'Finishing the source';
+          },
           workspaceId,
-          { attachToSession: !projectStaging }
+          { attachToSession: !projectStaging, signal: stop.signal }
         );
         if (role !== 'primary' || onpick) {
           const sourceId = String(uploaded.source_asset_id ?? '');
@@ -271,9 +282,18 @@
       if (!onpick) await onadded(message);
       onclose();
     } catch (caught) {
-      error = errorMessage(caught);
+      const stopped = sending?.signal.aborted;
+      error = stopped
+        ? ''
+        : [
+            errorMessage(caught),
+            sending && file ? uploadFailure(caught, file) : ''
+          ]
+            .filter(Boolean)
+            .join(' ');
     } finally {
       busy = false;
+      sending = undefined;
     }
   }
 
@@ -476,15 +496,20 @@
     </div>
     {#if closeRefused && busy}<p role="status" class="mt-4 text-sm">
         The source is still being added. This window closes by itself when it is
-        done.
+        done.{#if sending}
+          Stop the upload if you do not want it.{/if}
       </p>{/if}
     <footer class="mt-6 flex justify-end gap-2">
-      <button
-        onclick={onclose}
-        disabled={busy}
-        class="rounded-xl border border-[var(--line)] px-4 py-2.5 text-sm font-semibold"
-        >Cancel</button
-      ><button
+      {#if sending}<button
+          onclick={() => sending?.abort()}
+          class="rounded-xl border border-[var(--line)] px-4 py-2.5 text-sm font-semibold"
+          >Stop upload</button
+        >{:else}<button
+          onclick={onclose}
+          disabled={busy}
+          class="rounded-xl border border-[var(--line)] px-4 py-2.5 text-sm font-semibold"
+          >Cancel</button
+        >{/if}<button
         onclick={add}
         disabled={busy || !valid()}
         class="flex items-center gap-2 rounded-xl bg-[var(--action-bg)] px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-40"

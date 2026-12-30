@@ -36,11 +36,11 @@ from .models import (
 )
 from .multilingual_setup import canonical_language
 from .output_settings_snapshot import build_output_settings_snapshot
-from .settings_policy import stable_hash
 from .source_management import ACTIVE_JOB
 from .speech_plan_workspace import speech_plan_status
 from .translation_projects import _checkpoint, _selected_checkpoint, _source_edit
 from .voice_setup import get_voice_setup
+from .workspace_settings import branch_settings_hash
 
 _ACTIVE_DISPATCH = frozenset({"ready", "running", "finalizing"})
 _TTS_FIELDS = (
@@ -74,7 +74,7 @@ def _settings_identity(snapshot: dict) -> dict:
     return {
         "revision": snapshot["revision"],
         "global_revision": snapshot["global_revision"],
-        "settings_hash": stable_hash(snapshot["effective"]),
+        "settings_hash": branch_settings_hash(snapshot),
     }
 
 
@@ -541,24 +541,26 @@ def enrich_project_payload(
                     ),
                     None,
                 )
-                from .speech_plan_source import (
-                    TIMING_ONLY_WARNING,
-                    revision_source_compatibility,
-                )
+                from .speech_plan_source import revision_source_compatibility
 
                 compatibility = revision_source_compatibility(
                     db, plan_source or {}, current_input
                 )
                 # A timing-only change keeps every take; only the fit is stale.
                 stale_plan = bool(selected and compatibility == "incompatible")
+                # A warning is advice where the plan can still be spoken.
+                stopping_warning = (
+                    plan["warning"]
+                    if not plan["can_generate"] and not plan["generation_blocked_reason"]
+                    else None
+                )
                 speech = _state(
                     "missing"
                     if not selected
                     else "stale"
                     if stale_plan
                     else "blocked"
-                    # The timing-only warning is advice; every other warning blocks.
-                    if plan["warning"] and plan["warning"] != TIMING_ONLY_WARNING
+                    if stopping_warning
                     else "completed"
                     if selected["reviewed"]
                     else "needs_review",
@@ -682,13 +684,7 @@ def enrich_project_payload(
                 )
                 if voice["status"] == "blocked" and generation["status"] != "running":
                     generation.update(status="blocked", reasons=voice["reasons"])
-                elif (
-                    plan["warning"]
-                    # The timing-only warning is advice; every other warning
-                    # blocks, as it does for the speech stage above.
-                    and plan["warning"] != TIMING_ONLY_WARNING
-                    and generation["status"] not in {"running", "completed"}
-                ):
+                elif stopping_warning and generation["status"] not in {"running", "completed"}:
                     generation.update(
                         status="stale" if speech["status"] == "stale" else "blocked",
                         reasons=[plan["warning"]],

@@ -10,7 +10,12 @@ from sqlalchemy.orm import Session
 
 from ..accounts.administration import AdministratorRequired
 from ..accounts.credential_resources import credential_workspace_clause
-from ..accounts.execution_actor import HostActor, UserActor, current_execution_actor
+from ..accounts.execution_actor import (
+    HostActor,
+    UserActor,
+    current_execution_actor,
+    execution_actor_scope,
+)
 from ..accounts.identity import active_workspace, initial_personal_workspace
 from ..accounts.job_authorization import require_execution_actor_in_session
 from ..accounts.models import User, Workspace, WorkspaceMembership
@@ -107,6 +112,22 @@ def require_local_tool_workspace(
             if workspace_id is not None
             else initial_personal_workspace(session)
         ).id
+
+
+def sees_the_host(session: Session, actor: UserActor) -> bool:
+    """Whether an answer to this caller may name folders and programs of the computer.
+
+    They hold the name of the owner's account there. A guest with a project link
+    acts for the owner, and is somebody else.
+    """
+    if actor.principal_kind == "project_link":
+        return False
+    with execution_actor_scope(actor):
+        try:
+            require_local_tool_workspace(session, LocalToolOperation.RVC_READ)
+        except (AccessDenied, WorkspaceNotFound):
+            return False
+    return True
 
 
 def _require_local_tool_input_headers(

@@ -23,6 +23,7 @@ from .generation_audio_identity import (
     IDENTITY_KEY,
     AudioIdentityContext,
     plan_audio_identities,
+    same_voice_reference,
     source_cast_reference_hashes,
 )
 from .generation_cast_runtime import (
@@ -691,8 +692,9 @@ def prepare_recast(
                 )
                 reference_verified = bool(
                     old_identity
-                    and old_identity.get("voice_reference_hash")
-                    == current_old_identity.get("voice_reference_hash")
+                    and same_voice_reference(
+                        old_identity, current_old_identity, ("voice_reference_hash",)
+                    )
                 )
             for scope in scopes:
                 keys = scope["keys"] & labels.keys()

@@ -191,34 +191,21 @@ BUILTIN_DEFAULTS: dict[str, dict[str, Any]] = {
         "retry_timeout_seconds": DEFAULT_TTS_RETRY_TIMEOUT_SECONDS,
         "tts_batch_size": 10,
         "tts_concurrent_requests": 1,
-        "temperature": 0.75,
-        "length_penalty": 1.0,
-        "repetition_penalty": 5.0,
-        "top_k": 50,
-        "top_p": 0.85,
-        "do_sample": True,
-        "num_beams": 1,
-        "enable_text_splitting": True,
-        "stream_chunk_size": 100,
-        "gpt_cond_len": 12,
-        "gpt_cond_chunk_len": 4,
-        "max_ref_len": 12,
-        "sound_norm_refs": False,
-        "overlap_wav_len": 1024,
-        "xtts_send_temperature": False,
-        "xtts_send_length_penalty": False,
-        "xtts_send_repetition_penalty": False,
-        "xtts_send_top_k": False,
-        "xtts_send_top_p": False,
-        "xtts_send_do_sample": False,
-        "xtts_send_num_beams": False,
-        "xtts_send_stream_chunk_size": False,
-        "xtts_send_enable_text_splitting": False,
-        "xtts_send_gpt_cond_len": False,
-        "xtts_send_gpt_cond_chunk_len": False,
-        "xtts_send_max_ref_len": False,
-        "xtts_send_sound_norm_refs": False,
-        "xtts_send_overlap_wav_len": False,
+        # XTTS: None leaves the value to the engine, and nothing is sent.
+        "temperature": None,
+        "length_penalty": None,
+        "repetition_penalty": None,
+        "top_k": None,
+        "top_p": None,
+        "do_sample": None,
+        "num_beams": None,
+        "enable_text_splitting": None,
+        "stream_chunk_size": None,
+        "gpt_cond_len": None,
+        "gpt_cond_chunk_len": None,
+        "max_ref_len": None,
+        "sound_norm_refs": None,
+        "overlap_wav_len": None,
         "voxcpm_cfg_value": 1.5,
         "voxcpm_inference_timesteps": 15,
         "voxcpm_normalize": False,
@@ -439,6 +426,15 @@ def normalize_subtitle_limit_override(
     return result
 
 
+def selected_translation_backend(settings: Mapping[str, Any]) -> str:
+    """What translates with these settings, as the plan names it and the step uses it.
+
+    ``translation_backend``, the flat name, decides over ``backend``.
+    """
+    value = settings.get("translation_backend") or settings.get("backend") or "llm"
+    return str(value).strip().lower()
+
+
 def flat_speech_override(values: Mapping[str, Any]) -> dict[str, Any]:
     """Give a run's own model both of its names.
 
@@ -446,9 +442,10 @@ def flat_speech_override(values: Mapping[str, Any]) -> dict[str, Any]:
     ``adapt_runtime_settings`` would keep that one.
     """
     result = dict(values)
-    for name, other in (("model", "xtts_model"), ("xtts_model", "model")):
-        if name in result:
-            result.setdefault(other, result[name])
+    if "model" in result:
+        result["xtts_model"] = result["model"]
+    elif "xtts_model" in result:
+        result["model"] = result["xtts_model"]
     return result
 
 
@@ -666,6 +663,71 @@ SECRET_KEYS = {
     "credential",
     "credentials",
 }
+
+
+def legacy_xtts_vocabulary(values: dict[str, Any]) -> dict[str, Any]:
+    """XTTS values as settings held them up to 0.22.2, for hashes stored then.
+
+    A value nobody set was the built-in number with its send switch off; now it
+    is ``None`` and there is no switch. The numbers are XTTS's own defaults, so
+    one set since to the same number hashes like none: it sounds the same.
+    """
+    from pandrator.logic.tts_handler import XTTS_OVERRIDE_SPECS
+
+    result = dict(values)
+    for _sent, name, send_flag, _coercer, built_in in XTTS_OVERRIDE_SPECS:
+        if name not in result:
+            continue
+        if result[name] is None or result[name] == "":
+            result[name] = built_in
+        result.setdefault(send_flag, False)
+    return result
+
+
+def without_cleared_switches(
+    below: Mapping[str, Any], above: Mapping[str, Any]
+) -> dict[str, Any]:
+    """``below`` without the send switches of the XTTS values ``above`` clears.
+
+    A switch saved up to 0.22.2 would otherwise send the built-in number for a
+    value that was emptied. A layer that names the switch itself decides.
+    """
+    from pandrator.logic.tts_handler import XTTS_OVERRIDE_SPECS
+
+    result = dict(below)
+    for _sent, name, send_flag, _coercer, _built_in in XTTS_OVERRIDE_SPECS:
+        if name in above and above[name] in (None, "") and send_flag not in above:
+            result.pop(send_flag, None)
+    return result
+
+
+def merge_over(snapshot: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+    """A run's override over settings that are already merged."""
+    speech, above = snapshot.get("tts"), override.get("tts")
+    if isinstance(speech, dict) and isinstance(above, dict):
+        snapshot = {**snapshot, "tts": without_cleared_switches(speech, above)}
+    return _merge(snapshot, override)
+
+
+def without_stale_switches(
+    value: Mapping[str, Any], stored: Mapping[str, Any]
+) -> dict[str, Any]:
+    """A layer about to be saved, without the old switches of values it changes.
+
+    Pages send a whole layer back, switches included. One that arrives as it was
+    stored says nothing about the new value; one that changed is meant.
+    """
+    from pandrator.logic.tts_handler import XTTS_OVERRIDE_SPECS
+
+    result = dict(value)
+    unset = object()
+    for _sent, name, send_flag, _coercer, _built_in in XTTS_OVERRIDE_SPECS:
+        if (
+            value.get(name, unset) != stored.get(name, unset)
+            and value.get(send_flag, unset) == stored.get(send_flag, unset)
+        ):
+            result.pop(send_flag, None)
+    return result
 
 
 def _merge(*values: dict[str, Any]) -> dict[str, Any]:

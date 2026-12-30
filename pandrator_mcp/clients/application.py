@@ -27,7 +27,9 @@ from ..errors import (
     PandratorMcpError,
 )
 from ..network_policy import TargetMode, normalize_origin
+from ..refusals import OPAQUE_CONFLICT_CODES, envelope, safe_details
 from ..request_context import correlation_headers
+from ..schemas.common import IDEMPOTENCY_KEY_PATTERN
 from ..targets import ResolvedTarget, TargetBinding
 from ..transport import PinnedAddressAdapter
 from .application_accounts import ApplicationAccountMethods
@@ -53,7 +55,7 @@ LocalBootstrap = Callable[
     str | None,
 ]
 
-_IDEMPOTENCY_KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$")
+_IDEMPOTENCY_KEY = re.compile(IDEMPOTENCY_KEY_PATTERN)
 
 
 def _credential_rejection_message(target: ResolvedTarget) -> str:
@@ -112,6 +114,15 @@ _ANSWER_STILL_MISSING = frozenset(
     }
 )
 _LONG_WRITE_SECONDS = 120.0
+# What a refusal is called, and what it says when its answer brought no words.
+_REFUSAL_BY_STATUS: dict[int, tuple[FailureCode, str]] = {
+    403: ("scope_denied", "The enrolled application principal lacks the required scope."),
+    404: ("not_found", "The Pandrator resource was not found."),
+    409: ("state_conflict", "Pandrator refused the request in its current state."),
+    410: ("not_found", "The Pandrator resource is gone."),
+    413: ("validation_error", "The request is too large for Pandrator or a proxy in front of it."),
+    422: ("validation_error", "Pandrator rejected one or more request fields."),
+}
 _OUTCOME_LOOKUP_INTERVAL_SECONDS = 2.0
 # Failures of a lookup that a later attempt can outlast.
 _OUTCOME_LOOKUP_RETRY_CODES = frozenset(
@@ -239,85 +250,26 @@ _PASSTHROUGH_ERROR_CODES = frozenset(
 )
 
 
-# Application 409 codes whose message is prose written by Pandrator itself:
-# the reason names the way out and carries no host detail.
-_APPLICATION_CONFLICT_CODES = frozenset(
-    {
-        "already_exists",
-        "artifact_in_use",
-        "assembly_unavailable",
-        "bundled_voice_protected",
-        "catalogue_changed",
-        "catalogue_refresh_requires_post",
-        "configuration_changed",
-        "evidence_conflict",
-        "export_conflict",
-        "generation_admission_stale_inputs",
-        "generation_preflight_required",
-        "generation_unavailable",
-        "invalid_artifact",
-        "invalid_state",
-        "invalid_take",
-        "job_conflict",
-        "legacy_registration",
-        "media_edit_inputs_changed",
-        "mix_preview_unavailable",
-        "overwrite_conflict",
-        "preview_artifact_changed",
-        "preview_preparation_required",
-        "public_origin_mismatch",
-        "replacement_required",
-        "source_in_use",
-        "stage_unavailable",
-        "upload_conflict",
-        "video_preview_conflict",
-        "voice_busy",
-    }
-)
+def _decoded_answer(raw: bytes, status_code: int) -> dict[str, Any]:
+    """The body of an answer. A refusal without JSON is judged by its status."""
 
-# Application 409 codes whose message can carry host paths, operating-system
-# errors or database text. The code is reported; the message stays on the host.
-_OPAQUE_CONFLICT_CODES = frozenset(
-    {
-        "artifact_delete_failed",
-        "checkpoint_missing",
-        "folder_conflict",
-        "fork_failed",
-        "invalid_request",
-        "unsafe_storage",
-    }
-)
-
-
-def _unmodelled_conflict(downstream: dict[str, Any], status_code: int) -> PandratorMcpError:
-    """Report a 409 that this request does not pass through.
-
-    Most known refusals are not revision races (a run that is no longer on the
-    active plan, an output that cannot be deleted), so they become
-    ``state_conflict``. Only codes audited as application prose keep their
-    message. An unrecognised code is never trusted with model context and
-    stays an opaque ``revision_conflict``.
-    """
-
-    code = str(downstream.get("code") or "").strip()
-    message = str(downstream.get("message") or "").strip()
-    if code in _APPLICATION_CONFLICT_CODES and message:
-        return PandratorMcpError(
-            "state_conflict",
-            message[:2_000],
-            details={"status": status_code, "downstream_code": code},
-        )
-    if code in _APPLICATION_CONFLICT_CODES or code in _OPAQUE_CONFLICT_CODES:
-        return PandratorMcpError(
-            "state_conflict",
-            "Pandrator refused the request in its current state; the reason is "
-            "kept on the Pandrator host.",
-            details={"status": status_code, "downstream_code": code},
-        )
-    return PandratorMcpError(
-        "revision_conflict",
-        "The Pandrator resource changed since it was inspected.",
-        details={"status": status_code},
+    try:
+        payload = json.loads(raw.decode("utf-8")) if raw else {}
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        if status_code >= 400:
+            return {}
+        raise PandratorMcpError(
+            "downstream_unavailable",
+            "Pandrator returned an invalid JSON response.",
+            details={"status": status_code},
+        ) from error
+    if isinstance(payload, dict):
+        return payload
+    if status_code >= 400:
+        return {}
+    raise PandratorMcpError(
+        "downstream_unavailable",
+        "Pandrator returned an unexpected JSON value.",
     )
 
 
@@ -333,48 +285,27 @@ def _raise_for_response(
     retry_policy: str,
     retry_details: dict[str, Any],
 ) -> None:
-    """Raise what an application answer with this status and body means."""
+    """Raise what an application answer with this status and body means.
 
-    raw_downstream_error = payload.get("error")
-    downstream_error: dict[str, Any] = (
-        raw_downstream_error if isinstance(raw_downstream_error, dict) else {}
-    )
-    downstream_code = str(downstream_error.get("code") or "").strip()
+    A refusal in Pandrator's envelope (4xx or 503) keeps its message, its code
+    and its details, whether or not this client knows the code.
+    """
+
+    if status_code < 400:
+        return
+    downstream_code, message, raw_details = envelope(payload)
+    details = safe_details(raw_details)
     if downstream_code in _PASSTHROUGH_ERROR_CODES:
-        details = downstream_error.get("details")
-        if not isinstance(details, dict):
-            details = {}
         raise PandratorMcpError(
             cast(FailureCode, downstream_code),
-            str(downstream_error.get("message") or "Pandrator rejected the request.")[:2_000],
-            details={
-                **{str(key)[:120]: value for key, value in list(details.items())[:20]},
-                "status": status_code,
-            },
+            message or "Pandrator rejected the request.",
+            details={**details, "status": status_code},
             retryable=bool(details.get("retryable")),
         )
-    if status_code == 403:
-        raise PandratorMcpError(
-            "scope_denied",
-            "The enrolled application principal lacks the required scope.",
-        )
-    if status_code == 404:
-        raise PandratorMcpError("not_found", "The Pandrator resource was not found.")
-    if status_code == 409:
-        raise _unmodelled_conflict(downstream_error, status_code)
-    if status_code == 422:
-        raise PandratorMcpError(
-            "validation_error",
-            "Pandrator rejected one or more request fields.",
-            details={"status": status_code},
-        )
-    if status_code == 429:
-        raise PandratorMcpError(
-            "rate_limited",
-            "Pandrator is rate limiting this principal.",
-            details={"status": status_code},
-            retryable=True,
-        )
+    if downstream_code:
+        details = {**details, "status": status_code, "downstream_code": downstream_code}
+    else:
+        details = {"status": status_code}
     if status_code == 503 and downstream_code == APPLICATION_STARTING_CODE:
         raise PandratorMcpError(
             "application_unavailable",
@@ -382,20 +313,43 @@ def _raise_for_response(
             details={"status": status_code},
             retryable=True,
         )
-    if status_code == 503 and downstream_code == "database_busy":
+    if status_code == 409 and downstream_code in OPAQUE_CONFLICT_CODES:
         raise PandratorMcpError(
-            "application_unavailable",
-            str(downstream_error.get("message") or "Pandrator's database is busy.")[:2_000],
-            details={"status": status_code, "reason": downstream_code, **retry_details},
+            "state_conflict",
+            "Pandrator refused the request in its current state; the reason is "
+            "kept on the Pandrator host.",
+            details={"status": status_code, "downstream_code": downstream_code},
+        )
+    if status_code == 503 and downstream_code:
+        raise PandratorMcpError(
+            "manager_unavailable"
+            if downstream_code == "manager_unavailable"
+            else "application_unavailable",
+            message or "Pandrator cannot take the request at the moment.",
+            details={**details, "reason": downstream_code, **retry_details},
             retryable=retry_policy != "inspect_state",
         )
-    if status_code >= 400:
+    if status_code == 429:
         raise PandratorMcpError(
-            "downstream_unavailable",
-            "Pandrator rejected the request.",
-            details={"status": status_code, **retry_details},
-            retryable=status_code >= 500 and retry_policy != "inspect_state",
+            "rate_limited",
+            message or "Pandrator is rate limiting this principal.",
+            details=details,
+            retryable=True,
         )
+    if status_code < 500:
+        code, fallback = _REFUSAL_BY_STATUS.get(
+            status_code,
+            ("validation_error", "Pandrator rejected the request."),
+        )
+        raise PandratorMcpError(code, message or fallback, details=details)
+    raise PandratorMcpError(
+        "downstream_unavailable",
+        "Pandrator, or a proxy in front of it, did not answer the request."
+        if status_code in {502, 503, 504}
+        else "Pandrator rejected the request.",
+        details={**details, **retry_details},
+        retryable=retry_policy != "inspect_state",
+    )
 
 
 class ApplicationClient(
@@ -530,7 +484,11 @@ class ApplicationClient(
                     ),
                 )
         if idempotency_key is not None and not _IDEMPOTENCY_KEY.fullmatch(idempotency_key):
-            raise ValueError("Idempotency keys must contain 8-200 safe ASCII characters.")
+            raise PandratorMcpError(
+                "validation_error",
+                "idempotency_key must be 8 to 200 letters, digits or . _ : -, "
+                "starting with a letter or digit.",
+            )
         if isinstance(request_timeout_limit_seconds, bool):
             raise ValueError("Application request timeout limits must be between 1 and 1200 seconds.")
         try:
@@ -755,14 +713,7 @@ class ApplicationClient(
                 details={**retry_details, **_lookup_details(found)},
                 retryable=retry_policy != "inspect_state",
             ) from error
-        raw = b"".join(chunks)
-        try:
-            payload = json.loads(raw.decode("utf-8")) if raw else {}
-        except (UnicodeDecodeError, json.JSONDecodeError) as error:
-            raise PandratorMcpError(
-                "downstream_unavailable",
-                "Pandrator returned an invalid JSON response.",
-            ) from error
+        payload = _decoded_answer(b"".join(chunks), status_code)
         if status_code == 401:
             if (
                 authenticated
@@ -792,12 +743,24 @@ class ApplicationClient(
                 "authentication_required",
                 _credential_rejection_message(target),
             )
-        _raise_for_response(status_code, payload, retry_policy, retry_details)
-        if not isinstance(payload, dict):
-            raise PandratorMcpError(
-                "downstream_unavailable",
-                "Pandrator returned an unexpected JSON value.",
-            )
+        found = None
+        if (
+            status_code in {502, 503, 504}
+            and not envelope(payload)[0]
+            and _recover_lost_answer
+            and not is_read
+            and idempotency_key is not None
+        ):
+            # A proxy answered in Pandrator's place: the write may have arrived.
+            answer, found = self._recover_lost_write(idempotency_key, request_timeout, replay)
+            if answer is not None:
+                return answer
+        _raise_for_response(
+            status_code,
+            payload,
+            retry_policy,
+            {**retry_details, **_lookup_details(found)},
+        )
         return payload
 
     @contextmanager
@@ -892,9 +855,14 @@ class ApplicationClient(
         content_type: str,
         extra_headers: dict[str, str] | None = None,
         parameters: dict[str, str] | None = None,
+        replay_safe: bool = False,
         _allow_local_retry: bool = True,
     ) -> dict[str, Any]:
-        """Send one bounded binary body through the normal target boundary."""
+        """Send one bounded binary body through the normal target boundary.
+
+        ``replay_safe`` is for a write the server takes twice without another
+        change, so that it may be sent again although it carries no key.
+        """
 
         if method.upper() != "PUT":
             raise ValueError("Binary application requests are limited to PUT.")
@@ -926,6 +894,13 @@ class ApplicationClient(
             else {}
         )
         request_auth_generation = 0
+        keyed = "Idempotency-Key" in headers
+        retry_policy = (
+            "same_request_and_idempotency_key" if keyed
+            else "same_request" if replay_safe
+            else "inspect_state"
+        )
+        retry_details = {"operation_outcome": "unknown", "retry_policy": retry_policy}
         try:
             with self._session_lock:
                 url = self._url(target, path)
@@ -996,20 +971,24 @@ class ApplicationClient(
                 "tls_validation_failed",
                 "The target's TLS identity could not be validated.",
             ) from error
+        except requests.exceptions.Timeout as error:
+            raise PandratorMcpError(
+                "application_response_timeout",
+                "The Pandrator upload timed out before a response; its outcome is unknown.",
+                details={
+                    "timeout_seconds": _DEFAULT_REQUEST_TIMEOUT_LIMIT_SECONDS,
+                    **retry_details,
+                },
+                retryable=keyed or replay_safe,
+            ) from error
         except requests.RequestException as error:
             raise PandratorMcpError(
                 "application_unavailable",
                 "The Pandrator application is unavailable.",
+                details=retry_details,
                 retryable=True,
             ) from error
-        raw = b"".join(chunks)
-        try:
-            payload = json.loads(raw.decode("utf-8")) if raw else {}
-        except (UnicodeDecodeError, json.JSONDecodeError) as error:
-            raise PandratorMcpError(
-                "downstream_unavailable",
-                "Pandrator returned an invalid JSON response.",
-            ) from error
+        payload = _decoded_answer(b"".join(chunks), status_code)
         if status_code == 401 and target.mode == TargetMode.LOCAL_MANAGED and _allow_local_retry:
             self._forget_local_sign_in(target.application.origin, request_auth_generation)
             return self._request_binary_json(
@@ -1019,6 +998,7 @@ class ApplicationClient(
                 content_type=content_type,
                 extra_headers=extra_headers,
                 parameters=parameters,
+                replay_safe=replay_safe,
                 _allow_local_retry=False,
             )
         if status_code == 401:
@@ -1026,48 +1006,7 @@ class ApplicationClient(
                 "authentication_required",
                 _credential_rejection_message(target),
             )
-        downstream = payload.get("error") if isinstance(payload, dict) else None
-        downstream = downstream if isinstance(downstream, dict) else {}
-        code = str(downstream.get("code") or "").strip()
-        if (
-            path.startswith("/api/v1/transcriptions/")
-            and code in _PASSTHROUGH_ERROR_CODES
-        ):
-            details = downstream.get("details")
-            details = details if isinstance(details, dict) else {}
-            raise PandratorMcpError(
-                cast(FailureCode, code),
-                str(downstream.get("message") or "Pandrator rejected the request.")[:2_000],
-                details={**details, "status": status_code},
-                retryable=bool(details.get("retryable")),
-            )
-        if status_code == 403:
-            raise PandratorMcpError(
-                "scope_denied",
-                "The enrolled application principal lacks the required scope.",
-            )
-        if status_code == 404:
-            raise PandratorMcpError("not_found", "The Pandrator resource was not found.")
-        if status_code == 409:
-            raise _unmodelled_conflict(downstream, status_code)
-        if status_code == 422:
-            raise PandratorMcpError(
-                "validation_error",
-                "Pandrator rejected one or more request fields.",
-                details={"status": status_code},
-            )
-        if status_code >= 400:
-            raise PandratorMcpError(
-                "downstream_unavailable",
-                "Pandrator rejected the binary request.",
-                details={"status": status_code},
-                retryable=status_code >= 500,
-            )
-        if not isinstance(payload, dict):
-            raise PandratorMcpError(
-                "downstream_unavailable",
-                "Pandrator returned an unexpected JSON value.",
-            )
+        _raise_for_response(status_code, payload, retry_policy, retry_details)
         return payload
 
     def health(self) -> dict[str, Any]:

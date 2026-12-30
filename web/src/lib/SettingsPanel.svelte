@@ -1,4 +1,5 @@
 <script lang="ts">
+  import OwnerChoice from './OwnerChoice.svelte';
   import ProviderModelLifecycleNotice from './ProviderModelLifecycleNotice.svelte';
   import { errorMessage } from './errors';
   import {
@@ -640,6 +641,8 @@
       const service = String(
         value('service', payload?.effective?.service ?? '')
       ).toLowerCase();
+      // Saved by versions that had a send switch beside each XTTS value.
+      if (key.startsWith('xtts_send_')) return false;
       if (key.startsWith('voxcpm_')) return service.includes('voxcpm');
       if (key.startsWith('fishs2_')) return service.includes('fish');
       if (key.startsWith('voxtral_')) return service.includes('voxtral');
@@ -1277,51 +1280,57 @@
       <div class="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {#each visible as [key, fallback] (key)}
           <div>
-            {#if section === 'tts' && key === 'service'}<TtsServiceSelect
-                {sessionId}
-                compact
-                value={String(value(key, fallback) ?? '')}
-                onloaded={(services) => {
-                  ttsServices = services;
-                }}
-                onloading={(loading) => {
-                  ttsCatalogueLoading = loading;
-                }}
-                onchange={(next, resetSelection) => {
-                  const changed = next !== String(value(key, fallback));
-                  set(key, next);
-                  set('tts_service', next);
-                  if (changed || resetSelection) {
-                    for (const field of [
-                      'model',
-                      'xtts_model',
-                      'voice',
-                      'speaker'
-                    ])
-                      set(field, '');
-                  }
-                }}
-              />{:else if section === 'tts' && key === 'model' && showGroupedModels}
-              <LocalModelPicker
-                id="tts-model-picker"
-                label="Model"
-                value={selectedModel}
-                catalog={selectedTts?.model_catalog ?? []}
-                listedIds={selectedTts?.models ?? []}
-                loadedIds={pickerLoadedIds}
-                modelVoiceModes={selectedTts?.model_voice_modes ?? {}}
-                onchange={changeModel}
-              />{:else if section === 'tts' && key === 'model' && modelChoices.length}
-              <label class="block text-xs font-semibold"
-                >Model<select
-                  class="input mt-1.5 block w-full"
+            {#if section === 'tts' && key === 'service'}<OwnerChoice
+                ><TtsServiceSelect
+                  {sessionId}
+                  compact
+                  value={String(value(key, fallback) ?? '')}
+                  onloaded={(services) => {
+                    ttsServices = services;
+                  }}
+                  onloading={(loading) => {
+                    ttsCatalogueLoading = loading;
+                  }}
+                  onchange={(next, resetSelection) => {
+                    const changed = next !== String(value(key, fallback));
+                    set(key, next);
+                    set('tts_service', next);
+                    if (changed || resetSelection) {
+                      for (const field of [
+                        'model',
+                        'xtts_model',
+                        'voice',
+                        'speaker'
+                      ])
+                        set(field, '');
+                    }
+                  }}
+                /></OwnerChoice
+              >{:else if section === 'tts' && key === 'model' && showGroupedModels}
+              <OwnerChoice
+                ><LocalModelPicker
+                  id="tts-model-picker"
+                  label="Model"
                   value={selectedModel}
-                  onchange={(event) => changeModel(event.currentTarget.value)}
-                  ><option value="">Choose a model</option
-                  >{#each modelChoices as model}<option value={model}
-                      >{modelLabel(model)}</option
-                    >{/each}</select
-                ></label
+                  catalog={selectedTts?.model_catalog ?? []}
+                  listedIds={selectedTts?.models ?? []}
+                  loadedIds={pickerLoadedIds}
+                  modelVoiceModes={selectedTts?.model_voice_modes ?? {}}
+                  onchange={changeModel}
+                /></OwnerChoice
+              >{:else if section === 'tts' && key === 'model' && modelChoices.length}
+              <OwnerChoice
+                ><label class="block text-xs font-semibold"
+                  >Model<select
+                    class="input mt-1.5 block w-full"
+                    value={selectedModel}
+                    onchange={(event) => changeModel(event.currentTarget.value)}
+                    ><option value="">Choose a model</option
+                    >{#each modelChoices as model}<option value={model}
+                        >{modelLabel(model)}</option
+                      >{/each}</select
+                  ></label
+                ></OwnerChoice
               >
             {:else if section === 'tts' && key === 'voice' && selectedTts}
               <label class="block text-xs font-semibold"

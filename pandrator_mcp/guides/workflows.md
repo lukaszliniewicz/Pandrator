@@ -139,8 +139,9 @@ browse result and may not escape the approved root.
 ## Existing audio and pronunciation edits
 
 For an export from completed audio, use `pandrator_plan_export_variant` with the
-selected run ID and `response_mode="structured"`. It creates an export-only
-snapshot rather than proposing upstream synthesis. General `plan_workflow`
+selected run ID, or with `current_recordings=true` for the recording chosen now
+for every passage, whichever run made it, and `response_mode="structured"`. It
+creates an export-only snapshot rather than proposing upstream synthesis. General `plan_workflow`
 accepts `continuation=false` for direct-stage plans; orchestration can pin
 `generation_run_id` with no preceding passive stages. Plan snapshots are writes;
 review and execution are separate operations.

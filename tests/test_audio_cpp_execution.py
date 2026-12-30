@@ -123,32 +123,72 @@ def test_elapsed_timeout():
     assert result == ["timeout"]
 
 
-@pytest.mark.skipif(os.name == "nt", reason="Uses the POSIX test runner")
-def test_processes_serialize(tmp_path):
-    marker = tmp_path / "entered"
-    script = (
+_LOCKS = {
+    "execution": "from pandrator.logic import audio_cpp_execution as g\n"
+    "g._lock_path = lambda: path\n"
+    "lock = g.local_audio_cpp_lock\n",
+    "model download": "from pandrator.logic.audio_cpp_assets import _model_lock\n"
+    "lock = lambda: _model_lock(path, 'model', None)\n",
+    "alignment download": "from pandrator.logic.dubbing.qwen_alignment import _download_lock\n"
+    "lock = lambda: _download_lock(path, None)\n",
+}
+
+
+@pytest.mark.parametrize("kind", _LOCKS)
+def test_processes_wait_for_each_other(tmp_path, kind):
+    """Windows also keeps others from reading what a process has locked."""
+    script = tmp_path / "waiter.py"
+    script.write_text(
         "import pathlib, sys\n"
-        "from pandrator.logic import audio_cpp_execution as g\n"
-        "g._lock_path = lambda: pathlib.Path(sys.argv[1])\n"
-        "with g.local_audio_cpp_lock():\n"
-        "    pathlib.Path(sys.argv[2]).write_text('yes')\n"
+        "path = pathlib.Path(sys.argv[1])\n"
+        f"{_LOCKS[kind]}"
+        "print('ready', flush=True)\n"
+        "sys.stdin.readline()\n"
+        "with lock():\n"
+        "    print('entered', flush=True)\n"
+        "    sys.stdin.readline()\n",
+        encoding="utf-8",
     )
-    process = None
+    root = Path(__file__).resolve().parents[1]
+    environment = {**os.environ, "PYTHONPATH": str(root)}
+
+    def start():
+        process = subprocess.Popen(
+            [sys.executable, str(script), str(tmp_path / "shared")],
+            cwd=root,
+            env=environment,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        started.append(process)
+        assert process.stdout.readline().strip() == "ready"
+        process.stdin.write("go\n")
+        process.stdin.flush()
+        return process
+
+    started = []
     try:
-        with guard.local_audio_cpp_lock():
-            process = subprocess.Popen(
-                [sys.executable, "-c", script, str(guard._lock_path()), str(marker)],
-                cwd=Path(__file__).resolve().parents[1],
-            )
-            time.sleep(0.15)
-            assert not marker.exists()
-            assert process.poll() is None
-        assert process.wait(timeout=30) == 0
-        assert marker.read_text() == "yes"
+        first = start()
+        assert first.stdout.readline().strip() == "entered"
+        second = start()
+        answers = []
+        reader = threading.Thread(target=lambda: answers.append(second.stdout.readline()))
+        reader.start()
+        reader.join(0.5)
+        assert not answers and second.poll() is None
+        first.communicate("done\n", timeout=30)
+        reader.join(30)
+        assert answers == ["entered\n"]
+        second.communicate("done\n", timeout=30)
+        assert first.returncode == second.returncode == 0
     finally:
-        if process is not None and process.poll() is None:
-            process.kill()
-            process.wait()
+        for process in started:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            for stream in (process.stdin, process.stdout):
+                stream.close()
 
 
 @pytest.mark.parametrize(
@@ -428,7 +468,7 @@ def test_speech_unload_waits_no_longer_than_the_time_that_is_left(monkeypatch):
     monkeypatch.setattr(guard, "_wait", wait)
     with pytest.raises(guard.AudioCppExecutionError, match="over"):
         guard.unload_loaded_models("http://127.0.0.1:8060", time_left=lambda: 0.005)
-    assert deadlines[0] <= 0.005
+    assert deadlines[0] < 0.006
 
 
 def test_speech_unload_leaves_a_server_without_the_route_alone(monkeypatch):

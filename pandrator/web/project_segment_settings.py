@@ -20,6 +20,7 @@ from .access.generation_resource_policy import require_generation_content_write
 from .access.voice_policy import require_current_voice_library_read
 from .auth import Principal
 from .database import Database
+from .guest_choices import require_guest_voices
 from .idempotency import IdempotencyService
 from .models import (
     ApiIdempotency,
@@ -707,6 +708,7 @@ def _write(
             if previous is not None:
                 return previous
             selection_changes = [dict(item.get("changes") or {}) for item in updates]
+            require_guest_voices(database, session, proved_session, selection_changes)
             requires_selection = any(
                 {"voice", "voice_id"}.intersection(changes)
                 and not (

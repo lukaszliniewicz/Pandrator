@@ -198,7 +198,9 @@ def test_google_design_tool_projects_safe_scope_and_rootless_poll(
         "pandrator_get_voice_catalog",
     ]
     poll_action = outcome.next_actions[0]
-    assert poll_action.arguments == {"work_id": "job-google-1", "work_type": "job"}
+    assert poll_action.arguments == {
+        "work_id": "job-google-1", "work_type": "job", "wait_seconds": 25
+    }
     GetWorkInput.model_validate(poll_action.arguments)
     assert "workspace_id" not in poll_action.arguments
 

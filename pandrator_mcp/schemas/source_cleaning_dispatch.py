@@ -6,7 +6,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import Field, model_validator
 
-from .common import ToolInput
+from .common import IdempotencyKey, ToolInput
 
 _SAFE_KEY = r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$"
 
@@ -32,11 +32,7 @@ class CreateSourceCleaningDispatchRunInput(ToolInput):
     pdf_remove_repeated_marginals: bool | None = None
     epub_table_mode: Literal["headers", "rows", "skip"] | None = None
     epub_image_mode: Literal["descriptions", "captions", "skip"] | None = None
-    idempotency_key: str = Field(
-        min_length=8,
-        max_length=200,
-        pattern=_SAFE_KEY,
-    )
+    idempotency_key: IdempotencyKey
 
 
 class ListSourceCleaningDispatchRunsInput(ToolInput):
@@ -51,32 +47,20 @@ class GetSourceCleaningDispatchRunInput(ToolInput):
 class ClaimSourceCleaningDispatchBatchInput(ToolInput):
     run_id: str = Field(min_length=1, max_length=120)
     lease_seconds: int = Field(default=900, ge=30, le=3_600)
-    idempotency_key: str = Field(
-        min_length=8,
-        max_length=200,
-        pattern=_SAFE_KEY,
-    )
+    idempotency_key: IdempotencyKey
 
 
 class RenewSourceCleaningDispatchBatchInput(ToolInput):
     batch_id: str = Field(min_length=1, max_length=120)
     lease_token: str = Field(min_length=1, max_length=160)
     lease_seconds: int = Field(default=900, ge=30, le=3_600)
-    idempotency_key: str = Field(
-        min_length=8,
-        max_length=200,
-        pattern=_SAFE_KEY,
-    )
+    idempotency_key: IdempotencyKey
 
 
 class ReleaseSourceCleaningDispatchBatchInput(ToolInput):
     batch_id: str = Field(min_length=1, max_length=120)
     lease_token: str = Field(min_length=1, max_length=160)
-    idempotency_key: str = Field(
-        min_length=8,
-        max_length=200,
-        pattern=_SAFE_KEY,
-    )
+    idempotency_key: IdempotencyKey
 
 
 class InspectSourceCleaningDispatchExtractionInput(ToolInput):
@@ -103,11 +87,7 @@ class InspectSourceCleaningDispatchExtractionInput(ToolInput):
     ]
     arguments: dict[str, Any] = Field(default_factory=dict, max_length=100)
     view: Literal["working", "baseline", "source"] = "working"
-    idempotency_key: str = Field(
-        min_length=8,
-        max_length=200,
-        pattern=_SAFE_KEY,
-    )
+    idempotency_key: IdempotencyKey
 
 
 class SourceCleaningDispatchDecisionInput(ToolInput):
@@ -208,8 +188,4 @@ class SubmitSourceCleaningDispatchBatchInput(ToolInput):
     batch_id: str = Field(min_length=1, max_length=120)
     lease_token: str = Field(min_length=1, max_length=160)
     result: SourceCleaningDispatchResultInput
-    idempotency_key: str = Field(
-        min_length=8,
-        max_length=200,
-        pattern=_SAFE_KEY,
-    )
+    idempotency_key: IdempotencyKey

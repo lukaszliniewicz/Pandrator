@@ -146,7 +146,7 @@ def test_tool_forwards_changes_and_points_to_voice_catalog():
         },
     }
     assert outcome.next_actions[0].tool == "pandrator_get_voice_catalog"
-    assert outcome.next_actions[0].arguments == {}
+    assert outcome.next_actions[0].arguments == {"query": "voice-1", "kind": "managed"}
 
 
 def test_registered_signature_is_flat_and_catalogued():

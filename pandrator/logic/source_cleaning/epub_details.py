@@ -13,11 +13,13 @@ from xml.etree import ElementTree
 
 from PIL import Image
 
+from .epub_archive import EpubArchive
+
 _CONTAINER = "{urn:oasis:names:tc:opendocument:xmlns:container}"
 _DC = "{http://purl.org/dc/elements/1.1/}"
 _OPF = "{http://www.idpf.org/2007/opf}"
 
-# A book is somebody's file: an entry can unpack to far more than its size.
+# Less than elsewhere: these are the package file, one page and one picture.
 _TEXT_LIMIT = 8 * 1024 * 1024
 _COVER_LIMIT = 20 * 1024 * 1024
 _COVER_PIXELS = 40_000_000
@@ -73,7 +75,7 @@ def _authors(metadata: ElementTree.Element) -> str:
 
 
 class _Package:
-    def __init__(self, archive: zipfile.ZipFile) -> None:
+    def __init__(self, archive: EpubArchive) -> None:
         self.archive = archive
         container = ElementTree.fromstring(self.read("META-INF/container.xml", _TEXT_LIMIT))
         root = container.find(f".//{_CONTAINER}rootfile")
@@ -89,11 +91,7 @@ class _Package:
             )
 
     def read(self, name: str, limit: int) -> bytes:
-        with self.archive.open(name) as entry:
-            content = entry.read(limit + 1)
-        if len(content) > limit:
-            raise ValueError(f"{name} is larger than expected.")
-        return content
+        return self.archive.read(name, limit=limit)
 
     def images_in(self, page: str) -> list[str]:
         """The pictures a page of the book shows, in their order."""
@@ -144,7 +142,7 @@ class _Package:
 
 def read_epub_details(epub_path: str) -> EpubDetails:
     """Read the package alone. Raises when it cannot be read at all."""
-    with zipfile.ZipFile(epub_path) as archive:
+    with EpubArchive(epub_path) as archive:
         package = _Package(archive)
         metadata = package.root.find(f"{_OPF}metadata")
         if metadata is None:

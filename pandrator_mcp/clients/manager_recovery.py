@@ -12,62 +12,67 @@ from urllib.parse import quote
 import requests
 
 from ..credentials import CredentialResolver
-from ..errors import PandratorMcpError
+from ..errors import FailureCode, PandratorMcpError
+from ..refusals import envelope, safe_details
 from ..request_context import correlation_headers
+from ..schemas.common import IDEMPOTENCY_KEY_PATTERN
 from ..targets import TargetBinding
 from ..transport import PinnedAddressAdapter
 
-_IDEMPOTENCY_KEY = re.compile(
-    r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$"
-)
-_ERROR_DETAIL_KEY = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,119}$")
-_SENSITIVE_ERROR_KEYS = frozenset(
-    {"api_key", "authorization", "credential", "password", "secret", "token"}
-)
+_IDEMPOTENCY_KEY = re.compile(IDEMPOTENCY_KEY_PATTERN)
 
 
-def _safe_validation_message(error: dict[str, Any]) -> str:
-    message = error.get("message")
-    if not isinstance(message, str):
-        return "Pandrator Manager rejected one or more request fields."
-    return " ".join(message.split())[:2_000] or (
-        "Pandrator Manager rejected one or more request fields."
-    )
+def _raise_for_recovery_response(status_code: int, payload: Any) -> None:
+    """Raise what a Manager answer with this status and body means."""
 
-
-def _safe_validation_details(
-    error: dict[str, Any],
-    *,
-    status: int,
-) -> dict[str, Any]:
-    details: dict[str, Any] = {"status": status}
-    code = error.get("code")
-    if isinstance(code, str) and code.strip():
-        details["downstream_code"] = " ".join(code.split())[:160]
-    supplied = error.get("details")
-    if not isinstance(supplied, dict):
-        return details
-    for key, value in list(supplied.items())[:20]:
-        name = str(key)
-        if (
-            _ERROR_DETAIL_KEY.fullmatch(name) is None
-            or any(
-                sensitive in name.casefold()
-                for sensitive in _SENSITIVE_ERROR_KEYS
-            )
-        ):
-            continue
-        if isinstance(value, str):
-            details[name[:120]] = " ".join(value.split())[:500]
-        elif value is None or type(value) in {bool, int}:
-            details[name[:120]] = value
-        elif isinstance(value, list) and all(
-            isinstance(item, str) for item in value[:20]
-        ):
-            details[name[:120]] = [
-                " ".join(item.split())[:200] for item in value[:20]
-            ]
-    return details
+    downstream_code, message, raw_details = envelope(payload)
+    details: dict[str, Any] = {**safe_details(raw_details), "status": status_code}
+    if downstream_code:
+        details["downstream_code"] = downstream_code
+    if status_code == 401:
+        raise PandratorMcpError(
+            "recovery_enrollment_required",
+            "The Manager recovery credential is missing, expired, or revoked.",
+        )
+    if status_code == 403:
+        raise PandratorMcpError(
+            "scope_denied",
+            message or "The Manager recovery principal lacks the required scope.",
+            details=details,
+        )
+    if status_code == 404:
+        raise PandratorMcpError(
+            "not_found",
+            message or "The Manager recovery resource was not found.",
+            details=details,
+        )
+    if status_code == 409:
+        code: FailureCode = (
+            "confirmation_required"
+            if downstream_code == "confirmation_required"
+            else "revision_conflict"
+            if downstream_code == "revision_conflict"
+            else "state_conflict"
+        )
+        raise PandratorMcpError(
+            code,
+            message or "The Manager refused the request in its current state.",
+            details=details,
+        )
+    if 400 <= status_code < 500:
+        raise PandratorMcpError(
+            "validation_error",
+            message or "Pandrator Manager rejected one or more request fields.",
+            details=details,
+        )
+    if status_code >= 500:
+        raise PandratorMcpError(
+            "manager_unavailable",
+            (message if status_code == 503 else "")
+            or "Pandrator Manager rejected the recovery request.",
+            details=details,
+            retryable=True,
+        )
 
 
 class RecoveryManagerGateway:
@@ -261,64 +266,17 @@ class RecoveryManagerGateway:
         try:
             payload = json.loads(raw.decode("utf-8")) if raw else {}
         except (UnicodeDecodeError, json.JSONDecodeError) as error:
-            raise PandratorMcpError(
-                "downstream_unavailable",
-                "Pandrator Manager returned invalid JSON.",
-            ) from error
+            if status_code < 400:
+                raise PandratorMcpError(
+                    "downstream_unavailable",
+                    "Pandrator Manager returned invalid JSON.",
+                ) from error
+            payload = {}
+        _raise_for_recovery_response(status_code, payload)
         if not isinstance(payload, dict):
             raise PandratorMcpError(
                 "downstream_unavailable",
                 "Pandrator Manager returned an unexpected JSON value.",
-            )
-        if status_code == 401:
-            raise PandratorMcpError(
-                "recovery_enrollment_required",
-                "The Manager recovery credential is missing, expired, or revoked.",
-            )
-        if status_code == 403:
-            raise PandratorMcpError(
-                "scope_denied",
-                "The Manager recovery principal lacks the required scope.",
-            )
-        if status_code == 404:
-            raise PandratorMcpError(
-                "not_found",
-                "The Manager recovery resource was not found.",
-            )
-        if status_code == 409:
-            supplied_error = payload.get("error")
-            error = supplied_error if isinstance(supplied_error, dict) else {}
-            downstream_code = str(error.get("code") or "")
-            code = (
-                "confirmation_required"
-                if downstream_code == "confirmation_required"
-                else "revision_conflict"
-            )
-            raise PandratorMcpError(
-                code,
-                str(
-                    error.get("message")
-                    or "The Manager plan or revision changed."
-                )[:2_000],
-                details={
-                    "downstream_code": downstream_code[:160],
-                    "status": status_code,
-                },
-            )
-        if status_code == 400:
-            supplied_error = payload.get("error")
-            error = supplied_error if isinstance(supplied_error, dict) else {}
-            raise PandratorMcpError(
-                "validation_error",
-                _safe_validation_message(error),
-                details=_safe_validation_details(error, status=status_code),
-            )
-        if status_code >= 400:
-            raise PandratorMcpError(
-                "manager_unavailable",
-                "Pandrator Manager rejected the recovery request.",
-                details={"status": status_code},
-                retryable=status_code >= 500,
             )
         expected = target.expected_identity.manager_instance_id
         payload_instance = str(

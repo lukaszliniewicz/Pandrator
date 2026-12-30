@@ -685,14 +685,8 @@ class DispatchRunService:
             if kind == "correction":
                 allowed_roles = (*allowed_roles, "correction")
             artifact = session.get(Artifact, source_artifact_id)
-            if artifact is None:
+            if artifact is None or artifact.session_id != session_id:
                 raise DispatchError("not_found", "Source artifact not found.", 404)
-            if artifact.session_id != session_id:
-                raise DispatchError(
-                    "source_session_mismatch",
-                    "Source artifact belongs to a different project.",
-                    409,
-                )
             if artifact.role not in allowed_roles:
                 raise DispatchError(
                     "ineligible_source",
@@ -2360,6 +2354,9 @@ class DispatchRunService:
             raise DispatchError("not_found", "Dispatch run not found.", 404)
         require_no_live_review_holds(session, run.session_id)
         batch = self._receipt_batch(session, run, batch_id)
+        if run.status == "finalizing":
+            # The result is prepared again now: a deletion has to wait for it.
+            batch.updated_at = utcnow()
         return (
             self._with_filler_check(session, run, self._submit_payload(run, batch)),
             200 if run.status == "completed" else 202,

@@ -7,6 +7,7 @@ from typing import Any
 
 from ..context import McpRuntime
 from ..errors import NextAction, PandratorMcpError
+from ..next_steps import after_work, follow_work
 from ..results import ToolOutcome
 from ..schemas import (
     CancelWorkInput,
@@ -14,7 +15,13 @@ from ..schemas import (
     GetWorkLogInput,
     ListWorkInput,
 )
-from ..waits import effective_wait_seconds, requested_wait_seconds, wait_receipt
+from ..waits import (
+    bounded_suggestion,
+    effective_wait_seconds,
+    requested_wait_seconds,
+    wait_ceiling,
+    wait_receipt,
+)
 from ..work_mapping import (
     application_work_reference,
     manager_task_log,
@@ -23,6 +30,8 @@ from ..work_mapping import (
 )
 
 _TERMINAL_WORK_STATES = frozenset({"succeeded", "failed", "cancelled"})
+# A finished job is noticed within this.
+_MAXIMUM_POLL_SECONDS = 2.0
 
 
 def _work_is_terminal(work: Any) -> bool:
@@ -31,7 +40,7 @@ def _work_is_terminal(work: Any) -> bool:
 
 def _poll_delay_seconds(work: Any) -> float:
     poll_after_ms = getattr(work, "poll_after_ms", 0)
-    return max(0.25, min(float(poll_after_ms) / 1_000.0, 10.0))
+    return max(0.25, min(float(poll_after_ms) / 1_000.0, _MAXIMUM_POLL_SECONDS))
 
 
 def list_work(
@@ -97,7 +106,7 @@ def get_work(
         # Back off within the wait budget, resetting when any work hint changes.
         base_delay = _poll_delay_seconds(work)
         poll_delay = (
-            min(10.0, max(base_delay, poll_delay * 2.0))
+            min(_MAXIMUM_POLL_SECONDS, max(base_delay, poll_delay * 2.0))
             if work == previous_work
             else base_delay
         )
@@ -152,40 +161,16 @@ def get_work(
     next_actions: list[NextAction] = []
     if not _work_is_terminal(work):
         next_actions.append(
-            NextAction(
-                tool="pandrator_get_work",
-                arguments={
-                    **arguments.model_dump(mode="json"),
-                    "wait_seconds": effective_seconds,
-                },
+            follow_work(
+                arguments.work_id,
+                work_type=arguments.work_type,
+                wait_seconds=bounded_suggestion(runtime, arguments.wait_seconds),
                 reason="Continue monitoring this durable work item until terminal.",
             )
         )
+    elif arguments.work_type == "job":
+        next_actions.extend(after_work(result, work.state))
     admission_marker = result.get("result_summary")
-    if (
-        arguments.work_type == "job" and work.state == "succeeded"
-        and result.get("kind") == "maintenance.session_purge_preview"
-    ):
-        next_actions.append(NextAction(
-            tool="pandrator_get_session_purge_inspection",
-            arguments={"job_id": arguments.work_id},
-            reason="Read the stored impact and guard before admitting permanent deletion.",
-        ))
-    if (
-        arguments.work_type == "job" and work.state == "succeeded"
-        and result.get("kind") == "export.comparison"
-        and isinstance(admission_marker, dict)
-    ):
-        for field in ("output_artifact_id", "manifest_artifact_id"):
-            if admission_marker.get(field):
-                next_actions.append(NextAction(
-                    tool="pandrator_download_artifact",
-                    arguments={"artifact_id": admission_marker[field]},
-                    reason=(
-                        "Download the checksummed comparison audio or ordered manifest. "
-                        "The file is there only when state is completed; otherwise call again."
-                    ),
-                ))
     if (
         arguments.work_type == "job"
         and work.state == "succeeded"
@@ -220,9 +205,9 @@ def get_work(
                 result["followup_work"] = followup_work.model_dump(mode="json")
                 result["followup_work_lookup_pending"] = True
             next_actions.append(
-                NextAction(
-                    tool="pandrator_get_work",
-                    arguments={"work_id": child_job_id},
+                follow_work(
+                    child_job_id,
+                    wait_seconds=wait_ceiling(runtime),
                     reason="Continue monitoring this durable work item until terminal.",
                 )
             )
@@ -274,15 +259,7 @@ def cancel_work(
             },
             work=work,
             next_actions=[
-                NextAction(
-                    tool="pandrator_get_work",
-                    arguments={
-                        "work_type": "manager_operation",
-                        "work_id": work.id,
-                        "include_events": True,
-                    },
-                    reason=("Confirm the durable Manager cancellation state and task boundary."),
-                )
+                follow_work(work.id, work_type="manager_operation", reason="Confirm the durable Manager cancellation state and task boundary.")
             ],
         )
     result = runtime.require_application().cancel_work(
@@ -294,14 +271,6 @@ def cancel_work(
         result=result,
         work=work,
         next_actions=[
-            NextAction(
-                tool="pandrator_get_work",
-                arguments={
-                    "work_type": "job",
-                    "work_id": work.id,
-                    "include_events": True,
-                },
-                reason="Confirm the durable cancellation state and event.",
-            )
+            follow_work(work.id, reason="Confirm the durable cancellation state and event.")
         ],
     )

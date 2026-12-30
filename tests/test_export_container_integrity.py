@@ -15,6 +15,7 @@ from unittest import mock
 import pytest
 
 from pandrator.logic.dubbing import video_muxing
+from pandrator.logic.ffprobe_answer import read_ffprobe_json
 from pandrator.web import export_video_commands as commands
 from pandrator.web import soundtrack_export
 from tests import test_export_video_cleanup as cleanup
@@ -323,7 +324,7 @@ def native_media(tmp_path_factory):
     )
 
     def probe(path, **_kwargs):
-        return json.loads(
+        return read_ffprobe_json(
             run(
                 [
                     ffprobe,
@@ -406,7 +407,7 @@ def _assert_native_output(media, path, expected_types, *, copied_video):
                     str(target),
                 ]
             )
-            hashes = [item["data_hash"] for item in json.loads(result.stdout)["packets"]]
+            hashes = [item["data_hash"] for item in read_ffprobe_json(result.stdout)["packets"]]
             assert hashes
             return hashes
 

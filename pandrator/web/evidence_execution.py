@@ -56,7 +56,6 @@ _INPUTS = (
     "clip_start_ms",
     "clip_end_ms",
 )
-_FIXED_FAILURE = "Subtitle evidence execution failed."
 
 
 def _json(value: Any) -> str:
@@ -334,7 +333,7 @@ class EvidenceExecution:
         session.flush()
         sealed = session.scalar(select(m.Job.result_json).where(m.Job.id == self.lease["job_id"]))
         if type(sealed) is not dict:
-            raise RuntimeError("Subtitle evidence execution failed.")
+            raise RuntimeError("The check of this caption could not be stored.")
         return sealed
 
     def validate_output(self, path: Path) -> None:
@@ -372,7 +371,7 @@ class EvidenceExecution:
         self.attempt = (attempt, info.st_dev, info.st_ino)
         return attempt
 
-    def failure_metadata(self) -> None:
+    def failure_metadata(self, message: str) -> None:
         try:
             with self.database.immediate_session() as session:
                 header = session.execute(
@@ -408,7 +407,7 @@ class EvidenceExecution:
                     m.SubtitleEvidence.session_id == self.session_id,
                     m.SubtitleEvidence.job_id == self.lease["job_id"],
                 ).update(
-                    {"status": "failed", "error_message": _FIXED_FAILURE, "updated_at": m.utcnow()},
+                    {"status": "failed", "error_message": message, "updated_at": m.utcnow()},
                     synchronize_session=False,
                 )
         except Exception:

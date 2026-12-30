@@ -2,7 +2,7 @@ import {
   ApiMutationAttempt,
   ApiError,
   apiJson,
-  apiJsonUpload,
+  uploadXttsModelBundle,
   typedApiJson,
   type ApiSchema,
   type UploadProgressCallback,
@@ -748,17 +748,14 @@ export const sessionApi = {
     onProgress?: UploadProgressCallback,
     onTransferComplete?: UploadTransferCompleteCallback,
     workspaceId?: string
-  ) => {
-    const body = new FormData();
-    body.set('model_id', modelId);
-    for (const file of files) body.append('files', file, file.name);
-    return apiJsonUpload<XttsModelUpload>(
-      `/api/v1/services/tts/xtts/models?${speechScopeQuery({ workspaceId })}`,
-      { method: 'POST', body },
+  ) =>
+    uploadXttsModelBundle<XttsModelUpload>(
+      modelId,
+      files,
+      workspaceId,
       onProgress,
       onTransferComplete
-    );
-  },
+    ),
   xttsModels: (workspaceId?: string) =>
     typedApiJson<'/api/v1/services/tts/xtts/models', 'get', XttsModelCatalogue>(
       '/api/v1/services/tts/xtts/models',

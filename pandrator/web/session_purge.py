@@ -9,11 +9,11 @@ import re
 import stat
 from contextlib import ExitStack
 from copy import deepcopy
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import delete, or_, select
+from sqlalchemy import and_, delete, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -36,18 +36,24 @@ from .models import (
     Artifact,
     ArtifactEdge,
     Base,
+    DispatchBatch,
     DispatchRun,
     GenerationRun,
     Job,
+    MediaEditDispatchBatch,
     MediaEditDispatchRun,
+    MediaEditPlan,
     OutputAssembly,
     PerformancePlan,
     SessionPurge,
     SessionRecord,
     SourceAsset,
+    SourceCleaningDispatchBatch,
     SourceCleaningDispatchRun,
     SourceRecord,
+    SpeechOptimizationDispatchBatch,
     SpeechOptimizationDispatchRun,
+    SubtitleEvidence,
     TrainingRun,
     TranslationProject,
     TranslationProjectBranch,
@@ -59,6 +65,7 @@ from .models import (
 from .performance_entries import delete_plans as delete_performance_plan_entries
 from .projects.identity import delete_empty_project
 from .projects.models import Project
+from .public_links.withdrawal import withdraw_links_to_session
 from .sessions import RevisionConflict
 from .settings_policy import stable_hash
 from .upload_activity import UploadBusy, upload_activity
@@ -72,8 +79,18 @@ class PurgeBlocked(ValueError):
 
 
 _TERMINAL = {"complete", "completed", "succeeded", "success", "cancelled", "canceled", "failed", "error", "partial", "interrupted"}
-_WORK = (Job, GenerationRun, AgentRun, DispatchRun, SourceCleaningDispatchRun,
-         SpeechOptimizationDispatchRun, MediaEditDispatchRun, OutputAssembly)
+# A paused voiceover has no job; one that goes on has, and that blocks.
+_ENDED_HERE = {GenerationRun: _TERMINAL | {"paused"}, OutputAssembly: _TERMINAL | {"stale"}}
+_WORK = (Job, GenerationRun, AgentRun, OutputAssembly)
+_ASSISTANT_WORK = (
+    (DispatchRun, DispatchBatch),
+    (SourceCleaningDispatchRun, SourceCleaningDispatchBatch),
+    (SpeechOptimizationDispatchRun, SpeechOptimizationDispatchBatch),
+    (MediaEditDispatchRun, MediaEditDispatchBatch),
+)
+_NAMES_ITS_SOURCE = (SubtitleEvidence, *(run for run, _batch in _ASSISTANT_WORK), MediaEditPlan)
+# The result of the last batch is written within the request that brought it.
+_FINALIZING = timedelta(minutes=10)
 
 
 class SessionPurgeService:
@@ -228,11 +245,21 @@ class SessionPurgeService:
     def _busy(self, session: Session, session_id: str) -> list[str]:
         blockers: list[str] = []
         for model in _WORK:
-            terminal_statuses = _TERMINAL | ({"stale"} if model is OutputAssembly else set())
-            if model in (DispatchRun, SourceCleaningDispatchRun, SpeechOptimizationDispatchRun, MediaEditDispatchRun):
-                terminal_statuses = terminal_statuses | FINAL_DISPATCH_RUN_STATUSES
             row = session.scalar(select(model).where(model.session_id == session_id,
-                model.status.not_in(terminal_statuses)).limit(1))
+                model.status.not_in(_ENDED_HERE.get(model, _TERMINAL))).limit(1))
+            if row is not None:
+                blockers.append(f"unfinished:{model.__tablename__}:{row.status}")
+        # An assistant that stopped half way leaves a run nobody ends. Only one
+        # that still holds a batch, or whose result is being written, is at work.
+        now = utcnow()
+        for model, batch in _ASSISTANT_WORK:
+            row = session.scalar(select(model).join(batch, batch.dispatch_run_id == model.id).where(
+                model.session_id == session_id,
+                model.status.not_in(FINAL_DISPATCH_RUN_STATUSES),
+                or_(
+                    and_(batch.status == "leased", batch.lease_expires_at > now),
+                    and_(model.status == "finalizing", batch.updated_at > now - _FINALIZING),
+                )).limit(1))
             if row is not None:
                 blockers.append(f"unfinished:{model.__tablename__}:{row.status}")
         # Training runs have no session_id; jobs and artifacts connect them.
@@ -718,6 +745,11 @@ class SessionPurgeService:
         session.execute(delete(TranslationProjectBranch).where(
             TranslationProjectBranch.session_id == session_id,
         ))
+        # The same for what names a file or a revision of this session as its
+        # source: a finished run of an assistant would keep the session as well.
+        for model in _NAMES_ITS_SOURCE:
+            session.execute(delete(model).where(model.session_id == session_id))
+        withdraw_links_to_session(session, session_id)
         # A speaker plan's entries and the list rows that name them go first:
         # the plan and the session below are removed by cascade, and an entry
         # belongs to both. Nothing else deletes performance_plans rows.

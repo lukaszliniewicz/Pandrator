@@ -14,6 +14,7 @@ from pandrator.logic.dubbing.languages import (
     translation_source_language_from_settings,
 )
 
+from .settings_policy import selected_translation_backend
 from .workflow_text_protocols import (
     BeginAgenticOperationProtocol,
     PreparePassageInputProtocol,
@@ -364,9 +365,7 @@ def translate(context: SubtitleTransformContext, payload, progress, cancel_event
     learned_glossary: list[dict[str, str]] = []
     glossary_store = None
     base_instructions = str(payload.get("instructions") or settings.get("instructions") or "")
-    translation_backend = str(
-        settings.get("translation_backend") or settings.get("backend") or "llm"
-    ).lower()
+    translation_backend = selected_translation_backend(settings)
     if translation_backend == "deepl" and bool(settings.get("web_research_enabled")):
         raise ValueError(
             "Web research currently augments LLM translation only. "

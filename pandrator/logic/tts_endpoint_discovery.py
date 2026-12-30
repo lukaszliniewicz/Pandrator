@@ -1,5 +1,6 @@
 import concurrent.futures
 import json
+from contextvars import copy_context
 from typing import Any
 from urllib.parse import urljoin, urlparse, urlunparse
 
@@ -175,8 +176,8 @@ def _probe_urls(urls: list[str], api_key: str) -> dict[str, dict[str, Any]]:
         return {}
     max_workers = min(12, len(urls))
     with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
-        results = executor.map(lambda url: _safe_get(url, api_key), urls)
-    return {result["url"]: result for result in results}
+        futures = [executor.submit(copy_context().run, _safe_get, url, api_key) for url in urls]
+    return {result["url"]: result for result in (future.result() for future in futures)}
 
 
 def _resolve_schema(schema: Any, openapi: dict[str, Any]) -> dict[str, Any]:

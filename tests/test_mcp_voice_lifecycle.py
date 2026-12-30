@@ -145,7 +145,7 @@ def test_capabilities_and_catalog_preserve_schema_and_collection_summaries():
     )
     assert capabilities["voice_profile_schema_version"] == 1
     assert [item["service_id"] for item in capabilities["models"]] == ["svc"]
-    catalog = voice_catalog(runtime, VoiceCatalogInput())
+    catalog = voice_catalog(runtime, VoiceCatalogInput(view="full"))
     assert catalog["collections"][0]["member_count"] == 3
 
 

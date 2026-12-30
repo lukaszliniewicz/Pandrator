@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -123,7 +124,15 @@ def link_or_copy(source: Path, destination: Path) -> bool:
     except OSError:
         # Other volumes, filesystems without hard links (FAT, exFAT, some
         # network shares), link-count limits and policy restrictions copy.
-        shutil.copy2(source, destination)
+        was_there = os.path.lexists(destination)
+        try:
+            shutil.copy2(source, destination)
+        except BaseException:
+            # Half a copy would stay behind, unknown to everything.
+            if not was_there:
+                with contextlib.suppress(OSError):
+                    destination.unlink()
+            raise
         return False
     return True
 

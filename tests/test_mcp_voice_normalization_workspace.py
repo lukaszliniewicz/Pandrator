@@ -496,7 +496,7 @@ def test_queued_voice_normalization_jobs_keep_work_id_and_scope_fallback(
     assert outcome.work is not None
     assert outcome.work.id == "job-1"
     assert outcome.next_actions[0].tool == "pandrator_get_work"
-    assert outcome.next_actions[0].arguments == {"work_id": "job-1", "work_type": "job"}
+    assert outcome.next_actions[0].arguments == {"work_id": "job-1", "work_type": "job", "wait_seconds": 25}
     sample_action = outcome.next_actions[1]
     assert sample_action.tool == "pandrator_get_voice_samples"
     expected_arguments = {"voice_id": "voice-1"}

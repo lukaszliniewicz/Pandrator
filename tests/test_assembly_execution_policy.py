@@ -188,6 +188,20 @@ def test_bridge_requires_selected_run_and_durable_assembly_job_link(case: Any, k
         _call(case, actor, job, payload)
 
 
+@pytest.mark.parametrize("kind", ["export.variant", "workflow.continue"])
+def test_bridge_without_a_run_needs_an_export_of_the_current_recordings(case: Any, kind: str):
+    actor = credential(case, "member").actor
+    _assembly_id, job, payload = _job(case, actor, kind=kind, selected=False)
+    stored = {"session_id": case.a.id}
+    for settings in ({}, {"current_recordings": "yes"},
+                     {"current_recordings": True, "generation_run_id": "another"}):
+        _change(case, Job, job.id, payload_json={**stored, "settings": settings})
+        with pytest.raises(AccessDenied):
+            _call(case, actor, job, payload)
+    _change(case, Job, job.id, payload_json={**stored, "settings": {"current_recordings": True}})
+    assert _call(case, actor, job, payload).generation_run_id is None
+
+
 @pytest.mark.parametrize(
     "change", ["missing_job", "missing_generation", "wrong_job", "bool_generation", "settings"]
 )
@@ -650,3 +664,13 @@ def test_export_helper_denies_direct_dispatch_or_missing_user_lease(case: Any):
         _export(case, actor, job)
     with pytest.raises(AccessDenied):
         _export(case, actor, None)
+
+
+def test_a_blank_run_beside_current_recordings_is_no_run(case: Any):
+    actor = credential(case, "member").actor
+    _assembly_id, job, payload = _job(case, actor, kind="export.variant", selected=False)
+    settings = {"current_recordings": True, "generation_run_id": "   "}
+    _change(
+        case, Job, job.id, payload_json={"session_id": case.a.id, "settings": settings}
+    )
+    assert _call(case, actor, job, payload).generation_run_id is None

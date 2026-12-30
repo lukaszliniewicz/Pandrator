@@ -3,22 +3,47 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from pathlib import PurePosixPath
 from typing import Any, cast
 
-from sqlalchemy import CursorResult, delete
+from sqlalchemy import (
+    CursorResult,
+    Text,
+    delete,
+    func,
+    literal,
+    or_,
+    select,
+    type_coerce,
+    update,
+)
+from sqlalchemy.orm import Session
 
 from pandrator.runtime import DataPaths
 
 from .database import Database
+from .idempotency import delete_expired_records
 from .models import (
+    AppSetting,
     AppSettingHistory,
+    Artifact,
+    ArtifactEdge,
+    Base,
+    Job,
     JobEvent,
+    SessionSetting,
     SessionSettingHistory,
+    SourceRecord,
+    UsageEvent,
+    Voice,
+    WorkspaceSetting,
     WorkspaceSettingHistory,
     utcnow,
 )
+from .projects.copy_contracts import PROJECT_COPY_JOB_KIND
 
 RETENTION_DAYS = range(1, 3651)
+_ENDED_JOB = ("succeeded", "failed", "canceled")
 
 
 def check_preferences(value: Any) -> None:
@@ -50,3 +75,128 @@ def apply_retention(database: Database, paths: DataPaths, days: int) -> dict[str
             except OSError:
                 continue
     return {"job_events": events, "app_setting_history": app_history, "workspace_setting_history": workspace_history, "session_setting_history": session_history, "files": files}
+
+
+def forget_deleted_text(database: Database, paths: DataPaths, days: int) -> dict[str, int]:
+    """Remove texts that no project holds any more, or that outlive the project they came from."""
+    days = max(RETENTION_DAYS.start, min(RETENTION_DAYS.stop - 1, int(days)))
+    cutoff = utcnow() - timedelta(days=days)
+    return {
+        "project_copies": _empty_ended_copies(database),
+        "request_receipts": delete_expired_records(database),
+        "voice_previews": _remove_old_previews(database, paths, cutoff),
+        "voice_preview_jobs": _empty_old_preview_jobs(database, cutoff),
+    }
+
+
+def _empty_jobs(database: Database, jobs: Any, payload: Any) -> int:
+    """Replace the payload of the jobs a query finds, a few at a time: one can hold megabytes."""
+    emptied = 0
+    while True:
+        with database.snapshot_session() as session:
+            found = list(session.scalars(jobs.limit(10)))
+        if not found:
+            return emptied
+        with database.immediate_session() as session:
+            session.execute(
+                update(Job)
+                .where(Job.id.in_(found))
+                .values(payload_json=payload)
+                .execution_options(synchronize_session=False)
+            )
+        emptied += len(found)
+
+
+def _empty_ended_copies(database: Database) -> int:
+    """The job of a copy holds all texts of its project, and only the copying reads them.
+
+    Its state and a repeated request need the other fields, so the job stays.
+    """
+    held = Job.payload_json["snapshot_zlib_b64"].as_string()
+    return _empty_jobs(
+        database,
+        select(Job.id).where(
+            Job.kind == PROJECT_COPY_JOB_KIND, Job.status.in_(_ENDED_JOB), held != ""
+        ),
+        func.json_set(Job.payload_json, "$.snapshot_zlib_b64", ""),
+    )
+
+
+def _empty_old_preview_jobs(database: Database, cutoff: Any) -> int:
+    return _empty_jobs(
+        database,
+        select(Job.id).where(
+            Job.kind == "tts.preview",
+            Job.status.in_(_ENDED_JOB),
+            Job.updated_at < cutoff,
+            Job.payload_json["text"].as_string() != "",
+        ),
+        func.json_set(Job.payload_json, "$.text", "", "$.settings", func.json("{}")),
+    )
+
+
+def _preview_in_use(session: Session, preview: Artifact) -> bool:
+    """Whether anything but its own receipts names a voice preview: a row, a file or metadata."""
+    not_a_use = {
+        # What the preview was made from, and what it cost.
+        ArtifactEdge.__table__.c.child_artifact_id,
+        UsageEvent.__table__.c.artifact_id,
+    }
+    for table in Base.metadata.tables.values():
+        for key in table.foreign_keys:
+            column = key.parent
+            if key.column.table is not Artifact.__table__ or column in not_a_use:
+                continue
+            if session.scalar(select(column).where(column == preview.id).limit(1)) is not None:
+                return True
+    file_name = PurePosixPath(preview.relative_path).name
+    for document, *only in (
+        (Voice.metadata_json,),
+        (AppSetting.value_json,),
+        (WorkspaceSetting.value_json,),
+        (SessionSetting.value_json,),
+        (SourceRecord.external_path,),
+        (Job.payload_json, Job.status.not_in(_ENDED_JOB)),
+        (Artifact.metadata_json, Artifact.id != preview.id),
+    ):
+        content = type_coerce(document, Text)
+        named = select(literal(1)).where(
+            or_(content.contains(preview.id), content.contains(file_name, autoescape=True)), *only
+        )
+        if session.scalar(named.limit(1)) is not None:
+            return True
+    return False
+
+
+def _remove_old_previews(database: Database, paths: DataPaths, cutoff: Any) -> int:
+    """Remove the sentences somebody tried a voice with, unless a voice was made of one."""
+    old = select(Artifact).where(
+        Artifact.role == "tts_voice_preview",
+        Artifact.session_id.is_(None),
+        Artifact.updated_at < cutoff,
+    )
+    removed, after = 0, ""
+    while True:
+        with database.snapshot_session() as session:
+            previews = session.scalars(
+                old.where(Artifact.id > after).order_by(Artifact.id).limit(100)
+            ).all()
+            if not previews:
+                return removed
+            after = previews[-1].id
+            unused = [preview.id for preview in previews if not _preview_in_use(session, preview)]
+        for identifier in unused:
+            with database.immediate_session() as session:
+                preview = session.scalar(old.where(Artifact.id == identifier))
+                if preview is None or _preview_in_use(session, preview):
+                    continue
+                try:
+                    path = paths.managed_path(preview.relative_path)
+                    if path.is_symlink() or path.is_dir():
+                        continue
+                    path.unlink(missing_ok=True)
+                except (OSError, ValueError):
+                    # Windows keeps a file that is being played: the next hour takes it.
+                    continue
+                session.execute(delete(Artifact).where(Artifact.id == identifier))
+                removed += 1

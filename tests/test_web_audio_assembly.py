@@ -1,6 +1,5 @@
 import hashlib
 import io
-import json
 import subprocess
 import tempfile
 import threading
@@ -21,6 +20,7 @@ from pydub.generators import Sine
 from sqlalchemy import select
 
 from pandrator.logic.audio_processor import _save_metadata_and_cover
+from pandrator.logic.ffprobe_answer import read_ffprobe_json
 from pandrator.web import plan_blocks
 from pandrator.web.artifacts import ArtifactService
 from pandrator.web.database import Database
@@ -1277,7 +1277,7 @@ class DurableOutputAssemblyTests(unittest.TestCase):
             capture_output=True,
             text=True,
         )
-        chapters = json.loads(probe.stdout)["chapters"]
+        chapters = read_ffprobe_json(probe.stdout)["chapters"]
         self.assertEqual("First", chapters[0]["tags"]["title"])
         self.assertAlmostEqual(0.42, float(chapters[0]["end_time"]), places=2)
 

@@ -17,7 +17,13 @@
     X
   } from '@lucide/svelte';
   import { untrack } from 'svelte';
-  import { ApiError, createId, uploadManagedFile } from './api';
+  import {
+    ApiError,
+    createId,
+    uploadFailure,
+    uploadManagedFile,
+    uploadsInParts
+  } from './api';
   import { sessionApi, sourceApi } from './domain-api';
   import type { SessionRecord, SourceAsset } from './api-models';
   import { appState } from './app-state.svelte';
@@ -148,6 +154,8 @@
   let creating = $state(false);
   let leaving = false;
   let closeRefused = $state(false);
+  // Set while the source is being sent; what the server does with it is not stopped.
+  let sending = $state<AbortController>();
   // Closing would not stop the upload, and the page would change later on.
   function close() {
     if (creating) closeRefused = true;
@@ -533,10 +541,21 @@
             : null;
       if (file) {
         progressDetail = 'Uploading source';
+        const stop = new AbortController();
+        const inParts = uploadsInParts(file);
+        if (inParts) sending = stop;
         await uploadManagedFile(
           file,
           session.id,
-          (value) => (progress = 0.65 + Math.max(0, Math.min(1, value)) * 0.3)
+          (value) => {
+            progress = 0.65 + Math.max(0, Math.min(1, value)) * 0.3;
+            // It starts to send again when the server has lost a part.
+            sending = inParts && value < 1 ? stop : undefined;
+            progressDetail =
+              value < 1 ? 'Uploading source' : 'Finishing the source';
+          },
+          workspaceId,
+          { signal: stop.signal }
         );
       } else if (sourceMode === 'url' && sourceUrl.trim()) {
         progress = 0.8;
@@ -586,7 +605,14 @@
             ?.existing_session ?? null;
         error = '';
       } else {
-        error = errorMessage(caught);
+        error = sending?.signal.aborted
+          ? 'The upload was stopped, and the project has no source yet.'
+          : [
+              errorMessage(caught),
+              sending && sourceFile ? uploadFailure(caught, sourceFile) : ''
+            ]
+              .filter(Boolean)
+              .join(' ');
         if (
           overwrite &&
           !createdSessionId &&
@@ -600,6 +626,7 @@
       }
     } finally {
       creating = false;
+      sending = undefined;
     }
   }
 </script>
@@ -1153,6 +1180,10 @@
               Your project is still being made. This window closes by itself
               when it is done.
             </p>{/if}
+          {#if sending}<button
+              onclick={() => sending?.abort()}
+              class="btn btn-secondary mt-3">Stop upload</button
+            >{/if}
         </div>{/if}
     {/if}
     {#if step > 1}<footer class="mt-8 flex items-center justify-between">

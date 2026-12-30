@@ -69,6 +69,7 @@ from .models import (
     SourceCleaningDispatchRun,
     utcnow,
 )
+from .network_reach import workspace_reach_scope
 from .output_storage import storage_effect_scope, storage_wait_detail
 from .process_guard import WorkerLiveness, worker_is_alive, worker_liveness_dir
 from .projects.copy_contracts import PROJECT_COPY_JOB_KIND, public_copy_job_result
@@ -2792,6 +2793,7 @@ class Worker:
                 with (
                     execution_actor_scope(execution_actor),
                     model_acquisition_for_actor(self.queue.database),
+                    workspace_reach_scope(self.queue.database, job.workspace_id),
                 ):
                     privileged_scopes = PRIVILEGED_JOB_SCOPES.get(job.kind)
                     if privileged_scopes is not None:

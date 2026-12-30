@@ -179,7 +179,9 @@ Plan and execute generation, then poll its durable work handle. Use
 assuming “latest.” For each deliverable, call
 `pandrator_plan_export_variant` with its audio mode, subtitle mode, subtitle
 selection, and the run's `generation_run_id`: the plan then lists the assembly
-it reuses or prepares and reports `speech_timing`. Without a run ID the export
+it reuses or prepares and reports `speech_timing`. A run is exported as it was
+recorded; `current_recordings=true` takes the recording chosen for every passage
+now, takes chosen or made again afterwards included. Without either the export
 uses the session's current assembly, the one made from the active speech plan.
 Read `export_audio` before executing: it names the version the export will use
 (its run, assembly time and plan revision), or, when it cannot tell, lists
@@ -199,7 +201,9 @@ before removing the assemblies they do not want with `pandrator_delete_output`
 run reports `status: "chosen_run"` and that run under `chosen_run`; when its
 `output_generation_run_id` is set, that run holds the audio: choose it only
 when `output_run_exportable` is true, and otherwise treat it as a
-non-exportable run by its `output_run_status`. When
+non-exportable run by its `output_run_status`. With `current_recordings=true`
+the status is `named` when that audio exists and `will_be_made` when the export
+assembles it first; `speech_timing` is empty until then. When
 `repaired_generation_run_id` is set, the chosen run is the original and that ID
 is the version with its timing repairs.
 Execute that immutable plan and poll it to terminal before planning another

@@ -7,12 +7,14 @@ import binascii
 import hashlib
 import hmac
 import json
+import logging
 import re
 import threading
 import time
 import uuid
 import zlib
 from collections.abc import Callable
+from pathlib import PurePath
 from typing import Any, NoReturn
 
 from sqlalchemy import select
@@ -51,6 +53,8 @@ from ..database import Database
 from ..idempotency import IdempotencyConflict, IdempotencyInProgress, IdempotencyService
 from ..job_execution import current_job_lease
 from ..jobs import JobQueue
+from ..output_storage import reserve_output_space
+from ..storage_admission import StoragePressure
 from .copy_connections import (
     normalize_destination_connections,
     validate_connection_state,
@@ -72,6 +76,8 @@ from .copy_publication import (
     validate_project_copy_snapshot,
 )
 from .copy_snapshot import capture_current_project
+
+logger = logging.getLogger(__name__)
 
 _MAX_RAW_BYTES = 64 * 1024 * 1024
 _MAX_ENCODED_BYTES = 4 * ((_MAX_RAW_BYTES + _MAX_RAW_BYTES // 1000 + 65536 + 2) // 3)
@@ -486,7 +492,8 @@ def _status(job: m.Job, headers) -> dict[str, Any]:
         ):
             raise project_copy_error("copy_input_invalid")
     error = None
-    if job.status != "succeeded" and (job.error_code or job.error_message):
+    waits_for_space = job.status == "queued" and job.error_code == StoragePressure.code
+    if job.status != "succeeded" and not waits_for_space and (job.error_code or job.error_message):
         code = next(
             (code for code in _COPY_ERRORS if str(project_copy_error(code)) == job.error_message),
             "copy_publication_failed",
@@ -497,14 +504,41 @@ def _status(job: m.Job, headers) -> dict[str, Any]:
         "kind": PROJECT_COPY_JOB_KIND,
         "state": job.status,
         "progress": float(job.progress or 0),
-        "detail": job.progress_detail if job.progress_detail in _DETAILS else None,
+        "detail": "Waiting for free disk space"
+        if waits_for_space
+        else job.progress_detail
+        if job.progress_detail in _DETAILS
+        else None,
         "error": error,
         "result": result,
     }
 
 
-def _raise_safe(error: Exception) -> NoReturn:
+def _log_cause(error: BaseException, copy_id: str | None) -> None:
+    """Leave what failed and where for a maintainer, never the texts or paths in it."""
+    steps: list[str] = []
+    current: BaseException | None = error
+    while current is not None and len(steps) < 6:
+        place = ""
+        trace = current.__traceback__
+        while trace is not None:
+            code = trace.tb_frame.f_code
+            place = f" at {PurePath(code.co_filename).name}:{trace.tb_lineno} ({code.co_name})"
+            trace = trace.tb_next
+        steps.append(f"{type(current).__name__}{place}")
+        current = current.__cause__ or current.__context__
+    logger.warning(
+        "Project copy%s failed: %s", f" {copy_id}" if copy_id else "", ", from ".join(steps)
+    )
+
+
+def _raise_safe(error: Exception, *, copy_id: str | None = None) -> NoReturn:
+    if isinstance(error, StoragePressure):
+        # The worker lets the job wait for space and says so.
+        raise error
     if isinstance(error, ProjectCopyError):
+        if error.code in {"copy_graph_invalid", "copy_publication_failed"}:
+            _log_cause(error, copy_id)
         raise project_copy_error(error.code) from None
     if isinstance(error, AccessDenied):
         raise AccessDenied() from None
@@ -520,6 +554,7 @@ def _raise_safe(error: Exception) -> NoReturn:
         raise type(error)(str(error)) from None
     if type(error) is RuntimeError and str(error) == "Job lease is no longer owned by this worker.":
         raise RuntimeError("Job lease is no longer owned by this worker.") from None
+    _log_cause(error, copy_id)
     raise project_copy_error("copy_publication_failed") from None
 
 
@@ -896,6 +931,9 @@ class ProjectCopyWorker:
                 },
                 check=check,
                 progress=copied,
+                reserve=lambda size: reserve_output_space(
+                    self.database, self.paths.artifacts, size, label="project copy"
+                ),
             )
             progress(0.95, "Publishing project copy")
             with self.database.immediate_session() as session:
@@ -950,4 +988,4 @@ class ProjectCopyWorker:
                     # Preserve an uncertain/replaced attempt for the caller's
                     # recovery qualification; never expose an OS path in logs.
                     pass
-            _raise_safe(error)
+            _raise_safe(error, copy_id=str(payload.get("copy_id") or "") or None)

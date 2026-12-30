@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from sqlalchemy import Select, and_, exists, or_, select
+from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
 
 from ..accounts.credential_resources import (
@@ -11,7 +12,7 @@ from ..accounts.credential_resources import (
 )
 from ..accounts.execution_actor import UserActor
 from ..accounts.models import Workspace
-from ..models import Artifact, SessionRecord, UploadSessionRecord, UsageEvent
+from ..models import Artifact, ArtifactEdge, SessionRecord, UploadSessionRecord, UsageEvent
 from ..projects.models import Project
 from .contracts import ProjectAction
 from .project_permissions import validate_project_action
@@ -19,6 +20,10 @@ from .project_visibility import (
     project_ids_for_user,
     workspace_authority,
 )
+
+# The project's kept copy of a voice: the recording, and the recording with its transcript.
+VOICE_RECORDING_ROLES = ("speech_reference_audio", "speech_input")
+_PREVIEW_ROLES = ("source_audio_preview", "waveform_peaks", "waveform_peaks_window")
 
 
 def _project_root_clause(
@@ -129,6 +134,32 @@ def _rootless_visibility_clause(
     )
 
 
+def _without_voice_recordings() -> ColumnElement[bool]:
+    """Everything but the kept voices of a project and what was made to listen to them.
+
+    A project link lets a guest speak with the voice, not take its recording along.
+    Recordings read it through ``speech_inputs``, which does not ask here.
+    A preview of a preview is withheld as well: it may hold the same sound, and
+    no page asks for one.
+    """
+    recording = aliased(Artifact)
+    return and_(
+        Artifact.role.not_in(VOICE_RECORDING_ROLES),
+        or_(
+            Artifact.role.not_in(_PREVIEW_ROLES),
+            ~exists(
+                select(ArtifactEdge.parent_artifact_id)
+                .join(recording, recording.id == ArtifactEdge.parent_artifact_id)
+                .where(
+                    ArtifactEdge.child_artifact_id == Artifact.id,
+                    recording.role.in_((*VOICE_RECORDING_ROLES, *_PREVIEW_ROLES)),
+                )
+                .correlate(Artifact)
+            ),
+        ),
+    )
+
+
 def resource_visibility_clause(
     resource: type[Artifact] | type[UsageEvent] | type[UploadSessionRecord],
     actor: UserActor,
@@ -141,10 +172,13 @@ def resource_visibility_clause(
     this predicate alone is not an authorization grant.
     """
     validated_action = validate_project_action(action)
-    return or_(
+    visible = or_(
         _project_visibility_clause(resource, actor, validated_action),
         _rootless_visibility_clause(resource, actor, validated_action),
     )
+    if resource is Artifact and actor.principal_kind == "project_link":
+        return and_(visible, _without_voice_recordings())
+    return visible
 
 
 __all__ = ["artifact_roots_clause", "resource_visibility_clause"]

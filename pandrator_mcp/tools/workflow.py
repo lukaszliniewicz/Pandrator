@@ -13,6 +13,7 @@ from pydantic import ValidationError
 from ..clients.application import ApplicationClient
 from ..context import McpRuntime
 from ..errors import NextAction, PandratorMcpError
+from ..next_steps import follow_work, missing_input
 from ..results import ToolOutcome
 from ..schemas import (
     CreateDispatchRunInput,
@@ -758,15 +759,20 @@ def plan_workflow(
     recovery = _subtitle_adoption_needed(application.get_workflow(arguments.session_id), arguments.session_id)
     if recovery is not None:
         return recovery
-    plan = application.create_workflow_plan(
-        arguments.session_id,
-        target_stage=arguments.target_stage,
-        overrides=arguments.overrides,
-        expires_in_minutes=arguments.expires_in_minutes,
-        continuation=arguments.continuation,
-        reuse_stages=arguments.reuse_stages,
-        rerun_stages=arguments.rerun_stages,
-    )
+    try:
+        plan = application.create_workflow_plan(
+            arguments.session_id,
+            target_stage=arguments.target_stage,
+            overrides=arguments.overrides,
+            expires_in_minutes=arguments.expires_in_minutes,
+            continuation=arguments.continuation,
+            reuse_stages=arguments.reuse_stages,
+            rerun_stages=arguments.rerun_stages,
+        )
+    except PandratorMcpError as error:
+        raise missing_input(
+            error, application, arguments.session_id, arguments.target_stage
+        ) from error
     return workflow_plan_outcome(plan, view=arguments.view)
 
 
@@ -785,14 +791,6 @@ def execute_workflow_plan(
         result=result,
         work=work,
         next_actions=[
-            NextAction(
-                tool="pandrator_get_work",
-                arguments={
-                    "work_type": "job",
-                    "work_id": work.id,
-                    "include_events": True,
-                },
-                reason="Observe the durable job by its returned work handle.",
-            )
+            follow_work(work.id, reason="Observe the durable job by its returned work handle.")
         ],
     )

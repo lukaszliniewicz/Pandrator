@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import re
 
-_IDEMPOTENCY_KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$")
+from ..schemas.common import IDEMPOTENCY_KEY_PATTERN
+
+_IDEMPOTENCY_KEY = re.compile(IDEMPOTENCY_KEY_PATTERN)
 _AUDIO_EXTENSIONS = frozenset({".wav", ".mp3", ".flac", ".ogg", ".m4a"})
 MAX_AUDIO_IMPORT_BYTES = 16 * 1024 * 1024
 

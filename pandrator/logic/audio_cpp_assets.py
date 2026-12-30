@@ -181,8 +181,8 @@ def _model_lock(path: Path, model_id: str, event: threading.Event | None):
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.with_suffix(".lock").open("a+b") as handle:
-            handle.seek(0)
-            if not handle.read(1):
+            # On Windows nobody can read the byte while another process holds it.
+            if os.fstat(handle.fileno()).st_size == 0:
                 handle.write(b"0")
                 handle.flush()
             while True:

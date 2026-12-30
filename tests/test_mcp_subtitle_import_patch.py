@@ -213,7 +213,8 @@ def test_a_caption_that_cannot_be_read_is_refused_by_number(subtitle_app, conten
     assert failure["code"] == "validation_error"
     assert "Caption 2" in failure["message"]
 
-    preview = _invoke(
+    # Nothing was imported, so the project has no such stage.
+    failed, missing = _invoke(
         subtitle_app.runtime,
         [
             (
@@ -221,8 +222,8 @@ def test_a_caption_that_cannot_be_read_is_refused_by_number(subtitle_app, conten
                 {"session_id": subtitle_app.session_id, "stage": "transcription"},
             )
         ],
-    )[0][1]["result"]
-    assert preview["total_cues"] == 0
+    )[0]
+    assert failed is True and missing["code"] == "not_found"
 
 
 def test_a_patch_without_a_change_field_is_refused(subtitle_app):

@@ -412,8 +412,12 @@ def stage_project_files(
     artifact_ids: Mapping[str, str],
     check: Callable[[], None],
     progress: Callable[[int, int], None] | None = None,
+    reserve: Callable[[int], None] | None = None,
 ) -> StagedProjectFiles:
-    """Copy verified source bytes into one exclusive private attempt directory."""
+    """Copy verified source bytes into one exclusive private attempt directory.
+
+    ``reserve`` gets the size of all files before the first is written.
+    """
     if type(paths) is not DataPaths:
         raise TypeError("A DataPaths instance is required.")
     if not callable(check) or (progress is not None and not callable(progress)):
@@ -423,6 +427,8 @@ def stage_project_files(
     check()
     resolved_sources, total_bytes = _resolve_sources(paths, inputs, check)
     check()
+    if reserve is not None:
+        reserve(total_bytes)
     attempt_path, directory_relative_path, directory_device, directory_inode = (
         _create_attempt_directory(paths, copy_id)
     )

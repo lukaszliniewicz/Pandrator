@@ -834,7 +834,7 @@ class McpEndToEndToolTests(unittest.TestCase):
                 "stability": 0.3,
                 "similarity_boost": 0.8,
                 "style": 0.2,
-                "speed": 3.5,
+                "speed": 1.15,
                 "use_speaker_boost": True,
             }
             outcome = configure_tts(runtime, ConfigureTtsInput(
@@ -862,7 +862,7 @@ class McpEndToEndToolTests(unittest.TestCase):
             application.calls.clear()
             for bad in (
                 {"stability": float("nan")}, {"speed": True},
-                {"speed": 0.24}, {"speed": 4.01},
+                {"speed": 0.69}, {"speed": 1.21},
                 {"style": 1.01}, {"unknown": 1},
                 {"use_speaker_boost": None},
             ):

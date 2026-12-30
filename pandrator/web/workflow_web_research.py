@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from pandrator.logic import llm_handler
 
+from .settings_policy import selected_translation_backend
 from .workflow_text_protocols import ResolveAuxiliaryCredentialProtocol
 
 if TYPE_CHECKING:
@@ -123,11 +124,7 @@ def run_stage_web_research(
     provider_id = str(settings.get("web_research_provider") or "jina").strip().lower()
     if provider_id != "jina":
         raise ValueError(f"Unsupported web research provider: {provider_id}")
-    if (
-        stage == "translation"
-        and str(settings.get("translation_backend") or settings.get("backend") or "llm").lower()
-        != "llm"
-    ):
+    if stage == "translation" and selected_translation_backend(settings) != "llm":
         raise ValueError(
             "Web research currently grounds the LLM translation backend. "
             "Choose the LLM backend or disable web research."

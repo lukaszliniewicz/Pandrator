@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import wave
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
@@ -65,21 +66,35 @@ def topology_case(tmp_path: Path):
         database.dispose()
 
 
+@contextmanager
+def _earlier_version(session, session_id, anchor):
+    """Sounds after a word were taken in every kind of project."""
+    record = session.get(SessionRecord, session_id)
+    kind = record.workflow_kind
+    if anchor["kind"] in {"after_word", "next_pause"}:
+        record.workflow_kind = "audiobook"
+    session.flush()
+    yield
+    record.workflow_kind = kind
+
+
 def _add_cues(database, service, session_id, variant_id, anchors):
     receipts = []
     with database.immediate_session() as session:
         for expected_revision, anchor in enumerate(anchors):
-            receipts.append(
-                service.add_in_session(
-                    session,
-                    session_id,
-                    {
-                        "expected_revision": expected_revision,
-                        "variant_id": variant_id,
-                        "anchor": anchor,
-                    },
+            with _earlier_version(session, session_id, anchor):
+                receipts.append(
+                    service.add_in_session(
+                        session,
+                        session_id,
+                        {
+                            "expected_revision": expected_revision,
+                            "variant_id": variant_id,
+                            "anchor": anchor,
+                            "playback": {"mode": "overlay"},
+                        },
+                    )
                 )
-            )
     return receipts
 
 
@@ -502,23 +517,26 @@ def _fork_source(services):
                 GenerationSegment.plan_revision_id == plan["active_revision_id"]
             )
         )
+    word = {
+        "kind": "after_word",
+        "segment_id": segment_id,
+        "quote": "Hello",
+        "occurrence": 1,
+        "start": 0,
+        "end": 5,
+    }
     with services["database"].immediate_session() as session:
-        services["project_sounds"].add_in_session(
-            session,
-            record.id,
-            {
-                "expected_revision": 0,
-                "variant_id": variant_id,
-                "anchor": {
-                    "kind": "after_word",
-                    "segment_id": segment_id,
-                    "quote": "Hello",
-                    "occurrence": 1,
-                    "start": 0,
-                    "end": 5,
+        with _earlier_version(session, record.id, word):
+            services["project_sounds"].add_in_session(
+                session,
+                record.id,
+                {
+                    "expected_revision": 0,
+                    "variant_id": variant_id,
+                    "anchor": word,
+                    "playback": {"mode": "overlay"},
                 },
-            },
-        )
+            )
         services["project_sounds"].add_in_session(
             session,
             record.id,

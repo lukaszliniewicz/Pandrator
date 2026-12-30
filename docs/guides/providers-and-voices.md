@@ -444,6 +444,17 @@ training directories, incomplete exports, and an existing model ID are
 rejected. User models belong in managed user data, not a versioned service
 source directory.
 
+The files are sent in parts, so their size is not limited by one request. If
+the upload stops, choose the same files again and it goes on from where it
+was; what is left unfinished is removed after a day.
+
+Over the HTTP API, send each file with the chunked upload (`/api/v1/uploads/init`
+without a project, then its chunks), do not complete it, and give the four IDs
+to `POST /api/v1/services/tts/xtts/models` as
+`{"model_id": "...", "upload_ids": [...]}`. A project bundle larger than 1 GB
+is uploaded the same way, completed, and imported with
+`POST /api/v1/session-bundles/import` and `{"upload_id": "..."}`.
+
 ## A speech server of your own
 
 Under **Providers & services → Speech services → External**, an administrator
@@ -610,9 +621,19 @@ key into a prompt, MCP tool argument, target profile, log, or source document.
 ## RVC is a separate transformation
 
 RVC converts generated speech into a trained target voice. It does not replace
-the TTS stage. Pandrator retains the original generated take and the converted
-take so you can compare them. Listen for consonant loss, pitch artifacts,
-noise, and identity drift before selecting the converted result.
+the TTS stage. There are two ways to use it:
+
+- **RVC conversion** in the menu of the Generation page converts recordings you already have: the one
+  chosen for each passage, or those of the run you are looking at. The original
+  stays, so you can compare the two, and another model starts from the original
+  again. Passages without a recording are left out.
+- **Voice conversion (RVC) in the project's voice settings** converts every new
+  recording as it is made. Only the converted recording is kept.
+
+Pandrator asks the RVC service before the first passage. If it cannot be
+reached, the run stops there and says so; if it is lost on the way, the
+recordings converted so far are kept. Listen for consonant loss, pitch
+artifacts, noise, and identity drift before you choose a converted recording.
 
 For how voices enter an audiobook or timed voiceover, continue with
 [your first audiobook](../getting-started/first-audiobook.md) or

@@ -230,7 +230,7 @@ def test_provider_tools_project_safe_scope_and_rootless_poll(
     )
 
     poll_action = next(action for action in outcome.next_actions if action.tool == "pandrator_get_work")
-    assert poll_action.arguments == {"work_id": "job-1", "work_type": "job"}
+    assert poll_action.arguments == {"work_id": "job-1", "work_type": "job", "wait_seconds": 25}
     GetWorkInput.model_validate(poll_action.arguments)
     assert "workspace_id" not in poll_action.arguments
 
@@ -239,11 +239,9 @@ def test_provider_tools_project_safe_scope_and_rootless_poll(
         for action in outcome.next_actions
         if action.tool == "pandrator_get_voice_catalog"
     )
-    expected_action_arguments = (
-        {"workspace_id": expected_workspace}
-        if expected_workspace is not None
-        else {}
-    )
+    expected_action_arguments = {"query": "voice-1", "kind": "managed"}
+    if expected_workspace is not None:
+        expected_action_arguments["workspace_id"] = expected_workspace
     assert catalogue_action.arguments == expected_action_arguments
     assert catalogue_action.reason == expected_reason
 

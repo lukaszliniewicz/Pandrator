@@ -7,6 +7,7 @@
   import type { SettingsPayload } from './api-models';
   import { errorMessage } from './errors';
   import { modalDialog } from './modal-dialog';
+  import OwnerChoice from './OwnerChoice.svelte';
   import WorkspacePane from './WorkspacePane.svelte';
   let blocksOpen = $state(false);
   import { invalidationBus, invalidates } from './invalidation';
@@ -1085,14 +1086,16 @@
                 : 'Direct only where context changes how a line should be spoken.'}
             ></textarea></label
           >
-          <label class="block text-sm"
-            >Analysis model <span class="muted text-xs"
-              >Blank uses the configured default</span
-            ><input
-              class="input mt-1 w-full"
-              bind:value={analysisPreferences[analysisPurpose].model_name}
-              maxlength="255"
-            /></label
+          <OwnerChoice
+            ><label class="block text-sm"
+              >Analysis model <span class="muted text-xs"
+                >Blank uses the configured default</span
+              ><input
+                class="input mt-1 w-full"
+                bind:value={analysisPreferences[analysisPurpose].model_name}
+                maxlength="255"
+              /></label
+            ></OwnerChoice
           >
           <p class="muted text-xs">
             Analysis uses the model above, or the configured default. Passive

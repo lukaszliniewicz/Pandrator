@@ -925,3 +925,79 @@ test('a new page of passages opens at its first passage and says where it is', a
     page.getByLabel('Translation passage 51', { exact: true })
   ).toBeInViewport();
 });
+
+test('the list of links says which ones still work, and why the others do not', async ({
+  page
+}) => {
+  await page.route('**/api/v1/auth/status', async (route) => {
+    const response = await route.fetch();
+    const status = await response.json();
+    await route.fulfill({
+      response,
+      json: {
+        ...status,
+        public_links: { ...status.public_links, enabled: true }
+      }
+    });
+  });
+  const link = (
+    label: string,
+    ended: string | null,
+    change: Record<string, unknown> = {}
+  ) => ({
+    id: crypto.randomUUID(),
+    project_id: PROJECT_ID,
+    label,
+    mode: 'manage_project',
+    created_at: '2026-12-01T10:00:00+00:00',
+    expires_at: '2126-12-08T10:00:00+00:00',
+    revoked_at: null,
+    revision: 1,
+    target_artifact_id: null,
+    target_hash: null,
+    target_revision_number: null,
+    ended,
+    ...change
+  });
+  await page.route('**/api/v1/projects/*/links', (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          link('Working', null),
+          link('Late', 'expired', { expires_at: '2026-12-02T10:00:00+00:00' }),
+          link('Other password', 'password_changed'),
+          link('Taken back', 'revoked', {
+            revoked_at: '2026-12-02T10:00:00+00:00'
+          })
+        ]
+      }
+    })
+  );
+  await page.goto('/');
+  await page.getByLabel('Owner password').fill('pandrator-e2e');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.locator('.app-shell')).toBeVisible();
+  const auth = await (await page.request.get('/api/v1/auth/status')).json();
+  const created = await page.request.post('/api/v1/sessions', {
+    headers: {
+      'X-CSRF-Token': auth.csrf_token,
+      'Idempotency-Key': crypto.randomUUID()
+    },
+    data: { name: 'Links', workflow_kind: 'audiobook', source_language: 'en' }
+  });
+  const { id } = await created.json();
+  await page.goto(`/sessions/${id}`);
+  await page.getByRole('button', { name: /^Share/ }).click();
+  const row = (label: string) =>
+    page.getByRole('listitem').filter({ hasText: label });
+  await expect(row('Working')).toContainText('Expires');
+  await expect(row('Late')).toContainText('Expired');
+  await expect(row('Other password')).toContainText(
+    'the password of the person who created it has changed'
+  );
+  await expect(
+    row('Taken back').getByRole('button', { name: /Taken back/ })
+  ).toBeDisabled();
+  // This project has no translation to review.
+  await expect(page.getByLabel('Link access')).toHaveValue('manage_project');
+});

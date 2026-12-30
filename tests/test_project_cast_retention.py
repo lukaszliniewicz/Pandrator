@@ -11,6 +11,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import event, func, select
 
+from pandrator.logic import network_reach
 from pandrator.web import generation_controls as controls
 from pandrator.web import models as m
 from pandrator.web import project_cast_settings as writer
@@ -629,8 +630,10 @@ def test_denied_admission_never_prepares_bytes(project, monkeypatch, denial):
     assert input_paths(p) == [] and references(p) == {} and cast_receipts(p) == 0
 
 
-def test_selected_custom_profile_alias_is_an_active_compatible_cast_service(project):
+def test_selected_custom_profile_alias_is_an_active_compatible_cast_service(project, monkeypatch):
     p, r = project, project.r
+    # Saving a service asks where its name leads.
+    monkeypatch.setattr(network_reach, "resolved_addresses", lambda _host, _port: ["1.1.1.1"])
     body(
         put(
             r.f.users.owner,

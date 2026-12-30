@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from pandrator.logic.speech_performance import resolve_capabilities
+from pandrator.logic.tts_service_identity import normalize_service_id
 from pandrator.runtime import DataPaths
 
 from .access.contracts import AccessContext, ProjectAction
@@ -26,9 +27,11 @@ from .generation_cast_runtime import (
 )
 from .idempotency import IdempotencyService
 from .models import ApiIdempotency
+from .project_choices import acts_for_guest
 from .project_speech_reference_capture import (
     ProjectSpeechReferenceCapture,
     capture_project_speech_reference,
+    kept_twin,
     prepare_project_speech_reference,
     publish_project_speech_reference,
 )
@@ -75,6 +78,21 @@ def _retained_selection(settings: dict[str, Any]) -> tuple[dict[str, Any], dict[
     )
 
 
+def same_choice_hashes(selector: dict[str, Any], settings: dict[str, Any]) -> frozenset[str]:
+    """This choice of a voice under every name its service goes by.
+
+    The settings keep the id of a service. A run that was started step by step has
+    its display name instead, and a connection of one's own is an endpoint there.
+    """
+    service = str(settings.get("service") or settings.get("tts_service") or "")
+    names = {selector["service"], service}
+    if normalize_service_id(service) in {"custom", "openai_compatible"}:
+        names.add(str(settings.get("openai_audio_endpoint") or ""))
+    return frozenset(
+        speech_reference_selector_hash({**selector, "service": name}) for name in names if name
+    )
+
+
 def bind_project_tts_reference(
     session: Session, session_id: str, snapshot: dict[str, Any], *,
     _missing_selection: MissingSpeechSelection | None = None,
@@ -110,10 +128,11 @@ def bind_project_tts_reference(
         return
     selector, selected = selection
     selector_hash = speech_reference_selector_hash(selector)
+    same_choice = same_choice_hashes(selector, settings)
     guard(session)
     if saved_binding is not None and (
         (saved_binding["model"], saved_binding["voice"]) != (selected["model"], selected["voice"])
-        or settings[PROJECT_SPEECH_SELECTOR_KEY] != selector_hash
+        or settings[PROJECT_SPEECH_SELECTOR_KEY] not in same_choice
     ):
         # A new alternate model/voice must not inherit its source run's input.
         saved_binding = None
@@ -134,12 +153,14 @@ def bind_project_tts_reference(
         # Source compatibility belongs only to an unchanged carried pin/binding.
         settings.pop(PROJECT_SPEECH_SOURCE_KEY, None)
         stored = get_project_speech_reference(session, session_id, "tts", authorization_guard=guard)
-        if stored is not None and stored.selector_hash != selector_hash:
+        if stored is not None and stored.selector_hash not in same_choice:
             stored = None
         if stored is not None and saved_reference_gained_transcript(
             session, owner, selector, selected, stored.binding, stored.pin, _proofs=proofs
         ):
             stored, replaced = None, True
+        if stored is None and acts_for_guest():
+            stored = kept_twin(session, session_id, selector, "audio_cpp", selected["model"], guard)
         if stored is None:
             fresh = _missing_selection(session, selector, selected) if _missing_selection else None
             if fresh is not None:
@@ -282,7 +303,16 @@ def write_project_tts_settings(
                 return ProjectTtsSettingsWrite(body, status, True)
         mutate = workspace_settings.patch if patch else workspace_settings.update
         result = mutate(session_id, "tts", expected_revision, value, db_session=session)
-        if capture is not None:
+        previous = get_project_speech_reference(
+            session, session_id, "tts", authorization_guard=guard
+        )
+        needs_no_files = capture is None or (
+            capture.core_capture is not None and not capture.core_capture.requires_files
+        )
+        if needs_no_files and acts_for_guest() and previous is not None and previous.pin:
+            # A guest cannot fetch the voice again, so the project's copy stays for the way back.
+            pass
+        elif capture is not None:
             current, _digest = workspace_settings.resolve_in_session(session, session_id, ["tts"])
             selection = _retained_selection(current["tts"])
             if selection is None:
@@ -293,15 +323,11 @@ def write_project_tts_settings(
                 session, paths, capture, prepared, settings=selection[1],
                 authorization_guard=guard, source_authorization_guard=source_guard,
             )
-        else:
-            previous = get_project_speech_reference(
-                session, session_id, "tts", authorization_guard=guard
+        elif previous is not None:
+            clear_project_speech_reference(
+                session, session_id, "tts", expected_revision=previous.revision,
+                authorization_guard=guard,
             )
-            if previous is not None:
-                clear_project_speech_reference(
-                    session, session_id, "tts", expected_revision=previous.revision,
-                    authorization_guard=guard,
-                )
         if reservation is not None:
             assert idempotency is not None
             idempotency.complete(

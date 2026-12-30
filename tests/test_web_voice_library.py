@@ -980,7 +980,7 @@ class VoiceLibraryApiTests(unittest.TestCase):
         def normalize(command, **_kwargs):
             Path(command[-1]).write_bytes(source_path.read_bytes())
 
-        with mock.patch("pandrator.web.workflow_handlers.subprocess.run", side_effect=normalize):
+        with mock.patch("pandrator.web.workflow_voice.run_media_process", side_effect=normalize):
             result = extension["workflow_handlers"].normalize_voice_recording(
                 {"voice_id": voice_id, "source_artifact_id": source.id,
                  "replace_sample_id": sample_ids[0], "expected_voice_revision": 1},
@@ -2014,7 +2014,7 @@ class VoiceProviderPublishTests(unittest.TestCase):
             finally:
                 database.dispose()
 
-    def test_qwen_preflight_republishes_a_stale_managed_voice_once(self):
+    def test_qwen_preflight_names_a_managed_voice_the_server_no_longer_has(self):
         with tempfile.TemporaryDirectory() as directory:
             paths = prepare_web_test_data_root(directory)
             database = Database(paths.database)
@@ -2034,8 +2034,6 @@ class VoiceProviderPublishTests(unittest.TestCase):
                         },
                     )
                     session.add(voice)
-                    session.flush()
-                    voice_id = voice.id
                 handler = WorkflowHandlers(database, paths)
                 verified = set()
                 with (
@@ -2052,34 +2050,18 @@ class VoiceProviderPublishTests(unittest.TestCase):
                     ),
                     mock.patch.object(handler, "publish_voice") as publish,
                 ):
-                    handler._ensure_qwen_cloned_voice(
-                        {
-                            "service": "Qwen3 TTS",
-                            "model": "Voice Cloning",
-                            "voice": "My_narrator",
-                        },
-                        base_url="http://127.0.0.1:8042",
-                        verified=verified,
-                        cancel_event=threading.Event(),
-                    )
-                    handler._ensure_qwen_cloned_voice(
-                        {
-                            "service": "Qwen3 TTS",
-                            "model": "Voice Cloning",
-                            "voice": "My_narrator",
-                        },
-                        base_url="http://127.0.0.1:8042",
-                        verified=verified,
-                        cancel_event=threading.Event(),
-                    )
-
-                publish.assert_called_once()
-                self.assertEqual(voice_id, publish.call_args.args[0]["voice_id"])
-                self.assertEqual("kobold_qwen", publish.call_args.args[0]["service_id"])
-                self.assertEqual(
-                    [[publish.call_args.args[0]["workspace_id"], "my_narrator"]],
-                    [json.loads(key) for key in verified],
-                )
+                    with self.assertRaisesRegex(ValueError, "Qwen voice 'My_narrator'.*Voice Library"):
+                        handler._ensure_qwen_cloned_voice(
+                            {
+                                "service": "Qwen3 TTS",
+                                "model": "Voice Cloning",
+                                "voice": "My_narrator",
+                            },
+                            base_url="http://127.0.0.1:8042",
+                            verified=verified,
+                        )
+                publish.assert_not_called()
+                self.assertEqual(set(), verified)
             finally:
                 database.dispose()
 
@@ -2096,7 +2078,7 @@ class VoiceProviderPublishTests(unittest.TestCase):
                             {"id": "kobo", "type": "cloned", "model": "Voice Cloning"}
                         ],
                     ),
-                    self.assertRaisesRegex(ValueError, "no managed sample"),
+                    self.assertRaisesRegex(ValueError, "Add a voice with a recording"),
                 ):
                     handler._ensure_qwen_cloned_voice(
                         {
@@ -2106,7 +2088,6 @@ class VoiceProviderPublishTests(unittest.TestCase):
                         },
                         base_url="http://127.0.0.1:8042",
                         verified=set(),
-                        cancel_event=threading.Event(),
                     )
             finally:
                 database.dispose()

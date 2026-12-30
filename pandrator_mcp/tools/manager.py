@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 
 from ..context import McpRuntime
 from ..errors import NextAction, UserConsentRequirement
+from ..next_steps import follow_work
 from ..results import ToolOutcome
 from ..schemas import (
     ControlRuntimeInput,
@@ -607,18 +608,8 @@ def execute_component_plan(
         result=operation,
         work=work,
         next_actions=[
-            NextAction(
-                tool="pandrator_get_work",
-                arguments={
-                    "work_type": "manager_operation",
-                    "work_id": work.id,
-                    "include_events": True,
-                },
-                reason=(
-                    "Observe the durable Manager operation by its "
-                    "returned handle."
-                ),
-            )
+            follow_work(work.id, work_type="manager_operation", reason=("Observe the durable Manager operation by its "
+                    "returned handle."))
         ],
     )
 

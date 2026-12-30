@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import Field, field_validator, model_validator
 
-from .common import ToolInput
+from .common import IdempotencyKey, ToolInput
 
 _SAFE_KEY = r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$"
 EvidenceRoute = Literal[
@@ -31,11 +31,7 @@ class RequestSubtitleEvidenceInput(ToolInput):
     padding_before_ms: int = Field(default=2_000, ge=0, le=15_000)
     padding_after_ms: int = Field(default=2_000, ge=0, le=15_000)
     force_refresh: bool = False
-    idempotency_key: str = Field(
-        min_length=8,
-        max_length=200,
-        pattern=_SAFE_KEY,
-    )
+    idempotency_key: IdempotencyKey
 
     @field_validator("routes")
     @classmethod
@@ -83,11 +79,7 @@ class ResolveSubtitleEvidenceInput(ToolInput):
     text: str | None = Field(default=None, max_length=16_000)
     note: str = Field(default="", max_length=4_000)
     expected_revision: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$", strict=True)
-    idempotency_key: str = Field(
-        min_length=8,
-        max_length=200,
-        pattern=_SAFE_KEY,
-    )
+    idempotency_key: IdempotencyKey
 
     @model_validator(mode="after")
     def validate_resolution(self) -> "ResolveSubtitleEvidenceInput":

@@ -424,6 +424,13 @@ class SubtitleReviewRequest(StrictModel):
     expected_revision: int = Field(ge=0)
     segments: list[SubtitleSegmentInput] = Field(min_length=1)
     dry_run: StrictBool = False
+    replace_document: StrictBool = Field(
+        default=False,
+        description=(
+            "These captions come from a file and replace the stage's document as a "
+            "new revision, with passages of their own. Not with source_artifact_id."
+        ),
+    )
 
 
 class SubtitlePassageInput(StrictModel):
@@ -577,8 +584,22 @@ class BundleExportRequest(StrictModel):
 
 
 class BundleImportRequest(StrictModel):
-    source_artifact_id: str
+    source_artifact_id: str | None = None
+    upload_id: str | None = Field(default=None, min_length=1, max_length=80)
     name: str | None = Field(default=None, min_length=1, max_length=255)
+
+    @model_validator(mode="after")
+    def one_bundle(self):
+        if (self.source_artifact_id is None) == (self.upload_id is None):
+            raise ValueError("Give either source_artifact_id or upload_id.")
+        return self
+
+
+class XttsModelFromUploads(StrictModel):
+    """The four bundle files, each sent with the chunked upload and not completed."""
+
+    model_id: str = Field(min_length=1, max_length=512)
+    upload_ids: list[str] = Field(min_length=4, max_length=4)
 
 
 class SourceUrlRequest(StrictModel):
@@ -2124,6 +2145,7 @@ SCHEMA_MODELS = {
         SettingUpdate,
         BundleExportRequest,
         BundleImportRequest,
+        XttsModelFromUploads,
         SourceUrlRequest,
         SourceReuseRequest,
         SessionSettingsUpdate,

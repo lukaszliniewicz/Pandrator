@@ -464,6 +464,17 @@ class QuickTranscriptionToolTests(unittest.TestCase):
             application.calls,
         )
 
+    def test_the_step_that_reads_a_transcript_keeps_the_chosen_format(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runtime = _runtime(Path(directory), _Application())
+            for chosen in ("srt", "json", "txt"):
+                with self.subTest(chosen=chosen):
+                    action = get_transcription(
+                        runtime, GetTranscriptionInput(id="t-1", format=chosen)
+                    ).next_actions[0]
+                    self.assertEqual("pandrator_transcription_result", action.tool)
+                    self.assertEqual({"id": "t-1", "format": chosen}, action.arguments)
+
     def test_unsupported_filename_is_rejected_before_open_or_hash(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

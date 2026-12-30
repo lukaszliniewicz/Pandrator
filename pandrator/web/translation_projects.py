@@ -39,9 +39,9 @@ from .outcome_plans import derive_legacy_outcome
 from .projects.identity import session_project, sync_project_name
 from .review_holds import live_holds_for_branch
 from .session_forks import SessionForkService
-from .settings_policy import RevisionConflict, stable_hash
+from .settings_policy import RevisionConflict
 from .source_management import ACTIVE_JOB
-from .workspace_settings import WorkspaceSettingsService
+from .workspace_settings import WorkspaceSettingsService, branch_settings_hash
 
 TRANSLATION_PROJECT_CREATE_JOB_KIND = "translation_project.create"
 
@@ -968,7 +968,7 @@ def create_branches_in_session(
             return {
                 "revision": snapshot["revision"],
                 "global_revision": snapshot["global_revision"],
-                "settings_hash": stable_hash(snapshot["effective"]),
+                "settings_hash": branch_settings_hash(snapshot),
             }
         cloned.metadata_json = {
             **(cloned.metadata_json or {}),

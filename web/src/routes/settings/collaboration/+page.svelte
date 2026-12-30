@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AllowedAddresses from '$lib/AllowedAddresses.svelte';
   import { appState } from '$lib/app-state.svelte';
   import { workspaceApi } from '$lib/workspace-api';
   import { errorMessage } from '$lib/errors';
@@ -45,6 +46,7 @@
           Sign out and sign in again to approve creating and joining workspaces.
         </p>{/if}
     </section>
+    <AllowedAddresses />
   {:else}
     <section class="surface mt-6 rounded-2xl p-6">
       <h2 class="text-xl font-semibold">Use Pandrator with a small team</h2>

@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, BinaryIO, Callable, Sequence
 
 from pandrator.logic.ffprobe_answer import read_ffprobe_json
+from pandrator.logic.job_failures import without_ffmpeg_banner
 from pandrator.logic.media_input_policy import (
     LOCAL_MEDIA_INPUT_OPTIONS,
     MEDIA_PROBE_TIMEOUT_SECONDS,
@@ -223,7 +224,9 @@ def run_media_process(
         stderr = stderr_file.read().decode("utf-8", errors="replace")
         result = MediaProcessResult(process.returncode or 0, stdout, stderr)
         if result.returncode:
-            detail = stderr.strip()[-4000:] or "No diagnostic output was produced."
+            detail = (
+                without_ffmpeg_banner(stderr)[-4000:] or "No diagnostic output was produced."
+            )
             raise MediaProcessError(
                 f"{Path(normalized[0]).name or normalized[0]} exited with code "
                 f"{result.returncode}: {detail}"

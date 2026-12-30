@@ -49,12 +49,12 @@ def preview_speech_selection_batch(
                 tool="pandrator_apply_speech_selection_batch",
                 arguments={
                     "session_id": arguments.session_id,
-                    "changes": changes,
                     "expected_preview_revision": preview_revision,
                     "idempotency_key": apply_key,
                 },
                 reason=(
-                    "Apply these exact codepoint selections only after reviewing the batch preview."
+                    "After reviewing the preview, apply it: send the same changes you previewed, "
+                    "unchanged, as changes."
                 ),
             )
         )

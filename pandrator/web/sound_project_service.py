@@ -17,6 +17,7 @@ from .models import GenerationSegment
 from .sound_project_commands import (
     assert_revision,
     latest_cues,
+    lower_music,
     new_cue,
     normalize_placement,
     require_variant,
@@ -25,7 +26,12 @@ from .sound_project_commands import (
 from .sound_project_models import ProjectSoundPlan
 from .sound_project_queries import cue_rows, cue_summary, current_header, plan_header
 from .sound_project_revisions import placed_cues
-from .sound_project_schemas import SoundCueCreate, SoundCueUpdate, SoundPlanRestore
+from .sound_project_schemas import (
+    WORD_ANCHORS,
+    SoundCueCreate,
+    SoundCueUpdate,
+    SoundPlanRestore,
+)
 
 
 class ProjectSoundService:
@@ -89,10 +95,12 @@ class ProjectSoundService:
         record, old, active, cues = self._editable(
             session, session_id, request.expected_revision
         )
-        require_variant(session, request.variant_id, session_id=session_id)
+        variant = require_variant(session, request.variant_id, session_id=session_id)
         anchor, playback, status = normalize_placement(
             session, request.anchor, request.playback, record.workflow_kind, active
         )
+        if "gain_db" not in request.playback.model_fields_set:
+            lower_music(variant, playback)
         cue = new_cue(request.variant_id, anchor, playback, request.included, status)
         cues.append(cue)
         plan = write_version(session, session_id, old, active, cues)
@@ -121,12 +129,17 @@ class ProjectSoundService:
         if request.anchor is not None or request.playback is not None:
             original_anchor = deepcopy(cue["anchor_json"])
             original_status = cue["placement_status"]
-            anchor_input = request.anchor or self._public_anchor(cue["anchor_json"])
+            stored_anchor = self._public_anchor(cue["anchor_json"])
+            anchor_input = request.anchor or stored_anchor
             playback_input = request.playback or self._playback(cue["playback_json"])
+            same_place = anchor_input == stored_anchor
+            included = cue["included"] if request.included is None else request.included
             anchor, playback, status = normalize_placement(
-                session, anchor_input, playback_input, record.workflow_kind, active
+                session, anchor_input, playback_input, record.workflow_kind, active,
+                included=not same_place or included,
             )
-            if request.anchor is None:
+            # An assistant may send the place with every change, also when only the gain differs.
+            if same_place:
                 retain_resolution = playback["mode"] == cue["playback_json"].get("mode")
                 anchor.update(
                     {
@@ -135,7 +148,11 @@ class ProjectSoundService:
                         if key.startswith("origin_") or (key == "resolution" and retain_resolution)
                     }
                 )
-                if retain_resolution:
+                # A place found for a word stays; saving another kind of place
+                # on purpose makes it ready again.
+                if retain_resolution and (
+                    request.anchor is None or anchor_input.kind in WORD_ANCHORS
+                ):
                     status = original_status
             cue.update(anchor_json=anchor, playback_json=playback, placement_status=status)
         if request.included is not None:

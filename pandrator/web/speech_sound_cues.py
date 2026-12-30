@@ -16,6 +16,7 @@ from pandrator.logic.speech_sound_markup import (
 from .sound_project_commands import (
     assert_revision,
     latest_cues,
+    lower_music,
     normalize_placement,
     require_variant,
     validate_sound_cue_workspaces,
@@ -169,7 +170,7 @@ def propose(
         old = by_id.get(marker.cue)
         if old is not None and marker.cue not in represented_ids:
             raise ValueError("A sound marker cannot edit a cue outside this representable segment.")
-        require_variant(session, marker.variant, session_id=session_id)
+        variant = require_variant(session, marker.variant, session_id=session_id)
         if old is not None:
             previous_marker = marker_for_cue(old, segment_id, text)
             anchor = (
@@ -202,6 +203,7 @@ def propose(
             anchor_json, playback_json, status = normalize_placement(
                 session, anchor, SoundPlayback(), record.workflow_kind, active
             )
+            lower_music(variant, playback_json)
             additions.append({
                 "logical_id": marker.cue,
                 "variant_id": marker.variant,

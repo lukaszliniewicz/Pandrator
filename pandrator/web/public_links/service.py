@@ -24,7 +24,12 @@ from ..database import Database
 from ..model_base import utcnow
 from ..models import AppSetting, Artifact, Document, DocumentRevision
 from ..workspace_settings import WorkspaceSettingsService
-from .authorization import aware, require_link_in_session, require_project_link_governance
+from .authorization import (
+    aware,
+    link_ended,
+    require_link_in_session,
+    require_project_link_governance,
+)
 from .contracts import (
     LINK_SCOPES,
     SETTING_KEY,
@@ -33,6 +38,7 @@ from .contracts import (
     RedeemedProjectLink,
 )
 from .models import ProjectLink, ProjectLinkSession
+from .withdrawal import revoke_link_sessions
 
 if TYPE_CHECKING:
     from ..audit import AuditService
@@ -148,24 +154,6 @@ class PublicLinkService:
             metadata={"revision": revision, "mode": mode},
         )
 
-    @staticmethod
-    def _revoke_sessions(session: Session, link_ids: list[str]) -> None:
-        if not link_ids:
-            return
-        session.execute(
-            update(BrowserAuthSession)
-            .where(
-                BrowserAuthSession.id.in_(
-                    select(ProjectLinkSession.browser_session_id).where(
-                        ProjectLinkSession.link_id.in_(link_ids)
-                    )
-                ),
-                BrowserAuthSession.revoked_at.is_(None),
-            )
-            .values(revoked_at=utcnow())
-            .execution_options(synchronize_session=False)
-        )
-
     def configure(
         self,
         context: AccessContext,
@@ -202,7 +190,7 @@ class PublicLinkService:
                     )
                     .execution_options(synchronize_session=False)
                 )
-                self._revoke_sessions(session, ids)
+                revoke_link_sessions(session, ids)
             self._audit(session, context, "public.links.configure", SETTING_KEY, row.revision)
             session.flush()
             return self._settings(session)
@@ -250,7 +238,7 @@ class PublicLinkService:
             self._manager(session, context, project_id, write=False)
             return {
                 "items": [
-                    self._descriptor(link)
+                    self._descriptor(link) | {"ended": link_ended(session, link)}
                     for link in session.scalars(
                         select(ProjectLink)
                         .where(ProjectLink.project_id == project_id)
@@ -407,7 +395,7 @@ class PublicLinkService:
             if link.revoked_at is None:
                 link.revoked_at = utcnow()
                 link.revision += 1
-                self._revoke_sessions(session, [link.id])
+                revoke_link_sessions(session, [link.id])
                 self._audit(
                     session, context, "public.link.revoke", link.id, link.revision, link.mode
                 )

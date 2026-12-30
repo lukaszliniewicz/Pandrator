@@ -78,8 +78,12 @@
   let session = $state<SessionRecord | null>(null);
   let outputProfile = $state<SettingsPayload | null>(null);
   let liveExportProfile = $state<ExportProfile | null>(null);
+  // A run, the recordings chosen now whichever run made them, or '' for audio
+  // that was assembled before.
+  const CURRENT_RECORDINGS = 'current';
   let selectedRunId = $state('');
   let runChosen = false;
+  let audioDescribed: Promise<void> = Promise.resolve();
   let listCut = $state(false);
   let settingsFailure = $state<{ reason: string; again: () => void } | null>(
     null
@@ -113,6 +117,17 @@
     outputProfile?.context && typeof outputProfile.context === 'object'
       ? (outputProfile.context as Record<string, unknown>)
       : {}
+  );
+  const currentRecordings = $derived(
+    session?.workflow_kind === 'subtitles'
+      ? undefined
+      : exportAudio?.current_recordings
+  );
+  const currentComplete = $derived(
+    Boolean(currentRecordings?.passages && !currentRecordings.without_recording)
+  );
+  const currentOffered = $derived(
+    Boolean(currentRecordings?.passages) || selectedRunId === CURRENT_RECORDINGS
   );
   // The runs the Audio version select below offers, in the same order.
   const selectableRuns = $derived(
@@ -284,11 +299,13 @@
     // Naming the version is a hint: the page does not wait for it, a failed
     // read shows nothing, and it is published as soon as it answers, so a
     // slow or failed sibling read neither delays nor holds it back.
-    void generationApi
+    audioDescribed = generationApi
       .exportAudio(sessionId)
       .catch(() => null)
       .then((described) => {
-        if (audioRevision === exportAudioRevision) exportAudio = described;
+        if (audioRevision !== exportAudioRevision) return;
+        exportAudio = described;
+        if (session) preselectAudio();
       });
     const [
       artifactPayload,
@@ -347,19 +364,23 @@
     listCut = artifactPayload.items.length >= 300;
     session = sessionPayload;
     outputProfile = settingsPayload;
-    // Chosen once, and again only if the chosen one is gone: "none" is a choice.
-    if (
-      selectedRunId
-        ? !historyRuns.some((item) => item.id === selectedRunId)
-        : !runChosen
-    ) {
-      selectedRunId =
-        historyRuns.find(
-          (item) => item.status === 'completed' || item.audio_version
-        )?.id ?? '';
-      selectedRunVersionId = '';
-      runChosen = Boolean(selectedRunId);
-    }
+    preselectAudio();
+  }
+  /** The recordings somebody chose come first; a choice made here is kept while it exists. */
+  function preselectAudio() {
+    // What the recordings are could not be read: the choice stays as it is.
+    if (selectedRunId === CURRENT_RECORDINGS && !exportAudio) return;
+    const present =
+      selectedRunId === CURRENT_RECORDINGS
+        ? currentComplete
+        : !selectedRunId ||
+          historyRuns.some((item) => item.id === selectedRunId);
+    if (runChosen && present) return;
+    selectedRunId = currentComplete
+      ? CURRENT_RECORDINGS
+      : (selectableRuns[0]?.id ?? '');
+    selectedRunVersionId = '';
+    runChosen = false;
   }
   async function assemble() {
     if (subtitleChoiceIssue) {
@@ -374,8 +395,11 @@
     busy = true;
     error = '';
     try {
+      // What is preselected depends on it, and it never fails.
+      await audioDescribed;
       const selected = selectedRun;
       const exportRunId = selected?.id ?? '';
+      const exportsCurrent = selectedRunId === CURRENT_RECORDINGS;
       const exportSide = selected?.audio_version ? audioVersionSide : 'after';
       const savedProfile = await saveProfile();
       const effective = savedProfile.output ?? {};
@@ -435,6 +459,7 @@
       if (
         usesGeneratedAudio &&
         !exportRunId &&
+        !exportsCurrent &&
         !artifacts.some(
           (item) =>
             (item.role === 'assembled_audio' ||
@@ -445,13 +470,20 @@
         throw new Error(
           'Assemble the current recordings in Generation before exporting.'
         );
-      const needsAssembly = usesGeneratedAudio && Boolean(exportRunId);
-      const label = selected?.label ?? 'the selected version';
+      const needsAssembly =
+        usesGeneratedAudio && (Boolean(exportRunId) || exportsCurrent);
+      const label = exportsCurrent
+        ? 'your current recordings'
+        : (selected?.label ?? 'the selected version');
       const job = await sessionApi.runStage(sessionId, 'export', {
         ...runOverride,
-        ...(needsAssembly || usesHistoricalText
-          ? { generation_run_id: exportRunId, audio_version_side: exportSide }
-          : {})
+        ...(exportsCurrent
+          ? needsAssembly
+            ? { current_recordings: true }
+            : {}
+          : needsAssembly || usesHistoricalText
+            ? { generation_run_id: exportRunId, audio_version_side: exportSide }
+            : {})
       });
       exportJobs = [
         job,
@@ -784,7 +816,7 @@
       </p>
     </div>
     <div class="flex flex-wrap items-end gap-2">
-      {#if historyRuns.length && session?.workflow_kind !== 'subtitles'}<label
+      {#if (historyRuns.length || currentOffered) && session?.workflow_kind !== 'subtitles'}<label
           class="text-xs font-semibold"
           >Audio version<select
             bind:value={selectedRunId}
@@ -795,8 +827,15 @@
               audioVersionSide = 'after';
             }}
             class="input mt-1 block max-w-sm"
-            ><option value="">Do not select generated audio</option
-            >{#each selectableRuns as item}<option value={item.id}
+            >{#if currentOffered}<option
+                value={CURRENT_RECORDINGS}
+                disabled={Boolean(currentRecordings?.without_recording)}
+                >Your current recordings{currentRecordings?.without_recording
+                  ? ` · ${currentRecordings.without_recording} missing`
+                  : ''}</option
+              >{/if}{#if !currentComplete}<option value=""
+                >Audio assembled before</option
+              >{/if}{#each selectableRuns as item}<option value={item.id}
                 >{item.label}{item.timing_repair || item.second_pass_skip_reason
                   ? ` · ${generationHistoryStatus(item)}`
                   : ''}</option
@@ -979,7 +1018,9 @@
           <div>
             <dt class="muted text-xs">Audio version</dt>
             <dd class="mt-1 font-medium">
-              {selectedRun?.label ?? 'Current assembled recordings'}
+              {selectedRunId === CURRENT_RECORDINGS
+                ? 'Your current recordings'
+                : (selectedRun?.label ?? 'Audio assembled before')}
               {selectedRun?.audio_version
                 ? ` · ${audioVersionSide === 'before' ? 'Before recast' : 'After recast'}`
                 : ''}
@@ -987,6 +1028,16 @@
             {#if selectedRun?.id}
               <dd class="muted mt-1 font-mono text-xs" title={selectedRun.id}>
                 {selectedRun.id.slice(0, 8)}
+              </dd>
+              {#if currentComplete}
+                <dd class="muted mt-1 text-xs">
+                  As this run recorded it. Recordings you chose by hand
+                  afterwards are left out.
+                </dd>
+              {/if}
+            {:else if selectedRunId === CURRENT_RECORDINGS}
+              <dd class="muted mt-1 text-xs">
+                Every passage with the recording you chose for it.
               </dd>
             {:else if exportAudioHint && intendedExport.usesGeneratedAudio}
               <dd

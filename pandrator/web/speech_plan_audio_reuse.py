@@ -21,6 +21,7 @@ from .pronunciations import (
     pronunciation_backend,
 )
 from .settings_policy import adapt_runtime_settings
+from .voice_conversion import new_recording_conversion
 
 _BATCH_SIZE = 500
 # How far back one inheritance pass looks along the plan's own parent chain.
@@ -368,13 +369,6 @@ def _source_document(
     ):
         return False, None
     return True, None
-
-
-def _rvc_requested(snapshot: dict[str, Any]) -> bool:
-    selected = snapshot.get("selected_segment_override") or {}
-    global_rvc = snapshot.get("rvc") or {}
-    selected_rvc = selected.get("rvc") or {} if isinstance(selected, dict) else {}
-    return bool(global_rvc.get("enabled")) or bool(selected_rvc.get("enabled"))
 
 
 def _active_takes(
@@ -787,7 +781,7 @@ def inherit_rebuilt_plan_audio(
     parent_document = _source_document(
         session, ancestors[0][0], target_revision, plan, other_document=ancestors[0][2]
     )
-    if _rvc_requested(snapshot):
+    if new_recording_conversion(snapshot):
         reasons[
             "rvc_enabled" if parent_document[0] else "source_document_changed"
         ] += len(pending)

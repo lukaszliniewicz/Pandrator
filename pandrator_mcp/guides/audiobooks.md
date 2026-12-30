@@ -41,7 +41,8 @@ without first writing a temporary host file. Its normal stages are:
    under `chosen_run`; when `chosen_run.output_generation_run_id` is set, that
    run holds the audio: choose it only when `chosen_run.output_run_exportable`
    is true, and otherwise treat it as a non-exportable run by its
-   `output_run_status`.
+   `output_run_status`. With `current_recordings=true` the status is `named`
+   when that audio exists and `will_be_made` when the export assembles it first.
 
 Whole-document speech optimization and generation-time batch optimization are
 alternative places to perform the same kind of transformation. Review the plan
@@ -92,6 +93,9 @@ exports are different artifacts; generation does not imply final assembly.
 
 For deterministic speech-block review, use `pandrator_list_generation_segments`
 to inspect provenance, alignment groups, and the active plan revision. Apply
+The list is short by default: 25 blocks, each with its chosen take
+(`effective_take`). Give `segment_ids` with `view="full"` or `fields=["takes"]`
+to see every take of a block, and `view="full"` for voices and provenance. Apply
 only typed immutable topology edits with
 `pandrator_revise_speech_block_plan` (split, merge, restore, or resegment), then follow
 its next action to re-list the new revision. To find what needs a look, list with

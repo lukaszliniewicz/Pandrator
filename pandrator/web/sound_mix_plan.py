@@ -8,6 +8,18 @@ import math
 from collections import defaultdict
 from typing import Any
 
+# A sound that is cut off at the end of the recording fades out over this time.
+END_FADE_SECONDS = 2.0
+
+
+class SoundClipError(ValueError):
+    """A sound that cannot be placed. ``reason`` continues a sentence with its name."""
+
+    def __init__(self, cue_id: str, reason: str) -> None:
+        super().__init__(f"The sound {cue_id} {reason}")
+        self.cue_id = cue_id
+        self.reason = reason
+
 
 def _integer(value: Any, name: str, *, minimum: int = 0) -> int:
     if type(value) is not int or value < minimum:
@@ -78,12 +90,16 @@ def _normalize_clip(raw: dict[str, Any], base_frames: int) -> dict[str, Any]:
     raw_trim_end = raw.get("trim_end_frame")
     trim_end = source_frames if raw_trim_end is None else _integer(raw_trim_end, "trim_end_frame")
     if trim_start >= trim_end or trim_end > source_frames:
-        raise ValueError("Clip trims must select a non-empty range within source_frames.")
+        raise SoundClipError(
+            cue_id, "has nothing left after trimming. Check its start and end in Sounds & Music."
+        )
     trim_frames = trim_end - trim_start
     fade_in = _integer(raw.get("fade_in_frames", 0), "fade_in_frames")
     fade_out = _integer(raw.get("fade_out_frames", 0), "fade_out_frames")
     if fade_in > trim_frames or fade_out > trim_frames:
-        raise ValueError("Fade lengths cannot exceed the trimmed clip duration.")
+        raise SoundClipError(
+            cue_id, "is shorter than its fade. Shorten the fade in Sounds & Music."
+        )
 
     return {
         "cue_id": cue_id,
@@ -205,13 +221,22 @@ def build_sound_mix_plan(
             if item["base_frame"] <= clip["anchor_frame"]
         )
         start = anchor_output + clip["offset_frames"]
-        end = start + clip["trim_end_frame"] - clip["trim_start_frame"]
         if start < 0:
-            raise ValueError("Overlay clips cannot start before frame zero.")
-        if fixed_timeline and end > base_frames:
-            raise ValueError("A fixed-timeline overlay must fit within the base duration.")
-        if end > total_frames:
-            raise ValueError("Overlay clips cannot extend beyond the output timeline.")
+            raise SoundClipError(
+                clip["cue_id"],
+                "would start before the recording. Raise its offset in Sounds & Music.",
+            )
+        if start >= total_frames:
+            raise SoundClipError(
+                clip["cue_id"],
+                "would start where the recording ends. Place it earlier"
+                + (
+                    "." if fixed_timeline
+                    else ", or choose Insert so that the recording waits for it."
+                ),
+            )
+        clip = _ended_with_recording(clip, total_frames - start, rate)
+        end = start + clip["trim_end_frame"] - clip["trim_start_frame"]
         resolved_by_index[index] = _resolved_clip(clip, start, end)
 
     resolved_clips = [resolved_by_index[index] for index in range(len(normalized))]
@@ -239,6 +264,32 @@ def build_sound_mix_plan(
     }
     plan_values["mix_signature"] = _signature(signature_inputs)
     return plan_values
+
+
+def _ended_with_recording(clip: dict[str, Any], room: int, rate: int) -> dict[str, Any]:
+    """The clip, or as much of it as fits before the end, faded out."""
+    cut = clip["trim_end_frame"] - clip["trim_start_frame"] - room
+    if cut <= 0:
+        return clip
+    fade_out = max(clip["fade_out_frames"], min(cut, round(END_FADE_SECONDS * rate)))
+    return {
+        **clip,
+        "trim_end_frame": clip["trim_start_frame"] + room,
+        "fade_in_frames": min(clip["fade_in_frames"], room),
+        "fade_out_frames": min(fade_out, room),
+    }
+
+
+def shortened_cues(plan: dict[str, Any], clips: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The sounds that ended with the recording, and how much of each was left out."""
+    wanted = {
+        clip["cue_id"]: clip.get("trim_end_frame") or clip["source_frames"] for clip in clips
+    }
+    return [
+        {"cue_id": clip["cue_id"], "cut_frames": wanted[clip["cue_id"]] - clip["trim_end_frame"]}
+        for clip in plan["clips"]
+        if wanted[clip["cue_id"]] > clip["trim_end_frame"]
+    ]
 
 
 def _resolved_clip(clip: dict[str, Any], start: int, end: int) -> dict[str, Any]:

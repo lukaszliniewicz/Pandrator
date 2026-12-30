@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable
 
-from sqlalchemy import exists, select
+from sqlalchemy import and_, exists, or_, select
 from sqlalchemy.orm import Session
 
 from pandrator.runtime import DataPaths
@@ -190,6 +190,35 @@ def admit_in_session(
     }
 
 
+def _left_out_of_assembly(
+    session: Session, session_id: str, plan_id: str | None, base_artifact_id: str
+) -> str | None:
+    """Why the finished speech has no sounds, as long as the sounds are the same.
+
+    An assembly keeps its speech when the sounds cannot be mixed, and leaves the reason in
+    the result of its job.
+    """
+    result = Job.result_json
+    failed_on = result["sound_mix_plan_id"].as_string()
+    return session.scalar(
+        select(result["sound_mix_error"].as_string())
+        .join(ProjectSoundPlan, ProjectSoundPlan.id == plan_id)
+        .where(
+            Job.session_id == session_id,
+            Job.status == "succeeded",
+            result["artifact_id"].as_string() == base_artifact_id,
+            result["sound_mix_error"].as_string().is_not(None),
+            or_(
+                failed_on == plan_id,
+                # An assembly made before it was noted: the plan has to be older.
+                and_(failed_on.is_(None), Job.finished_at >= ProjectSoundPlan.created_at),
+            ),
+        )
+        .order_by(Job.created_at.desc(), Job.id.desc())
+        .limit(1)
+    )
+
+
 def get_status(
     database: Database,
     session_id: str,
@@ -261,7 +290,10 @@ def get_status(
         latest_artifact = session.scalar(
             artifact_statement.order_by(Artifact.created_at.desc(), Artifact.id.desc()).limit(1)
         )
-        job_statement = select(Job.id, Job.status, Job.result_json, Job.payload_json).where(
+        job_statement = select(
+            Job.id, Job.status, Job.result_json, Job.payload_json, Job.error_message,
+            Job.created_at,
+        ).where(
             Job.session_id == session_id,
             Job.kind == "sound.mix",
             Job.payload_json["sound_plan_id"].as_string() == (plan_id or ""),
@@ -300,7 +332,21 @@ def get_status(
             status = str(latest_job.status)
         else:
             status = "idle"
+        error = latest_job.error_message if status == "failed" and latest_job else None
+        if status == "idle" and base_artifact_id is not None:
+            error = _left_out_of_assembly(session, session_id, plan_id, base_artifact_id)
+        # The older mix is still there, and the newer attempt to replace it failed.
+        newer_failure = (
+            {"last_error": latest_job.error_message}
+            if status in {"ready", "stale"}
+            and latest_artifact is not None
+            and latest_job is not None
+            and latest_job.status == "failed"
+            and latest_job.created_at > latest_artifact.created_at
+            else {}
+        )
         return {
+            **newer_failure,
             "session_id": session_id,
             "base_artifact_id": base_artifact_id
             or artifact_mix.get("base_artifact_id")
@@ -313,6 +359,12 @@ def get_status(
             or job_payload.get("request_fingerprint"),
             "job_id": latest_job.id if latest_job else None,
             "status": status,
+            "error": error,
+            "shortened_cue_ids": [
+                str(item.get("cue_id"))
+                for item in artifact_mix.get("shortened_cues") or []
+                if isinstance(item, dict)
+            ],
         }
 
 

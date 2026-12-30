@@ -209,12 +209,14 @@ def test_a_very_large_upload_is_judged_by_its_beginning(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16", "utf-32"])
-@pytest.mark.parametrize("ending", ["\n", " "], ids=["lines", "one-line"])
+@pytest.mark.parametrize(
+    "text", ["Zażółć gęślą 謝謝.\n", "Zażółć gęślą 謝謝. ", "話"], ids=["lines", "one-line", "signs"]
+)
 def test_the_beginning_of_a_large_upload_ends_with_a_whole_character(
-    tmp_path, monkeypatch, encoding, ending
+    tmp_path, monkeypatch, encoding, text
 ):
     book = tmp_path / "upload.part"
-    book.write_bytes((("Zażółć gęślą 謝謝." + ending) * 200).encode(encoding))
+    book.write_bytes((text * 2_000).encode(encoding))
     for limit in range(1_000, 1_009):
         monkeypatch.setattr(text_reading, "_UPLOAD_CHECK_BYTES", limit)
 
@@ -428,3 +430,21 @@ def test_windows_1252_srt_reaches_prepared_captions(tmp_path):
         "Le café était calme et la naïve élève résumé son étude.",
         "Elle a préparé des crêpes pour toute la famille avant le départ.",
     ]
+
+
+@pytest.mark.parametrize("encoding", ["utf-8-sig", "utf-16"])
+def test_earlier_damage_does_not_keep_a_cut_character_in_a_marked_upload(
+    tmp_path, monkeypatch, encoding
+):
+    # A stray byte, or half a surrogate pair, near the start of one long line.
+    stray = b"\x81" if encoding == "utf-8-sig" else b"\x00\xd8"
+    mark = "".encode(encoding)
+    rest = ("\U0001d11e" * 2_000).encode(encoding)[len(mark):]
+    book = tmp_path / "upload.part"
+    book.write_bytes(mark + "a".encode(encoding)[len(mark):] * 600 + stray + rest)
+    for limit in range(2_000, 2_005):
+        monkeypatch.setattr(text_reading, "_UPLOAD_CHECK_BYTES", limit)
+
+        read = text_reading.validate_text_source(book, "large.txt")
+
+        assert (read.encoding, read.damaged) == (encoding, 1), limit

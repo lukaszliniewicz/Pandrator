@@ -10,7 +10,8 @@ from urllib.parse import urlsplit
 
 from ..clients.application_sounds import ApplicationSoundMethods
 from ..context import McpRuntime
-from ..errors import NextAction, PandratorMcpError
+from ..errors import PandratorMcpError
+from ..next_steps import follow_work
 from ..results import ToolOutcome
 from ..work_mapping import application_work_reference
 
@@ -714,11 +715,7 @@ def _safe_generation_result(value: Any) -> tuple[dict[str, Any], ToolOutcome | N
             result=result,
             work=work,
             next_actions=[
-                NextAction(
-                    tool="pandrator_get_work",
-                    arguments={"work_id": child["job_id"], "work_type": "job"},
-                    reason="Inspect this sound-generation job until its candidate is ready.",
-                )
+                follow_work(child["job_id"], reason="Inspect this sound-generation job until its candidate is ready.")
                 for child in pending
             ],
         )
@@ -731,11 +728,7 @@ def _safe_generation_result(value: Any) -> tuple[dict[str, Any], ToolOutcome | N
         result=result,
         work=work,
         next_actions=[
-            NextAction(
-                tool="pandrator_get_work",
-                arguments={"work_id": job_id, "work_type": "job"},
-                reason="Inspect the sound-generation job until its candidate is ready.",
-            )
+            follow_work(job_id, reason="Inspect the sound-generation job until its candidate is ready.")
         ],
     )
 

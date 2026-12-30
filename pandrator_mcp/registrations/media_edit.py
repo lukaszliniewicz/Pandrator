@@ -30,6 +30,7 @@ from ..schemas import (
     SubmitMediaEditDispatchBatchInput,
     UpdateMediaEditArguments,
 )
+from ..schemas.common import IdempotencyKey
 from ..schemas.workflow_controls import TerminateMediaEditDispatchRunInput
 from ..tools import (
     claim_media_edit_dispatch_batch,
@@ -243,14 +244,7 @@ def register_media_edit_tools(
     )
     def media_edit_prepare_tool(
         session_id: Annotated[str, Field(min_length=1, max_length=80)],
-        idempotency_key: Annotated[
-            str,
-            Field(
-                min_length=8,
-                max_length=200,
-                pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$",
-            ),
-        ],
+        idempotency_key: IdempotencyKey,
         force: bool = False,
         view: Literal["summary", "full"] = "summary",
     ) -> dict[str, Any]:
@@ -282,14 +276,7 @@ def register_media_edit_tools(
         session_id: Annotated[str, Field(min_length=1, max_length=80)],
         expected_revision: Annotated[int, Field(ge=1)],
         keep_ranges: list[MediaEditKeepRange],
-        idempotency_key: Annotated[
-            str,
-            Field(
-                min_length=8,
-                max_length=200,
-                pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$",
-            ),
-        ],
+        idempotency_key: IdempotencyKey,
         instructions: Annotated[NativeNullableString, Field(max_length=10_000)] = None,
         reviewed: bool | None = None,
         view: Literal["summary", "full"] = "summary",
@@ -321,14 +308,7 @@ def register_media_edit_tools(
         expected_revision: Annotated[int, Field(ge=1)],
         cut_index: Annotated[int, Field(ge=1)],
         edge: Literal["start", "end"],
-        idempotency_key: Annotated[
-            str,
-            Field(
-                min_length=8,
-                max_length=200,
-                pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$",
-            ),
-        ],
+        idempotency_key: IdempotencyKey,
         position_ms: Annotated[int | None, Field(ge=0)] = None,
         delta_ms: int | None = None,
     ) -> dict[str, Any]:
@@ -358,14 +338,7 @@ def register_media_edit_tools(
         session_id: Annotated[str, Field(min_length=1, max_length=80)],
         revision: Annotated[int, Field(ge=1)],
         instructions: Annotated[str, Field(min_length=1, max_length=10_000)],
-        idempotency_key: Annotated[
-            str,
-            Field(
-                min_length=8,
-                max_length=200,
-                pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$",
-            ),
-        ],
+        idempotency_key: IdempotencyKey,
         model: Annotated[NativeNullableString, Field(max_length=512)] = None,
         wait: bool = True,
         timeout_seconds: Annotated[int, Field(ge=0, le=3_600, description=WAIT_DESCRIPTION)] = 60,
@@ -395,14 +368,7 @@ def register_media_edit_tools(
     def media_edit_render_tool(
         session_id: Annotated[str, Field(min_length=1, max_length=80)],
         revision: Annotated[int, Field(ge=1)],
-        idempotency_key: Annotated[
-            str,
-            Field(
-                min_length=8,
-                max_length=200,
-                pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$",
-            ),
-        ],
+        idempotency_key: IdempotencyKey,
         wait: bool = True,
         timeout_seconds: Annotated[int, Field(ge=0, le=3_600, description=WAIT_DESCRIPTION)] = 60,
         subtitles_only: bool = False,
@@ -443,10 +409,7 @@ def register_media_edit_dispatch_tools(
     def media_edit_dispatch_create_tool(
         session_id: str,
         revision: Annotated[int, Field(ge=1)],
-        idempotency_key: Annotated[
-            str,
-            Field(min_length=8, max_length=200, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$"),
-        ],
+        idempotency_key: IdempotencyKey,
         instructions: Annotated[str, Field(min_length=1, max_length=16_000)],
     ) -> dict[str, Any]:
         """Create one pinned whole-recording cue-evidence batch."""
@@ -508,10 +471,7 @@ def register_media_edit_dispatch_tools(
     )
     def media_edit_dispatch_claim_tool(
         run_id: str,
-        idempotency_key: Annotated[
-            str,
-            Field(min_length=8, max_length=200, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$"),
-        ],
+        idempotency_key: IdempotencyKey,
         lease_seconds: Annotated[int, Field(ge=30, le=3_600)] = 900,
         response_mode: Literal["standard", "structured"] = "standard",
     ) -> dict[str, Any]:
@@ -537,10 +497,7 @@ def register_media_edit_dispatch_tools(
     def media_edit_dispatch_renew_tool(
         batch_id: str,
         lease_token: Annotated[str, Field(min_length=1, max_length=160)],
-        idempotency_key: Annotated[
-            str,
-            Field(min_length=8, max_length=200, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$"),
-        ],
+        idempotency_key: IdempotencyKey,
         lease_seconds: Annotated[int, Field(ge=30, le=3_600)] = 900,
     ) -> dict[str, Any]:
         """Renew only the matching media-edit batch lease."""
@@ -565,10 +522,7 @@ def register_media_edit_dispatch_tools(
     def media_edit_dispatch_release_tool(
         batch_id: str,
         lease_token: Annotated[str, Field(min_length=1, max_length=160)],
-        idempotency_key: Annotated[
-            str,
-            Field(min_length=8, max_length=200, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$"),
-        ],
+        idempotency_key: IdempotencyKey,
     ) -> dict[str, Any]:
         """Release an unfinished media-edit batch back to ready."""
 
@@ -592,10 +546,7 @@ def register_media_edit_dispatch_tools(
         batch_id: str,
         lease_token: Annotated[str, Field(min_length=1, max_length=160)],
         result: MediaEditDispatchResultInput,
-        idempotency_key: Annotated[
-            str,
-            Field(min_length=8, max_length=200, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$"),
-        ],
+        idempotency_key: IdempotencyKey,
     ) -> dict[str, Any]:
         """Submit whole-cue removal spans, including an explicit empty result."""
 
@@ -618,14 +569,7 @@ def register_media_edit_dispatch_tools(
     )
     def media_edit_dispatch_terminate_tool(
         run_id: str,
-        idempotency_key: Annotated[
-            str,
-            Field(
-                min_length=8,
-                max_length=200,
-                pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$",
-            ),
-        ],
+        idempotency_key: IdempotencyKey,
         expected_status: NativeNullableString = None,
         action: Literal["cancelled", "superseded"] = "cancelled",
         reason: str = "Cancelled.",

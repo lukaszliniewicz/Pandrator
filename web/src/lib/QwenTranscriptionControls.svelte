@@ -5,6 +5,7 @@
     sttLanguageOptions
   } from './stt-language-policy';
   import LanguageSelect from './LanguageSelect.svelte';
+  import OwnerChoice from './OwnerChoice.svelte';
 
   let {
     model = $bindable('qwen3_asr_0_6b'),
@@ -46,21 +47,24 @@
     </p>
   </div>
   <div class="grid gap-3 sm:grid-cols-2">
-    <label class="text-sm font-semibold"
-      >Qwen model size
-      <select bind:value={model} class="input mt-2 w-full">
-        {#if model === ''}<option value="" disabled>Saved default</option>{/if}
-        <option value="qwen3_asr_0_6b"
-          >Qwen3 ASR 0.6B · smaller · Q8 · 1.01 GB</option
-        >
-        <option value="qwen3_asr_1_7b"
-          >Qwen3 ASR 1.7B · larger · Q8 · 2.51 GB</option
-        >
-        {#if !['', 'qwen3_asr_0_6b', 'qwen3_asr_1_7b'].includes(model)}<option
-            value={model}>{model} · saved selection</option
-          >{/if}
-      </select>
-    </label>
+    <OwnerChoice
+      ><label class="text-sm font-semibold"
+        >Qwen model size
+        <select bind:value={model} class="input mt-2 w-full">
+          {#if model === ''}<option value="" disabled>Saved default</option
+            >{/if}
+          <option value="qwen3_asr_0_6b"
+            >Qwen3 ASR 0.6B · smaller · Q8 · 1.01 GB</option
+          >
+          <option value="qwen3_asr_1_7b"
+            >Qwen3 ASR 1.7B · larger · Q8 · 2.51 GB</option
+          >
+          {#if !['', 'qwen3_asr_0_6b', 'qwen3_asr_1_7b'].includes(model)}<option
+              value={model}>{model} · saved selection</option
+            >{/if}
+        </select>
+      </label></OwnerChoice
+    >
     <LanguageSelect
       bind:value={language}
       options={sttLanguageOptions(capabilities, 'qwen3', requireWordTimestamps)}

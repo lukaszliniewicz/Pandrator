@@ -1,16 +1,18 @@
 <script lang="ts">
   import { Bell, X, Pencil, Trash2 } from '@lucide/svelte';
   import { onDestroy, untrack } from 'svelte';
-  import { apiJson, ApiMutationAttempt } from './api';
+  import { ApiMutationAttempt } from './api';
   import { errorMessage } from './errors';
+  import { followJob, jobIsActive } from './job-following';
   import { modalFocus } from './modal-focus';
   import { ProjectSoundsStore } from './project-sounds-store.svelte';
   import {
     projectSounds,
     projectSoundMix,
     removeProjectSound,
-    restoreProjectSounds,
     runProjectSounds,
+    missingPlaceText,
+    soundMixText,
     soundPlacementLabel,
     type ProjectSoundPlan,
     type ProjectSoundCue,
@@ -50,29 +52,36 @@
   let target = $state<{
     anchor: SoundAnchor;
     cue?: ProjectSoundCue;
+    moved?: boolean;
     itemId?: string;
   } | null>(null);
   let jobId = $state(''),
-    jobStatus = $state(''),
-    restoreId = $state('');
+    stopping = $state(false),
+    jobError = $state('');
+  /** A sound that gets a new place: the next one chosen in the list. */
+  let moving = $state<ProjectSoundCue | null>(null);
   let previewMix = $state(false);
   let alive = true,
     serial = 0,
     mixSerial = 0,
-    timer: ReturnType<typeof setTimeout> | undefined;
+    following: AbortController | undefined;
   const runAttempt = new ApiMutationAttempt();
+  const mixText = $derived(mix ? soundMixText(mix) : '');
   export function addSelection(selection: SpeechSelection) {
     if (!editable) return;
     try {
-      target = { anchor: soundAnchorForSelection(selection) };
+      place(soundAnchorForSelection(selection));
     } catch (failure) {
       error = errorMessage(failure);
       opened = true;
     }
   }
   export function addSegment(item: GenerationSegment) {
-    if (editable)
-      target = { anchor: { kind: 'after_segment', segment_id: item.id } };
+    if (editable) place({ kind: 'after_segment', segment_id: item.id });
+  }
+  function place(anchor: SoundAnchor) {
+    target = moving ? { anchor, cue: moving, moved: true } : { anchor };
+    moving = null;
   }
   export function editCue(cue: ProjectSoundCue) {
     if (editable) target = { anchor: cue.anchor, cue };
@@ -89,6 +98,8 @@
     mix = next;
     previewMix = false;
     onmixchange?.(next);
+    // Also a mix that began before this page was opened.
+    if (next?.job_id && jobIsActive(next)) followWork(next.job_id);
   }
   async function loadMix(scope = sessionId, base = baseArtifactId) {
     const request = ++mixSerial;
@@ -137,38 +148,50 @@
       if (alive && request === serial) loading = false;
     }
   }
-  async function poll(id: string) {
-    try {
-      const job = await apiJson<{
-        status: string;
-        error_message?: string | null;
-      }>(`/jobs/${encodeURIComponent(id)}`);
-      if (!alive || jobId !== id) return;
-      jobStatus = job.status;
-      if (
-        ['queued', 'running', 'retrying', 'cancel_requested'].includes(
-          job.status
-        )
-      )
-        timer = setTimeout(() => void poll(id), 2000);
-      else {
-        busy = false;
+  /** Follow a mix or a search for places to its end, with the panel open or not. */
+  function followWork(id: string) {
+    if (jobId === id) return;
+    following?.abort();
+    following = new AbortController();
+    jobId = id;
+    stopping = false;
+    jobError = '';
+    const { signal } = following;
+    void followJob(id, {
+      signal,
+      every: 2000,
+      onupdate: (job) => {
+        if (mix?.job_id === id && jobIsActive(job)) mix.status = job.status;
+      }
+    })
+      .then((job) => {
         jobId = '';
-        if (job.status === 'failed')
-          error = job.error_message ?? 'Sound operation failed.';
+        // The reason of a failed mix is a part of its status.
+        if (job.status === 'failed' && job.kind !== 'sound.mix')
+          jobError =
+            job.error_message ?? 'The places of the sounds were not found.';
         refresh();
-      }
+      })
+      .catch((failure) => {
+        if (signal.aborted) return;
+        jobId = '';
+        jobError = errorMessage(failure);
+      });
+  }
+  async function stopWork() {
+    stopping = true;
+    try {
+      await cancelSound(jobId);
     } catch (failure) {
-      if (alive && jobId === id) {
-        error = errorMessage(failure);
-        busy = false;
-      }
+      stopping = false;
+      error = errorMessage(failure);
     }
   }
   async function run(action: 'render' | 'resolve') {
-    if (!plan || busy) return;
+    if (!plan || busy || jobId) return;
     busy = true;
     error = '';
+    jobError = '';
     try {
       const receipt = await runProjectSounds(
         sessionId,
@@ -178,19 +201,21 @@
         runAttempt
       );
       if (!alive) return;
-      if (receipt.job_id && ['queued', 'running'].includes(receipt.status)) {
-        jobId = receipt.job_id;
-        jobStatus = receipt.status;
-        void poll(jobId);
-      } else {
-        busy = false;
-        refresh();
-      }
+      if (receipt.job_id && jobIsActive(receipt)) {
+        if (mix && action === 'render') {
+          Object.assign(mix, {
+            job_id: receipt.job_id,
+            status: receipt.status,
+            error: null
+          });
+          onmixchange?.(mix);
+        }
+        followWork(receipt.job_id);
+      } else refresh();
     } catch (failure) {
-      if (alive) {
-        error = errorMessage(failure);
-        busy = false;
-      }
+      if (alive) error = errorMessage(failure);
+    } finally {
+      if (alive) busy = false;
     }
   }
   async function remove(cue: ProjectSoundCue) {
@@ -205,23 +230,11 @@
       if (alive) busy = false;
     }
   }
-  async function restore() {
-    if (!plan || !restoreId.trim() || busy) return;
-    busy = true;
-    try {
-      await restoreProjectSounds(sessionId, plan.revision, restoreId.trim());
-      if (alive) refresh();
-    } catch (failure) {
-      if (alive) error = errorMessage(failure);
-    } finally {
-      if (alive) busy = false;
-    }
-  }
   onDestroy(() => {
     alive = false;
     ++serial;
     ++mixSerial;
-    clearTimeout(timer);
+    following?.abort();
     store.dispose();
   });
 </script>
@@ -265,29 +278,41 @@
       <p class="muted my-3 text-sm">
         {workflowKind === 'subtitles'
           ? 'Sounds are previewed separately. Subtitle wording and timing stay intact.'
-          : 'Saved sounds are independent of the narrator and speech model. Mix changes reuse existing speech.'}
+          : 'The sounds stay when you change the voice. Mixing them again records no speech anew.'}
       </p>
       {#if loading}<p class="muted" role="status">Loading…</p>{/if}
-      {#if plan}<p class="muted mb-3 text-xs">
-          Sound plan v{plan.revision} · {plan.plan_id ?? 'No sounds added'}
-        </p>
+      {#if plan}
         {#each plan.cues.items as cue (cue.logical_id)}<div
             class="mb-2 flex items-center gap-3 rounded-lg border border-[var(--line)] p-3"
           >
             <div class="min-w-0 flex-1">
               <strong class="block truncate text-sm">{cue.sound.name}</strong>
               <p class="muted text-xs">
-                {soundPlacementLabel(cue.anchor)} · {cue.playback
-                  .mode}{!cue.included ? ' · Excluded' : ''} · {cue.placement_status ===
-                'ready'
-                  ? 'Ready'
-                  : 'Needs placement'}
+                {soundPlacementLabel(cue.anchor)} · {cue.playback.mode ===
+                'insert'
+                  ? 'Between the words'
+                  : 'Over the speech'}{!cue.included
+                  ? ' · Left out of the mix'
+                  : ''}
               </p>
-              {#if cue.anchor.resolution?.reason}<p class="muted text-xs">
-                  {cue.anchor.resolution.reason}
+              {#if cue.placement_status !== 'ready'}<p
+                  class="text-xs text-[var(--warning)]"
+                >
+                  {missingPlaceText(cue)}
+                </p>{:else if mix?.shortened_cue_ids?.includes(cue.logical_id)}<p
+                  class="muted text-xs"
+                >
+                  Longer than the recording: fades out at its end.
                 </p>{/if}
             </div>
-            {#if editable}<button
+            {#if editable}{#if cue.placement_status !== 'ready'}<button
+                  class="btn btn-secondary"
+                  disabled={busy}
+                  onclick={() => {
+                    moving = cue;
+                    opened = false;
+                  }}>Place again</button
+                >{/if}<button
                 class="btn btn-secondary"
                 aria-label={`Edit ${cue.sound.name}`}
                 disabled={busy}
@@ -307,29 +332,34 @@
         {#if plan.cues.next_cursor}<button
             class="btn btn-secondary"
             disabled={busy || loading}
-            onclick={() => void load(plan!.cues.next_cursor!)}>Next cues</button
+            onclick={() => void load(plan!.cues.next_cursor!)}
+            >More sounds</button
           >{/if}
       {/if}
       <div class="mt-4 flex flex-wrap gap-2">
         {#if editable && workflowKind !== 'subtitles'}<button
-            class="btn btn-secondary"
-            disabled={busy || !baseArtifactId || !plan?.revision}
-            onclick={() => void run('render')}>Render sound mix</button
-          ><button
-            class="btn btn-secondary"
-            disabled={busy || !plan?.revision}
-            onclick={() => void run('resolve')}>Resolve word placements</button
-          >{/if}
+            class="btn btn-primary"
+            disabled={busy || !!jobId || !baseArtifactId || !plan?.revision}
+            onclick={() => void run('render')}
+            >Mix the sounds into the recording</button
+          >{#if workflowKind === 'audiobook'}<button
+              class="btn btn-secondary"
+              disabled={busy || !!jobId || !plan?.revision}
+              onclick={() => void run('resolve')}
+              >Find the words in the recordings</button
+            >{/if}{/if}
         <a class="btn btn-secondary" href="/sounds">Sounds & Music library</a>
         {#if jobId}<button
             class="btn btn-secondary"
-            onclick={() => void cancelSound(jobId)}>Cancel {jobStatus}</button
+            disabled={stopping}
+            onclick={() => void stopWork()}
+            >{stopping ? 'Stopping…' : 'Stop'}</button
           >{/if}
       </div>
       {#if !baseArtifactId && workflowKind !== 'subtitles'}<p
           class="muted mt-2 text-xs"
         >
-          Assemble the speech audio before rendering a sound mix.
+          Assemble the speech audio first. The sounds are mixed into it.
         </p>{/if}
       {#if mix?.artifact_id && ['ready', 'completed'].includes(mix.status)}<div
           class="mt-4"
@@ -342,23 +372,24 @@
               class="btn btn-secondary"
               onclick={() => (previewMix = true)}>Preview sound mix</button
             >{/if}
-        </div>{:else if mix}<p class="muted mt-3 text-xs">
-          Mix: {mix.status}
+        </div>{/if}
+      {#if jobId && (!mix || mix.job_id !== jobId)}<p
+          class="muted mt-3 text-sm"
+          role="status"
+        >
+          Finding the words in the recordings.
+        </p>{:else if mixText}<p
+          class="mt-3 text-sm"
+          class:muted={!mix?.error && !mix?.last_error}
+          class:text-[var(--danger)]={mix?.status === 'failed' ||
+            Boolean(mix?.last_error)}
+          role="status"
+        >
+          {mixText}
         </p>{/if}
-      {#if editable && plan?.revision}<details class="mt-4 text-sm">
-          <summary class="cursor-pointer">Restore a previous sound plan</summary
-          ><label class="mt-2 block"
-            >Plan ID<input
-              class="input mt-1 w-full"
-              bind:value={restoreId}
-              maxlength="36"
-            /></label
-          ><button
-            class="btn btn-secondary mt-2"
-            disabled={busy || !restoreId.trim()}
-            onclick={() => void restore()}>Restore as a new version</button
-          >
-        </details>{/if}
+      {#if jobError}<p class="mt-3 text-sm text-[var(--danger)]" role="alert">
+          {jobError}
+        </p>{/if}
       {#if store.error}<p class="muted mt-3 text-xs" role="status">
           {store.error}
         </p>{/if}
@@ -366,6 +397,20 @@
           {error}
         </p>{/if}
     </div>
+  </div>{/if}
+{#if moving}<div
+    class="fixed inset-x-3 bottom-3 z-[90] mx-auto flex max-w-xl flex-wrap items-center gap-3 rounded-xl border border-[var(--line)] bg-[var(--paper-strong)] p-3 text-sm shadow-xl"
+    role="status"
+  >
+    <span class="min-w-0 flex-1"
+      >Choose the new place of “{moving.sound.name}”: press Sound effect in a
+      passage{workflowKind === 'audiobook'
+        ? ', or select words and press it there'
+        : ''}.</span
+    >
+    <button class="btn btn-secondary" onclick={() => (moving = null)}
+      >Cancel</button
+    >
   </div>{/if}
 {#if target}{#key target}<SoundCuePicker
       {sessionId}

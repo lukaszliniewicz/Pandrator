@@ -141,6 +141,7 @@ class ConnectionScopeDenied(Exception):
     routes catch and report as unavailable storage.
     """
 
+    code = "scope_denied"
     message = (
         "Connections, host credential references and endpoints can only be set with "
         "app.credentials.write. Select an existing workspace connection instead."

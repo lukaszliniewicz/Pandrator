@@ -578,3 +578,24 @@ def test_flat_subtitle_export_stays_ready_when_configured_voiceover_is_blocked(p
     assert any(
         call.args == (branch["session_id"], "export", override) for call in resolve.call_args_list
     )
+
+
+def test_a_long_passage_is_advice_and_blocks_nothing(project_case):
+    services = project_case[0]
+    branch = _branches(project_case, voiceover=True)[0]
+    artifact, revision_id = _translation(services, branch, reviewed=True)
+    text = "long words " * 30
+    services.generation.create_plan(
+        branch["session_id"],
+        source_revision_id=revision_id,
+        segments=[{"text": text, "start_ms": 0, "end_ms": 20000}],
+        settings={
+            "_source_artifact_id": artifact.id,
+            "_source_content_hash": artifact.content_hash,
+        },
+    )
+    state = _read(project_case)["branches"][0]["readiness"]
+    assert state["speech_plan"]["can_generate"] is True
+    assert "characters" in state["speech_plan"]["reasons"][0]
+    assert state["speech_plan"]["status"] == "needs_review"
+    assert state["generation"]["status"] not in {"blocked", "stale"}

@@ -5,10 +5,10 @@ from __future__ import annotations
 from pathlib import PurePath
 from typing import Annotated, Literal
 
-from pydantic import Field, field_validator
+from pydantic import AliasChoices, Field, field_validator
 
 from ..waits import WAIT_DESCRIPTION
-from .common import ToolInput
+from .common import IdempotencyKey, ToolInput
 
 _SAFE_KEY = r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$"
 MAX_BASE64_BYTES = 8 * 1024 * 1024
@@ -56,8 +56,12 @@ class LocalFileTranscriptionSource(ToolInput):
     """A file selected beneath an operator-approved named root."""
 
     kind: Literal["local_file"] = "local_file"
-    root: str = Field(min_length=1, max_length=80)
-    path: str = Field(min_length=1, max_length=2048)
+    root_name: str = Field(
+        min_length=1, max_length=80, validation_alias=AliasChoices("root_name", "root")
+    )
+    relative_path: str = Field(
+        min_length=1, max_length=2048, validation_alias=AliasChoices("relative_path", "path")
+    )
 
 
 class Base64TranscriptionSource(ToolInput):
@@ -104,11 +108,7 @@ class TranscribeInput(ToolInput):
         Literal["off", "bs_roformer", "mel_band_roformer", "htdemucs"] | None
     ) = None
     wait_seconds: int = Field(default=30, ge=0, le=30, description=WAIT_DESCRIPTION)
-    idempotency_key: str = Field(
-        min_length=8,
-        max_length=200,
-        pattern=_SAFE_KEY,
-    )
+    idempotency_key: IdempotencyKey
 
 
 class GetTranscriptionInput(ToolInput):

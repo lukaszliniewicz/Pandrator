@@ -13,7 +13,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import Field, field_validator, model_validator
 
-from .common import ToolInput
+from .common import IdempotencyKey, ToolInput
 
 _COMPONENT_ID = r"^[a-z][a-z0-9_-]{0,79}$"
 _SERVICE_ID = r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,119}$"
@@ -175,11 +175,7 @@ class PlanComponentChangeInput(ToolInput):
         max_length=30,
     )
     expected_revision: int = Field(ge=0)
-    idempotency_key: str = Field(
-        min_length=8,
-        max_length=200,
-        pattern=_SAFE_KEY,
-    )
+    idempotency_key: IdempotencyKey
 
     @model_validator(mode="after")
     def validate_component_intent(self) -> "PlanComponentChangeInput":
@@ -219,11 +215,7 @@ class ExecuteComponentPlanInput(ToolInput):
         default=(),
         max_length=30,
     )
-    idempotency_key: str = Field(
-        min_length=8,
-        max_length=200,
-        pattern=_SAFE_KEY,
-    )
+    idempotency_key: IdempotencyKey
 
 
 class ControlRuntimeInput(ToolInput):
@@ -237,11 +229,7 @@ class ControlRuntimeInput(ToolInput):
         max_length=30,
     )
     confirmation: Literal["runtime-control"]
-    idempotency_key: str = Field(
-        min_length=8,
-        max_length=200,
-        pattern=_SAFE_KEY,
-    )
+    idempotency_key: IdempotencyKey
 
     @field_validator("service_ids")
     @classmethod

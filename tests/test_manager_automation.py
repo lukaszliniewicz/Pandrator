@@ -365,6 +365,7 @@ class ManagerAutomationApiTests(unittest.TestCase):
 
     def test_authenticated_recovery_clients_are_rate_limited(self):
         enrollment = self._authorize(scopes=("manager.read",))
+        now = [1000.0]
         limited_api = create_api(
             self.application,
             self.supervisor,
@@ -374,6 +375,7 @@ class ManagerAutomationApiTests(unittest.TestCase):
             automation_rate_limiter=ManagerAutomationRateLimiter(
                 maximum_requests=1,
                 window_seconds=30,
+                clock=lambda: now[0],
             ),
         )
         authorization = {
@@ -386,6 +388,7 @@ class ManagerAutomationApiTests(unittest.TestCase):
             200,
             client.get("/v1/status", headers=authorization).status_code,
         )
+        now[0] += 12
         limited = client.get("/v1/status", headers=authorization)
 
         self.assertEqual(429, limited.status_code)
@@ -393,7 +396,7 @@ class ManagerAutomationApiTests(unittest.TestCase):
             "automation_rate_limited",
             limited.get_json()["error"]["code"],
         )
-        self.assertEqual("30", limited.headers["Retry-After"])
+        self.assertEqual("18", limited.headers["Retry-After"])
 
 
 if __name__ == "__main__":

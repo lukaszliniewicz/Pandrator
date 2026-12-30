@@ -335,7 +335,7 @@
             "type": "string"
           },
           "application_version": {
-            "default": "0.22.2",
+            "default": "0.22.3",
             "title": "Application Version",
             "type": "string"
           },
@@ -2108,13 +2108,32 @@
             "title": "Name"
           },
           "source_artifact_id": {
-            "title": "Source Artifact Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Source Artifact Id"
+          },
+          "upload_id": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Upload Id"
           }
         },
-        "required": [
-          "source_artifact_id"
-        ],
         "title": "BundleImportRequest",
         "type": "object"
       },
@@ -6217,6 +6236,177 @@
         "title": "LinkSubmissionsResponse",
         "type": "object"
       },
+      "ListedProjectLink": {
+        "properties": {
+          "ended": {
+            "anyOf": [
+              {
+                "enum": [
+                  "revoked",
+                  "expired",
+                  "password_changed",
+                  "issuer_left",
+                  "translation_changed",
+                  "unavailable"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the link opens nothing any more, or null while it works.",
+            "title": "Ended"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "mode": {
+            "enum": [
+              "manage_project",
+              "review_translation"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "project_id": {
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "title": "Project Id",
+            "type": "string"
+          },
+          "revision": {
+            "minimum": 1,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          },
+          "root_session_id": {
+            "maxLength": 36,
+            "minLength": 36,
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            "title": "Root Session Id",
+            "type": "string"
+          },
+          "target_artifact_id": {
+            "anyOf": [
+              {
+                "maxLength": 36,
+                "minLength": 36,
+                "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Artifact Id"
+          },
+          "target_composition_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Composition Hash"
+          },
+          "target_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Hash"
+          },
+          "target_revision_id": {
+            "anyOf": [
+              {
+                "maxLength": 36,
+                "minLength": 36,
+                "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Revision Id"
+          },
+          "target_revision_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Revision Number"
+          },
+          "target_session_id": {
+            "anyOf": [
+              {
+                "maxLength": 36,
+                "minLength": 36,
+                "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Session Id"
+          }
+        },
+        "required": [
+          "id",
+          "project_id",
+          "root_session_id",
+          "label",
+          "mode",
+          "revision",
+          "target_session_id",
+          "target_artifact_id",
+          "target_revision_id",
+          "target_hash",
+          "target_revision_number",
+          "target_composition_hash",
+          "expires_at",
+          "revoked_at",
+          "ended"
+        ],
+        "title": "ListedProjectLink",
+        "type": "object"
+      },
       "LoginRequest": {
         "additionalProperties": false,
         "properties": {
@@ -9403,7 +9593,7 @@
         "properties": {
           "items": {
             "items": {
-              "$ref": "#/components/schemas/ProjectLink"
+              "$ref": "#/components/schemas/ListedProjectLink"
             },
             "title": "Items",
             "type": "array"
@@ -15805,6 +15995,12 @@
             "default": null,
             "title": "Expected Source Hash"
           },
+          "replace_document": {
+            "default": false,
+            "description": "These captions come from a file and replace the stage's document as a new revision, with passages of their own. Not with source_artifact_id.",
+            "title": "Replace Document",
+            "type": "boolean"
+          },
           "segments": {
             "items": {
               "$ref": "#/components/schemas/SubtitleSegmentInput"
@@ -19735,6 +19931,33 @@
           "bundle_complete",
           "lifecycle_supported"
         ],
+        "type": "object"
+      },
+      "XttsModelFromUploads": {
+        "additionalProperties": false,
+        "description": "The four bundle files, each sent with the chunked upload and not completed.",
+        "properties": {
+          "model_id": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Model Id",
+            "type": "string"
+          },
+          "upload_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 4,
+            "minItems": 4,
+            "title": "Upload Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "model_id",
+          "upload_ids"
+        ],
+        "title": "XttsModelFromUploads",
         "type": "object"
       }
     },
@@ -27758,6 +27981,7 @@
         "x-required-workspace-action": "manage_read"
       },
       "post": {
+        "description": "Install an XTTS model. A model is usually larger than one request may be: send each file with the chunked upload, leave it uncompleted and give the four upload IDs.",
         "operationId": "uploadXttsModel",
         "parameters": [
           {
@@ -27774,6 +27998,11 @@
         ],
         "requestBody": {
           "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/XttsModelFromUploads"
+              }
+            },
             "multipart/form-data": {
               "schema": {
                 "properties": {
@@ -29354,6 +29583,23 @@
                       },
                       "type": "array"
                     },
+                    "current_recordings": {
+                      "additionalProperties": false,
+                      "description": "Passages of the active speech plan, and how many of them have no recording chosen.",
+                      "properties": {
+                        "passages": {
+                          "type": "integer"
+                        },
+                        "without_recording": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "passages",
+                        "without_recording"
+                      ],
+                      "type": "object"
+                    },
                     "status": {
                       "enum": [
                         "named",
@@ -29458,7 +29704,8 @@
                   "required": [
                     "status",
                     "version",
-                    "candidates"
+                    "candidates",
+                    "current_recordings"
                   ],
                   "type": "object"
                 }
@@ -36323,6 +36570,31 @@
       "get": {
         "operationId": "getSubtitleComparison",
         "parameters": [
+          {
+            "description": "Only this stage; available_stages names the others.",
+            "in": "query",
+            "name": "stage",
+            "required": false,
+            "schema": {
+              "enum": [
+                "transcription",
+                "correction",
+                "translation",
+                "tts_optimization"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "false leaves the comparison rows out.",
+            "in": "query",
+            "name": "rows",
+            "required": false,
+            "schema": {
+              "default": true,
+              "type": "boolean"
+            }
+          },
           {
             "in": "path",
             "name": "sessionId",

@@ -170,9 +170,10 @@ def test_capture_saves_current_ledgers_for_every_language_without_creating_rows(
     ledgers = state["rows"]["knowledge_ledgers"]
 
     assert snapshot.ready, snapshot.blockers
-    assert state["schema_version"] == COPY_STATE_VERSION == 16
-    # v10 had 27 families; v14 added three sound families and v15 performance_plans.
-    assert len(state["rows"]) == 31
+    assert state["schema_version"] == COPY_STATE_VERSION == 17
+    # v10 had 27 families; v14 added three sound families, v15 performance_plans and
+    # v17 pronunciation_entries.
+    assert len(state["rows"]) == 32
     assert {row["id"] for row in ledgers} == set(ids)
     assert {row["session_id"] for row in ledgers} == set(session_ids)
     assert {row["kind"] for row in ledgers} == {"research", "glossary"}
@@ -516,7 +517,7 @@ def test_current_version_requires_the_attribution_key(publication_case):
     # rather than silently read as unattributed.
     case = publication_case
     state = json.loads(case.snapshot.state_json)
-    assert state["schema_version"] == COPY_STATE_VERSION == 16
+    assert state["schema_version"] == COPY_STATE_VERSION == 17
     for row in state["rows"]["document_revisions"]:
         row.pop("attribution_json")
     forged = _set_snapshot_state(case.snapshot, state)
@@ -541,7 +542,7 @@ def test_current_snapshot_round_trips_attribution(publication_case):
         revision.attribution_json = attribution
     snapshot = _capture_publication(case)
     state = json.loads(snapshot.state_json)
-    assert state["schema_version"] == COPY_STATE_VERSION == 16
+    assert state["schema_version"] == COPY_STATE_VERSION == 17
     stored = next(
         row for row in state["rows"]["document_revisions"] if row["id"] == revision_id
     )

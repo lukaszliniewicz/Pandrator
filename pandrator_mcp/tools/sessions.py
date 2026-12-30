@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import os
 import re
+import unicodedata
+from functools import cache
 from pathlib import Path
 from typing import Any
 
 from ..context import McpRuntime
 from ..errors import NextAction, PandratorMcpError
+from ..next_steps import follow_work
 from ..results import ToolOutcome
 from ..schemas import (
     AttachExistingSourceInput,
@@ -30,38 +33,10 @@ from ..schemas import (
     UpdateSessionInput,
     UpdateSessionSettingsInput,
 )
-from ..schemas.common import WarningMessage
+from ..schemas.common import WarningMessage, is_private_setting_name
 from ..waits import wait_ceiling
 from ..work_mapping import application_work_reference
 from .e2e import _open_contained_file
-
-_PRIVATE_SETTING_KEYS = frozenset(
-    {
-        "api_base",
-        "api_key",
-        "authorization",
-        "base_url",
-        "ca_bundle",
-        "command",
-        "connection",
-        "credential",
-        "credential_reference",
-        "endpoint",
-        "external_path",
-        "host",
-        "origin",
-        "password",
-        "path",
-        "port",
-        "private_key",
-        "proxy",
-        "proxy_origin",
-        "secret",
-        "token",
-        "url",
-        "workspace",
-    }
-)
 
 
 def _session_projection(item: dict[str, Any]) -> dict[str, Any]:
@@ -94,23 +69,7 @@ def _safe_setting_value(
         result: dict[str, Any] = {}
         for raw_key, item in list(value.items())[:500]:
             key = str(raw_key)[:120]
-            normalized = key.strip().lower().replace("-", "_")
-            if normalized in _PRIVATE_SETTING_KEYS or normalized.endswith(
-                (
-                    "_api_key",
-                    "_command",
-                    "_credential",
-                    "_endpoint",
-                    "_origin",
-                    "_password",
-                    "_path",
-                    "_private_key",
-                    "_proxy",
-                    "_secret",
-                    "_token",
-                    "_url",
-                )
-            ):
+            if is_private_setting_name(key):
                 continue
             result[key] = _safe_setting_value(
                 item,
@@ -533,7 +492,6 @@ def import_source_url(
             "downstream_unavailable",
             "Pandrator queued the source download without returning a work ID.",
         )
-    wait_seconds = wait_ceiling(runtime)
     return ToolOutcome(
         result={
             "schema_version": "1",
@@ -544,18 +502,8 @@ def import_source_url(
         },
         work=work,
         next_actions=[
-            NextAction(
-                tool="pandrator_get_work",
-                arguments={
-                    "work_type": "job",
-                    "work_id": work.id,
-                    "wait_seconds": wait_seconds,
-                },
-                reason=(
-                    "Poll the download until it is terminal, then inspect the workflow "
-                    "prerequisites; the download attaches the source only on success."
-                ),
-            )
+            follow_work(work.id, wait_seconds=wait_ceiling(runtime), reason=("Poll the download until it is terminal, then inspect the workflow "
+                    "prerequisites; the download attaches the source only on success."))
         ],
     )
 
@@ -756,6 +704,150 @@ def _exact_subtitle_edit_source(
     }
 
 
+# Answers name every change and show this many of them.
+_CHANGES_SHOWN = 20
+# Scripts written without spaces between words: Thai, Lao, Burmese, Khmer,
+# Japanese kana and Chinese characters.
+_UNSPACED = re.compile(
+    "[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u31f0-\u31ff"
+    "\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff66-\uff9f\U00020000-\U0003134f]"
+)
+# The stages a later one is made from.
+_LATER_STAGE_PAGES = 10
+
+
+def _ranges(ordinals: list[int]) -> str:
+    """Every ordinal, briefly: "1-4, 7, 9-12"."""
+
+    runs: list[list[int]] = []
+    for ordinal in sorted(ordinals):
+        if runs and ordinal == runs[-1][1] + 1:
+            runs[-1][1] = ordinal
+        else:
+            runs.append([ordinal, ordinal])
+    return ", ".join(str(a) if a == b else f"{a}-{b}" for a, b in runs)
+
+
+def _missing_stage(stage: str, session_id: str, available: list[str]) -> PandratorMcpError:
+    there = ", ".join(available) if available else "none"
+    return PandratorMcpError(
+        "not_found",
+        f"Stage '{stage}' subtitles not found in session '{session_id}'. "
+        f"Stages with subtitles: {there}.",
+        details={"available_stages": available},
+    )
+
+
+def _read_stage(
+    application: Any, session_id: str, requested: str | None
+) -> tuple[str | None, dict[str, Any] | None]:
+    """One stage's subtitles; without a name, the furthest stage there is."""
+
+    wanted = STAGE_ALIASES.get(requested, requested) if requested else STAGE_ORDER[0]
+    payload = application.get_subtitles(session_id, stage=wanted, rows=False)
+    stages = payload.get("stages") or {}
+    available = payload.get("available_stages")
+    if available is None:
+        available = list(stages)
+    if requested:
+        name = wanted if wanted in stages else requested
+        if name not in stages:
+            raise _missing_stage(requested, session_id, list(available))
+        return name, stages[name]
+    # The other names are what some older apps used.
+    order = [
+        name
+        for key in STAGE_ORDER
+        for name in (key, *(a for a, k in STAGE_ALIASES.items() if k == key and a != key))
+    ]
+    found = next((name for name in order if name in available), None)
+    if found is not None and found not in stages:
+        payload = application.get_subtitles(session_id, stage=found, rows=False)
+        stages = payload.get("stages") or {}
+    return found, stages.get(found) if found else None
+
+
+def _same_call_or_moved(
+    session_id: str, stage: str, expected: int, current: int, look: dict[str, Any]
+) -> PandratorMcpError:
+    preview = {"session_id": session_id, "stage": stage, **look}
+    return PandratorMcpError(
+        "revision_conflict",
+        f"Subtitle revision conflict: expected {expected} but active is {current}. "
+        "If you sent this call before, it may already have been applied: check with "
+        "pandrator_preview_subtitles before you change anything again.",
+        details={"expected_revision": expected, "active_revision": current},
+        next_actions=[
+            NextAction(
+                tool="pandrator_preview_subtitles",
+                arguments=preview,
+                reason="See whether the change is already there.",
+            )
+        ],
+    )
+
+
+@cache
+def _word_character() -> str:
+    r"""What counts as part of a word: letters, digits, "_" and combining marks.
+
+    ``\w`` leaves the marks out, which would end "cafe" inside a "café"
+    written with a separate accent. Variation selectors are not letters' marks.
+    """
+
+    spans: list[list[int]] = []
+    # Every script's marks are below this.
+    for code in range(0x20000):
+        if 0xFE00 <= code <= 0xFE0F or unicodedata.category(chr(code))[0] != "M":
+            continue
+        if spans and spans[-1][1] == code - 1:
+            spans[-1][1] = code
+        else:
+            spans.append([code, code])
+    marks = "".join(
+        chr(first) if first == last else f"{chr(first)}-{chr(last)}" for first, last in spans
+    )
+    return rf"[\w{marks}]"
+
+
+def _word_pattern(term: str, *, match_case: bool, whole_word: bool) -> tuple[re.Pattern, bool]:
+    """Find plain text; the flag says that whole_word could not apply."""
+
+    unspaced = whole_word and bool(_UNSPACED.search(term))
+    body = re.escape(term)
+    if whole_word and not unspaced:
+        # A border only where the term itself begins or ends in a word, so
+        # that "Dr." and "C++" are found.
+        word = _word_character()
+        if re.match(word, term[0]):
+            body = f"(?<!{word}){body}"
+        if re.match(word, term[-1]):
+            body += f"(?!{word})"
+    return re.compile(body, 0 if match_case else re.IGNORECASE), unspaced
+
+
+def _artifact_states(application: Any, session_id: str) -> dict[str, tuple[str, str]]:
+    """Role and state of the project's files, to tell what an import outdated.
+
+    A list that cannot be read is no reason to fail: the note is then left out.
+    """
+
+    states: dict[str, tuple[str, str]] = {}
+    for page in range(_LATER_STAGE_PAGES):
+        try:
+            listed = application.list_artifacts(
+                session_id=session_id, limit=100, offset=page * 100, summary=True
+            )
+        except PandratorMcpError:
+            return {}
+        items = listed.get("items") or []
+        for item in items:
+            states[str(item.get("id"))] = (str(item.get("role")), str(item.get("state")))
+        if len(items) < 100:
+            break
+    return states
+
+
 def preview_subtitles(
     runtime: McpRuntime,
     arguments: PreviewSubtitlesInput,
@@ -781,28 +873,7 @@ def preview_subtitles(
             revision = col.get("revision")
             cues = list(col.get("segments") or [])
     else:
-        doc_data = application.get_subtitles(session_id)
-        stages = doc_data.get("stages") or {}
-        normalized_stage = STAGE_ALIASES.get(selected_stage) if selected_stage else None
-        if normalized_stage and normalized_stage in stages:
-            target_info = stages[normalized_stage]
-        elif selected_stage and selected_stage in stages:
-            target_info = stages[selected_stage]
-        else:
-            order = (
-                "tts_optimization",
-                "tts_optimized",
-                "translation",
-                "translate",
-                "correction",
-                "correct",
-                "transcription",
-                "transcribe",
-            )
-            target_stage = next((s for s in order if s in stages), None)
-            target_info = stages.get(target_stage) if target_stage else None
-            selected_stage = target_stage
-
+        selected_stage, target_info = _read_stage(application, session_id, arguments.stage)
         if target_info and isinstance(target_info, dict):
             language = target_info.get("language")
             revision = target_info.get("revision")
@@ -821,6 +892,7 @@ def preview_subtitles(
 
     offset = arguments.offset
     limit = arguments.limit
+    next_start_ordinal = None
 
     if arguments.around_ordinal is not None:
         target_ord = arguments.around_ordinal
@@ -837,13 +909,15 @@ def preview_subtitles(
     elif arguments.start_ordinal is not None or arguments.end_ordinal is not None:
         start_ord = arguments.start_ordinal or 1
         end_ord = arguments.end_ordinal or (total_cues + 1)
-        sliced = [
-            c
+        ranged = [
+            (_public_subtitle_ordinal(c, i), c)
             for i, c in enumerate(matched_cues)
             if start_ord <= _public_subtitle_ordinal(c, i) <= end_ord
         ]
+        sliced = [c for _ordinal, c in ranged[:limit]]
+        if len(ranged) > limit:
+            next_start_ordinal = ranged[limit][0]
         offset = max(0, start_ord - 1)
-        limit = len(sliced)
     else:
         sliced = matched_cues[offset : offset + limit]
 
@@ -871,6 +945,7 @@ def preview_subtitles(
         "matched_cues": len(matched_cues),
         "offset": offset,
         "limit": limit,
+        **({"next_start_ordinal": next_start_ordinal} if next_start_ordinal else {}),
         "cues": projected_cues,
     }
 
@@ -882,21 +957,21 @@ def replace_subtitle_text(
     application = runtime.require_application()
     session_id = arguments.session_id
     stage_key = STAGE_ALIASES.get(arguments.stage, arguments.stage)
-    doc_data = application.get_subtitles(session_id)
-    stages = doc_data.get("stages") or {}
+    payload = application.get_subtitles(session_id, stage=stage_key, rows=False)
+    stages = payload.get("stages") or {}
     if stage_key not in stages and arguments.stage in stages:
         stage_key = arguments.stage
     if stage_key not in stages:
-        raise PandratorMcpError(
-            "not_found",
-            f"Stage '{arguments.stage}' subtitles not found in session '{session_id}'.",
+        available = payload.get("available_stages")
+        raise _missing_stage(
+            arguments.stage, session_id, list(stages if available is None else available)
         )
     target_info = stages[stage_key]
     current_revision = int(target_info.get("revision") or 1)
     if current_revision != arguments.expected_revision:
-        raise PandratorMcpError(
-            "revision_conflict",
-            f"Subtitle revision conflict: expected {arguments.expected_revision} but active is {current_revision}.",
+        look = {"query": (arguments.replacement_text.strip() or arguments.search_text.strip())[:100]}
+        raise _same_call_or_moved(
+            session_id, stage_key, arguments.expected_revision, current_revision, look
         )
     target_info, source_guards = _exact_subtitle_edit_source(application, session_id, target_info)
     raw_segments = list(target_info.get("segments") or [])
@@ -909,6 +984,7 @@ def replace_subtitle_text(
     search_text = arguments.search_text
     replacement = arguments.replacement_text
 
+    unspaced = False
     if arguments.is_regex:
         flags = 0 if arguments.match_case else re.IGNORECASE
         try:
@@ -918,13 +994,24 @@ def replace_subtitle_text(
                 "validation_error",
                 f"Invalid regular expression: {err}",
             ) from err
-    elif arguments.whole_word:
-        flags = 0 if arguments.match_case else re.IGNORECASE
-        pattern = re.compile(r"\b" + re.escape(search_text) + r"\b", flags)
-    elif not arguments.match_case:
-        pattern = re.compile(re.escape(search_text), re.IGNORECASE)
+        replacer: Any = replacement
     else:
-        pattern = None
+        pattern, unspaced = _word_pattern(
+            search_text, match_case=arguments.match_case, whole_word=arguments.whole_word
+        )
+        # Plain text: a backslash or a written \n stays what was typed.
+        replacer = lambda _match: replacement  # noqa: E731
+    warnings: list[WarningMessage] = []
+    if unspaced:
+        warnings.append(
+            WarningMessage(
+                code="whole_word_not_applied",
+                message=(
+                    "The search text is in a script written without spaces, so it was "
+                    "found inside longer text too."
+                ),
+            )
+        )
 
     changes: list[dict[str, Any]] = []
     modified_segments: list[dict[str, Any]] = []
@@ -936,11 +1023,14 @@ def replace_subtitle_text(
         speaker = seg.get("speaker")
         ordinal = _public_subtitle_ordinal(seg, idx)
 
-        if pattern:
-            new_text, count = pattern.subn(replacement, orig_text)
-        else:
-            count = orig_text.count(search_text)
-            new_text = orig_text.replace(search_text, replacement)
+        try:
+            new_text, count = pattern.subn(replacer, orig_text)
+        except (re.error, IndexError) as err:
+            raise PandratorMcpError(
+                "validation_error",
+                f"The replacement text does not fit the pattern ({err}). Write \\1 for "
+                "the first group, or set is_regex to false.",
+            ) from err
 
         if count > 0 and new_text != orig_text:
             changes.append(
@@ -975,7 +1065,8 @@ def replace_subtitle_text(
                 "modified_count": 0,
                 "changes": [],
                 "message": f"No occurrences of '{search_text}' found in stage '{stage_key}'.",
-            }
+            },
+            warnings=warnings,
         )
 
     if arguments.dry_run:
@@ -997,9 +1088,11 @@ def replace_subtitle_text(
                 "dry_run": True,
                 "validated": True,
                 "modified_count": len(changes),
-                "changes": changes,
+                "changed_ordinals": _ranges([c["ordinal"] for c in changes]),
+                "changes": changes[:_CHANGES_SHOWN],
                 "message": f"Dry-run found {len(changes)} cue(s) matching '{search_text}'.",
             },
+            warnings=warnings,
             next_actions=[
                 NextAction(
                     tool="pandrator_replace_subtitle_text",
@@ -1059,9 +1152,10 @@ def replace_subtitle_text(
             "document_id": saved.get("document_id"),
             "dry_run": False,
             "modified_count": len(changes),
-            "changed_ordinals": [c["ordinal"] for c in changes],
-            "changes": changes,
+            "changed_ordinals": _ranges([c["ordinal"] for c in changes]),
+            "changes": changes[:_CHANGES_SHOWN],
         },
+        warnings=warnings,
         next_actions=next_actions,
     )
 
@@ -1073,21 +1167,21 @@ def patch_subtitle_cues(
     application = runtime.require_application()
     session_id = arguments.session_id
     stage_key = STAGE_ALIASES.get(arguments.stage, arguments.stage)
-    doc_data = application.get_subtitles(session_id)
-    stages = doc_data.get("stages") or {}
+    payload = application.get_subtitles(session_id, stage=stage_key, rows=False)
+    stages = payload.get("stages") or {}
     if stage_key not in stages and arguments.stage in stages:
         stage_key = arguments.stage
     if stage_key not in stages:
-        raise PandratorMcpError(
-            "not_found",
-            f"Stage '{arguments.stage}' subtitles not found in session '{session_id}'.",
+        available = payload.get("available_stages")
+        raise _missing_stage(
+            arguments.stage, session_id, list(stages if available is None else available)
         )
     target_info = stages[stage_key]
     current_revision = int(target_info.get("revision") or 1)
     if current_revision != arguments.expected_revision:
-        raise PandratorMcpError(
-            "revision_conflict",
-            f"Subtitle revision conflict: expected {arguments.expected_revision} but active is {current_revision}.",
+        look = {"around_ordinal": arguments.cues[0].ordinal}
+        raise _same_call_or_moved(
+            session_id, stage_key, arguments.expected_revision, current_revision, look
         )
     target_info, source_guards = _exact_subtitle_edit_source(application, session_id, target_info)
     raw_segments = list(target_info.get("segments") or [])
@@ -1262,7 +1356,7 @@ def patch_subtitle_cues(
             "document_id": saved.get("document_id"),
             "patched_count": len(applied_changes),
             "patched_ordinals": [c["ordinal"] for c in applied_changes],
-            "changes": applied_changes,
+            "changes": applied_changes[:_CHANGES_SHOWN],
         },
         warnings=warnings,
         next_actions=next_actions,
@@ -1467,13 +1561,41 @@ def import_subtitles(
     linked: dict[str, Any] = (
         {"translation_of_artifact_id": translation_of} if translation_of else {}
     )
-    saved = application.save_subtitle_review(
-        session_id,
-        stage_key,
-        expected_revision=arguments.expected_revision,
-        segments=parsed_segments,
-        idempotency_key=arguments.idempotency_key,
-        **linked,
+    # A file over an existing document replaces it, as the first import does.
+    replacing = arguments.expected_revision > 0
+    if replacing and not translation_of:
+        linked["replace_document"] = True
+    before = _artifact_states(application, session_id) if replacing else {}
+
+    def save() -> dict[str, Any]:
+        return application.save_subtitle_review(
+            session_id,
+            stage_key,
+            expected_revision=arguments.expected_revision,
+            segments=parsed_segments,
+            idempotency_key=arguments.idempotency_key,
+            **linked,
+        )
+
+    try:
+        saved = save()
+    except PandratorMcpError as error:
+        # An older app does not know the field and keeps its earlier rules.
+        if not linked.pop("replace_document", False) or "replace_document" not in (
+            f"{error} {error.details}"
+        ):
+            raise
+        saved = save()
+    after = _artifact_states(application, session_id) if replacing else {}
+    own_roles = {stage_key, "tts_optimized" if stage_key == "tts_optimization" else stage_key}
+    out_of_date = sorted(
+        {
+            role
+            for artifact_id, (role, state) in after.items()
+            if state == "stale"
+            and role not in own_roles
+            and before.get(artifact_id, ("", ""))[1] == "current"
+        }
     )
 
     return ToolOutcome(
@@ -1486,6 +1608,18 @@ def import_subtitles(
             "document_id": saved.get("document_id"),
             "captions_read": len(parsed_segments),
             "imported_cues": len(parsed_segments),
+            **(
+                {
+                    "out_of_date": out_of_date,
+                    "out_of_date_note": (
+                        "Made from the earlier captions and now out of date: "
+                        + ", ".join(out_of_date)
+                        + "."
+                    ),
+                }
+                if out_of_date
+                else {}
+            ),
             **(
                 {
                     "translation_of_artifact_id": translation_of,

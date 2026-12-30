@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from typing import Any
 
 from ..context import McpRuntime
+from ..next_steps import open_stage, plan_project_export, plan_stage
 from ..schemas import RecommendNextStepsInput
 
 # "voiceover" names an outcome, not a request to cast or design voices.
@@ -44,6 +46,107 @@ def _session_translation_project(
         return False
     project = payload.get("project") if isinstance(payload, dict) else None
     return isinstance(project, dict) and bool(project.get("id"))
+
+
+# The stages whose subtitles or text a model's run may start from.
+_CORRECTION_INPUTS = ("transcribe", "edit_media")
+_TRANSLATION_INPUTS = (*_CORRECTION_INPUTS, "correct")
+_SUBTITLE_ROLES = frozenset({"transcription", "media_edit_subtitles", "correction"})
+_SPEECH_TEXT_INPUTS = (*_TRANSLATION_INPUTS, "translate", "clean_source", "prepare_text")
+# What a speech optimisation of each kind of project can start from.
+_SPEECH_TEXT_ROLES = {
+    "audiobook": frozenset({"prepared_text", "clean_text"}),
+    "voiceover": frozenset({"translation", "correction", "transcription"}),
+    "media_edit": frozenset({"translation", "correction", "media_edit_subtitles"}),
+}
+
+
+def _named_inputs(workflow: dict[str, Any], keys: tuple[str, ...]) -> list[str]:
+    """The files these stages have selected, as the workflow answer names them."""
+
+    stages = {
+        str(item.get("key") or item.get("stage_key") or ""): item
+        for item in workflow.get("stages") or []
+        if isinstance(item, dict)
+    }
+    named = []
+    for key in keys:
+        item = stages.get(key) or {}
+        artifact = item.get("artifact")
+        artifact = artifact if isinstance(artifact, dict) else {}
+        if str(artifact.get("state") or "current") != "current":
+            continue
+        chosen = item.get("selected_artifact_id") or artifact.get("id")
+        if chosen:
+            named.append(f"{key}={chosen}")
+    return named
+
+
+def _selected_source(
+    workflow: dict[str, Any],
+    keys: tuple[str, ...],
+    roles: frozenset[str] = _SUBTITLE_ROLES,
+) -> dict[str, str]:
+    """The text these stages lead to, for a run that would choose the newest otherwise."""
+
+    stages = {
+        str(item.get("key") or ""): item.get("artifact") or {}
+        for item in workflow.get("stages") or []
+        if isinstance(item, dict)
+    }
+    for named in reversed(_named_inputs(workflow, keys)):
+        key, _, chosen = named.partition("=")
+        artifact = stages.get(key) or {}
+        if artifact.get("id") == chosen and artifact.get("role") in roles:
+            return {"source_artifact_id": chosen}
+    return {}
+
+
+def _works_on(
+    workflow: dict[str, Any], session: dict[str, Any], keys: tuple[str, ...]
+) -> str:
+    """What a run would start from, so that a new source gives a new run."""
+
+    # Without a named file the session's revision is the best sign of a change.
+    named = _named_inputs(workflow, keys) or [f"revision={session.get('revision')}"]
+    sources = [
+        f"source={item['id']}"
+        for item in workflow.get("sources") or []
+        if isinstance(item, dict) and item.get("id")
+    ]
+    return "\n".join([*named, *sources])
+
+
+def _key(purpose: str, session_id: str, works_on: str = "") -> str:
+    safe = re.sub(r"[^A-Za-z0-9._:-]+", "-", session_id)
+    key = f"recommend-{purpose}:{safe}"
+    if works_on:
+        # A short digest: a key may have 200 characters, a session id 80.
+        key += f":{hashlib.sha256(works_on.encode()).hexdigest()[:16]}"
+    return key
+
+
+def _import_steps(session: dict[str, Any], session_id: str) -> list[dict[str, Any]]:
+    return [
+        {
+            "tool": "pandrator_browse_local_sources",
+            "arguments": {},
+            "reason": "The project has no source yet. Find the file in an approved folder.",
+        },
+        {
+            "tool": "pandrator_import_local_source",
+            "arguments": {
+                "session_id": session_id,
+                "expected_session_revision": session.get("revision"),
+                "idempotency_key": _key("import", session_id),
+            },
+            "fill_in": ["root_name", "relative_path"],
+            "reason": (
+                "Attach the file. For pasted text use pandrator_create_text_source, "
+                "for a web address pandrator_import_source_url."
+            ),
+        },
+    ]
 
 
 def recommend_next_steps(
@@ -218,7 +321,7 @@ def recommend_next_steps(
             "incomplete_stages": incomplete,
             "steps": [
                 {
-                    "tool": "pandrator_get_audiobook_setup",
+                    "tool": "pandrator_get_voice_setup",
                     "arguments": {"session_id": arguments.session_id},
                     "reason": "Inspect mode, engine, narration budget and revision before atomic multi_voice configuration.",
                 },
@@ -243,35 +346,66 @@ def recommend_next_steps(
         },
     ]
     media_edit_session = (session.get("workflow_kind") or session.get("kind")) == "media_edit"
-    if not media_edit_session and ("correct" in goal or "proofread" in goal):
+    kind = str(session.get("workflow_kind") or session.get("kind") or "")
+    session_id = arguments.session_id
+    stage = "" if media_edit_session else open_stage(workflow, kind)
+    if stage == "import":
+        steps.extend(_import_steps(session, session_id))
+    # A model's run is not proposed for a step that is already done.
+    offered = set() if stage == "import" or media_edit_session else {
+        key for key in ("correct", "translate")
+        if key in incomplete or not any(
+            item.get("key") == key for item in stages or [] if isinstance(item, dict)
+        )
+    }
+    passive: dict[str, dict[str, Any]] = {}
+    if "correct" in offered and ("correct" in goal or "proofread" in goal):
         steps.append(
             {
                 "tool": "pandrator_create_dispatch_run",
                 "arguments": {
                     "session_id": arguments.session_id,
                     "kind": "correction",
+                    **_selected_source(workflow, _CORRECTION_INPUTS),
+                    "idempotency_key": _key(
+                        "correct", session_id, _works_on(workflow, session, _CORRECTION_INPUTS)
+                    ),
                 },
                 "reason": "Create a passive correction run for this model to process.",
             }
         )
-    if not media_edit_session and "translat" in goal and not multilingual:
+        passive["correct"] = steps[-1]
+    if "translate" in offered and "translat" in goal and not multilingual:
         steps.append(
             {
                 "tool": "pandrator_create_dispatch_run",
                 "arguments": {
                     "session_id": arguments.session_id,
                     "kind": "translation",
+                    **_selected_source(workflow, _TRANSLATION_INPUTS),
+                    "idempotency_key": _key(
+                        "translate", session_id, _works_on(workflow, session, _TRANSLATION_INPUTS)
+                    ),
                 },
                 "reason": "Create a passive translation run after correction is selected.",
             }
         )
-    if not media_edit_session and any(
+        passive["translate"] = steps[-1]
+    if not media_edit_session and stage != "import" and any(
         word in goal for word in ("speech optim", "tts optim", "speakable")
     ):
         steps.append(
             {
                 "tool": "pandrator_create_speech_optimization_dispatch_run",
-                "arguments": {"session_id": arguments.session_id},
+                "arguments": {
+                    "session_id": session_id,
+                    **_selected_source(
+                        workflow, _SPEECH_TEXT_INPUTS, _SPEECH_TEXT_ROLES.get(kind, frozenset())
+                    ),
+                    "idempotency_key": _key(
+                        "optimise", session_id, _works_on(workflow, session, _SPEECH_TEXT_INPUTS)
+                    ),
+                },
                 "reason": "Create a passive speech-optimization run for this model.",
             }
         )
@@ -305,7 +439,12 @@ def recommend_next_steps(
         steps.append(
             {
                 "tool": "pandrator_create_translation_project",
-                "arguments": {"session_id": arguments.session_id},
+                "arguments": {
+                    "session_id": session_id,
+                    "expected_revision": session.get("revision"),
+                    "idempotency_key": _key("languages", session_id),
+                },
+                "fill_in": ["checkpoint_artifact_id"],
                 "reason": (
                     "After any media edit is rendered and its media_edit_subtitles "
                     "are corrected, create one project with a branch per language; "
@@ -332,34 +471,26 @@ def recommend_next_steps(
         )
     # Several languages are generated and exported per branch, not here. A
     # branch or project source plans its own generation and export instead.
-    if not media_edit_session and (not multilingual or in_translation_project):
-        final_tool = (
-            "pandrator_plan_export_variant"
-            if any(word in goal for word in ("export", "burn", "deliver", "final product"))
-            else "pandrator_plan_workflow"
-        )
-        final_arguments: dict[str, Any] = {"session_id": arguments.session_id}
-        if final_tool == "pandrator_plan_workflow":
-            supported_stages = {
-                "transcribe",
-                "correct",
-                "translate",
-                "clean_source",
-                "prepare_text",
-                "optimize_tts",
-                "generate_audio",
-                "export",
-            }
-            final_arguments["target_stage"] = next(
-                (stage for stage in reversed(incomplete) if stage in supported_stages),
-                "generate_audio",
+    next_step: dict[str, Any] | None = None
+    if stage and stage != "import" and (not multilingual or in_translation_project):
+        if stage == "export":
+            action = plan_project_export(session_id, kind)
+        else:
+            action = plan_stage(session_id, stage)
+        planned = action.model_dump(mode="json", exclude={"needs_your_users_consent"})
+        steps.append(planned)
+        # A model's run needs subtitles to read; until there are some, plan.
+        ready = [
+            passive[key]
+            for key, inputs in (
+                ("correct", _CORRECTION_INPUTS), ("translate", _TRANSLATION_INPUTS)
             )
-        steps.append(
-            {
-                "tool": final_tool,
-                "arguments": final_arguments,
-                "reason": "Preview exact work and provider disclosures before execution.",
-            }
+            if key in passive and _named_inputs(workflow, inputs)
+        ]
+        next_step = ready[0] if ready else planned
+    elif stage == "import":
+        next_step = next(
+            step for step in steps if step["tool"] == "pandrator_browse_local_sources"
         )
     return {
         "schema_version": "1",
@@ -374,4 +505,5 @@ def recommend_next_steps(
         },
         "incomplete_stages": incomplete,
         "steps": steps,
+        **({"next_action": next_step} if next_step else {}),
     }

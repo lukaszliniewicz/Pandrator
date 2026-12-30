@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import errno
 import hashlib
 import ipaddress
 import re
@@ -32,6 +33,7 @@ from .abandoned_requests import (
 )
 from .access.artifact_policy import ArtifactNotFound
 from .access.contracts import AccessContext, AccessDenied, ProjectNotFound, WorkspaceNotFound
+from .access.local_tools_policy import sees_the_host
 from .access.route_resources import is_project_route, require_route_access
 from .access.session_policy import SessionNotFound
 from .accounts.actor_authorization import ActorAuthorizationDenied
@@ -43,6 +45,8 @@ from .auth import NetworkZone, Principal
 from .connection_fields import ConnectionScopeDenied
 from .credentials import contains_inline_secret
 from .database import current_write_scope, database_problem, is_sqlite_busy
+from .guest_run_choices import require_guest_run_choices
+from .host_details import HOST_DETAIL_ENDPOINTS, without_host_details
 from .inline_settings_reach import require_inline_session_reach
 from .public_links.contracts import ProjectLinkContext, PublicLinkError
 from .request_errors import (
@@ -51,6 +55,7 @@ from .request_errors import (
     validation_error_message,
 )
 from .review_holds import ReviewHoldActive
+from .upload_activity import InsufficientStorage, UploadBusy
 
 ViewFunction = TypeVar("ViewFunction", bound=Callable[..., Any])
 # Flask reuses the app context (and therefore ``g``) for nested request
@@ -180,6 +185,20 @@ def _is_ambient_read(status_code: int) -> bool:
     )
 
 
+# More levels than any request of the pages or the MCP server has.
+_DEEPEST_REQUEST = 100
+
+
+def _nesting(body: bytes) -> int:
+    """How many levels of objects and lists a JSON body opens at once."""
+    level = deepest = 0
+    without_strings = re.sub(rb'"(?:[^"\\]|\\.)*"', b"", body)
+    for bracket in re.findall(rb"[\[\]{}]", without_strings):
+        level += 1 if bracket in b"[{" else -1
+        deepest = max(deepest, level)
+    return deepest
+
+
 def _request_log_context() -> tuple[str, str, str, str]:
     """Correlate failures without logging query strings or request bodies."""
     return (
@@ -235,7 +254,7 @@ class ApiGuards:
         return None
 
     def connection_scope_response(self, error: ConnectionScopeDenied):
-        return self.error_response("scope_denied", str(error), 403, error.details())
+        return self.error_response(error.code, str(error), 403, error.details())
 
     def connection_scope_error(
         self,
@@ -244,13 +263,17 @@ class ApiGuards:
         workspace_id: str | None,
         session_id: str | None = None,
         flat_sections: tuple[str, ...] = (),
+        compare_choices: bool = True,
     ):
         """Inline run settings may select connections but not configure them.
 
         With a session, a value it already resolves to may be repeated, and
         its workspace is checked when ``workspace_id`` is not given; without
         a session, every connection and host field counts and ``workspace_id``
-        names the workspace checked.
+        names the workspace checked. A guest keeps to the services, models and
+        voices of the project. A route that can answer a repeated request from
+        what it stored passes ``compare_choices=False`` and compares only a new
+        one, with ``require_guest_run_choices``.
         """
         try:
             for value in values:
@@ -261,6 +284,10 @@ class ApiGuards:
                     workspace_id=workspace_id,
                     flat_sections=flat_sections,
                     where=where,
+                )
+            if compare_choices:
+                require_guest_run_choices(
+                    self.services.database, session_id, *values, flat_sections=flat_sections
                 )
         except ConnectionScopeDenied as error:
             return self.connection_scope_response(error)
@@ -415,6 +442,15 @@ class ApiGuards:
                 route=request.url_rule.rule if request.url_rule else "/api/v1/auth/login",
                 method=request.method,
             )
+
+    def caller_sees_the_host(self) -> bool:
+        """Whether an answer may name addresses, folders and programs of this computer."""
+        principal = self.principal()
+        actor = actor_from_principal(principal) if principal is not None else None
+        if actor is None:
+            return False
+        with self.services.database.snapshot_session() as session:
+            return sees_the_host(session, actor)
 
     def access_context(self) -> AccessContext:
         """Pass the actual HTTP actor into a caller-owned resource-policy unit."""
@@ -798,6 +834,19 @@ class ApiGuards:
                             current_write_scope.reset(scope_token)
 
         @app.after_request
+        def _host_details(response):
+            listed = _endpoint_name() in HOST_DETAIL_ENDPOINTS
+            if not response.is_json or not (listed or response.status_code >= 400):
+                return response
+            principal = self.principal()
+            # Any refusal can say which service did not answer, and where it runs.
+            if principal is None or not (listed or principal.kind == "project_link"):
+                return response
+            if not self.caller_sees_the_host():
+                response.set_data(app.json.dumps(without_host_details(response.get_json())))
+            return response
+
+        @app.after_request
         def _security_headers(response):
             response.headers["X-Request-ID"] = getattr(g, "request_id", "")
             response.headers["X-Content-Type-Options"] = "nosniff"
@@ -934,6 +983,27 @@ class ApiGuards:
         def _resource_not_found(_error):
             return self.error_response("not_found", "Resource not found.", 404)
 
+        @app.errorhandler(UploadBusy)
+        def _upload_busy(_error):
+            response, status = self.error_response(
+                "upload_busy",
+                "Pandrator is still working on an upload here. Try again in a moment.",
+                409,
+            )
+            response.headers["Retry-After"] = "2"
+            return response, status
+
+        @app.errorhandler(OSError)
+        def _disk_error(error):
+            if error.errno != errno.ENOSPC:
+                return _unexpected_error(error)
+            message = (
+                str(error.strerror)
+                if isinstance(error, InsufficientStorage)
+                else "The disk with your Pandrator data is full. Free some space and try again."
+            )
+            return self.error_response("insufficient_storage", message, 507)
+
         @app.errorhandler(HTTPException)
         def _http_error(error):
             return self.error_response(
@@ -969,6 +1039,11 @@ class ApiGuards:
 
         @app.errorhandler(Exception)
         def _unexpected_error(error):
+            # Readers of the body give up in their own ways and at their own depths.
+            if request.is_json and _nesting(request.get_data()) > _DEEPEST_REQUEST:
+                return self.error_response(
+                    "validation_error", "The request is nested too deeply to be read.", 400
+                )
             if self.testing:
                 raise error
             redactor = self.services.redactor

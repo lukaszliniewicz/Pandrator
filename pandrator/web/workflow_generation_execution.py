@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import select, update
+from sqlalchemy import insert, select, update
 from sqlalchemy.orm import Session, defer
 
 from pandrator.logic.dubbing.passage_regroup import selection_is_partial
@@ -48,13 +48,23 @@ from .job_lease_fence import (
     require_job_lease,
 )
 from .jobs import JobQueue
-from .models import Artifact, AudioTake, GenerationRun, GenerationSegment, Job, new_id, utcnow
+from .models import (
+    Artifact,
+    AudioTake,
+    GenerationRun,
+    GenerationSegment,
+    Job,
+    generation_run_takes_table,
+    new_id,
+    utcnow,
+)
 from .pronunciation_marks import MARK_KEY as PRONUNCIATION_MARK_KEY
 from .pronunciation_marks import PronunciationMarks
 from .pronunciations import CONTEXT_KEY as PRONUNCIATION_CONTEXT_KEY
 from .pronunciations import pronunciation_backend
 from .speech_input_contracts import SpeechInputOwner
 from .tts_provider_contracts import TtsSynthesisResult, synthesize_with_optional_timing
+from .voice_conversion import in_voice, new_recording_conversion, recordings_to_convert
 from .voice_execution_identity import voice_execution_workspace
 from .workflow_generation_finalization import (
     finalize_generation_run,
@@ -92,6 +102,44 @@ if TYPE_CHECKING:
     from .manager_proxy import LocalManagerProxy
     from .models import SessionRecord
     from .tts_providers import TtsProviderRegistry
+
+
+def _keep_converted_take(
+    session: Session,
+    session_id: str,
+    segment: GenerationSegment,
+    run_id: str,
+    take_id: str,
+    expected_selection: dict[str, Any] | None,
+) -> None:
+    """Have a conversion run play a recording that is in its voice already."""
+
+    from .generation_edit_audio import selection_is_unchanged
+    from .output_assembly_lifecycle import mark_output_assemblies_stale
+    from .speech_plan_audio_reuse import take_words_match
+
+    session.execute(
+        insert(generation_run_takes_table)
+        .prefix_with("OR IGNORE")
+        .values(run_id=run_id, block_id=segment.id, take_id=take_id)
+    )
+    takes = session.scalars(
+        select(AudioTake).where(AudioTake.generation_segment_id == segment.id)
+    ).all()
+    selected = next((item for item in takes if item.is_active), None)
+    if selected is None or selected.id != take_id:
+        if not selection_is_unchanged(selected, expected_selection):
+            return  # Somebody chose another recording while this run was waiting.
+        # It was converted into another voice since: this recording plays again.
+        for item in takes:
+            item.is_active = item.id == take_id
+            item.revision += 1
+        segment.revision += 1
+        mark_output_assemblies_stale(session, session_id)
+    take = session.get_one(AudioTake, take_id)
+    metadata = session.get_one(Artifact, take.artifact_id).metadata_json
+    segment.status = "stale" if take_words_match(metadata, segment) is False else "completed"
+    segment.updated_at = utcnow()
 
 
 def _spoken_text_for_request(
@@ -209,13 +257,27 @@ def run_generation(
 
         def prepare_reference(settings: dict[str, Any]) -> dict[str, Any]:
             def legacy_prepare(value: dict[str, Any]) -> dict[str, Any]:
+                from pandrator.logic.speech_performance import resolve_capabilities
+
+                from .access.contracts import AccessDenied, WorkspaceNotFound
                 from .access.voice_policy import require_current_voice_library_read
                 from .speech_inputs import speech_input_adapter
 
                 if speech_input_adapter(value)[0] == "audio_cpp" and "audio_cpp_voice_ref" not in value:
                     before_io()
-                    with context.database.snapshot_session() as current:
-                        require_current_voice_library_read(current, captured.workspace_id)
+                    try:
+                        with context.database.snapshot_session() as current:
+                            require_current_voice_library_read(current, captured.workspace_id)
+                    except (AccessDenied, WorkspaceNotFound):
+                        if resolve_capabilities(value).get("voice_mode") in {"prebuilt", "design"}:
+                            # The model speaks with voices of its own; none is in the library.
+                            return value
+                        voice = str(value.get("voice") or value.get("speaker") or "").strip()
+                        raise ValueError(
+                            f"The project has no copy of the voice “{voice}”, and the voice library"
+                            " belongs to its owner. Ask the owner to choose the voice for this"
+                            " project once more; the project then keeps a copy."
+                        ) from None
                 return context.prepare_audio_cpp_voice_reference(value, workspace_id=captured.workspace_id)
 
             return inputs.prepare(settings, legacy_prepare=legacy_prepare)
@@ -291,6 +353,7 @@ def _run_generation(
         str(value) for value in (payload.get("segment_ids") or []) if str(value)
     }
     operation = str(payload.get("operation") or "generate")
+    resuming = operation == "resume"
     speech_input_parents: dict[str, set[str]] = {}
     input_parent_lock = threading.RLock()
     identity_catalogue_cache: dict[Any, Any] | None = None
@@ -322,6 +385,10 @@ def _run_generation(
             raise ValueError(
                 "The output generation run does not match this session and plan."
             )
+        if run.operation == "rvc":
+            # A paused conversion goes on converting: resumed as speech, the rest
+            # of the book would be spoken again with the project's own voice.
+            operation = "rvc"
         run.status = "running"
         run.updated_at = utcnow()
         settings_snapshot = dict(run.settings_snapshot_json or {})
@@ -336,7 +403,6 @@ def _run_generation(
         is_audio_version = audio_version is not None
         session_id = run.session_id
         plan_revision_id = run.plan_revision_id
-        run_sequence_number = run.sequence_number
         job_id = run.job_id or str(payload.get("_job_id") or "") or None
 
     from .generation_audio_identity import (
@@ -474,8 +540,11 @@ def _run_generation(
             take.generation_segment_id
             for take, artifact in session.execute(completed_takes_query)
             if take.generation_segment_id in selected_by_id
-            and take_reuse_reason(selected_by_id[take.generation_segment_id], take, artifact,
-                                  audio_identities[take.generation_segment_id]) == "reusable"
+            and (
+                operation == "rvc"
+                or take_reuse_reason(selected_by_id[take.generation_segment_id], take, artifact,
+                                     audio_identities[take.generation_segment_id]) == "reusable"
+            )
         }
     if not segment_ids and not nothing_to_speak:
         with context.database.immediate_session() as session:
@@ -486,6 +555,7 @@ def _run_generation(
                 run.updated_at = utcnow()
         raise ValueError("No generation segments match this request.")
 
+    from .generation_provider_preflight import left_out_speed
     from .output_assembly_lifecycle import mark_output_assemblies_stale
     from .settings_policy import adapt_runtime_settings
 
@@ -505,6 +575,9 @@ def _run_generation(
     if operation != "rvc" and not selected_tts_override:
         tts_settings = hydrate(tts_settings)
     prove(None)
+    speed_note = "" if operation == "rvc" else left_out_speed(tts_settings)
+    if speed_note:
+        context._logger.warning(speed_note)
     selected_tts_runtime: dict[str, Any] | None = None
     if selected_tts_override:
         # Alternate settings are a small UI payload, not a complete TTS
@@ -656,7 +729,7 @@ def _run_generation(
             optimization_segment_ids = [
                 segment_id
                 for segment_id in segment_ids
-                if operation != "resume" or segment_id not in completed_take_ids
+                if not resuming or segment_id not in completed_take_ids
             ]
             # Read before the words are made: a name corrected in between then counts as
             # changed afterwards, and is not passed over.
@@ -759,21 +832,29 @@ def _run_generation(
     )
     if selected_rvc_override:
         rvc_settings.update(adapt_runtime_settings("rvc", selected_rvc_override))
-    rvc_source_sequence = None
+    converts_new = bool(new_recording_conversion(settings_snapshot))
+    if operation == "rvc" or converts_new:
+        # Before the first passage: nothing is spoken for a conversion that cannot follow.
+        rvc_handler.require_rvc(rvc_settings)
+    conversion_sources: dict[str, str] = {}
+    already_converted: dict[str, str] = {}
     if operation == "rvc":
-        source_run_id = str(rvc_settings.get("source_run_id") or "").strip()
-        if source_run_id:
-            with context.database.session() as session:
-                source_run = session.get(GenerationRun, source_run_id)
-                if (
-                    source_run is None
-                    or source_run.session_id != session_id
-                    or source_run.plan_revision_id != plan_revision_id
-                ):
-                    raise ValueError(
-                        "The selected source generation run is unavailable."
-                    )
-                rvc_source_sequence = source_run.sequence_number
+        with context.database.session() as session:
+            conversion_sources = recordings_to_convert(
+                session,
+                session_id=session_id,
+                plan_revision_id=plan_revision_id,
+                segment_ids=segment_ids,
+                source_run_id=str(rvc_settings.get("source_run_id") or "").strip(),
+            )
+            already_converted = in_voice(
+                session, conversion_sources, str(rvc_settings.get("rvc_model") or "").strip()
+            )
+        completed_take_ids.difference_update(already_converted)
+        # A book need not be complete to be converted.
+        segment_ids = [item for item in segment_ids if item in conversion_sources]
+        if not segment_ids:
+            raise ValueError("There is no recording to convert yet.")
     generated = 0
     # A resume keeps every block that already has a completed take. Count them
     # all before the loop: the pace estimate must divide by the blocks that
@@ -783,9 +864,9 @@ def _run_generation(
     # done - kept is always the number of blocks synthesised in this attempt.
     skipped = (
         sum(1 for segment_id in segment_ids if segment_id in completed_take_ids)
-        if operation == "resume"
+        if resuming
         else 0
-    )
+    ) + sum(1 for segment_id in segment_ids if segment_id in already_converted)
     # Kept blocks the loop has already passed. They are added to the reported
     # done count, so keeping them does not make the loop's own index lag.
     kept_seen = 0
@@ -1033,7 +1114,7 @@ def _run_generation(
             batch_request_total = sum(
                 1
                 for segment_id in segment_ids
-                if operation != "resume" or segment_id not in completed_take_ids
+                if not resuming or segment_id not in completed_take_ids
             )
             progress(
                 optimization_share,
@@ -1043,7 +1124,7 @@ def _run_generation(
             if interruption is not None:
                 return interruption
             for segment_id in segment_ids:
-                if operation == "resume" and segment_id in completed_take_ids:
+                if resuming and segment_id in completed_take_ids:
                     continue
                 seed = segment_seeds[segment_id]
                 segment_tts_settings = context._apply_segment_tts_overrides(
@@ -1073,7 +1154,6 @@ def _run_generation(
                     base_url=tts_urls["kobold_qwen_base_url"],
                     verified=verified_qwen_voices,
                     workspace_id=workspace_id,
-                    cancel_event=cancel_event,
                 )
                 batch_contexts[segment_id] = {
                     "text": str(seed["text"]),
@@ -1196,7 +1276,7 @@ def _run_generation(
                     "generated": generated,
                     **({"failed_segments": failed_segments} if failed_segments else {}),
                 }
-            if operation == "resume" and segment_id in completed_take_ids:
+            if resuming and segment_id in completed_take_ids:
                 kept_seen += 1
                 progress(
                     optimization_share
@@ -1206,6 +1286,23 @@ def _run_generation(
                 continue
             if segment is None:
                 raise KeyError(segment_id)
+            if segment_id in already_converted:
+                prove(session)
+                _keep_converted_take(
+                    session,
+                    session_id,
+                    segment,
+                    output_run_id,
+                    already_converted[segment_id],
+                    (settings_snapshot.get("generation_selection_guards") or {}).get(segment_id),
+                )
+                own_write(session)
+                kept_seen += 1
+                progress(
+                    (index + 1) / len(segment_ids),
+                    f"Kept segment {index + 1} of {len(segment_ids)}, already in this voice",
+                )
+                continue
             segment.status = "running"
             segment.updated_at = utcnow()
             own_write(session)
@@ -1241,43 +1338,10 @@ def _run_generation(
             take_model = optimization_model
             if operation == "rvc":
                 with context.database.session() as session:
-                    source_take = session.scalar(
-                        select(AudioTake)
-                        .join(
-                            GenerationRun,
-                            AudioTake.generation_run_id == GenerationRun.id,
-                        )
-                        .where(
-                            AudioTake.generation_segment_id == segment_id,
-                            AudioTake.status.in_(("completed", "stale")),
-                            GenerationRun.session_id == session_id,
-                            GenerationRun.plan_revision_id == plan_revision_id,
-                            GenerationRun.sequence_number
-                            <= (
-                                rvc_source_sequence
-                                if rvc_source_sequence is not None
-                                else run_sequence_number - 1
-                            ),
-                        )
-                        .order_by(
-                            GenerationRun.sequence_number.desc(),
-                            AudioTake.created_at.desc(),
-                        )
-                    )
-                    if source_take is None:
-                        source_take = session.scalar(
-                            select(AudioTake)
-                            .where(
-                                AudioTake.generation_segment_id == segment_id,
-                                AudioTake.generation_run_id.is_(None),
-                                AudioTake.is_active.is_(True),
-                                AudioTake.status.in_(("completed", "stale")),
-                            )
-                            .order_by(AudioTake.created_at.desc())
-                        )
+                    source_take = session.get(AudioTake, conversion_sources[segment_id])
                     if source_take is None or source_take.artifact_id is None:
                         raise ValueError(
-                            "The selected segment has no active audio take for RVC."
+                            f"The recording of passage {table_number} is not there any more."
                         )
                     source_artifact = session.get(Artifact, source_take.artifact_id)
                     if source_artifact is None:
@@ -1293,14 +1357,13 @@ def _run_generation(
                     target_frames=int(audio.frame_count()), target_rate=audio.frame_rate,
                     preserve_assembly_boundaries=preserve_assembly_boundaries,
                 )
-                pronunciation_context = {}
-                if any(part.get("silence_policy") == "assembly-v1" for part in render_manifest):
-                    source_metadata = source_artifact.metadata_json or {}
-                    synthesized_text = str(source_metadata.get("synthesized_text") or synthesized_text)
-                    # Carried with the words, which say by them how they were made.
-                    take_model = str(source_metadata.get("llm_model") or "")
-                    pronunciations_by_id[segment_id] = source_metadata.get(PRONUNCIATION_MARK_KEY)
-                    pronunciation_context = source_metadata.get(PRONUNCIATION_CONTEXT_KEY) or {}
+                # The words are those of the recording that is converted, with what
+                # says how they were made.
+                source_metadata = source_artifact.metadata_json or {}
+                synthesized_text = str(source_metadata.get("synthesized_text") or synthesized_text)
+                take_model = str(source_metadata.get("llm_model") or "")
+                pronunciations_by_id[segment_id] = source_metadata.get(PRONUNCIATION_MARK_KEY)
+                pronunciation_context = source_metadata.get(PRONUNCIATION_CONTEXT_KEY) or {}
                 take_kind = "rvc"
                 parent_take_id = source_take_id
                 take_settings = rvc_settings
@@ -1358,7 +1421,6 @@ def _run_generation(
                             base_url=tts_urls["kobold_qwen_base_url"],
                             verified=verified_qwen_voices,
                             workspace_id=workspace_id,
-                            cancel_event=cancel_event,
                         )
                     _assert_current_audio_identity(segment_id)
 
@@ -1436,7 +1498,7 @@ def _run_generation(
                         context._ensure_qwen_cloned_voice(
                             prepared, base_url=tts_urls["kobold_qwen_base_url"],
                             verified=verified_qwen_voices,
-                            workspace_id=workspace_id, cancel_event=cancel_event,
+                            workspace_id=workspace_id,
                         )
                         _assert_current_audio_identity(segment_id)
                         return synthesize_request(
@@ -1516,15 +1578,7 @@ def _run_generation(
                 take_kind = "tts"
                 parent_take_id = previous_active_take_id
                 take_settings = segment_tts_settings
-                if bool(selected_rvc_override.get("enabled")):
-                    if not str(
-                        rvc_settings.get("model")
-                        or rvc_settings.get("rvc_model")
-                        or ""
-                    ).strip():
-                        raise ValueError(
-                            "Choose an RVC model before generating an alternate RVC take."
-                        )
+                if converts_new:
                     source_frames, source_rate = int(audio.frame_count()), audio.frame_rate
                     audio = rvc_handler.process_with_rvc(audio, rvc_settings)
                     render_manifest = remap_render_parts_after_rvc(
@@ -1781,6 +1835,7 @@ def _run_generation(
         "skipped": skipped,
         "remaining": incomplete,
         "verification_warnings": verification_warning_count,
+        **({"speed_note": speed_note} if speed_note else {}),
         **({"failed_segments": failed_segments} if failed_segments else {}),
     }
     if auto_resume_source_id:

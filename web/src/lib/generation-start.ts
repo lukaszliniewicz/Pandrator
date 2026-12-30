@@ -47,6 +47,8 @@ export type GenerationPreview = {
     credential_configured?: boolean | null;
     access_checked: boolean;
     configuration_warning?: string;
+    /** A speed the model cannot follow, which is therefore not sent. */
+    speed_note?: string;
   };
   settings_summary?: {
     service: string;

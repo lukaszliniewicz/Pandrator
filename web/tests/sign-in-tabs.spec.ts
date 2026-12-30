@@ -49,7 +49,7 @@ test('a save works in the older tab after another sign-in in the same browser', 
       return (await stored.json()).name;
     })
     .toBe(name);
-  expect(answers).toEqual([403, 200]);
+  await expect.poll(() => answers).toEqual([403, 200]);
   expect(keys[0]).toBe(keys[1]);
 });
 

@@ -2200,6 +2200,7 @@ export interface paths {
         };
         get: operations["listXttsModels"];
         put?: never;
+        /** @description Install an XTTS model. A model is usually larger than one request may be: send each file with the chunked upload, leave it uncompleted and give the four upload IDs. */
         post: operations["uploadXttsModel"];
         delete?: never;
         options?: never;
@@ -5952,7 +5953,7 @@ export interface components {
             api_version?: string;
             /**
              * Application Version
-             * @default 0.22.2
+             * @default 0.22.3
              */
             application_version?: string;
             /** Canonical Origin */
@@ -6573,8 +6574,16 @@ export interface components {
              * @default null
              */
             name?: string | null;
-            /** Source Artifact Id */
-            source_artifact_id: string;
+            /**
+             * Source Artifact Id
+             * @default null
+             */
+            source_artifact_id?: string | null;
+            /**
+             * Upload Id
+             * @default null
+             */
+            upload_id?: string | null;
         };
         /**
          * CastSettings
@@ -8256,6 +8265,45 @@ export interface components {
             /** Offset */
             offset: number;
         };
+        /** ListedProjectLink */
+        ListedProjectLink: {
+            /**
+             * Ended
+             * @description Why the link opens nothing any more, or null while it works.
+             */
+            ended: ("revoked" | "expired" | "password_changed" | "issuer_left" | "translation_changed" | "unavailable") | null;
+            /** Expires At */
+            expires_at: string;
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "manage_project" | "review_translation";
+            /** Project Id */
+            project_id: string;
+            /** Revision */
+            revision: number;
+            /** Revoked At */
+            revoked_at: string | null;
+            /** Root Session Id */
+            root_session_id: string;
+            /** Target Artifact Id */
+            target_artifact_id: string | null;
+            /** Target Composition Hash */
+            target_composition_hash: string | null;
+            /** Target Hash */
+            target_hash: string | null;
+            /** Target Revision Id */
+            target_revision_id: string | null;
+            /** Target Revision Number */
+            target_revision_number: number | null;
+            /** Target Session Id */
+            target_session_id: string | null;
+        };
         /** LoginRequest */
         LoginRequest: {
             /**
@@ -9494,7 +9542,7 @@ export interface components {
         /** ProjectLinkListResponse */
         ProjectLinkListResponse: {
             /** Items */
-            items: components["schemas"]["ProjectLink"][];
+            items: components["schemas"]["ListedProjectLink"][];
         };
         /** ProjectLinkResponse */
         ProjectLinkResponse: {
@@ -11934,6 +11982,12 @@ export interface components {
              * @default null
              */
             expected_source_hash?: string | null;
+            /**
+             * Replace Document
+             * @description These captions come from a file and replace the stage's document as a new revision, with passages of their own. Not with source_artifact_id.
+             * @default false
+             */
+            replace_document?: boolean;
             /** Segments */
             segments: components["schemas"]["SubtitleSegmentInput"][];
             /**
@@ -13533,6 +13587,16 @@ export interface components {
             relative_path?: string | null;
             removable: boolean;
             source: string;
+        };
+        /**
+         * XttsModelFromUploads
+         * @description The four bundle files, each sent with the chunked upload and not completed.
+         */
+        XttsModelFromUploads: {
+            /** Model Id */
+            model_id: string;
+            /** Upload Ids */
+            upload_ids: string[];
         };
     };
     responses: never;
@@ -19459,6 +19523,7 @@ export interface operations {
         };
         requestBody: {
             content: {
+                "application/json": components["schemas"]["XttsModelFromUploads"];
                 "multipart/form-data": {
                     files: string[];
                     model_id: string;
@@ -20489,6 +20554,11 @@ export interface operations {
                             run_sequence_number: number | null;
                             run_status: string | null;
                         }[];
+                        /** @description Passages of the active speech plan, and how many of them have no recording chosen. */
+                        current_recordings: {
+                            passages: number;
+                            without_recording: number;
+                        };
                         /** @enum {string} */
                         status: "named" | "ambiguous" | "none";
                         version: {
@@ -25173,7 +25243,12 @@ export interface operations {
     };
     getSubtitleComparison: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Only this stage; available_stages names the others. */
+                stage?: "transcription" | "correction" | "translation" | "tts_optimization";
+                /** @description false leaves the comparison rows out. */
+                rows?: boolean;
+            };
             header?: never;
             path: {
                 sessionId: string;

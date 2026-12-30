@@ -7,7 +7,7 @@ from typing import Literal
 from pydantic import Field, StrictInt, field_validator, model_validator
 
 from ..waits import WAIT_DESCRIPTION
-from .common import ToolInput
+from .common import IdempotencyKey, ToolInput
 
 _MAX_JOB_WAIT_SECONDS = 3_600
 _DEFAULT_JOB_WAIT_SECONDS = 60
@@ -59,7 +59,7 @@ class RefineMediaEditBoundaryArguments(ToolInput):
     edge: Literal["start", "end"]
     position_ms: StrictInt | None = Field(default=None, ge=0)
     delta_ms: StrictInt | None = None
-    idempotency_key: str = Field(**_IDEMPOTENCY_KEY)
+    idempotency_key: IdempotencyKey
 
     @model_validator(mode="after")
     def validate_boundary_target(self) -> "RefineMediaEditBoundaryArguments":
@@ -74,7 +74,7 @@ class PrepareMediaEditArguments(ToolInput):
     session_id: str = Field(min_length=1, max_length=80)
     force: bool = False
     view: Literal["summary", "full"] = "summary"
-    idempotency_key: str = Field(**_IDEMPOTENCY_KEY)
+    idempotency_key: IdempotencyKey
 
 
 class UpdateMediaEditArguments(ToolInput):
@@ -84,7 +84,7 @@ class UpdateMediaEditArguments(ToolInput):
     instructions: str | None = Field(default=None, max_length=10_000)
     reviewed: bool | None = None
     view: Literal["summary", "full"] = "summary"
-    idempotency_key: str = Field(**_IDEMPOTENCY_KEY)
+    idempotency_key: IdempotencyKey
 
 
 class ProposeMediaEditArguments(ToolInput):
@@ -99,7 +99,7 @@ class ProposeMediaEditArguments(ToolInput):
         le=_MAX_JOB_WAIT_SECONDS,
         description=WAIT_DESCRIPTION,
     )
-    idempotency_key: str = Field(**_IDEMPOTENCY_KEY)
+    idempotency_key: IdempotencyKey
 
     @field_validator("instructions")
     @classmethod
@@ -131,4 +131,4 @@ class RenderMediaEditArguments(ToolInput):
         le=_MAX_JOB_WAIT_SECONDS,
         description=WAIT_DESCRIPTION,
     )
-    idempotency_key: str = Field(**_IDEMPOTENCY_KEY)
+    idempotency_key: IdempotencyKey

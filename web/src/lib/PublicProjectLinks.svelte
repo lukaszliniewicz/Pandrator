@@ -4,6 +4,7 @@
   import { ApiMutationAttempt, createId, apiJson } from './api';
   import {
     publicLinkApi,
+    type ListedProjectLink,
     type ProjectLink,
     type ReviewSubmission,
     type SubmissionDetail
@@ -28,7 +29,7 @@
   let tab = $state<'links' | 'reviews'>(
     untrack(() => (canManage ? 'links' : 'reviews'))
   );
-  let links = $state<ProjectLink[]>([]);
+  let links = $state<ListedProjectLink[]>([]);
   let submissions = $state<ReviewSubmission[]>([]);
   let detail = $state<SubmissionDetail>();
   let detailId = $state('');
@@ -36,6 +37,7 @@
   let status = $state('pending');
   let offset = $state(0);
   let mode = $state<ProjectLink['mode']>('review_translation');
+  let modeChosen = false;
   let label = $state('');
   let days = $state(7);
   let translation = $state('');
@@ -50,6 +52,23 @@
   let revoking = $state('');
   let loads = 0;
   const decision = new ApiMutationAttempt();
+  const WHY_ENDED: Record<NonNullable<ListedProjectLink['ended']>, string> = {
+    revoked: 'Revoked',
+    expired: 'Expired',
+    password_changed:
+      'No longer works, because the password of the person who created it has changed',
+    issuer_left:
+      'No longer works, because the person who created it may no longer share this project',
+    translation_changed:
+      'No longer works, because the translation has changed since',
+    unavailable: 'No longer works'
+  };
+  function linkState(link: ListedProjectLink): string {
+    if (link.ended) return WHY_ENDED[link.ended];
+    return Date.parse(link.expires_at) < Date.now()
+      ? WHY_ENDED.expired
+      : `Expires ${new Date(link.expires_at).toLocaleString()}`;
+  }
   async function load() {
     const current = ++loads;
     loading = true;
@@ -81,6 +100,9 @@
       }>(`/sessions/${sessionId}/workflow`);
       const stage = workflow.stages.find((item) => item.key === 'translate');
       translation = stage?.selected_artifact_id ?? stage?.artifact?.id ?? '';
+      // Do not start on a choice that cannot be made in this project.
+      if (!modeChosen)
+        mode = translation ? 'review_translation' : 'manage_project';
     } catch {
       translation = '';
     }
@@ -260,6 +282,7 @@
             >Link access<select
               class="input mt-1 w-full"
               bind:value={mode}
+              onchange={() => (modeChosen = true)}
               disabled={busy}
               ><option value="review_translation"
                 >Review this translation</option
@@ -287,7 +310,7 @@
           </div>
           <p class="muted text-sm sm:col-span-2">
             {mode === 'manage_project'
-              ? 'Management permits editing, processing and exports using configured resources, including paid services. Installation, accounts, workspace libraries and further sharing remain private.'
+              ? 'Management permits editing, processing and exports using configured resources, including paid services. The project itself cannot be moved to the trash through the link; language versions can. Installation, accounts, workspace libraries and further sharing remain private.'
               : translation
                 ? 'Reviewers can correct the selected translation in this language version. Saves become pending submissions; a project editor accepts or rejects them.'
                 : 'Select a current translation in this language version before creating a review link.'}
@@ -326,11 +349,7 @@
               <p class="muted text-sm">
                 {link.mode === 'manage_project'
                   ? 'Project management'
-                  : 'Translation review'} · {link.revoked_at
-                  ? 'Revoked'
-                  : Date.parse(link.expires_at) < Date.now()
-                    ? 'Expired'
-                    : `Expires ${new Date(link.expires_at).toLocaleString()}`}
+                  : 'Translation review'} · {linkState(link)}
               </p>
             </div>
             {#if revoking === link.id}<div

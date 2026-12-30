@@ -12,6 +12,7 @@
 
 <script lang="ts">
   import { untrack } from 'svelte';
+  import OwnerChoice from './OwnerChoice.svelte';
   import LanguageSelect from './LanguageSelect.svelte';
   import { languageSupportProblem } from './language-registry';
   import {
@@ -394,85 +395,89 @@
 
     <fieldset disabled={submitting}>
       <div class="mt-5 grid gap-4 sm:grid-cols-2">
-        <label class="text-sm font-semibold"
-          >Speech service
-          <select
-            class="input mt-1 w-full"
-            value={String(alternateTts.service ?? '')}
-            onchange={(event) => {
-              const service = event.currentTarget.value;
-              const next = speechOptions.catalogue.services.find(
-                (item) => item.id === service
-              );
-              const language = String(
-                alternateTts.language ?? alternateTts.target_language ?? 'en'
-              );
-              const model = String(
-                next?.default_model ??
-                  next?.models?.[0] ??
-                  next?.model_catalog?.[0]?.id ??
-                  ''
-              );
-              const voice = next
-                ? preferredAlternateVoice(next, model, language)
-                : '';
-              alternateTts = {
-                ...alternateTts,
-                service,
-                tts_service: service,
-                model,
-                voice,
-                speaker: voice
-              };
-            }}
-          >
-            <option value="">Choose a service</option>
-            {#each selectableTtsServices(speechOptions.catalogue.services, alternateTts.service) as service}
-              <option value={service.id} disabled={service.online === false}
-                >{service.name ?? service.id}{service.online === false
-                  ? ' · unavailable'
-                  : ''}</option
-              >
-            {/each}
-          </select>
-        </label>
-        <label class="text-sm font-semibold"
-          >Model
-          <select
-            class="input mt-1 w-full"
-            value={String(alternateTts.model ?? '')}
-            disabled={!alternateService ||
-              alternateService.online === false ||
-              !alternateModels.length}
-            onchange={(event) => {
-              const model = event.currentTarget.value;
-              const language = String(
-                alternateTts.language ?? alternateTts.target_language ?? 'en'
-              );
-              const voice = alternateService
-                ? setAlternateVoiceFor(
-                    alternateService,
-                    model,
-                    language,
-                    String(alternateTts.voice ?? '')
-                  )
-                : '';
-              alternateTts = {
-                ...alternateTts,
-                model,
-                voice,
-                speaker: voice
-              };
-            }}
-          >
-            {#if !alternateModels.length}<option value=""
-                >Service default</option
-              >{/if}
-            {#each alternateModels as model}<option value={model}
-                >{model}</option
-              >{/each}
-          </select>
-        </label>
+        <OwnerChoice
+          ><label class="text-sm font-semibold"
+            >Speech service
+            <select
+              class="input mt-1 w-full"
+              value={String(alternateTts.service ?? '')}
+              onchange={(event) => {
+                const service = event.currentTarget.value;
+                const next = speechOptions.catalogue.services.find(
+                  (item) => item.id === service
+                );
+                const language = String(
+                  alternateTts.language ?? alternateTts.target_language ?? 'en'
+                );
+                const model = String(
+                  next?.default_model ??
+                    next?.models?.[0] ??
+                    next?.model_catalog?.[0]?.id ??
+                    ''
+                );
+                const voice = next
+                  ? preferredAlternateVoice(next, model, language)
+                  : '';
+                alternateTts = {
+                  ...alternateTts,
+                  service,
+                  tts_service: service,
+                  model,
+                  voice,
+                  speaker: voice
+                };
+              }}
+            >
+              <option value="">Choose a service</option>
+              {#each selectableTtsServices(speechOptions.catalogue.services, alternateTts.service) as service}
+                <option value={service.id} disabled={service.online === false}
+                  >{service.name ?? service.id}{service.online === false
+                    ? ' · unavailable'
+                    : ''}</option
+                >
+              {/each}
+            </select>
+          </label></OwnerChoice
+        >
+        <OwnerChoice
+          ><label class="text-sm font-semibold"
+            >Model
+            <select
+              class="input mt-1 w-full"
+              value={String(alternateTts.model ?? '')}
+              disabled={!alternateService ||
+                alternateService.online === false ||
+                !alternateModels.length}
+              onchange={(event) => {
+                const model = event.currentTarget.value;
+                const language = String(
+                  alternateTts.language ?? alternateTts.target_language ?? 'en'
+                );
+                const voice = alternateService
+                  ? setAlternateVoiceFor(
+                      alternateService,
+                      model,
+                      language,
+                      String(alternateTts.voice ?? '')
+                    )
+                  : '';
+                alternateTts = {
+                  ...alternateTts,
+                  model,
+                  voice,
+                  speaker: voice
+                };
+              }}
+            >
+              {#if !alternateModels.length}<option value=""
+                  >Service default</option
+                >{/if}
+              {#each alternateModels as model}<option value={model}
+                  >{model}</option
+                >{/each}
+            </select>
+          </label></OwnerChoice
+        >
         <label class="text-sm font-semibold"
           >Voice / managed reference
           <select

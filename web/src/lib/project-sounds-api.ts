@@ -77,7 +77,8 @@ export function changeProjectSound(
   revision: number,
   cue: {
     variant_id: string;
-    anchor: SoundAnchor;
+    /** Left out, a sound keeps its place and what is known of it. */
+    anchor?: SoundAnchor;
     playback: SoundPlayback;
     included: boolean;
   },
@@ -109,22 +110,6 @@ export function removeProjectSound(
     }
   });
 }
-export function restoreProjectSounds(
-  id: string,
-  revision: number,
-  sourcePlanId: string
-) {
-  const path = `${base(id)}/restore`;
-  const body = { expected_revision: revision, source_plan_id: sourcePlanId };
-  return apiJson(path, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...new ApiMutationAttempt().headersFor(path, body)
-    },
-    body: JSON.stringify(body)
-  });
-}
 export const soundPlacementLabel = (anchor: SoundAnchor) => {
   if (anchor.kind === 'source_time')
     return `At ${(anchor.time_seconds ?? 0).toFixed(2)} s`;
@@ -132,13 +117,75 @@ export const soundPlacementLabel = (anchor: SoundAnchor) => {
   if (anchor.kind === 'next_pause') return `Next pause after “${anchor.quote}”`;
   return anchor.kind === 'before_segment' ? 'Before segment' : 'After segment';
 };
+const PLACE_REASONS: Record<string, string> = {
+  anchor_segment_unavailable: 'Its passage is not in this speech plan.',
+  missing_active_take: 'Its passage has no recording yet.',
+  active_take_unavailable: 'The recording of its passage cannot be used.',
+  ambiguous_active_take: 'Its passage has more than one chosen recording.',
+  spoken_transcript_unavailable:
+    'The recording does not say which words were spoken.',
+  spoken_transcript_mismatch:
+    'The words of its passage have changed since they were recorded.',
+  spoken_quote_mismatch: 'These words are not spoken in the recording.',
+  quote_word_boundary_ambiguous:
+    'The end of these words could not be found in the recording.',
+  empty_analysis_crop:
+    'The end of these words could not be found in the recording.',
+  no_safe_quiet_gap:
+    'There is no quiet moment after these words. Play the sound over the speech, or choose another place.'
+};
+/** Why a sound has no place in the recording, and what helps. */
+export function missingPlaceText(cue: ProjectSoundCue): string {
+  const reason = cue.anchor.resolution?.reason ?? '';
+  if (PLACE_REASONS[reason]) return PLACE_REASONS[reason];
+  return ['after_word', 'next_pause'].includes(cue.anchor.kind)
+    ? 'Its words have not been found in the recording yet.'
+    : 'Its passage was changed or is gone. Choose its place again.';
+}
 export type SoundMixStatus = {
   base_artifact_id?: string | null;
   artifact_id: string | null;
   job_id: string | null;
   status: string;
   sound_plan_revision: number | null;
+  /** Why the last try to mix these sounds failed. */
+  error?: string | null;
+  /** The earlier mix is still there, and a later try to replace it failed. */
+  last_error?: string | null;
+  /** Sounds that were cut and faded out where the recording ends. */
+  shortened_cue_ids?: string[];
 };
+/** What a person reads about the mix; empty while there is nothing to say. */
+export function soundMixText(mix: SoundMixStatus): string {
+  const why = mix.error ? ` ${mix.error}` : '';
+  if (mix.last_error && ['ready', 'stale'].includes(mix.status))
+    return `The sounds could not be mixed again. ${mix.last_error} The earlier mix is still there.`;
+  switch (mix.status) {
+    case 'inactive':
+      return '';
+    case 'queued':
+    case 'retrying':
+      return 'The sounds are waiting to be mixed into the recording.';
+    case 'running':
+      return 'The sounds are being mixed into the recording.';
+    case 'cancel_requested':
+      return 'Stopping the mix.';
+    case 'ready':
+    case 'completed':
+    case 'succeeded':
+      return mix.shortened_cue_ids?.length
+        ? 'Some music or sounds are longer than the recording. They fade out where it ends.'
+        : '';
+    case 'stale':
+      return 'The recording or the sounds have changed since they were mixed. Mix them again.';
+    case 'failed':
+      return `The sounds could not be mixed into the recording.${why}`;
+    default:
+      return why
+        ? `The recording has no sounds in it yet.${why}`
+        : 'The sounds are not in the recording yet.';
+  }
+}
 export const projectSoundMix = (id: string, baseArtifactId?: string) =>
   apiJson<SoundMixStatus>(
     `${base(id)}/mix${baseArtifactId ? `?${new URLSearchParams({ base_artifact_id: baseArtifactId })}` : ''}`

@@ -128,9 +128,16 @@ class ApplicationSessionMethods(ApplicationRequests):
             return self._request_json(path, parameters={"view": "summary"})
         return self._request_json(path)
 
-    def get_subtitles(self, session_id: str) -> dict[str, Any]:
+    def get_subtitles(
+        self, session_id: str, *, stage: str | None = None, rows: bool = True
+    ) -> dict[str, Any]:
+        # An older app ignores both and answers with every stage and its rows.
+        parameters = [("stage", stage)] if stage else []
+        if not rows:
+            parameters.append(("rows", "false"))
         return self._request_json(
             f"/api/v1/sessions/{quote(session_id, safe='')}/subtitles",
+            parameters=parameters or None,
             maximum_response_bytes=_SUBTITLE_READ_LIMIT_BYTES,
         )
 
@@ -188,6 +195,7 @@ class ApplicationSessionMethods(ApplicationRequests):
         dry_run: bool = False,
         expected_source_hash: str | None = None,
         translation_of_artifact_id: str | None = None,
+        replace_document: bool = False,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "expected_revision": expected_revision,
@@ -201,6 +209,8 @@ class ApplicationSessionMethods(ApplicationRequests):
             payload["expected_source_hash"] = expected_source_hash
         if dry_run:
             payload["dry_run"] = True
+        if replace_document:
+            payload["replace_document"] = True
         return self._request_json(
             f"/api/v1/sessions/{quote(session_id, safe='')}/subtitles/{quote(stage, safe='')}/review",
             method="POST",

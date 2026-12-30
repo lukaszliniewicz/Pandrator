@@ -44,7 +44,7 @@ def test_key_semantics_and_known_caveats_are_explained():
     assert (
         "Azure" in PARAMETER_DEFINITIONS["stt"]["stt_transcribe_style"]["applicability"]
     )
-    assert "forward" in PARAMETER_DEFINITIONS["tts"]["xtts_send_top_p"]["description"]
+    assert "nothing is sent" in PARAMETER_DEFINITIONS["tts"]["top_p"]["description"]
     assert "XTTS" in PARAMETER_DEFINITIONS["tts"]["top_p"]["applicability"]
     assert (
         "speech-block"

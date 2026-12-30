@@ -134,7 +134,7 @@ def test_mcp_asks_for_the_whole_operation_only_on_request():
 
 
 def test_mcp_full_view_passes_the_server_summary_and_its_omissions():
-    listed, _options = _mcp_listing(SUMMARY_PAGE)
+    listed, _options = _mcp_listing(SUMMARY_PAGE, view="full")
     assert listed["operation_json"] == SUMMARY_PAGE["operation_json"]
     assert listed["operation_json_omitted"] == ["lineage", "mapping"]
 

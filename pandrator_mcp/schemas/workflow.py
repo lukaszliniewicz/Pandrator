@@ -9,34 +9,9 @@ from typing import Annotated, Any, Literal
 from pydantic import Field, field_validator, model_validator
 
 from ..waits import WAIT_DESCRIPTION
-from .common import ToolInput
+from .common import IdempotencyKey, ToolInput, is_private_setting_name
 from .delegation import DelegationExecutionMixin
 
-_CONNECTION_OR_SECRET_KEYS = frozenset(
-    {
-        "api_base",
-        "api_key",
-        "application_origin",
-        "authorization",
-        "base_url",
-        "ca_bundle",
-        "connection",
-        "credential",
-        "credential_reference",
-        "endpoint",
-        "host",
-        "origin",
-        "password",
-        "port",
-        "private_key",
-        "proxy",
-        "proxy_origin",
-        "secret",
-        "token",
-        "url",
-        "workspace",
-    }
-)
 _SAFE_KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$")
 _PASSIVE_STAGE_ORDER = (
     "correction",
@@ -59,20 +34,10 @@ def _guard_overrides(
         raise ValueError("Workflow overrides contain too many values.")
     if isinstance(value, dict):
         for key, item in value.items():
-            normalized = str(key).strip().lower().replace("-", "_")
-            if normalized in _CONNECTION_OR_SECRET_KEYS or normalized.endswith(
-                (
-                    "_api_key",
-                    "_credential",
-                    "_password",
-                    "_private_key",
-                    "_secret",
-                    "_token",
-                    "_url",
-                )
-            ):
+            if is_private_setting_name(key):
                 raise ValueError(
-                    "Workflow overrides cannot contain credentials or connection endpoints."
+                    "Workflow overrides cannot contain paths, commands, credentials, or connection endpoints "
+                    f"(refused: {str(key)[:80]})."
                 )
             _guard_overrides(
                 item,
@@ -317,11 +282,7 @@ class ExecuteWorkflowPlanInput(ToolInput):
         default=(),
         max_length=20,
     )
-    idempotency_key: str = Field(
-        min_length=8,
-        max_length=200,
-        pattern=_SAFE_KEY.pattern,
-    )
+    idempotency_key: IdempotencyKey
 
 
 # Compatibility for integrations that imported the Phase-1 placeholder.

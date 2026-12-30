@@ -12,7 +12,7 @@ from pydantic import (
     model_validator,
 )
 
-from .common import ToolInput
+from .common import IdempotencyKey, ToolInput
 from .sessions import _SETTING_SECTIONS, _guard_settings
 
 _KEY = r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$"
@@ -22,7 +22,7 @@ class ForkSessionInput(ToolInput):
     session_id: str = Field(min_length=1, max_length=80)
     checkpoint_artifact_id: str = Field(min_length=1, max_length=80)
     expected_revision: int = Field(ge=1)
-    idempotency_key: str = Field(pattern=_KEY)
+    idempotency_key: IdempotencyKey
     name: str | None = Field(default=None, min_length=1, max_length=255)
     carry_media_assets: bool = True
     target_language: str | None = Field(default=None, min_length=2, max_length=40)
@@ -37,7 +37,7 @@ class CreateTranslationProjectInput(ToolInput):
     session_id: str = Field(min_length=1, max_length=80)
     checkpoint_artifact_id: str = Field(min_length=1, max_length=80)
     expected_revision: int = Field(ge=1)
-    idempotency_key: str = Field(pattern=_KEY)
+    idempotency_key: IdempotencyKey
     name: str | None = Field(default=None, min_length=1, max_length=255)
     create_planned_branches: bool = False
 
@@ -52,7 +52,7 @@ class CreateTranslationBranchesInput(ToolInput):
     project_id: str = Field(min_length=1, max_length=80)
     expected_revision: int = Field(ge=1)
     targets: list[TranslationBranchTargetInput] = Field(min_length=1, max_length=20)
-    idempotency_key: str = Field(pattern=_KEY)
+    idempotency_key: IdempotencyKey
     view: Literal["summary", "full"] = Field(
         default="summary",
         description="The updated project as pandrator_get_translation_project returns it.",
@@ -65,7 +65,7 @@ class PatchTranslationProjectSettingsInput(ToolInput):
     project_id: str = Field(min_length=1, max_length=80)
     section: _SETTING_SECTIONS
     patch: dict[str, Any] = Field(default_factory=dict)
-    idempotency_key: str = Field(pattern=_KEY)
+    idempotency_key: IdempotencyKey
     languages: list[str] | None = Field(
         default=None,
         min_length=1,

@@ -14,16 +14,23 @@ from pydub import AudioSegment
 
 from pandrator.logic import tts_handler
 from pandrator.runtime import DataPaths
-from pandrator.web import plan_blocks
-from pandrator.web.accounts.execution_actor import HostActor, execution_actor_scope
+from pandrator.web import generation_audio_identity, plan_blocks
+from pandrator.web.accounts.execution_actor import (
+    HostActor,
+    UserActor,
+    execution_actor_scope,
+)
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.accounts.models import Workspace
 from pandrator.web.artifacts import ArtifactService
 from pandrator.web.database import Database
 from pandrator.web.generation_audio_identity import (
+    IDENTITY_KEY,
     AudioIdentityContext,
     _material_settings,
     identity_for_storage,
+    identity_matches,
+    stored_take_reuse_reason,
 )
 from pandrator.web.generation_cast_runtime import resolve_binding
 from pandrator.web.generation_controls import get_generation_controls, save_generation_controls
@@ -257,43 +264,36 @@ def _qwen_settings(voice="shared"):
     return {"service": "Qwen3 TTS", "model": "Voice Cloning", "speaker": voice}
 
 
-def test_qwen_shared_alias_restores_selected_owner_and_namespaces_cache(case, monkeypatch):
+def test_a_missing_qwen_voice_is_named_and_a_present_one_remembered_per_workspace(case, monkeypatch):
     catalogue = Mock(return_value=[])
     monkeypatch.setattr(tts_handler, "get_kobold_qwen_voice_catalog", catalogue)
     publish = Mock()
     monkeypatch.setattr(case.handlers, "publish_voice", publish)
     verified = set()
-    for index in (0, 1, 2):
-        kwargs = {} if index == 2 else {"workspace_id": case.owners[index]}
+
+    def check(**kwargs):
         case.handlers._ensure_qwen_cloned_voice(
-            _qwen_settings(),
-            base_url="fake://qwen",
-            verified=verified,
-            cancel_event=threading.Event(),
-            **kwargs,
+            _qwen_settings(), base_url="fake://qwen", verified=verified, **kwargs
         )
-        assert publish.call_args.args[0]["voice_id"] == case.voices[index]
-        assert publish.call_args.args[0]["workspace_id"] == case.owners[index]
-    assert catalogue.call_count == 3 and publish.call_count == 3
-    case.handlers._ensure_qwen_cloned_voice(
-        _qwen_settings(),
-        base_url="fake://qwen",
-        verified=verified,
-        cancel_event=threading.Event(),
-        workspace_id=case.owners[0],
-    )
+
+    owners = ({"workspace_id": case.owners[0]}, {"workspace_id": case.owners[1]}, {})
+    for owner in owners:
+        with pytest.raises(ValueError, match="no longer has the Qwen voice 'shared'.*Voice Library"):
+            check(**owner)
+    # A job uses a voice; sending its sample again is for a person to start.
+    publish.assert_not_called()
+    assert not verified
+    catalogue.return_value = [{"id": "shared", "type": "cloned"}]
+    catalogue.reset_mock()
+    for owner in owners:
+        check(**owner)
+    assert catalogue.call_count == 3 and len(verified) == 3
+    check(**owners[0])
     assert catalogue.call_count == 3
-    assert len(verified) == 3
     with case.database.session() as session:
         session.get(Workspace, case.owners[0]).state = "archived"
     with pytest.raises(ValueError, match="inactive"):
-        case.handlers._ensure_qwen_cloned_voice(
-            _qwen_settings(),
-            base_url="fake://qwen",
-            verified=verified,
-            cancel_event=threading.Event(),
-            workspace_id=case.owners[0],
-        )
+        check(**owners[0])
 
 
 def test_qwen_remote_and_cache_cannot_authorize_known_foreign_alias(case, monkeypatch):
@@ -313,7 +313,6 @@ def test_qwen_remote_and_cache_cannot_authorize_known_foreign_alias(case, monkey
                 _qwen_settings("foreign-only"),
                 base_url="fake://qwen",
                 verified=verified,
-                cancel_event=threading.Event(),
                 workspace_id=case.owners[0],
             )
     catalogue.assert_not_called()
@@ -324,11 +323,38 @@ def test_qwen_remote_and_cache_cannot_authorize_known_foreign_alias(case, monkey
         _qwen_settings("external"),
         base_url="fake://qwen",
         verified=set(),
-        cancel_event=threading.Event(),
         workspace_id=case.owners[0],
     )
     catalogue.assert_called_once()
     publish.assert_not_called()
+
+
+def test_a_guest_reads_the_same_of_every_qwen_voice_that_is_not_there(case, monkeypatch):
+    with case.database.session() as session:
+        voice = session.get(Voice, case.voices[1])
+        voice.metadata_json = {"providers": {"kobold_qwen": {"voice_id": "foreign-only"}}}
+    monkeypatch.setattr(tts_handler, "get_kobold_qwen_voice_catalog", Mock(return_value=[]))
+    guest = UserActor(
+        user_id="owner",
+        auth_revision=1,
+        subject="project-link:guest",
+        principal_kind="project_link",
+        scopes=frozenset({"app.read", "app.write"}),
+        browser_session_id="guest-session",
+    )
+    answers = set()
+    # In the library, in that of another workspace, and in none.
+    for name in ("shared", "foreign-only", "nobody"):
+        with execution_actor_scope(guest), pytest.raises(ValueError) as refused:
+            case.handlers._ensure_qwen_cloned_voice(
+                _qwen_settings(name),
+                base_url="fake://qwen",
+                verified=set(),
+                workspace_id=case.owners[0],
+            )
+        answers.add(str(refused.value))
+    [answer] = answers
+    assert answer.startswith("This link works with the voices chosen for this project")
 
 
 @execution_actor_scope(HostActor("pandrator-cli"))
@@ -529,3 +555,35 @@ def test_audio_cpp_identity_resolves_own_sample_for_identical_alias(case):
             == {"schema_version", "settings_hash", "voice_reference_hash"}
             for identity in identities
         )
+
+
+@pytest.mark.parametrize("service", ["audio_cpp", "silero"])
+def test_a_reader_without_the_library_does_not_see_recordings_as_changed(case, monkeypatch, service):
+    """A guest with a project link learns nothing of the library, not even that a voice changed."""
+    from pandrator.web import generation_voice_references as references
+    from pandrator.web.access.contracts import WorkspaceNotFound
+
+    def identity(index=0, voice="Shared"):
+        with case.database.session() as session:
+            context = AudioIdentityContext(session, {"tts": {"service": service, "voice": voice}})
+            return context.for_segment(plan_blocks.block_by_id(session, case.segments[index]))
+
+    def verdict(stored, expected):
+        return stored_take_reuse_reason(
+            "completed", "completed", "current", {IDENTITY_KEY: identity_for_storage(stored)}, expected
+        )
+
+    owner = identity()
+    assert verdict({**owner, "voice_reference_hash": "0" * 64}, owner) == "voice_reference_changed"
+
+    def closed(*_args):
+        raise WorkspaceNotFound()
+
+    monkeypatch.setattr(references, "require_current_voice_library_read", closed)
+    monkeypatch.setattr(generation_audio_identity, "require_current_voice_library_read", closed)
+    guest, other = identity(), identity(voice="Nobody")
+    assert guest["voice_reference_hash"] == other["voice_reference_hash"]
+    # Both ways: what the owner recorded for the guest, and what the guest records for the owner.
+    assert verdict(owner, guest) == verdict(guest, owner) == "reusable"
+    assert identity_matches(guest, owner) and identity_matches(owner, guest)
+    assert verdict(owner, other) == "generation_settings_changed"

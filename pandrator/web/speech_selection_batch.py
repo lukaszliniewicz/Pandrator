@@ -17,6 +17,7 @@ from . import performance_entries, plan_blocks
 from . import performance_plans as plans
 from . import speech_selection as core
 from .generation_controls import get_generation_controls
+from .guest_choices import require_guest_markup
 from .performance_schemas import PerformancePlanCreateRequest
 from .settings_policy import RevisionConflict, stable_hash
 from .sound_project_commands import write_version
@@ -199,6 +200,10 @@ def _resolve(services: Any, session, session_id: str, values: dict[str, Any]) ->
                     merged[cue_id] = deepcopy(candidate_by_id[cue_id])
                 else:
                     merged.pop(cue_id, None)
+    require_guest_markup(
+        core._service(services, "database"), session, session_id,
+        *((candidates[segment_id], sources[segment_id]) for segment_id in ids),
+    )
     sound_candidate = sorted(merged.values(), key=lambda cue: cue["logical_id"])
     before, after = set(current_by_id), set(merged)
     sound_changes = saved_changes(session, base_sound.plan, revision_id, sound_candidate, {

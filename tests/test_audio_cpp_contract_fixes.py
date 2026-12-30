@@ -627,15 +627,18 @@ def test_plain_speech_omits_inherited_neutral_style(model, preview, speed_settin
 
 @pytest.mark.parametrize('model', ['voxcpm2_q8_0', 'pocket_tts_english_bf16'])
 @pytest.mark.parametrize('speed_settings', [
-    {'speed': 1.2},
     {'audio_cpp_speed': 0.8},
     {'audio_cpp_options': {'speed': 1.2}},
     {'speed': 1, 'options': {'speed': 0.8}},
-    {'speed': True},
 ])
 def test_unsupported_speech_speed_fails_before_http(model, speed_settings):
     with pytest.raises(ValueError, match='speed is unsupported'):
         _payload(model, **speed_settings)
+
+
+@pytest.mark.parametrize('model', ['voxcpm2_q8_0', 'pocket_tts_english_bf16'])
+def test_a_shared_speed_the_model_cannot_take_is_left_out(model):
+    assert 'speed' not in _payload(model, speed=1.2)
 
 
 def test_neutral_speed_filter_preserves_supported_speed_and_voxcpm_direction():

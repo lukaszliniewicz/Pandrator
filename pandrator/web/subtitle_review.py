@@ -1338,7 +1338,20 @@ class SubtitleReviewService:
                 )
         return payloads
 
-    def documents(self, session_id: str) -> dict[str, Any]:
+    def documents(
+        self, session_id: str, *, stage: str | None = None, rows: bool = True
+    ) -> dict[str, Any]:
+        """The active document of every stage, or of one stage.
+
+        With ``stage`` the captions of the other stages are not read, and
+        ``available_stages`` names those that have a document. ``rows=False``
+        leaves out the comparison rows.
+        """
+
+        if stage is not None and stage not in STAGE_ORDER:
+            raise ValueError(
+                f"Unknown subtitle stage: {stage}. The stages are {', '.join(STAGE_ORDER)}."
+            )
         with self.database.session() as session:
             require_current_session_access(session, session_id, ProjectAction.READ)
             documents = list(
@@ -1358,10 +1371,12 @@ class SubtitleReviewService:
             stages: dict[str, Any] = {}
             revisions: dict[str, DocumentRevision] = {}
             segment_sets: dict[str, list[Segment]] = {}
-            for stage in STAGE_ORDER:
-                document = by_stage.get(stage)
-                if document is None or not document.active_revision_id:
-                    continue
+            available = [
+                name for name in STAGE_ORDER
+                if name in by_stage and by_stage[name].active_revision_id
+            ]
+            for name in available if stage is None else [item for item in available if item == stage]:
+                document = by_stage[name]
                 revision = session.get(DocumentRevision, document.active_revision_id)
                 if revision is None:
                     continue
@@ -1372,9 +1387,9 @@ class SubtitleReviewService:
                         .order_by(Segment.ordinal)
                     ).all()
                 )
-                revisions[stage] = revision
-                segment_sets[stage] = records
-                stages[stage] = {
+                revisions[name] = revision
+                segment_sets[name] = records
+                stages[name] = {
                     "document_id": document.id,
                     "revision_id": revision.id,
                     "revision": revision.revision_number,
@@ -1383,8 +1398,12 @@ class SubtitleReviewService:
                     "language": document.language,
                     "segments": [self._payload(item) for item in records],
                 }
-            rows = self._comparison_rows(session, segment_sets)
-            return {"session_id": session_id, "stages": stages, "rows": rows}
+            result: dict[str, Any] = {"session_id": session_id, "stages": stages}
+            if stage is not None:
+                result["available_stages"] = available
+            if rows:
+                result["rows"] = self._comparison_rows(session, segment_sets)
+            return result
 
     def catalog(self, session_id: str) -> dict[str, Any]:
         """Return lightweight metadata for every reviewable subtitle artifact.
@@ -1739,6 +1758,7 @@ class SubtitleReviewService:
         db_session=None,
         attribution: dict[str, Any] | None = None,
         reviewed_override: bool | None = None,
+        replace_document: bool = False,
         _prepared_canonical: list[dict[str, Any]] | None = None,
         _prepared_composition_settings: dict[str, Any] | None = None,
         _prepared_composition_hash: str | None = None,
@@ -1758,6 +1778,7 @@ class SubtitleReviewService:
                     dry_run=dry_run, source_artifact_id=source_artifact_id,
                     expected_source_hash=expected_source_hash, db_session=session,
                     attribution=stored_attribution, reviewed_override=revision_reviewed,
+                    replace_document=replace_document,
                     _prepared_canonical=_prepared_canonical,
                     _prepared_composition_settings=_prepared_composition_settings,
                     _prepared_composition_hash=_prepared_composition_hash,
@@ -1992,7 +2013,9 @@ class SubtitleReviewService:
                         .order_by(Segment.ordinal)
                     ).all()
                 )
-            if source_artifact is None and previous is not None:
+            # Captions from a file are not an edit of what is there: they bring
+            # passages of their own, as the first import of a stage does.
+            if source_artifact is None and previous is not None and not replace_document:
                 source_artifact = session.scalar(
                     select(Artifact)
                     .where(
@@ -2124,7 +2147,8 @@ class SubtitleReviewService:
             )
             exact_speakers_by_timing: dict[tuple[int | None, int | None], dict[str, str]] = {}
             previous_speakers: list[str] = []
-            for item in previous_segments:
+            edited_segments = [] if replace_document else previous_segments
+            for item in edited_segments:
                 speaker = _speaker_and_text(item)[0]
                 previous_speakers.append(speaker)
                 if speaker:
@@ -2132,7 +2156,7 @@ class SubtitleReviewService:
                         (item.start_ms, item.end_ms), {}
                     ).setdefault(speaker.casefold(), speaker)
             speaker_indexes = overlap_indexes(
-                [(item.start_ms or 0, item.end_ms or 0) for item in previous_segments],
+                [(item.start_ms or 0, item.end_ms or 0) for item in edited_segments],
                 [(item["start_ms"], item["end_ms"]) for item in normalized],
             )
             for index, reviewed in enumerate(normalized, start=1):

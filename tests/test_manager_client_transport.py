@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 from unittest import mock
 
@@ -498,8 +499,12 @@ def test_temp_folders_of_dead_processes_are_cleared_and_live_ones_stay(tmp_path)
     # A folder this young may belong to a program that is just starting.
     temporary.cleanup_process_temporaries(layout)
     assert live_folder.is_dir()
-    os.utime(live_folder, (0, 0))
-    temporary.cleanup_process_temporaries(layout)
+    # Windows can keep an ended process in its list for a moment.
+    deadline = time.monotonic() + 30
+    while live_folder.exists() and time.monotonic() < deadline:
+        os.utime(live_folder, (0, 0))
+        temporary.cleanup_process_temporaries(layout)
+        time.sleep(0.1)
     assert not live_folder.exists()
 
 

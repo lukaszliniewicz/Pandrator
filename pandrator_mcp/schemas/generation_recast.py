@@ -2,7 +2,7 @@
 
 from pydantic import Field
 
-from .common import ToolInput
+from .common import IdempotencyKey, ToolInput
 
 
 class PreviewRecastInput(ToolInput):
@@ -15,9 +15,7 @@ class PreviewRecastInput(ToolInput):
 
 class RecastVoicesInput(PreviewRecastInput):
     expected_selection_hash: str = Field(min_length=1, max_length=128)
-    idempotency_key: str = Field(
-        min_length=8, max_length=200, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$"
-    )
+    idempotency_key: IdempotencyKey
 
 
 class PreviewUndoRecastInput(ToolInput):
@@ -26,9 +24,7 @@ class PreviewUndoRecastInput(ToolInput):
 
 class UndoRecastInput(PreviewUndoRecastInput):
     expected_selection_hash: str = Field(min_length=1, max_length=128)
-    idempotency_key: str = Field(
-        min_length=8, max_length=200, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$"
-    )
+    idempotency_key: IdempotencyKey
 
 
 GENERATION_RECAST_INPUT_MODELS = (

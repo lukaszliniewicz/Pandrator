@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import xml.etree.ElementTree as ET
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from copy import deepcopy
 from functools import cache
 from pathlib import Path
@@ -72,6 +72,7 @@ from .settings_policy import (
     _merge,
     _secret_free,
     adapt_runtime_settings,
+    merge_over,
     stable_hash,
     without_zero_chapter_pauses,
 )
@@ -568,6 +569,61 @@ def find_matching_output_assembly(
         None,
     )
     return match, expected_snapshot, expected_settings_hash
+
+
+def find_current_recordings_assembly(
+    session: Session,
+    *,
+    session_id: str,
+    resolved_settings_snapshot: dict[str, Any],
+    tts_settings: Mapping[str, Any],
+) -> tuple[OutputAssembly | None, dict[str, Any], str, str]:
+    """Find the current assembly of the recordings chosen now, whichever runs made them.
+
+    With it come the settings, their hash and the speech plan revision that a new one
+    is made from. Choosing another recording marks such an assembly outdated, so one
+    that is current holds the present choice.
+    """
+
+    from .speech_boundaries import freeze_current_boundaries
+
+    revision_id = session.scalar(
+        select(GenerationPlan.active_revision_id).where(GenerationPlan.session_id == session_id)
+    )
+    if not revision_id:
+        raise ValueError("There are no recordings yet. Generate speech before exporting.")
+    project = session.get(SessionRecord, session_id)
+    snapshot = output_assembly_settings_snapshot(
+        resolved_settings_snapshot,
+        session_name=str(project.name or "") if project is not None else None,
+    )
+    snapshot["speech_boundaries"] = freeze_current_boundaries(
+        session, revision_id, snapshot.get("audio") or {}, tts_settings
+    )
+    settings_hash = output_assembly_settings_hash(snapshot)
+    rows = session.execute(
+        select(OutputAssembly, Artifact)
+        .join(Artifact, Artifact.id == OutputAssembly.artifact_id)
+        .where(
+            OutputAssembly.session_id == session_id,
+            OutputAssembly.generation_run_id.is_(None),
+            OutputAssembly.status == "completed",
+            Artifact.state == "current",
+        )
+        .order_by(OutputAssembly.created_at.desc(), OutputAssembly.id.desc())
+    ).all()
+    for assembly, artifact in rows:
+        written = (artifact.metadata_json or {}).get("metadata")
+        title = written.get("title") if isinstance(written, dict) else None
+        if output_assembly_matches(
+            assembly,
+            expected_snapshot=snapshot,
+            expected_settings_hash=settings_hash,
+            expected_plan_revision_id=revision_id,
+            file_title=title if isinstance(title, str) else None,
+        ):
+            return assembly, snapshot, settings_hash, revision_id
+    return None, snapshot, settings_hash, revision_id
 
 
 class GenerationService(GenerationHistoryReader):
@@ -2527,9 +2583,10 @@ class GenerationService(GenerationHistoryReader):
         source_tts = source_snapshot.get("tts")
         override_tts = run_override.get("tts")
         if isinstance(override_tts, dict):
-            source_tts = _merge(
-                source_tts if isinstance(source_tts, dict) else {}, override_tts
-            )
+            source_tts = merge_over(
+                {"tts": source_tts if isinstance(source_tts, dict) else {}},
+                {"tts": override_tts},
+            )["tts"]
         return settings_source_material_diff(source_tts, resolved.get("tts"))
 
     @staticmethod
@@ -2545,14 +2602,14 @@ class GenerationService(GenerationHistoryReader):
             snapshot = deepcopy(prepared.get("settings_source_snapshot") or {})
             for key in RUN_REQUEST_KEYS:
                 snapshot.pop(key, None)
-            snapshot = _merge(snapshot, run_override)
+            snapshot = merge_over(snapshot, run_override)
         elif source_run is not None and settings_source_mode != "current":
             source_snapshot = dict(source_run.settings_snapshot_json or {})
             # A previous alternate take is a useful source for ordinary
             # settings, but its *selected-only* precedence must not leak
             # into a later regeneration unless it is requested again.
             source_snapshot.pop("selected_segment_override", None)
-            snapshot = _merge(source_snapshot, run_override)
+            snapshot = merge_over(source_snapshot, run_override)
         else:
             resolved_for_new = prepared["resolved_for_new"]
             snapshot, _ = resolved_for_new
@@ -2565,7 +2622,7 @@ class GenerationService(GenerationHistoryReader):
                 selected_segment_override["tts"] = filter_segment_tts_override(
                     snapshot.get("tts"), selected_tts
                 )
-            snapshot = _merge(snapshot, selected_segment_override)
+            snapshot = merge_over(snapshot, selected_segment_override)
             snapshot["selected_segment_override"] = deepcopy(
                 selected_segment_override
             )

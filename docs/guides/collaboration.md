@@ -58,6 +58,17 @@ or changing security authority invalidates affected credentials; the person
 should sign in and re-enroll their assistant when necessary. Disabling an account
 blocks its access while retaining its work.
 
+## Services in your own network
+
+The owner's own workspace can use a speech service or language model at any
+address, for example Ollama on the same computer. All other workspaces reach
+only addresses on the internet, so that nobody can look around in your network
+through Pandrator. If they are to use a service beside the server, an
+Administrator opens **Application settings → Collaboration** and writes its
+address and port under **Services in your own network**, such as
+`192.168.1.20:11434`. The list holds for the whole installation and counts from
+the next request on, for addresses entered earlier too.
+
 ## Start a shared project
 
 Open **Workspaces & invitations**, create a workspace, then invite an existing
@@ -88,7 +99,11 @@ Open the private project and use **Copy to workspace**. Choose the
 destination, review the preview and give the working copy a useful name. If the
 project needs destination provider connections, select them explicitly. Private
 credentials and personal libraries are not silently shared; unresolved or
-unsupported state is reported before copying.
+unsupported state is reported before copying. Subtitle, voiceover and recording
+edit projects can be copied, audiobooks and recordings made with voice
+conversion (RVC) cannot yet. The project's reviewed pronunciations travel with
+it. Suggested ones that nobody has reviewed stay behind, and so do those of the
+workspace.
 
 The copy is a distinct project owned by the destination workspace. Its current
 supported project state and selected dependencies are copied; future changes do

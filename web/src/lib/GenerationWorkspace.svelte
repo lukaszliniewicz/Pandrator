@@ -1,5 +1,6 @@
 <script lang="ts">
   import { projectLinkUrl } from './project-link-context';
+  import OwnerChoice from './OwnerChoice.svelte';
   import GenerationRunHistory from './GenerationRunHistory.svelte';
   import GenerationAudioVersionHistory from './GenerationAudioVersionHistory.svelte';
   import GenerationAlternateDialog, {
@@ -20,7 +21,7 @@
   import SpeechInspector from './SpeechInspector.svelte';
   import SpeechSelectionToolbar from './SpeechSelectionToolbar.svelte';
   import ProjectSoundControls from './ProjectSoundControls.svelte';
-  import type { SoundAnchor } from './project-sounds-api';
+  import { soundMixText, type SoundAnchor } from './project-sounds-api';
   import {
     inspectorTargetKey,
     type SpeechInspectorTarget,
@@ -371,7 +372,10 @@
   let speechCapabilities = $state<SpeechCapabilities>();
   let inspector = $state<SpeechInspectorController>();
   let soundControls = $state<ProjectSoundControls>();
+  /** Sounds belong to the present text, not to the recording of an earlier run. */
+  const soundsEditable = $derived(!simpleMode && !selectedRunId);
   let mixedAssemblyArtifactId = $state<string | null>(null);
+  let soundMixProblem = $state('');
   const returningSound = untrack(() => {
     const itemId = page.url.searchParams.get('sound_item');
     try {
@@ -3375,7 +3379,7 @@
         bind:this={soundControls}
         {sessionId}
         {workflowKind}
-        editable={!simpleMode && !selectedRunId}
+        editable={soundsEditable}
         baseArtifactId={selectedAssembly?.artifact_id}
         onmixchange={(mix) => {
           mixedAssemblyArtifactId =
@@ -3384,6 +3388,10 @@
             mix.base_artifact_id === selectedAssembly?.artifact_id
               ? mix.artifact_id
               : null;
+          soundMixProblem =
+            mix && (mix.error || mix.last_error || mix.status === 'stale')
+              ? soundMixText(mix)
+              : '';
         }}
       />
       <button
@@ -4028,6 +4036,12 @@
             `/api/v1/artifacts/${mixedAssemblyArtifactId ?? selectedAssembly.artifact_id}/content`
           )}><Download size={14} /> Download</a
         >
+        {#if soundMixProblem}<p
+            class="w-full text-xs text-[var(--warning)]"
+            role="status"
+          >
+            {soundMixProblem}
+          </p>{/if}
       </div>
     {:else if selectedAssembly?.status === 'stale'}
       <div
@@ -4345,8 +4359,12 @@
               {speechPreviews}
               soundCues={soundControls?.store.cues ?? {}}
               onvisiblesegments={(ids) => soundControls?.store.show(ids)}
-              onsound={(item) => soundControls?.addSegment(item)}
-              onsoundedit={(cue) => soundControls?.editCue(cue)}
+              onsound={soundsEditable && soundControls
+                ? (item) => soundControls?.addSegment(item)
+                : undefined}
+              onsoundedit={soundsEditable
+                ? (cue) => soundControls?.editCue(cue)
+                : undefined}
               {speechCapabilities}
               performanceEnabled={Boolean(
                 directionTtsSettings
@@ -4471,10 +4489,12 @@
     selection={speechSelection}
     multiVoice={projectMultiVoice}
     onopen={openSelectedInspector}
-    onsound={(selection) => {
-      soundControls?.addSelection(selection);
-      speechSelection = null;
-    }}
+    onsound={soundsEditable
+      ? (selection) => {
+          soundControls?.addSelection(selection);
+          speechSelection = null;
+        }
+      : undefined}
     onclose={() => {
       const anchor = speechSelection?.anchor;
       speechSelection = null;
@@ -4553,14 +4573,16 @@
         <button class="action" onclick={() => (showRvc = false)}>Close</button>
       </header>
       <div class="mt-5 grid gap-4 sm:grid-cols-2">
-        <label class="text-sm font-semibold"
-          >Model
-          <select bind:value={rvcModel} class="input mt-1 w-full"
-            ><option value="">Choose a model</option
-            >{#each rvcModels as item}<option value={item}>{item}</option
-              >{/each}</select
-          >
-        </label>
+        <OwnerChoice
+          ><label class="text-sm font-semibold"
+            >Model
+            <select bind:value={rvcModel} class="input mt-1 w-full"
+              ><option value="">Choose a model</option
+              >{#each rvcModels as item}<option value={item}>{item}</option
+                >{/each}</select
+            >
+          </label></OwnerChoice
+        >
         <label class="text-sm font-semibold"
           >Pitch
           <input

@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import Field, model_validator
 
-from .common import ToolInput
+from .common import IdempotencyKey, ToolInput
 
 
 class PreviewSubtitlePassagesInput(ToolInput):
@@ -45,7 +45,7 @@ class PatchSubtitlePassagesInput(ToolInput):
     expected_composition_hash: str = Field(min_length=1, max_length=128)
     passages: list[SubtitlePassagePatch] = Field(min_length=1, max_length=100)
     dry_run: bool = Field(default=False, strict=True)
-    idempotency_key: str = Field(min_length=1, max_length=120)
+    idempotency_key: IdempotencyKey
 
     @model_validator(mode="after")
     def unique_ids(self) -> PatchSubtitlePassagesInput:
