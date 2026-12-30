@@ -55,8 +55,7 @@ def test_google_design_workspace_input_is_optional_strict_trimmed_and_bounded():
     values = _arguments()
     assert DesignGoogleVoiceInput.model_validate(values).workspace_id is None
     assert (
-        DesignGoogleVoiceInput.model_validate(values | {"workspace_id": None}).workspace_id
-        is None
+        DesignGoogleVoiceInput.model_validate(values | {"workspace_id": None}).workspace_id is None
     )
     assert (
         DesignGoogleVoiceInput.model_validate(
@@ -86,7 +85,7 @@ def test_google_design_request_builder_adds_only_the_optional_query():
         language="en-GB",
         voice_category="androgynous",
         idempotency_key="google:design:query:1",
-        workspace_id="  workspace-1  ",
+        workspace_id="workspace-1",
     )
     application.design_google_voice(
         service_id="gemini",
@@ -113,7 +112,6 @@ def test_google_design_request_builder_adds_only_the_optional_query():
                 "method": "POST",
                 "body": expected_body,
                 "idempotency_key": "google:design:query:1",
-                "maximum_body_bytes": 16 * 1024,
                 "parameters": {"workspace_id": "workspace-1"},
             },
         ),
@@ -130,7 +128,6 @@ def test_google_design_request_builder_adds_only_the_optional_query():
                     "voice_category": "unspecified",
                 },
                 "idempotency_key": "google:design:legacy:1",
-                "maximum_body_bytes": 16 * 1024,
             },
         ),
     ]
@@ -199,7 +196,9 @@ def test_google_design_tool_projects_safe_scope_and_rootless_poll(
     ]
     poll_action = outcome.next_actions[0]
     assert poll_action.arguments == {
-        "work_id": "job-google-1", "work_type": "job", "wait_seconds": 25
+        "work_id": "job-google-1",
+        "work_type": "job",
+        "wait_seconds": 25,
     }
     GetWorkInput.model_validate(poll_action.arguments)
     assert "workspace_id" not in poll_action.arguments
@@ -245,9 +244,7 @@ def test_build_server_exposes_callable_typed_google_design_tool():
     workspace_schema = properties["workspace_id"]
     if workspace_schema.get("type") != "string":
         workspace_schema = next(
-            branch
-            for branch in workspace_schema["anyOf"]
-            if branch.get("type") == "string"
+            branch for branch in workspace_schema["anyOf"] if branch.get("type") == "string"
         )
     assert workspace_schema["minLength"] == 1
     assert workspace_schema["maxLength"] == 80

@@ -4,16 +4,16 @@ import pytest
 from pydantic import ValidationError
 
 from pandrator.logic.speech_markup import plain_speech_markup
-from pandrator.web import performance_plans as plans
-from pandrator.web import plan_blocks
-from pandrator.web.performance_schemas import (
-    PerformanceItem,
-    PerformancePreviewRequest,
-)
-from pandrator.web.speech_annotation_records import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.cast.speech_annotation_records import (
     normalized_record,
     record_annotation,
     record_markup,
+)
+from pandrator.web.plans import performance_plans as plans
+from pandrator.web.plans.performance_schemas import (
+    PerformanceItem,
+    PerformancePreviewRequest,
 )
 from pandrator_mcp.schemas.performance import (
     GetPerformancePlanInput,
@@ -103,10 +103,7 @@ def test_get_performance_plan_filter_is_bounded():
     ],
 )
 def test_preview_accepts_optional_casting_override(model, values):
-    assert (
-        model.model_validate({**values, "casting_enabled": True}).casting_enabled
-        is True
-    )
+    assert model.model_validate({**values, "casting_enabled": True}).casting_enabled is True
 
 
 def test_xml_plan_seeds_dictionary_structure_and_preserves_analysis(case):
@@ -126,9 +123,7 @@ def test_xml_plan_seeds_dictionary_structure_and_preserves_analysis(case):
 
     with case["services"]["database"].session() as session:
         first = plan_blocks.block_by_id(session, case["segment_ids"][0])
-        first.speech_plan_json = {
-            "speech_xml": _xml(first.id, first.text, speaker="c1")
-        }
+        first.speech_plan_json = {"speech_xml": _xml(first.id, first.text, speaker="c1")}
 
     plan_response = case["post"](
         "",
@@ -164,16 +159,12 @@ def test_xml_plan_seeds_dictionary_structure_and_preserves_analysis(case):
     assert current["analysed_count"] == 3
     assert current["items"][0]["speech_structure"]["spans"][0]["speaker_id"] == "c1"
 
-    changed = source_items[0]["speech_xml"].replace(
-        '<speaker ref="c1">', '<speaker ref="c2">'
-    )
+    changed = source_items[0]["speech_xml"].replace('<speaker ref="c1">', '<speaker ref="c2">')
     bad = case["post"](
         f"/{plan['id']}/batches/{batch['batch_id']}/submit",
         {
             "lease_token": batch["lease_token"],
-            "items": [
-                {"segment_id": source_items[0]["segment_id"], "speech_xml": changed}
-            ],
+            "items": [{"segment_id": source_items[0]["segment_id"], "speech_xml": changed}],
         },
     )
     assert bad.status_code in {409, 422}
@@ -190,9 +181,7 @@ def test_xml_snapshot_readback_and_filters(case):
     )
     assert plan_response.status_code == 201
     plan = plan_response.get_json()
-    dialogue = (
-        case["client"].get(f"{case['base']}/{plan['id']}?filter=dialogue").get_json()
-    )
+    dialogue = case["client"].get(f"{case['base']}/{plan['id']}?filter=dialogue").get_json()
     assert dialogue["filtered_total"] == 0
 
     adopted = case["post"](
@@ -204,9 +193,9 @@ def test_xml_snapshot_readback_and_filters(case):
         snapshot = {}
         plans.freeze_performance_snapshot(session, case["revision_id"], snapshot)
         text = plan["items"][0]["spoken_text"]
-        assert plans.speech_markup_for_segment(
-            snapshot, plan["items"][0]["id"], text
-        ).startswith("<segment")
+        assert plans.speech_markup_for_segment(snapshot, plan["items"][0]["id"], text).startswith(
+            "<segment"
+        )
 
 
 def test_preview_accepts_new_dictionary_character_without_saving_draft(case):

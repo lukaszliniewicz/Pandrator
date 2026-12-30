@@ -7,7 +7,7 @@ from datetime import timedelta
 import pytest
 from sqlalchemy import func, select
 
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     GenerationPlan,
     GenerationPlanRevision,
     GenerationRun,
@@ -15,8 +15,8 @@ from pandrator.web.models import (
     Job,
     utcnow,
 )
+from pandrator.web.generation.repair_continuation import interrupted_repair_pass
 from pandrator.web.projects.models import Project
-from pandrator.web.repair_continuation import interrupted_repair_pass
 from tests.test_evidence_access_routes import body
 from tests.test_generation_workspace_access import project
 from tests.test_google_design_workspace_http import case as case  # noqa: F401
@@ -70,9 +70,7 @@ def _install_completed_root_job(design, p) -> str:
 
 
 def _claim(design, job_id: str):
-    claimed = design.services.jobs.claim(
-        "repair-http-worker", lease_seconds=300
-    )
+    claimed = design.services.jobs.claim("repair-http-worker", lease_seconds=300)
     assert claimed is not None and claimed.id == job_id
     return claimed
 
@@ -80,14 +78,17 @@ def _claim(design, job_id: str):
 def _add_repair_child(design, p, job_id: str, *, status: str) -> str:
     with design.case.database.immediate_session() as session:
         root = session.get(GenerationRun, p.run_id)
-        sequence_number = int(
-            session.scalar(
-                select(func.max(GenerationRun.sequence_number)).where(
-                    GenerationRun.session_id == root.session_id
+        sequence_number = (
+            int(
+                session.scalar(
+                    select(func.max(GenerationRun.sequence_number)).where(
+                        GenerationRun.session_id == root.session_id
+                    )
                 )
+                or 0
             )
-            or 0
-        ) + 1
+            + 1
+        )
         child = GenerationRun(
             session_id=root.session_id,
             plan_revision_id=root.plan_revision_id,
@@ -137,9 +138,7 @@ def test_workflow_continuation_receipt_reaches_the_run_summary(design):
                         "repair_attempted_blocks": 22,
                         "repaired_blocks": 3,
                         "repair_completed": True,
-                        "repair_rejection_reasons": {
-                            "context_neighbour_added_duration": 19
-                        },
+                        "repair_rejection_reasons": {"context_neighbour_added_duration": 19},
                         "repair_effect": {
                             "late_cues_before": 22,
                             "late_cues_after": 19,
@@ -167,9 +166,7 @@ def test_workflow_continuation_receipt_reaches_the_run_summary(design):
     assert repair["attempted_count"] == 22
     assert repair["pass_completed"] is True
     assert repair["status"] == "partial"
-    assert repair["repair_rejection_reasons"] == {
-        "context_neighbour_added_duration": 19
-    }
+    assert repair["repair_rejection_reasons"] == {"context_neighbour_added_duration": 19}
     # The late-cue evidence travels with the same counters.
     assert repair["effect"] == {
         "late_cues_before": 22,
@@ -241,14 +238,17 @@ def _interrupt_repair_pass(design, p, *, thresholds=None) -> dict:
             select(GenerationPlan).where(GenerationPlan.session_id == root.session_id)
         )
         base = session.get(GenerationPlanRevision, plan.active_revision_id)
-        number = int(
-            session.scalar(
-                select(func.max(GenerationPlanRevision.revision_number)).where(
-                    GenerationPlanRevision.plan_id == base.plan_id
+        number = (
+            int(
+                session.scalar(
+                    select(func.max(GenerationPlanRevision.revision_number)).where(
+                        GenerationPlanRevision.plan_id == base.plan_id
+                    )
                 )
+                or 0
             )
-            or 0
-        ) + 1
+            + 1
+        )
         accepted = GenerationPlanRevision(
             plan_id=base.plan_id,
             parent_revision_id=base.id,
@@ -283,14 +283,17 @@ def _interrupt_repair_pass(design, p, *, thresholds=None) -> dict:
         )
         session.add(interrupted)
         session.flush()
-        sequence_number = int(
-            session.scalar(
-                select(func.max(GenerationRun.sequence_number)).where(
-                    GenerationRun.session_id == root.session_id
+        sequence_number = (
+            int(
+                session.scalar(
+                    select(func.max(GenerationRun.sequence_number)).where(
+                        GenerationRun.session_id == root.session_id
+                    )
                 )
+                or 0
             )
-            or 0
-        ) + 1
+            + 1
+        )
         child = GenerationRun(
             session_id=root.session_id,
             plan_revision_id=accepted.id,
@@ -310,9 +313,7 @@ def _interrupt_repair_pass(design, p, *, thresholds=None) -> dict:
         }
 
 
-def _stage_attempt(
-    design, p, *, ordinal: int, status: str, reason: str | None = None
-) -> None:
+def _stage_attempt(design, p, *, ordinal: int, status: str, reason: str | None = None) -> None:
     """Add one later staged repair attempt with the given outcome."""
 
     with design.case.database.immediate_session() as session:
@@ -321,14 +322,17 @@ def _stage_attempt(
             select(GenerationPlan).where(GenerationPlan.session_id == root.session_id)
         )
         base = session.get(GenerationPlanRevision, root.plan_revision_id)
-        number = int(
-            session.scalar(
-                select(func.max(GenerationPlanRevision.revision_number)).where(
-                    GenerationPlanRevision.plan_id == plan.id
+        number = (
+            int(
+                session.scalar(
+                    select(func.max(GenerationPlanRevision.revision_number)).where(
+                        GenerationPlanRevision.plan_id == plan.id
+                    )
                 )
+                or 0
             )
-            or 0
-        ) + 1
+            + 1
+        )
         session.add(
             GenerationPlanRevision(
                 plan_id=plan.id,
@@ -422,9 +426,7 @@ def test_a_voiceover_a_workflow_generated_accepts_a_repair_job(design, interrupt
         assert listed["timing_repair"]["continuable"] is True
 
     created = body(
-        design.users.owner.post(
-            f"{run_url}/repair-timing", json={}, headers=design.users.oh
-        ),
+        design.users.owner.post(f"{run_url}/repair-timing", json={}, headers=design.users.oh),
         202,
     )
     assert created["generation_run_id"] == p.run_id
@@ -463,9 +465,7 @@ def test_a_voiceover_a_workflow_is_still_generating_refuses_a_repair_job(design,
     _give_root_a_workflow_job(design, p, status=status)
     run_url = f"/api/v1/generation-runs/{p.run_id}"
     error = body(
-        design.users.owner.post(
-            f"{run_url}/repair-timing", json={}, headers=design.users.oh
-        ),
+        design.users.owner.post(f"{run_url}/repair-timing", json={}, headers=design.users.oh),
         409,
     )["error"]
     assert error["code"] == "invalid_state"
@@ -474,13 +474,15 @@ def test_a_voiceover_a_workflow_is_still_generating_refuses_a_repair_job(design,
         "once the workflow has finished."
     )
     with design.case.database.snapshot_session() as session:
-        assert not list(session.scalars(
-            select(Job).where(
-                Job.session_id == p.source["id"],
-                Job.kind == "generation.repair-existing",
-                Job.status == "queued",
+        assert not list(
+            session.scalars(
+                select(Job).where(
+                    Job.session_id == p.source["id"],
+                    Job.kind == "generation.repair-existing",
+                    Job.status == "queued",
+                )
             )
-        ))
+        )
     # The preview only measures, so it still runs for such a voiceover.
     body(
         design.users.owner.post(
@@ -507,16 +509,17 @@ def test_a_voiceover_refreshed_by_outputs_refuses_a_repair_job(design):
     )["error"]
     assert error["code"] == "invalid_state"
     assert error["message"] == (
-        "Timing repair can only be requested for a voiceover generated directly "
-        "or by a workflow."
+        "Timing repair can only be requested for a voiceover generated directly or by a workflow."
     )
     with design.case.database.snapshot_session() as session:
-        assert not list(session.scalars(
-            select(Job).where(
-                Job.session_id == p.source["id"],
-                Job.kind == "generation.repair-existing",
+        assert not list(
+            session.scalars(
+                select(Job).where(
+                    Job.session_id == p.source["id"],
+                    Job.kind == "generation.repair-existing",
+                )
             )
-        ))
+        )
 
 
 def test_a_pass_with_more_than_64_accepted_repairs_stays_continuable(design):
@@ -685,9 +688,7 @@ def test_timing_repair_continues_an_interrupted_pass(design):
 
     # The active child names the same pass, so it answers with the same job.
     child_url = f"/api/v1/generation-runs/{state['child_id']}/repair-timing"
-    repeated = body(
-        design.users.owner.post(child_url, json={}, headers=design.users.oh), 200
-    )
+    repeated = body(design.users.owner.post(child_url, json={}, headers=design.users.oh), 200)
     assert repeated["job_id"] == created["job_id"]
     assert repeated["reused_job"] is True
 
@@ -706,10 +707,7 @@ def test_timing_repair_refuses_a_paused_interrupted_pass(design):
     )
     error = body(response, 409)["error"]
     assert error["code"] == "invalid_state"
-    assert (
-        error["message"]
-        == "This voiceover is paused. Resume it to continue its timing repair."
-    )
+    assert error["message"] == "This voiceover is paused. Resume it to continue its timing repair."
 
 
 @pytest.mark.parametrize("status", ["queued", "running"])
@@ -731,13 +729,15 @@ def test_timing_repair_refuses_a_pass_that_is_still_running(design, status):
         "This voiceover is still running. Its timing repair continues on its own."
     )
     with design.case.database.snapshot_session() as session:
-        assert not list(session.scalars(
-            select(Job).where(
-                Job.session_id == p.source["id"],
-                Job.kind == "generation.repair-existing",
-                Job.status == "queued",
+        assert not list(
+            session.scalars(
+                select(Job).where(
+                    Job.session_id == p.source["id"],
+                    Job.kind == "generation.repair-existing",
+                    Job.status == "queued",
+                )
             )
-        ))
+        )
 
 
 def _start_continuation(design, p) -> tuple[dict, dict]:
@@ -869,12 +869,8 @@ def test_a_stop_on_a_rejected_child_does_not_reach_the_resumed_voiceover(design)
     state = _interrupt_repair_pass(design, p)
     rejected = _add_repair_child(design, p, state["job_id"], status="completed")
     _resume_root_under_a_running_job(design, p)
-    design.users.owner.post(
-        f"/api/v1/generation-runs/{rejected}/pause", headers=design.users.oh
-    )
-    design.users.owner.post(
-        f"/api/v1/generation-runs/{rejected}/cancel", headers=design.users.oh
-    )
+    design.users.owner.post(f"/api/v1/generation-runs/{rejected}/pause", headers=design.users.oh)
+    design.users.owner.post(f"/api/v1/generation-runs/{rejected}/cancel", headers=design.users.oh)
     with design.case.database.snapshot_session() as session:
         root = session.get(GenerationRun, p.run_id)
         assert root.status == "running"
@@ -888,12 +884,8 @@ def test_a_stop_on_a_rejected_child_does_not_stop_a_running_continuation(design)
     p = _ready(design)
     state, created = _start_continuation(design, p)
     rejected = _add_repair_child(design, p, state["job_id"], status="completed")
-    design.users.owner.post(
-        f"/api/v1/generation-runs/{rejected}/cancel", headers=design.users.oh
-    )
-    design.users.owner.post(
-        f"/api/v1/generation-runs/{rejected}/pause", headers=design.users.oh
-    )
+    design.users.owner.post(f"/api/v1/generation-runs/{rejected}/cancel", headers=design.users.oh)
+    design.users.owner.post(f"/api/v1/generation-runs/{rejected}/pause", headers=design.users.oh)
     with design.case.database.snapshot_session() as session:
         assert session.get(Job, created["job_id"]).status == "queued"
         root = session.get(GenerationRun, p.run_id)
@@ -937,12 +929,14 @@ def test_timing_repair_admission_is_idempotent_and_queues_only_one_job(design):
     assert later["job_id"] == created["job_id"]
     assert later["reused_job"] is True
     with design.case.database.snapshot_session() as session:
-        jobs = list(session.scalars(
-            select(Job).where(
-                Job.session_id == p.source["id"],
-                Job.kind == "generation.repair-existing",
+        jobs = list(
+            session.scalars(
+                select(Job).where(
+                    Job.session_id == p.source["id"],
+                    Job.kind == "generation.repair-existing",
+                )
             )
-        ))
+        )
         assert len(jobs) == 1
         assert jobs[0].id == created["job_id"]
         assert jobs[0].payload_json == {
@@ -960,9 +954,10 @@ def test_timing_repair_admission_is_idempotent_and_queues_only_one_job(design):
 def test_timing_repair_rejects_active_runs_and_extra_body_parameters(design):
     p = _ready(design)
     url = f"/api/v1/generation-runs/{p.run_id}/repair-timing"
-    assert design.users.owner.post(
-        url, json={"force": True}, headers=design.users.oh
-    ).status_code == 422
+    assert (
+        design.users.owner.post(url, json={"force": True}, headers=design.users.oh).status_code
+        == 422
+    )
     with design.case.database.immediate_session() as session:
         run = session.get(GenerationRun, p.run_id)
         run.status = "paused"
@@ -1017,9 +1012,7 @@ def test_timing_repair_refuses_a_casting_voiceover(design):
         tts = dict(run.settings_snapshot_json["tts"])
         tts.pop("casting_enabled")
         run.settings_snapshot_json = {**run.settings_snapshot_json, "tts": tts}
-    accepted = body(
-        design.users.owner.post(url, json={}, headers=design.users.oh), 202
-    )
+    accepted = body(design.users.owner.post(url, json={}, headers=design.users.oh), 202)
     assert accepted["generation_run_id"] == p.run_id
 
 
@@ -1029,9 +1022,7 @@ def test_timing_repair_preview_refuses_a_performance_voiceover(design):
     p = _ready(design)
     _set_direction(design, p, "performance_enabled")
     url = f"/api/v1/generation-runs/{p.run_id}/repair-timing"
-    response = design.users.owner.post(
-        url, json={"preview": True}, headers=design.users.oh
-    )
+    response = design.users.owner.post(url, json={"preview": True}, headers=design.users.oh)
     error = body(response, 409)["error"]
     assert error["code"] == "invalid_state"
     assert error["message"] == _DIRECTED_REFUSAL
@@ -1052,9 +1043,7 @@ def test_timing_repair_failure_is_visible_and_keeps_root_generation_job(design):
         lease_generation=claimed.lease_generation,
     )
 
-    detail = body(
-        design.users.owner.get(f"/api/v1/generation-runs/{p.run_id}"), 200
-    )
+    detail = body(design.users.owner.get(f"/api/v1/generation-runs/{p.run_id}"), 200)
     repair = detail["timing_repair"]
     assert repair["status"] == "failed"
     assert repair["error_code"] == "synthetic_repair_failure"
@@ -1080,19 +1069,13 @@ def test_timing_repair_skip_is_visible_and_retryable(design):
         lease_generation=claimed.lease_generation,
     )
 
-    detail = body(
-        design.users.owner.get(f"/api/v1/generation-runs/{p.run_id}"), 200
-    )
+    detail = body(design.users.owner.get(f"/api/v1/generation-runs/{p.run_id}"), 200)
     repair = detail["timing_repair"]
     assert repair["status"] == "skipped"
     assert repair["reason"] == "missing_source_semantic_context"
-    assert repair["repair_rejection_reasons"] == {
-        "missing_source_semantic_context": 1
-    }
+    assert repair["repair_rejection_reasons"] == {"missing_source_semantic_context": 1}
 
-    retried = body(
-        design.users.owner.post(url, json={}, headers=design.users.oh), 202
-    )
+    retried = body(design.users.owner.post(url, json={}, headers=design.users.oh), 202)
     assert retried["reused_job"] is False
     assert retried["job_id"] != created["job_id"]
 
@@ -1107,9 +1090,7 @@ def test_timing_repair_skip_is_visible_and_retryable(design):
         },
         lease_generation=again.lease_generation,
     )
-    reused = body(
-        design.users.owner.post(url, json={}, headers=design.users.oh), 200
-    )
+    reused = body(design.users.owner.post(url, json={}, headers=design.users.oh), 200)
     assert reused["reused_job"] is True
     assert reused["job_id"] == retried["job_id"]
 
@@ -1133,18 +1114,14 @@ def test_timing_repair_legacy_stopped_receipt_is_retryable(design):
         lease_generation=claimed.lease_generation,
     )
 
-    detail = body(
-        design.users.owner.get(f"/api/v1/generation-runs/{p.run_id}"), 200
-    )
+    detail = body(design.users.owner.get(f"/api/v1/generation-runs/{p.run_id}"), 200)
     repair = detail["timing_repair"]
     assert repair["status"] == "partial"
     # The legacy receipt never recorded repair_completed; it stays unknown
     # rather than being invented as a completed pass.
     assert repair["pass_completed"] is None
 
-    retried = body(
-        design.users.owner.post(url, json={}, headers=design.users.oh), 202
-    )
+    retried = body(design.users.owner.post(url, json={}, headers=design.users.oh), 202)
     assert retried["reused_job"] is False
     assert retried["job_id"] != created["job_id"]
 
@@ -1383,9 +1360,7 @@ def test_timing_repair_history_probe_reads_audio_enabled_override(design):
             session_id=p.source["id"],
         )
         job_id = job.id
-    detail = body(
-        design.users.owner.get(f"/api/v1/generation-runs/{p.run_id}"), 200
-    )
+    detail = body(design.users.owner.get(f"/api/v1/generation-runs/{p.run_id}"), 200)
     assert detail["status"] == "running"
     assert detail["phase"] == "repairing_timing"
     assert detail["timing_repair"]["status"] == "running"
@@ -1408,12 +1383,8 @@ def test_workflow_snapshot_marks_active_repair_as_the_generation_job(design):
     created = body(design.users.owner.post(url, json={}, headers=design.users.oh), 202)
     _claim(design, created["job_id"])
 
-    snapshot = body(
-        design.users.owner.get(f"/api/v1/sessions/{p.source['id']}/workflow"), 200
-    )
-    stage = next(
-        item for item in snapshot["stages"] if item["key"] == "generate_audio"
-    )
+    snapshot = body(design.users.owner.get(f"/api/v1/sessions/{p.source['id']}/workflow"), 200)
+    stage = next(item for item in snapshot["stages"] if item["key"] == "generate_audio")
     assert stage["job_id"] == created["job_id"]
     assert stage["status"] == "running"
 
@@ -1463,9 +1434,7 @@ def test_timing_repair_history_ignores_canceled_attempt_after_resume(design):
         lease_generation=resume_claim.lease_generation,
     )
 
-    detail = body(
-        design.users.owner.get(f"/api/v1/generation-runs/{p.run_id}"), 200
-    )
+    detail = body(design.users.owner.get(f"/api/v1/generation-runs/{p.run_id}"), 200)
     assert detail["status"] == "completed"
     assert detail["job_id"] == resumed_job_id
     repair = detail["timing_repair"]
@@ -1473,8 +1442,7 @@ def test_timing_repair_history_ignores_canceled_attempt_after_resume(design):
     assert repair["result_generation_run_id"] == repaired_id
     assert detail["result_generation_run_id"] == repaired_id
     assert any(
-        version["generation_run_id"] == repaired_id
-        and version["repair_status"] == "applied"
+        version["generation_run_id"] == repaired_id and version["repair_status"] == "applied"
         for version in repair["versions"]
     )
     with design.case.database.snapshot_session() as session:
@@ -1625,9 +1593,7 @@ def test_timing_repair_request_waits_for_cancellation_then_starts_fresh(design):
         repair_claim.lease_owner,
         lease_generation=repair_claim.lease_generation,
     )
-    retried = body(
-        design.users.owner.post(url, json={}, headers=design.users.oh), 202
-    )
+    retried = body(design.users.owner.post(url, json={}, headers=design.users.oh), 202)
     assert retried["reused_job"] is False
     assert retried["job_id"] != created["job_id"]
     with design.case.database.snapshot_session() as session:
@@ -1665,18 +1631,14 @@ def test_timing_repair_rejects_a_malformed_body_before_any_job(design):
                 .select_from(Job)
                 .where(
                     Job.session_id == p.source["id"],
-                    Job.kind.in_(
-                        ("generation.repair-existing", "generation.repair-preview")
-                    ),
+                    Job.kind.in_(("generation.repair-existing", "generation.repair-preview")),
                 )
             )
             == 0
         )
 
     # An empty body still means the documented default of no preview.
-    empty = body(
-        design.users.owner.post(url, data="", headers=design.users.oh), 202
-    )
+    empty = body(design.users.owner.post(url, data="", headers=design.users.oh), 202)
     assert empty["reused_job"] is False
     with design.case.database.snapshot_session() as session:
         job = session.get(Job, empty["job_id"])
@@ -1759,9 +1721,7 @@ def test_active_repair_does_not_report_the_root_jobs_inline_pass(design):
     url = f"/api/v1/generation-runs/{p.run_id}/repair-timing"
     created = body(design.users.owner.post(url, json={}, headers=design.users.oh), 202)
 
-    detail = body(
-        design.users.owner.get(f"/api/v1/generation-runs/{p.run_id}"), 200
-    )
+    detail = body(design.users.owner.get(f"/api/v1/generation-runs/{p.run_id}"), 200)
     repair = detail["timing_repair"]
     assert detail["status"] == "running"
     assert repair["status"] == "running"

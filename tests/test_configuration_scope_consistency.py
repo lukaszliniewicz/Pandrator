@@ -13,8 +13,8 @@ from alembic.operations import Operations
 
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.accounts.models import Workspace
-from pandrator.web.database import Database, sqlite_url
-from pandrator.web.models import (
+from pandrator.web.db.database import Database, sqlite_url
+from pandrator.web.db.models import (
     PronunciationEntry,
     Provider,
     SessionRecord,

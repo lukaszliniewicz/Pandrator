@@ -19,6 +19,7 @@ from sqlalchemy import delete, event, func, select
 
 from pandrator.logic.cancellable_process import ProcessCancelled
 from pandrator.web.access.contracts import AccessContext
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.auth_models import UserCredential
 from pandrator.web.accounts.execution_actor import actor_from_principal
 from pandrator.web.accounts.identity import initial_personal_workspace
@@ -26,9 +27,7 @@ from pandrator.web.accounts.models import User, Workspace, WorkspaceMembership
 from pandrator.web.accounts.private_work_models import QuickTranscriptionOwner
 from pandrator.web.accounts.resource_grant_models import ApiTokenWorkspaceGrant
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.jobs import Worker
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     ApiIdempotency,
     ApiToken,
     Artifact,
@@ -44,13 +43,14 @@ from pandrator.web.models import (
     new_id,
     utcnow,
 )
-from pandrator.web.quick_transcription import (
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.jobs.stt_resources import stt_resource_keys
+from pandrator.web.transcription.quick_transcription import (
     TranscriptionError,
     _empty_selection,
     _selection_after_transcription,
 )
-from pandrator.web.quick_transcription_schemas import CHUNK_SIZE
-from pandrator.web.stt_resources import stt_resource_keys
+from pandrator.web.transcription.quick_transcription_schemas import CHUNK_SIZE
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -194,11 +194,11 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
     def _fake_backend(self, fake):
         with (
             patch(
-                "pandrator.web.quick_transcription.run_cancellable",
+                "pandrator.web.transcription.quick_transcription.run_cancellable",
                 side_effect=fake.normalize,
             ),
             patch(
-                "pandrator.web.quick_transcription.transcribe_source_file_with_metadata",
+                "pandrator.web.transcription.quick_transcription.transcribe_source_file_with_metadata",
                 side_effect=fake.transcribe,
             ),
         ):
@@ -333,9 +333,7 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
 
     def test_metadata_chunks_start_worker_results_and_no_domain_records(self):
         content = b"audio bytes used by the fake normalizer"
-        record = self._create(
-            content, language="en_US", format="srt", key="quick-metadata-1"
-        )
+        record = self._create(content, language="en_US", format="srt", key="quick-metadata-1")
         self.assertEqual("uploading", record["status"])
         self.assertEqual(0, record["uploaded_bytes"])
         self.assertEqual(0, record["next_chunk_index"])
@@ -367,9 +365,7 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
             self.assertTrue(self._worker().run_once())
         self.assertEqual(1, fake.asr_calls)
 
-        status = self.client.get(
-            f"/api/v1/transcriptions/{record['id']}?format=txt"
-        )
+        status = self.client.get(f"/api/v1/transcriptions/{record['id']}?format=txt")
         self.assertEqual(200, status.status_code, status.get_json())
         self.assertEqual("succeeded", status.get_json()["status"])
         self.assertTrue(status.get_json()["result_available"])
@@ -380,43 +376,33 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
             status.get_json()["result"]["content"],
         )
 
-        raw_txt = self.client.get(
-            f"/api/v1/transcriptions/{record['id']}/result?format=txt"
-        )
-        raw_srt = self.client.get(
-            f"/api/v1/transcriptions/{record['id']}/result?format=srt"
-        )
-        raw_json = self.client.get(
-            f"/api/v1/transcriptions/{record['id']}/result?format=json"
-        )
+        raw_txt = self.client.get(f"/api/v1/transcriptions/{record['id']}/result?format=txt")
+        raw_srt = self.client.get(f"/api/v1/transcriptions/{record['id']}/result?format=srt")
+        raw_json = self.client.get(f"/api/v1/transcriptions/{record['id']}/result?format=json")
         self.assertEqual(200, raw_txt.status_code)
-        self.assertEqual(
-            "CONFIDENTIAL fake recognition", raw_txt.get_data(as_text=True)
-        )
+        self.assertEqual("CONFIDENTIAL fake recognition", raw_txt.get_data(as_text=True))
         self.assertEqual(200, raw_srt.status_code)
         self.assertIn("00:00:00,000 --> 00:00:01,000", raw_srt.get_data(as_text=True))
         self.assertEqual(200, raw_json.status_code)
         self.assertEqual("pandrator.transcript.v1", raw_json.get_json()["schema"])
         self.assertEqual(
             "json",
-            self.client.get(
-                f"/api/v1/transcriptions/{record['id']}?format=json"
-            ).get_json()["format"],
+            self.client.get(f"/api/v1/transcriptions/{record['id']}?format=json").get_json()[
+                "format"
+            ],
         )
         self.assertEqual(
             "srt",
-            self.client.get(
-                f"/api/v1/transcriptions/{record['id']}?format=srt"
-            ).get_json()["format"],
+            self.client.get(f"/api/v1/transcriptions/{record['id']}?format=srt").get_json()[
+                "format"
+            ],
         )
         self.assertEqual(1, fake.asr_calls, "format selection must not rerun ASR")
         self.assertIs(fake.last_require_word_timestamps, True)
 
         with self.extension["database"].session() as session:
             job = session.get(Job, job_id)
-            events = list(
-                session.scalars(select(JobEvent).where(JobEvent.job_id == job_id))
-            )
+            events = list(session.scalars(select(JobEvent).where(JobEvent.job_id == job_id)))
             self.assertEqual({"transcription_id": record["id"]}, job.payload_json)
             self.assertEqual({}, job.result_json)
             serialized_events = json.dumps([event.payload_json for event in events])
@@ -507,12 +493,8 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
             f"/api/v1/transcriptions/{started['id']}/result?format=json"
         ).get_json()
         self.assertEqual("pandrator.transcript.v1", canonical["schema"])
-        self.assertEqual(
-            "Filipino transcript without word timing", canonical["text"]
-        )
-        self.assertEqual(
-            "fake-asr", canonical["metadata"]["stt_routing"]["engine"]
-        )
+        self.assertEqual("Filipino transcript without word timing", canonical["text"])
+        self.assertEqual("fake-asr", canonical["metadata"]["stt_routing"]["engine"])
         self.assertEqual([], canonical["segments"])
 
         for url in (
@@ -521,9 +503,7 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
         ):
             unavailable = self.client.get(url)
             self.assertEqual(409, unavailable.status_code, unavailable.get_json())
-            self.assertEqual(
-                "timing_not_requested", unavailable.get_json()["error"]["code"]
-            )
+            self.assertEqual("timing_not_requested", unavailable.get_json()["error"]["code"])
 
     def test_chunk_size_boundaries_and_out_of_order_or_hash_conflicts(self):
         first = b"a" * CHUNK_SIZE
@@ -533,9 +513,7 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
         short_first = self._create(content, key="quick-chunk-short-first")
         short_response = self._upload(short_first["id"], 0, b"a" * (CHUNK_SIZE - 1))
         self.assertEqual(400, short_response.status_code, short_response.get_json())
-        self.assertEqual(
-            "invalid_chunk_size", short_response.get_json()["error"]["code"]
-        )
+        self.assertEqual("invalid_chunk_size", short_response.get_json()["error"]["code"])
         accepted = self._upload(record["id"], 0, first)
         self.assertEqual(200, accepted.status_code, accepted.get_json())
         self.assertEqual(CHUNK_SIZE, accepted.get_json()["uploaded_bytes"])
@@ -565,9 +543,7 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
             key="quick-source-hash",
             sha256="0" * 64,
         )
-        self.assertEqual(
-            200, self._upload(wrong_hash["id"], 0, b"hash mismatch").status_code
-        )
+        self.assertEqual(200, self._upload(wrong_hash["id"], 0, b"hash mismatch").status_code)
         response = self._start(wrong_hash["id"])
         self.assertEqual(409, response.status_code, response.get_json())
         self.assertEqual("source_hash_mismatch", response.get_json()["error"]["code"])
@@ -576,21 +552,15 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
         content = b"idempotent source"
         payload = self._payload(content, language="en")
         headers = {**self.headers, "Idempotency-Key": "quick-idempotency-1"}
-        first = self.client.post(
-            "/api/v1/transcriptions", json=payload, headers=headers
-        )
-        replay = self.client.post(
-            "/api/v1/transcriptions", json=payload, headers=headers
-        )
+        first = self.client.post("/api/v1/transcriptions", json=payload, headers=headers)
+        replay = self.client.post("/api/v1/transcriptions", json=payload, headers=headers)
         self.assertEqual(201, first.status_code, first.get_json())
         self.assertEqual(201, replay.status_code, replay.get_json())
         self.assertEqual(first.get_json()["id"], replay.get_json()["id"])
         self.assertIsNone(replay.get_json()["job_id"])
 
         mismatch = dict(payload, language="pl")
-        conflict = self.client.post(
-            "/api/v1/transcriptions", json=mismatch, headers=headers
-        )
+        conflict = self.client.post("/api/v1/transcriptions", json=mismatch, headers=headers)
         self.assertEqual(409, conflict.status_code, conflict.get_json())
         self.assertEqual("idempotency_conflict", conflict.get_json()["error"]["code"])
 
@@ -614,16 +584,12 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
         content = b"inherited Parakeet defaults"
         payload = self._payload(content, model_quantization="q8_0")
         headers = {**self.headers, "Idempotency-Key": "quick-inherited-replay"}
-        first = self.client.post(
-            "/api/v1/transcriptions", json=payload, headers=headers
-        )
+        first = self.client.post("/api/v1/transcriptions", json=payload, headers=headers)
         self.assertEqual(201, first.status_code, first.get_json())
         original = first.get_json()
         self.assertIsNone(original["selection"]["requested"]["engine"])
         self.assertEqual("parakeet", original["selection"]["resolved"]["engine"])
-        self.assertEqual(
-            "q8_0", original["selection"]["resolved"]["model_quantization"]
-        )
+        self.assertEqual("q8_0", original["selection"]["resolved"]["model_quantization"])
 
         changed_defaults = {**defaults, "stt_engine": "whisper"}
         with self.extension["database"].immediate_session() as session:
@@ -632,9 +598,7 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
             setting.value_json = changed_defaults
             setting.revision += 1
 
-        replay = self.client.post(
-            "/api/v1/transcriptions", json=payload, headers=headers
-        )
+        replay = self.client.post("/api/v1/transcriptions", json=payload, headers=headers)
         self.assertEqual(201, replay.status_code, replay.get_json())
         self.assertEqual(original["id"], replay.get_json()["id"])
         self.assertEqual(original["selection"], replay.get_json()["selection"])
@@ -645,16 +609,12 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
             headers=headers,
         )
         self.assertEqual(409, invalid_reuse.status_code, invalid_reuse.get_json())
-        self.assertEqual(
-            "idempotency_conflict", invalid_reuse.get_json()["error"]["code"]
-        )
+        self.assertEqual("idempotency_conflict", invalid_reuse.get_json()["error"]["code"])
         with self.extension["database"].session() as session:
             self.assertEqual(
                 1, session.scalar(select(func.count()).select_from(QuickTranscription))
             )
-            self.assertEqual(
-                1, session.scalar(select(func.count()).select_from(ApiIdempotency))
-            )
+            self.assertEqual(1, session.scalar(select(func.count()).select_from(ApiIdempotency)))
             self.assertEqual(0, session.scalar(select(func.count()).select_from(Job)))
             self.assertEqual(
                 changed_defaults,
@@ -696,7 +656,9 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
             self.assertEqual(
                 20,
                 session.scalar(
-                    select(func.count()).select_from(QuickTranscription).where(
+                    select(func.count())
+                    .select_from(QuickTranscription)
+                    .where(
                         QuickTranscription.owner_subject == owner,
                         QuickTranscription.state.not_in(["deleted", "expired"]),
                     )
@@ -709,7 +671,9 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
             self.assertEqual(
                 20,
                 session.scalar(
-                    select(func.count()).select_from(QuickTranscription).where(
+                    select(func.count())
+                    .select_from(QuickTranscription)
+                    .where(
                         QuickTranscription.owner_subject == owner,
                         QuickTranscription.state == "expired",
                     )
@@ -718,7 +682,9 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
             self.assertEqual(
                 1,
                 session.scalar(
-                    select(func.count()).select_from(QuickTranscription).where(
+                    select(func.count())
+                    .select_from(QuickTranscription)
+                    .where(
                         QuickTranscription.owner_subject == owner,
                         QuickTranscription.state.not_in(["deleted", "expired"]),
                     )
@@ -755,7 +721,7 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
         self.assertEqual(202, pending.status_code, pending.get_json())
         fake = _FakeQuickTranscriber(text="Multipart transcription")
         with patch(
-            "pandrator.web.quick_transcription.transcribe_source_file_with_metadata",
+            "pandrator.web.transcription.quick_transcription.transcribe_source_file_with_metadata",
             side_effect=fake.transcribe,
         ):
             self.assertTrue(self._worker().run_once())
@@ -773,19 +739,40 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
         identifier = started["id"]
         job_id = started["job_id"]
         with self.extension["database"].immediate_session() as session:
-            user = User(id=new_id(), display_name="Another actual person", is_active=True, is_instance_admin=True)
+            user = User(
+                id=new_id(),
+                display_name="Another actual person",
+                is_active=True,
+                is_instance_admin=True,
+            )
             session.add(user)
             session.flush()
-            session.add(UserCredential(user_id=user.id, login_name=f"private-test-{user.id}", auth_revision=1))
-            workspace = Workspace(id=new_id(), kind="personal", name="Another personal workspace", personal_owner_user_id=user.id, state="active", revision=1)
+            session.add(
+                UserCredential(
+                    user_id=user.id, login_name=f"private-test-{user.id}", auth_revision=1
+                )
+            )
+            workspace = Workspace(
+                id=new_id(),
+                kind="personal",
+                name="Another personal workspace",
+                personal_owner_user_id=user.id,
+                state="active",
+                revision=1,
+            )
             session.add(workspace)
             session.flush()
-            session.add(WorkspaceMembership(workspace_id=workspace.id, user_id=user.id, role="owner"))
+            session.add(
+                WorkspaceMembership(workspace_id=workspace.id, user_id=user.id, role="owner")
+            )
             other_user_id = user.id
         real_solo = self.extension["auth"].solo_access_allowed
         solo_patch = patch.object(
-            self.extension["auth"], "solo_access_allowed",
-            side_effect=lambda user_id, revision: (user_id == other_user_id and revision == 1) or real_solo(user_id, revision),
+            self.extension["auth"],
+            "solo_access_allowed",
+            side_effect=lambda user_id, revision: (
+                (user_id == other_user_id and revision == 1) or real_solo(user_id, revision)
+            ),
         )
         solo_patch.start()
         self.addCleanup(solo_patch.stop)
@@ -796,9 +783,7 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
             auth_revision=1,
         )
         second_client = self.app.test_client()
-        second_bootstrap = second_client.post(
-            "/api/v1/auth/bootstrap", json={"token": second}
-        )
+        second_bootstrap = second_client.post("/api/v1/auth/bootstrap", json={"token": second})
         self.assertEqual(200, second_bootstrap.status_code, second_bootstrap.get_json())
         second_csrf = second_bootstrap.get_json()["csrf_token"]
         second_headers = {"X-CSRF-Token": second_csrf}
@@ -809,9 +794,7 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
         )
         self.assertEqual(
             404,
-            second_client.get(
-                f"/api/v1/transcriptions/{identifier}/result?format=txt"
-            ).status_code,
+            second_client.get(f"/api/v1/transcriptions/{identifier}/result?format=txt").status_code,
         )
         self.assertEqual(
             404,
@@ -858,7 +841,9 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
         started = self._create_upload_start(key="quick-worker-after-logout")
         response = self.client.post("/api/v1/auth/logout", headers=self.headers)
         self.assertEqual(200, response.status_code, response.get_json())
-        self.assertEqual(401, self.client.get(f"/api/v1/transcriptions/{started['id']}").status_code)
+        self.assertEqual(
+            401, self.client.get(f"/api/v1/transcriptions/{started['id']}").status_code
+        )
         fake = _FakeQuickTranscriber()
         with self._fake_backend(fake):
             self.assertTrue(self._worker().run_once())
@@ -872,7 +857,8 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
         # Exercise the future User role without opening the production login gate.
         real_solo = self.extension["auth"].solo_access_allowed
         solo_patch = patch.object(
-            self.extension["auth"], "solo_access_allowed",
+            self.extension["auth"],
+            "solo_access_allowed",
             side_effect=lambda user_id, revision: (
                 (user_id == account.user_id and revision == account.auth_revision)
                 or real_solo(user_id, revision)
@@ -886,18 +872,25 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
         client = self.app.test_client()
         headers = {"Authorization": f"Bearer {raw}"}
         created = client.post(
-            "/api/v1/transcriptions", json=self._payload(),
+            "/api/v1/transcriptions",
+            json=self._payload(),
             headers={**headers, "Idempotency-Key": "run-only-admission"},
         )
         self.assertEqual(201, created.status_code, created.get_json())
         identifier = created.get_json()["id"]
-        uploaded = client.put(f"/api/v1/transcriptions/{identifier}/chunks/0", data=b"fake audio", headers=headers)
+        uploaded = client.put(
+            f"/api/v1/transcriptions/{identifier}/chunks/0", data=b"fake audio", headers=headers
+        )
         self.assertEqual(200, uploaded.status_code, uploaded.get_json())
-        started = client.post(f"/api/v1/transcriptions/{identifier}/start", json={}, headers=headers)
+        started = client.post(
+            f"/api/v1/transcriptions/{identifier}/start", json={}, headers=headers
+        )
         self.assertEqual(202, started.status_code, started.get_json())
         self.assertEqual(identifier, started.get_json()["id"])
         self.assertTrue(started.get_json()["job_id"])
-        self.assertEqual(403, client.get(f"/api/v1/transcriptions/{identifier}", headers=headers).status_code)
+        self.assertEqual(
+            403, client.get(f"/api/v1/transcriptions/{identifier}", headers=headers).status_code
+        )
 
     def test_run_only_multipart_command_can_replay_its_raw_result(self):
         _, raw = self.extension["auth"].create_api_token(
@@ -909,7 +902,10 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
         def submit():
             return client.post(
                 "/api/v1/transcriptions?response=raw",
-                data={"file": (io.BytesIO(b"fake audio"), "clip.wav"), "options": '{"format":"txt"}'},
+                data={
+                    "file": (io.BytesIO(b"fake audio"), "clip.wav"),
+                    "options": '{"format":"txt"}',
+                },
                 headers=headers,
             )
 
@@ -929,7 +925,9 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
             browser = session.get(BrowserAuthSession, actor.context_json["browser_session_id"])
             browser.expires_at = utcnow() - timedelta(seconds=1)
             browser.idle_expires_at = browser.expires_at
-        self.assertEqual(401, self.client.get(f"/api/v1/transcriptions/{started['id']}").status_code)
+        self.assertEqual(
+            401, self.client.get(f"/api/v1/transcriptions/{started['id']}").status_code
+        )
         fake = _FakeQuickTranscriber()
         with self._fake_backend(fake):
             self.assertTrue(self._worker().run_once())
@@ -940,17 +938,23 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
         created = self._create(key="quick-worker-after-api-expiry")
         self.assertEqual(200, self._upload(created["id"], 0, b"fake audio").status_code)
         token, raw = self.extension["auth"].create_api_token(
-            "Synthetic admitted transcription", scopes=["app.read", "app.run"],
+            "Synthetic admitted transcription",
+            scopes=["app.read", "app.run"],
             expires_at=utcnow() + timedelta(minutes=10),
         )
         api_client = self.app.test_client()
         headers = {"Authorization": f"Bearer {raw}"}
-        response = api_client.post(f"/api/v1/transcriptions/{created['id']}/start", json={}, headers=headers)
+        response = api_client.post(
+            f"/api/v1/transcriptions/{created['id']}/start", json={}, headers=headers
+        )
         self.assertEqual(202, response.status_code, response.get_json())
         started = response.get_json()
         with self.extension["database"].immediate_session() as session:
             session.get(ApiToken, token.id).expires_at = utcnow() - timedelta(seconds=1)
-        self.assertEqual(401, api_client.get(f"/api/v1/transcriptions/{created['id']}", headers=headers).status_code)
+        self.assertEqual(
+            401,
+            api_client.get(f"/api/v1/transcriptions/{created['id']}", headers=headers).status_code,
+        )
         fake = _FakeQuickTranscriber()
         with self._fake_backend(fake):
             self.assertTrue(self._worker().run_once())
@@ -963,7 +967,9 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
             "Synthetic waiting upload", scopes=["app.read", "app.run"]
         )
         principal = self.extension["auth"].resolve_api_token(
-            raw, network_zone="loopback", target_instance_id=None,
+            raw,
+            network_zone="loopback",
+            target_instance_id=None,
         )
         context = AccessContext(actor_from_principal(principal))
         database = self.extension["database"]
@@ -972,8 +978,13 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
         finished = Future()
         request_thread_name = "private-upload-writer-race"
 
-        def before_cursor_execute(_connection, _cursor, statement, _parameters, _execution_context, _many):
-            if threading.current_thread().name == request_thread_name and statement.strip().upper() == "BEGIN IMMEDIATE":
+        def before_cursor_execute(
+            _connection, _cursor, statement, _parameters, _execution_context, _many
+        ):
+            if (
+                threading.current_thread().name == request_thread_name
+                and statement.strip().upper() == "BEGIN IMMEDIATE"
+            ):
                 waiting.set()
 
         def upload():
@@ -987,8 +998,14 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
         try:
             with database.immediate_session() as session:
                 thread.start()
-                self.assertTrue(waiting.wait(timeout=30), "Upload did not reach the held writer lock.")
-                session.execute(delete(ApiTokenWorkspaceGrant).where(ApiTokenWorkspaceGrant.token_id == token.id))
+                self.assertTrue(
+                    waiting.wait(timeout=30), "Upload did not reach the held writer lock."
+                )
+                session.execute(
+                    delete(ApiTokenWorkspaceGrant).where(
+                        ApiTokenWorkspaceGrant.token_id == token.id
+                    )
+                )
             thread.join(timeout=30)
             self.assertFalse(thread.is_alive())
             with self.assertRaises(TranscriptionError) as failure:
@@ -1009,8 +1026,8 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
         expiring_path = self.paths.root / "quick-transcriptions" / expiring["id"]
         self.assertTrue((expiring_path / "chunk-0").exists())
         with self.extension["database"].session() as session:
-            session.get(QuickTranscription, expiring["id"]).expires_at = (
-                utcnow() - timedelta(seconds=1)
+            session.get(QuickTranscription, expiring["id"]).expires_at = utcnow() - timedelta(
+                seconds=1
             )
         self.extension["quick_transcriptions"].cleanup()
         expired = self._record(expiring["id"])
@@ -1031,13 +1048,9 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
         self.assertEqual("canceled", canceled.get_json()["status"])
         self.assertFalse((queued_path / "source.wav").exists())
         if queued_path.exists():
-            self.assertFalse(
-                any(path.name.startswith("chunk-") for path in queued_path.iterdir())
-            )
+            self.assertFalse(any(path.name.startswith("chunk-") for path in queued_path.iterdir()))
 
-        deleted = self._create_upload_start(
-            b"explicit delete", key="quick-explicit-delete"
-        )
+        deleted = self._create_upload_start(b"explicit delete", key="quick-explicit-delete")
         deleted_path = self.paths.root / "quick-transcriptions" / deleted["id"]
         self.assertTrue(deleted_path.exists())
         removed = self.client.delete(
@@ -1052,19 +1065,13 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
         self.assertEqual("", erased.sha256)
 
     def test_running_delete_requests_worker_cancellation_and_preserves_original(self):
-        original = (
-            self.paths.root.parent / f"{self.paths.root.name}-original-user-file.wav"
-        )
+        original = self.paths.root.parent / f"{self.paths.root.name}-original-user-file.wav"
         original.write_bytes(b"original user bytes")
         self.addCleanup(original.unlink, missing_ok=True)
-        started = self._create_upload_start(
-            original.read_bytes(), key="quick-running-delete"
-        )
+        started = self._create_upload_start(original.read_bytes(), key="quick-running-delete")
         identifier = started["id"]
         job_id = started["job_id"]
-        source_path = (
-            self.paths.root / "quick-transcriptions" / identifier / "source.wav"
-        )
+        source_path = self.paths.root / "quick-transcriptions" / identifier / "source.wav"
         fake = _FakeQuickTranscriber(block=True)
         worker = self._worker("quick-cancel-worker")
         worker_thread = threading.Thread(target=worker.run_once)
@@ -1084,9 +1091,7 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
         self.assertEqual("canceled", self.extension["jobs"].get(job_id).status)
         self.extension["quick_transcriptions"].cleanup()
         self.assertFalse(source_path.exists())
-        self.assertTrue(
-            original.exists(), "the worker must not remove the caller's original"
-        )
+        self.assertTrue(original.exists(), "the worker must not remove the caller's original")
         self.assertEqual("deleted", self._record(identifier).state)
 
     def test_large_results_are_paged_without_inline_transcript_storage(self):
@@ -1098,9 +1103,7 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
         status = self.client.get(f"/api/v1/transcriptions/{started['id']}")
         self.assertEqual(200, status.status_code, status.get_json())
         self.assertFalse(status.get_json()["inline_result"])
-        raw = self.client.get(
-            f"/api/v1/transcriptions/{started['id']}/result?format=txt"
-        )
+        raw = self.client.get(f"/api/v1/transcriptions/{started['id']}/result?format=txt")
         self.assertEqual(text, raw.get_data(as_text=True))
 
         pages = []
@@ -1249,9 +1252,7 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
                     },
                 )
                 self.assertEqual(400, response.status_code, response.get_json())
-                self.assertEqual(
-                    "unsupported_language", response.get_json()["error"]["code"]
-                )
+                self.assertEqual("unsupported_language", response.get_json()["error"]["code"])
 
         with self.extension["database"].session() as session:
             self.assertEqual(
@@ -1280,13 +1281,9 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
         with self.extension["database"].session() as session:
             self.assertEqual(
                 0,
-                session.scalar(
-                    select(func.count()).select_from(QuickTranscription)
-                ),
+                session.scalar(select(func.count()).select_from(QuickTranscription)),
             )
-        self.assertEqual(
-            [], list(self.extension["quick_transcriptions"].root.iterdir())
-        )
+        self.assertEqual([], list(self.extension["quick_transcriptions"].root.iterdir()))
 
     def test_explicit_quantization_validation_and_selection_provenance(self):
         saved_defaults = {
@@ -1324,9 +1321,7 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
                 0, session.scalar(select(func.count()).select_from(QuickTranscription))
             )
             self.assertEqual(0, session.scalar(select(func.count()).select_from(Job)))
-            self.assertEqual(
-                0, session.scalar(select(func.count()).select_from(ApiIdempotency))
-            )
+            self.assertEqual(0, session.scalar(select(func.count()).select_from(ApiIdempotency)))
             self.assertEqual(
                 saved_defaults,
                 session.get(
@@ -1334,15 +1329,11 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
                     (initial_personal_workspace(session).id, "defaults.stt"),
                 ).value_json,
             )
-        self.assertEqual(
-            [], list(self.extension["quick_transcriptions"].root.iterdir())
-        )
+        self.assertEqual([], list(self.extension["quick_transcriptions"].root.iterdir()))
 
         legacy = self._create(b"legacy saved quantization", key="quick-legacy-q")
         self.assertEqual(
-            {
-                "model_quantization": {"from": "q8_0", "to": "f16"}
-            },
+            {"model_quantization": {"from": "q8_0", "to": "f16"}},
             legacy["selection"]["normalization"],
         )
         self.assertEqual("pl", legacy["selection"]["resolved"]["language"])
@@ -1372,9 +1363,10 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
         self.assertEqual("q5_0", selection["resolved"]["model_quantization"])
         self.assertEqual("ggml-large-v3-q5_0.bin", selection["resolved"]["model"])
         self.assertEqual({}, selection["normalization"])
-        self.assertEqual(selection, self.client.get(
-            f"/api/v1/transcriptions/{created['id']}"
-        ).get_json()["selection"])
+        self.assertEqual(
+            selection,
+            self.client.get(f"/api/v1/transcriptions/{created['id']}").get_json()["selection"],
+        )
 
         self.assertEqual(200, self._upload(created["id"], 0, content).status_code)
         started = self._start(created["id"])
@@ -1383,9 +1375,7 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
         with self._fake_backend(fake):
             self.assertTrue(self._worker().run_once())
 
-        status = self.client.get(
-            f"/api/v1/transcriptions/{created['id']}?format=json"
-        ).get_json()
+        status = self.client.get(f"/api/v1/transcriptions/{created['id']}?format=json").get_json()
         raw_result = self.client.get(
             f"/api/v1/transcriptions/{created['id']}/result?format=json"
         ).get_json()
@@ -1398,7 +1388,9 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
         self.assertEqual("pl", final_selection["runtime"]["language"])
         self.assertIsNone(final_selection["runtime"]["model"])
         self.assertIsNone(final_selection["runtime"]["model_quantization"])
-        self.assertEqual("q5_0", self._record(created["id"]).settings_json["stt_model_quantization"])
+        self.assertEqual(
+            "q5_0", self._record(created["id"]).settings_json["stt_model_quantization"]
+        )
 
     def test_auto_quantization_is_checked_after_pure_route_before_provider(self):
         content = b"auto whisper q8"
@@ -1422,7 +1414,7 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
 
         with (
             patch(
-                "pandrator.web.quick_transcription.run_cancellable",
+                "pandrator.web.transcription.quick_transcription.run_cancellable",
                 side_effect=fake.normalize,
             ),
             patch(
@@ -1437,9 +1429,7 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
         ):
             self.assertTrue(self._worker().run_once())
         provider.assert_not_called()
-        self.assertEqual(
-            "failed", self.extension["jobs"].get(started.get_json()["job_id"]).status
-        )
+        self.assertEqual("failed", self.extension["jobs"].get(started.get_json()["job_id"]).status)
 
     def test_non_qwen_quick_transcription_skips_qwen_preflight(self):
         with patch(
@@ -1476,9 +1466,7 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
             json=self._payload(filename="clip.txt"),
             headers={**self.headers, "Idempotency-Key": "quick-invalid-3"},
         )
-        self.assertEqual(
-            400, invalid_extension.status_code, invalid_extension.get_json()
-        )
+        self.assertEqual(400, invalid_extension.status_code, invalid_extension.get_json())
         missing_key = self.client.post(
             "/api/v1/transcriptions", json=self._payload(), headers=self.headers
         )

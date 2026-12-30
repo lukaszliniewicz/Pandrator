@@ -6,12 +6,12 @@ from datetime import timedelta
 
 import pytest
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.private_work_models import QuickTranscriptionOwner
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.job_identity import job_creation_ownership
-from pandrator.web.models import Job, QuickTranscription, Workspace, utcnow
+from pandrator.web.db.models import Job, QuickTranscription, Workspace, utcnow
 from pandrator.web.openapi import build_openapi_document
+from pandrator.web.ownership.job_identity import job_creation_ownership
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -20,14 +20,11 @@ def job_case(tmp_path_factory):
     root = tmp_path_factory.mktemp("scoped-jobs")
     prepare_web_test_data_root(root)
     tokens = BootstrapTokenStore()
-    app = create_app(data_root=root, testing=True, bootstrap_tokens=tokens, background_maintenance=False)
-    client = app.test_client()
-    assert (
-        client.post(
-            "/api/v1/auth/bootstrap", json={"token": tokens.issue()}
-        ).status_code
-        == 200
+    app = create_app(
+        data_root=root, testing=True, bootstrap_tokens=tokens, background_maintenance=False
     )
+    client = app.test_client()
+    assert client.post("/api/v1/auth/bootstrap", json={"token": tokens.issue()}).status_code == 200
     services = app.extensions["pandrator"]["services"]
     target = services.sessions.create("Target output")
     other = services.sessions.create("Other output")
@@ -60,13 +57,13 @@ def job_case(tmp_path_factory):
         db.add_all([old, newer, private])
         db.flush()
         transcription = QuickTranscription(
-                owner_subject="owner",
-                job_id=private.id,
-                source_suffix=".wav",
-                size_bytes=1,
-                sha256="a" * 64,
-                expires_at=now + timedelta(days=1),
-            )
+            owner_subject="owner",
+            job_id=private.id,
+            source_suffix=".wav",
+            size_bytes=1,
+            sha256="a" * 64,
+            expires_at=now + timedelta(days=1),
+        )
         db.add(transcription)
         db.flush()
         db.add(
@@ -181,13 +178,23 @@ def test_compact_view_leaves_out_inputs_and_results(job_case):
     _, _, client, _, target_id, _, ids = job_case
     query = {"session_id": target_id, "kind": "dubbing.export"}
     full = client.get("/api/v1/jobs", query_string=query).get_json()["items"]
-    compact = client.get("/api/v1/jobs", query_string={**query, "view": "compact"}).get_json()["items"]
+    compact = client.get("/api/v1/jobs", query_string={**query, "view": "compact"}).get_json()[
+        "items"
+    ]
     # The same jobs in the same order, without the inputs and results.
-    assert [item["id"] for item in compact] == [item["id"] for item in full] == [ids["newer"], ids["old"]]
+    assert (
+        [item["id"] for item in compact]
+        == [item["id"] for item in full]
+        == [ids["newer"], ids["old"]]
+    )
     for brief, detailed in zip(compact, full, strict=True):
         assert {"payload_json", "result_json"} <= set(detailed)
         assert not {"payload_json", "result_json", "external_effect"} & set(brief)
-        assert {key: value for key, value in detailed.items() if key not in {"payload_json", "result_json"}} == brief
+        assert {
+            key: value
+            for key, value in detailed.items()
+            if key not in {"payload_json", "result_json"}
+        } == brief
     response = client.get("/api/v1/jobs", query_string={"view": "summary"})
     assert response.status_code == 422
     assert response.get_json()["error"]["code"] == "validation_error"
@@ -202,12 +209,7 @@ def test_http_authentication_and_stable_private_owner_across_credentials(job_cas
         "Separate diagnostic credential", scopes=["app.read"], subject="other-owner"
     )
     second_headers = {"Authorization": f"Bearer {raw_token}"}
-    assert (
-        second.get(
-            "/api/v1/jobs", query_string=query, headers=second_headers
-        ).status_code
-        == 200
-    )
+    assert second.get("/api/v1/jobs", query_string=query, headers=second_headers).status_code == 200
     # Distinct credential subjects belong to the same actual account.
     assert ids["private"] in _ids(services.jobs.list(kind="transcription.quick"))
     assert ids["private"] in [

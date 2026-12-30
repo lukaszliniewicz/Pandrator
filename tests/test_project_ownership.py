@@ -14,16 +14,16 @@ from alembic.operations import Operations
 from sqlalchemy import Engine, MetaData, Table, event, inspect, select
 from sqlalchemy.orm import Session as SQLAlchemySession
 
-from pandrator.web import database
 from pandrator.web.accounts.models import User, Workspace, WorkspaceMembership
-from pandrator.web.database import (
+from pandrator.web.db import database
+from pandrator.web.db.database import (
     SCHEMA_HEAD,
     Database,
     sqlite_url,
     upgrade_database,
 )
-from pandrator.web.model_base import Base, new_id, utcnow
-from pandrator.web.models import (
+from pandrator.web.db.model_base import Base, new_id, utcnow
+from pandrator.web.db.models import (
     AppSetting,
     Artifact,
     ProjectFolder,
@@ -315,7 +315,7 @@ def _ownership_columns(path: Path) -> dict[str, set[str]]:
 
 
 def test_models_register_leaf_tables_and_preserve_base_aliases() -> None:
-    from pandrator.web import models
+    from pandrator.web.db import models
 
     assert models.Base is Base
     assert models.new_id is new_id
@@ -341,11 +341,11 @@ def test_models_register_leaf_tables_and_preserve_base_aliases() -> None:
     [
         "from pandrator.web.projects.models import Project; "
         "from pandrator.web.accounts.models import User; "
-        "from pandrator.web.models import Base",
+        "from pandrator.web.db.models import Base",
         "from pandrator.web.accounts.models import User; "
         "from pandrator.web.projects.models import Project; "
-        "from pandrator.web.models import Base",
-        "from pandrator.web.models import Base, User, Project",
+        "from pandrator.web.db.models import Base",
+        "from pandrator.web.db.models import Base, User, Project",
     ],
 )
 def test_leaf_model_import_order_is_cycle_free(imports: str) -> None:

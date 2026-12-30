@@ -17,9 +17,7 @@ def upgrade() -> None:
     if "output_generation_run_id" in columns:
         return
     with op.batch_alter_table("generation_runs") as batch:
-        batch.add_column(
-            sa.Column("output_generation_run_id", sa.String(length=36), nullable=True)
-        )
+        batch.add_column(sa.Column("output_generation_run_id", sa.String(length=36), nullable=True))
         batch.create_foreign_key(
             "fk_generation_runs_output_generation_run_id",
             "generation_runs",

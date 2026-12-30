@@ -23,7 +23,7 @@ WINDOWS_SHORTCUT_FILENAME = "Pandrator.lnk"
 WINDOWS_UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Pandrator"
 WINDOWS_SHORTCUT_VALUE = "StartMenuShortcutOwner"
 
-_EXEC_RESERVED = frozenset(' \t\n"\'\\><~|&;$*?#()`')
+_EXEC_RESERVED = frozenset(" \t\n\"'\\><~|&;$*?#()`")
 
 
 def normalized_system(system: str | None = None) -> str:
@@ -43,12 +43,7 @@ def quote_desktop_exec_argument(value: str) -> str:
     text = str(value).replace("%", "%%")
     if text and not any(character in _EXEC_RESERVED for character in text):
         return text
-    logical = (
-        text.replace("\\", "\\\\")
-        .replace('"', '\\"')
-        .replace("`", "\\`")
-        .replace("$", "\\$")
-    )
+    logical = text.replace("\\", "\\\\").replace('"', '\\"').replace("`", "\\`").replace("$", "\\$")
     # The value is also a key file string, so every backslash in the Exec
     # quoting is written doubled.
     return '"' + logical.replace("\\", "\\\\") + '"'
@@ -394,14 +389,13 @@ def _linux_entry_belongs_to(entry: Path, layout: WorkspaceLayout) -> bool:
     }
     for line in content.splitlines():
         if line.startswith("Exec="):
-            return line[len("Exec="):] in expected
+            return line[len("Exec=") :] in expected
     return False
 
 
 def _is_windows_root(value: str | None, layout: WorkspaceLayout) -> bool:
     return bool(value) and (
-        Path(value).expanduser().resolve(strict=False)
-        == layout.root.resolve(strict=False)
+        Path(value).expanduser().resolve(strict=False) == layout.root.resolve(strict=False)
     )
 
 

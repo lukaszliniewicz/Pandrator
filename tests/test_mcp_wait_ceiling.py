@@ -102,11 +102,24 @@ def test_get_work_clamps_a_long_wait_to_the_ceiling(monkeypatch):
     assert outcome.result["wait_requested_seconds"] == 240
     assert outcome.result["wait_effective_seconds"] == 25
     assert outcome.result["timed_out"] is True
-    assert outcome.result["wait"]["requested_seconds"] == 240
-    assert outcome.result["wait"]["effective_seconds"] == 25
-    assert outcome.result["wait"]["timed_out"] is True
-    assert outcome.result["wait"]["poll_count"] == len(states) - 1
+    assert "wait" not in outcome.result
     assert outcome.next_actions[0].arguments["wait_seconds"] == 25
+
+
+def test_get_work_without_a_wait_suggests_the_ceiling_and_gives_one_receipt(monkeypatch):
+    def get_work(work_id):
+        return {"id": work_id, "state": "running", "progress": 0.0, "poll_after_ms": 1_000}
+
+    runtime = settings_runtime(SimpleNamespace(get_work=get_work), ceiling=7)
+    clock(monkeypatch, work)
+
+    outcome = work.get_work(runtime, GetWorkInput(work_id="job-3", wait_seconds=0))
+
+    assert outcome.result["wait_requested_seconds"] == 0
+    assert outcome.result["wait_effective_seconds"] == 0
+    assert outcome.result["timed_out"] is False
+    assert "wait" not in outcome.result
+    assert outcome.next_actions[0].arguments["wait_seconds"] == 7
 
 
 def test_a_small_configured_ceiling_is_honoured(monkeypatch):
@@ -179,14 +192,10 @@ def test_get_generation_operation_clamps_and_suggests_within_the_ceiling(monkeyp
     # The first poll is a plain status read with the client's own timeout.
     first, *timeouts = application.poll_timeouts
     assert first is None
-    assert timeouts and all(
-        timeout is not None and 1.0 <= timeout <= 25.0 for timeout in timeouts
-    )
+    assert timeouts and all(timeout is not None and 1.0 <= timeout <= 25.0 for timeout in timeouts)
     assert timeouts[0] == 24.0
     assert len(application.poll_starts) == len(application.poll_timeouts)
-    for started_at, timeout in zip(
-        application.poll_starts[1:], timeouts, strict=True
-    ):
+    for started_at, timeout in zip(application.poll_starts[1:], timeouts, strict=True):
         assert started_at < deadline
         assert timeout is not None
         assert timeout <= max(1.0, deadline - started_at)

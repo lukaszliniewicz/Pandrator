@@ -17,9 +17,7 @@ SOURCE_SUFFIXES = {".svelte", ".ts"}
 
 def frontend_sources():
     return sorted(
-        path
-        for path in WEB_SOURCE.rglob("*")
-        if path.is_file() and path.suffix in SOURCE_SUFFIXES
+        path for path in WEB_SOURCE.rglob("*") if path.is_file() and path.suffix in SOURCE_SUFFIXES
     )
 
 
@@ -60,9 +58,7 @@ def test_browser_build_inputs_and_outputs_stay_lf_on_every_platform():
     for root in roots:
         assert any(path == root or path.startswith(f"{root}/") for path in attributes), root
     not_lf = [
-        path
-        for path, attrs in attributes.items()
-        if "eol=lf" not in attrs and "-text" not in attrs
+        path for path, attrs in attributes.items() if "eol=lf" not in attrs and "-text" not in attrs
     ]
     assert not_lf == []
     # A pre-.gitattributes Windows checkout can retain CRLF or mixed bytes
@@ -164,11 +160,7 @@ def test_typed_client_paths_exist_in_openapi():
     document = json.loads((ROOT / "openapi.json").read_text(encoding="utf-8"))
     declared = set(document["paths"])
     literal_path = re.compile(r"""['"](/api/v1/[^'"]+)['"]""")
-    requested = {
-        match
-        for client in API_CLIENTS
-        for match in literal_path.findall(source(client))
-    }
+    requested = {match for client in API_CLIENTS for match in literal_path.findall(source(client))}
     assert requested
     assert requested - declared == set()
 
@@ -217,11 +209,7 @@ def test_core_workflows_have_no_any_escape_hatches():
         r"\bas\s+any\b|:\s*any\b|<\s*any\s*>|\bany\[\]|"
         r"Record<[^>]*\bany\b"
     )
-    offenders = [
-        relative
-        for relative in core
-        if escape.search(source(WEB_SOURCE / relative))
-    ]
+    offenders = [relative for relative in core if escape.search(source(WEB_SOURCE / relative))]
     assert offenders == []
 
 

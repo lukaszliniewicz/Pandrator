@@ -14,10 +14,7 @@ depends_on = None
 def _indexes(connection: sa.Connection, table_name: str) -> set[str]:
     if table_name not in sa.inspect(connection).get_table_names():
         return set()
-    return {
-        str(index.get("name"))
-        for index in sa.inspect(connection).get_indexes(table_name)
-    }
+    return {str(index.get("name")) for index in sa.inspect(connection).get_indexes(table_name)}
 
 
 def upgrade() -> None:
@@ -87,9 +84,7 @@ def upgrade() -> None:
             sa.Column("cues_json", sa.JSON(), nullable=False),
             sa.Column("evidence_json", sa.JSON(), nullable=False),
             sa.Column("operation_json", sa.JSON(), nullable=False),
-            sa.Column(
-                "reviewed", sa.Boolean(), nullable=False, server_default=sa.false()
-            ),
+            sa.Column("reviewed", sa.Boolean(), nullable=False, server_default=sa.false()),
             sa.Column("content_hash", sa.String(length=128), nullable=False),
             sa.Column(
                 "created_at",
@@ -97,9 +92,7 @@ def upgrade() -> None:
                 nullable=False,
                 server_default=sa.func.current_timestamp(),
             ),
-            sa.UniqueConstraint(
-                "plan_id", "revision_number", name="uq_media_edit_plan_revision"
-            ),
+            sa.UniqueConstraint("plan_id", "revision_number", name="uq_media_edit_plan_revision"),
         )
 
     existing = _indexes(connection, "media_edit_plans")

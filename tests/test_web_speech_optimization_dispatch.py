@@ -7,9 +7,9 @@ from types import SimpleNamespace
 from sqlalchemy import select
 
 from pandrator.logic.dubbing.srt_utils import parse_srt
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     Artifact,
     ArtifactEdge,
     Document,
@@ -19,11 +19,11 @@ from pandrator.web.models import (
     SpeechOptimizationDispatchRun,
     utcnow,
 )
-from pandrator.web.schemas import (
+from pandrator.web.dispatch.dispatch_schemas import (
     SpeechOptimizationDispatchBatchClaimResponse,
     SpeechOptimizationDispatchBatchSubmitResponse,
 )
-from pandrator.web.speech_optimization_dispatch import _speakers_by_time
+from pandrator.web.dispatch.speech_optimization_dispatch import _speakers_by_time
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -40,9 +40,9 @@ class SpeechOptimizationDispatchWebTests(unittest.TestCase):
         )
         self.client = self.app.test_client()
         token = bootstrap.issue()
-        self.csrf = self.client.post(
-            "/api/v1/auth/bootstrap", json={"token": token}
-        ).get_json()["csrf_token"]
+        self.csrf = self.client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
+            "csrf_token"
+        ]
         self.extension = self.app.extensions["pandrator"]
 
     def tearDown(self):
@@ -116,9 +116,7 @@ class SpeechOptimizationDispatchWebTests(unittest.TestCase):
     def _assert_structured_source_error(self, response):
         self.assertEqual(422, response.status_code, response.get_json())
         payload = response.get_json()
-        self.assertEqual(
-            "structured_speech_source_required", payload["error"]["code"]
-        )
+        self.assertEqual("structured_speech_source_required", payload["error"]["code"])
         message = payload["error"]["message"].lower()
         self.assertIn("prepare_text", message)
         self.assertIn("prepared_text", message)
@@ -154,8 +152,7 @@ class SpeechOptimizationDispatchWebTests(unittest.TestCase):
 
     def test_parallel_claims_are_wave_bounded_and_merge_deltas_by_ordinal(self):
         rows = [
-            {"processed_sentence": f"Source {index}.", "language": "en"}
-            for index in range(1, 5)
+            {"processed_sentence": f"Source {index}.", "language": "en"} for index in range(1, 5)
         ]
         record, _source, _path = self._create_source(
             workflow_kind="audiobook",
@@ -207,9 +204,7 @@ class SpeechOptimizationDispatchWebTests(unittest.TestCase):
         )
         self.assertEqual(409, busy.status_code, busy.get_json())
         self.assertEqual("run_busy", busy.get_json()["error"]["code"])
-        self.assertGreaterEqual(
-            busy.get_json()["error"]["details"]["retry_after_seconds"], 1
-        )
+        self.assertGreaterEqual(busy.get_json()["error"]["details"]["retry_after_seconds"], 1)
 
         self._submit(
             claims[1],
@@ -256,8 +251,7 @@ class SpeechOptimizationDispatchWebTests(unittest.TestCase):
 
     def test_expired_lease_reclaim_does_not_reset_a_live_sibling(self):
         rows = [
-            {"processed_sentence": f"Source {index}.", "language": "en"}
-            for index in range(1, 4)
+            {"processed_sentence": f"Source {index}.", "language": "en"} for index in range(1, 4)
         ]
         record, _source, _path = self._create_source(
             workflow_kind="audiobook",
@@ -326,22 +320,27 @@ class SpeechOptimizationDispatchWebTests(unittest.TestCase):
 
     def test_zero_context_omits_neighbours_but_keeps_units_and_capsule(self):
         rows = [
-            {"processed_sentence": f"Source {index}.", "language": "en"}
-            for index in range(1, 4)
+            {"processed_sentence": f"Source {index}.", "language": "en"} for index in range(1, 4)
         ]
         record, _source, _path = self._create_source(
-            workflow_kind="audiobook", role="prepared_text", filename="prepared.json",
+            workflow_kind="audiobook",
+            role="prepared_text",
+            filename="prepared.json",
             content=json.dumps(rows),
         )
         run = self._create_run(
-            record.id, max_units_per_batch=1, context_before=0, context_after=0,
+            record.id,
+            max_units_per_batch=1,
+            context_before=0,
+            context_after=0,
             context_capsule={"overview": "Keep this shared guidance."},
         )
         self.assertEqual(0, run["context_before"])
         self.assertEqual(0, run["context_after"])
         first = self._claim(run["id"], 1)
-        self._submit(first, [{"unit_id": 1, "text": "Output one."}], 1,
-                     {"terminology": {"one": "uno"}})
+        self._submit(
+            first, [{"unit_id": 1, "text": "Output one."}], 1, {"terminology": {"one": "uno"}}
+        )
         second = self._claim(run["id"], 2)
         self.assertEqual(
             {"previous_output": [], "previous_source": [], "following_source": []},
@@ -349,24 +348,30 @@ class SpeechOptimizationDispatchWebTests(unittest.TestCase):
         )
         self.assertEqual([2], second["batch"]["valid_unit_ids"])
         self.assertEqual("Source 2.", second["batch"]["units"][0]["text"])
-        self.assertEqual(
-            {"one": "uno"}, second["delegation"]["context_capsule"]["terminology"]
-        )
+        self.assertEqual({"one": "uno"}, second["delegation"]["context_capsule"]["terminology"])
         self.assertEqual(
             "Keep this shared guidance.", second["delegation"]["context_capsule"]["overview"]
         )
 
     def test_zero_context_omits_parallel_source_neighbours(self):
         record, _source, _path = self._create_source(
-            workflow_kind="audiobook", role="prepared_text", filename="prepared.json",
-            content=json.dumps([
-                {"processed_sentence": f"Source {index}.", "language": "en"}
-                for index in range(1, 4)
-            ]),
+            workflow_kind="audiobook",
+            role="prepared_text",
+            filename="prepared.json",
+            content=json.dumps(
+                [
+                    {"processed_sentence": f"Source {index}.", "language": "en"}
+                    for index in range(1, 4)
+                ]
+            ),
         )
         run = self._create_run(
-            record.id, max_units_per_batch=1, execution_mode="parallel",
-            max_parallel_batches=3, context_before=0, context_after=0,
+            record.id,
+            max_units_per_batch=1,
+            execution_mode="parallel",
+            max_parallel_batches=3,
+            context_before=0,
+            context_after=0,
         )
         self._claim(run["id"], 1)
         second = self._claim(run["id"], 2)
@@ -522,9 +527,7 @@ class SpeechOptimizationDispatchWebTests(unittest.TestCase):
         )
         self.assertTrue(final["finalized"])
 
-        artifact, output_path = self.extension["artifacts"].resolve(
-            final["final_artifact_id"]
-        )
+        artifact, output_path = self.extension["artifacts"].resolve(final["final_artifact_id"])
         self.assertEqual("tts_optimized", artifact.role)
         self.assertIsNone(artifact.metadata_json["provider"])
         self.assertIsNone(artifact.metadata_json["model"])
@@ -542,9 +545,7 @@ class SpeechOptimizationDispatchWebTests(unittest.TestCase):
             [item["source_text"] for item in output],
         )
         with self.extension["database"].session() as session:
-            self.assertIsNotNone(
-                session.get(ArtifactEdge, (source.id, final["final_artifact_id"]))
-            )
+            self.assertIsNotNone(session.get(ArtifactEdge, (source.id, final["final_artifact_id"])))
 
     def test_srt_timing_is_actionable_once_and_revision_preserves_speakers(self):
         srt = (
@@ -570,9 +571,7 @@ class SpeechOptimizationDispatchWebTests(unittest.TestCase):
             {"start_ms": 0, "end_ms": 1200, "duration_ms": 1200},
             claimed["batch"]["units"][0]["timing"],
         )
-        self.assertNotIn(
-            "timing", claimed["batch"]["context"].get("previous_output", {})
-        )
+        self.assertNotIn("timing", claimed["batch"]["context"].get("previous_output", {}))
         final = self._submit(
             claimed,
             [
@@ -581,9 +580,7 @@ class SpeechOptimizationDispatchWebTests(unittest.TestCase):
             ],
             1,
         )
-        artifact, output_path = self.extension["artifacts"].resolve(
-            final["final_artifact_id"]
-        )
+        artifact, output_path = self.extension["artifacts"].resolve(final["final_artifact_id"])
         output = parse_srt(output_path.read_text(encoding="utf-8"))
         self.assertEqual(
             [(0, 1200), (1300, 2500)], [(item.start_ms, item.end_ms) for item in output]
@@ -608,9 +605,7 @@ class SpeechOptimizationDispatchWebTests(unittest.TestCase):
                     .order_by(Segment.ordinal)
                 ).all()
             )
-            self.assertEqual(
-                ["SPEAKER_00", "SPEAKER_01"], [item.speaker for item in segments]
-            )
+            self.assertEqual(["SPEAKER_00", "SPEAKER_01"], [item.speaker for item in segments])
 
     def test_words_before_a_colon_stay_and_speakers_come_from_the_revision(self):
         srt = (
@@ -625,9 +620,7 @@ class SpeechOptimizationDispatchWebTests(unittest.TestCase):
         )
         # A stored revision that knows who speaks, as diarisation would leave it.
         with self.extension["database"].immediate_session() as session:
-            document = Document(
-                session_id=record.id, stage="transcription", language="en"
-            )
+            document = Document(session_id=record.id, stage="transcription", language="en")
             session.add(document)
             session.flush()
             revision = DocumentRevision(
@@ -635,26 +628,37 @@ class SpeechOptimizationDispatchWebTests(unittest.TestCase):
             )
             session.add(revision)
             session.flush()
-            session.add_all([
-                Segment(
-                    revision_id=revision.id, ordinal=0,
-                    start_ms=0, end_ms=2000,
-                    text="Remember: the door stays shut.", speaker="SPEAKER_00",
-                ),
-                Segment(
-                    revision_id=revision.id, ordinal=1,
-                    start_ms=2000, end_ms=4000,
-                    text="I will, Dr. Smith.", speaker="SPEAKER_01",
-                ),
-            ])
+            session.add_all(
+                [
+                    Segment(
+                        revision_id=revision.id,
+                        ordinal=0,
+                        start_ms=0,
+                        end_ms=2000,
+                        text="Remember: the door stays shut.",
+                        speaker="SPEAKER_00",
+                    ),
+                    Segment(
+                        revision_id=revision.id,
+                        ordinal=1,
+                        start_ms=2000,
+                        end_ms=4000,
+                        text="I will, Dr. Smith.",
+                        speaker="SPEAKER_01",
+                    ),
+                ]
+            )
             document.active_revision_id = revision.id
             managed = session.get(Artifact, source.id)
             managed.metadata_json = {
-                **dict(managed.metadata_json or {}), "revision_id": revision.id,
+                **dict(managed.metadata_json or {}),
+                "revision_id": revision.id,
             }
 
         run = self._create_run(
-            record.id, source_artifact_id=source.id, language="en",
+            record.id,
+            source_artifact_id=source.id,
+            language="en",
         )
         claimed = self._claim(run["id"], 1)
 
@@ -663,9 +667,7 @@ class SpeechOptimizationDispatchWebTests(unittest.TestCase):
             ["Remember: the door stays shut.", "I will, Dr. Smith."],
             [unit["text"] for unit in units],
         )
-        self.assertEqual(
-            ["SPEAKER_00", "SPEAKER_01"], [unit["speaker"] for unit in units]
-        )
+        self.assertEqual(["SPEAKER_00", "SPEAKER_01"], [unit["speaker"] for unit in units])
         final = self._submit(
             claimed,
             [
@@ -682,9 +684,7 @@ class SpeechOptimizationDispatchWebTests(unittest.TestCase):
                     .order_by(Segment.ordinal)
                 )
             )
-        self.assertEqual(
-            ["SPEAKER_00", "SPEAKER_01"], [row.speaker for row in rows]
-        )
+        self.assertEqual(["SPEAKER_00", "SPEAKER_01"], [row.speaker for row in rows])
 
     def test_labels_of_an_older_import_are_speakers_from_start_to_finish(self):
         record, source, _path = self._create_source(
@@ -701,14 +701,20 @@ class SpeechOptimizationDispatchWebTests(unittest.TestCase):
         with self.extension["database"].immediate_session() as session:
             managed = session.get(Artifact, source.id)
             managed.metadata_json = {
-                **dict(managed.metadata_json or {}), "imported_source_hash": "a" * 64,
+                **dict(managed.metadata_json or {}),
+                "imported_source_hash": "a" * 64,
             }
 
         run = self._create_run(record.id, source_artifact_id=source.id, language="en")
         claimed = self._claim(run["id"], 1)
         units = claimed["batch"]["units"]
         self.assertEqual(
-            [("Anna", "Come in."), ("Ben", "Thank you."), ("Anna", "Sit down."), ("Ben", "Gladly.")],
+            [
+                ("Anna", "Come in."),
+                ("Ben", "Thank you."),
+                ("Anna", "Sit down."),
+                ("Ben", "Gladly."),
+            ],
             [(unit["speaker"], unit["text"]) for unit in units],
         )
         final = self._submit(
@@ -733,9 +739,7 @@ class SpeechOptimizationDispatchWebTests(unittest.TestCase):
         self.assertEqual(["Anna"], _speakers_by_time([cue("", 100, 2400)], revision))
 
     def test_finalization_conflict_commits_failed_run_state(self):
-        srt = (
-            "1\n00:00:00,000 --> 00:00:01,200\nOriginal text.\n"
-        )
+        srt = "1\n00:00:00,000 --> 00:00:01,200\nOriginal text.\n"
         record, source, path = self._create_source(
             workflow_kind="voiceover",
             role="translation",
@@ -757,7 +761,7 @@ class SpeechOptimizationDispatchWebTests(unittest.TestCase):
             session_id=record.id,
             parent_ids=[source.id],
         )
-        from pandrator.web.artifact_selection import choose_artifact
+        from pandrator.web.artifacts.artifact_selection import choose_artifact
 
         with self.extension["database"].session() as session:
             choose_artifact(session, record.id, "translate", replacement_artifact.id)
@@ -774,15 +778,11 @@ class SpeechOptimizationDispatchWebTests(unittest.TestCase):
             submit, json=submission, headers=self._headers("speech-finalization-conflict")
         )
         self.assertEqual(409, response.status_code, response.get_json())
-        self.assertEqual(
-            "finalization_conflict", response.get_json()["error"]["code"]
-        )
+        self.assertEqual("finalization_conflict", response.get_json()["error"]["code"])
         with self.extension["database"].session() as session:
             failed = session.get(SpeechOptimizationDispatchRun, run["id"])
             self.assertEqual("failed", failed.status)
-            batch = session.get(
-                SpeechOptimizationDispatchBatch, claimed["batch_id"]
-            )
+            batch = session.get(SpeechOptimizationDispatchBatch, claimed["batch_id"])
             self.assertEqual("completed", batch.status)
         # Sent again after a lost answer: the work was taken, and the run says how it went.
         again = self.client.post(
@@ -828,9 +828,7 @@ class SpeechOptimizationDispatchWebTests(unittest.TestCase):
             [{"unit_id": 1, "text": "I A R F heißt Sie willkommen."}],
             1,
         )
-        artifact, output_path = self.extension["artifacts"].resolve(
-            final["final_artifact_id"]
-        )
+        artifact, output_path = self.extension["artifacts"].resolve(final["final_artifact_id"])
         self.assertEqual(record.id, artifact.session_id)
         self.assertIn("I A R F", output_path.read_text(encoding="utf-8"))
 
@@ -939,8 +937,8 @@ class SpeechOptimizationDispatchWebTests(unittest.TestCase):
         self.assertEqual("source_not_found", response.get_json()["error"]["code"])
 
     def test_terminate_cancels_an_open_run_and_refuses_late_submission(self):
-        from pandrator.web.session_purge import SessionPurgeService
-        from pandrator.web.source_management import assert_session_idle
+        from pandrator.web.sessions.session_purge import SessionPurgeService
+        from pandrator.web.sources.source_management import assert_session_idle
 
         rows = [{"processed_sentence": "Hello world.", "language": "en"}]
         record, _source, _path = self._create_source(
@@ -966,7 +964,9 @@ class SpeechOptimizationDispatchWebTests(unittest.TestCase):
                 "lease_token": claimed["lease_token"],
                 "result": {
                     "kind": "speech_optimization",
-                    "items": [{"unit_id": claimed["batch"]["units"][0]["unit_id"], "text": "Hello world."}],
+                    "items": [
+                        {"unit_id": claimed["batch"]["units"][0]["unit_id"], "text": "Hello world."}
+                    ],
                 },
             },
             headers=self._headers("speech-late-submit"),

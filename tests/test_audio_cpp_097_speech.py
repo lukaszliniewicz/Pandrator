@@ -168,9 +168,7 @@ def test_excluded_packages_are_catalogued_only_on_both_sides():
     for package_id in EXCLUDED_PACKAGES:
         assert package_id not in offered
         assert package_id not in listed
-        assert package_metadata(package_id)["package_availability"]["status"] == (
-            "catalogued_only"
-        )
+        assert package_metadata(package_id)["package_availability"]["status"] == ("catalogued_only")
 
 
 def test_yue2_ftw_carries_its_makers_licence():
@@ -211,9 +209,7 @@ def test_phonon_40m_checkpoints_carry_their_own_licence_and_languages():
         assert sorted(metadata["language_support"]["languages"]) == languages
     french = preset_voice_info("gradium_phonon", "gradium_phonon_40m_fr_q8_0", "default")
     assert (french["language_code"], french["supported_languages"]) == ("fr", ["fr"])
-    several = preset_voice_info(
-        "gradium_phonon", "gradium_phonon_40m_multilingual_q8_0", "default"
-    )
+    several = preset_voice_info("gradium_phonon", "gradium_phonon_40m_multilingual_q8_0", "default")
     assert several["multilingual"] and several["language_code"] == ""
     english = package_metadata("gradium_phonon_31m_en_q8_0")
     assert english["license"]["name"] == "Apache-2.0"
@@ -261,8 +257,21 @@ def test_family_language_lists_no_longer_overclaim_for_the_new_models():
     assert len(kitten2) == 15
     assert "ja" not in kitten2
     assert set(kitten2) == {
-        "en", "de", "es", "it", "pt", "ru", "hi", "fr",
-        "da", "fi", "ko", "nl", "sv", "sw", "tr",
+        "en",
+        "de",
+        "es",
+        "it",
+        "pt",
+        "ru",
+        "hi",
+        "fr",
+        "da",
+        "fi",
+        "ko",
+        "nl",
+        "sv",
+        "sw",
+        "tr",
     }
     for package_id in ("pocket_tts_greek_bf16", "pocket_tts_greek_q8_0"):
         assert package_metadata(package_id)["supported_languages"] == ["el"]
@@ -275,17 +284,23 @@ def test_new_model_voice_lists_come_from_their_own_specs():
     from pandrator.logic.preset_voice_metadata import CLASSIC_KITTEN_PRESETS
     from pandrator.logic.tts_provider_profiles import AUDIO_CPP_MODEL_PRESETS
 
-    assert set(AUDIO_CPP_MODEL_PRESETS["kitten_tts_mini_0_8_orig"]) == set(
-        CLASSIC_KITTEN_PRESETS
-    )
+    assert set(AUDIO_CPP_MODEL_PRESETS["kitten_tts_mini_0_8_orig"]) == set(CLASSIC_KITTEN_PRESETS)
     kitten2 = AUDIO_CPP_MODEL_PRESETS["kitten_tts_2_mini_f32"]
     assert len(kitten2) == 113
     assert all("." in voice for voice in kitten2)
     assert not [voice for voice in kitten2 if voice.startswith("ja.")]
     for package_id in ("kale_tts_1_nano_f32", "kale_tts_1_tiny_f32"):
         assert AUDIO_CPP_MODEL_PRESETS[package_id] == [
-            "kenzie", "simone", "amy", "frankie", "darlene",
-            "owen", "toby", "jack", "earl", "magnus",
+            "kenzie",
+            "simone",
+            "amy",
+            "frankie",
+            "darlene",
+            "owen",
+            "toby",
+            "jack",
+            "earl",
+            "magnus",
         ]
     for package_id in ("pocket_tts_greek_bf16", "pocket_tts_greek_q8_0"):
         assert AUDIO_CPP_MODEL_PRESETS[package_id] == ["eleni"]
@@ -336,7 +351,9 @@ def test_decorated_voices_only_claim_the_language_they_speak():
     assert defaults["kitten_tts_2_mini_f32"]["de"] == "de.diana"
     assert "kitten_tts_mini_0_8_orig" not in defaults
     assert defaults["kale_tts_1_nano_f32"] == {
-        "en": "kenzie", "en-us": "kenzie", "en-gb": "amy",
+        "en": "kenzie",
+        "en-us": "kenzie",
+        "en-gb": "amy",
     }
     assert defaults["pocket_tts_greek_q8_0"] == {"el": "eleni"}
 
@@ -354,9 +371,7 @@ def test_decorated_voices_only_claim_the_language_they_speak():
 def _payload(model: str, text: str = "She opened the letter slowly.", **settings):
     from pandrator.logic import tts_handler
 
-    return tts_handler._build_audio_cpp_audio_payload(
-        text, {"model": model, **settings}, {}
-    )
+    return tts_handler._build_audio_cpp_audio_payload(text, {"model": model, **settings}, {})
 
 
 GERMAN = "Sie öffnete den Brief langsam, aus Angst vor dem, was darin stehen könnte."
@@ -377,9 +392,7 @@ def test_kitten2_sends_the_voice_its_language_needs():
     assert _payload("kitten_tts_2_mini_f32", GERMAN, language="de")["voice"] == "de.diana"
     assert _payload("kitten_tts_2_mini_f32", language="en")["voice"] == "en.eleanor"
     assert (
-        _payload("kitten_tts_2_mini_f32", GERMAN, language="de", speaker="de.felix")[
-            "voice"
-        ]
+        _payload("kitten_tts_2_mini_f32", GERMAN, language="de", speaker="de.felix")["voice"]
         == "de.felix"
     )
 
@@ -411,10 +424,7 @@ def test_kitten08_payload_is_unchanged():
         "language": "en",
         "options": {"text_chunk_size": 400},
     }
-    assert (
-        _payload("kitten_tts_mini_0_8_orig", language="en", speaker="Bella")["voice"]
-        == "Bella"
-    )
+    assert _payload("kitten_tts_mini_0_8_orig", language="en", speaker="Bella")["voice"] == "Bella"
 
 
 def test_moss_voicegen_refuses_the_seed_that_means_random():
@@ -423,17 +433,12 @@ def test_moss_voicegen_refuses_the_seed_that_means_random():
         _payload("moss_voicegen_bf16_codec_f16_decode", audio_cpp_seed=4294967295)
     assert "random" in str(raised.value)
     assert (
-        _payload("moss_voicegen_bf16_codec_f16_decode", audio_cpp_seed=4294967294)[
-            "options"
-        ]["seed"]
-        == -2
-    )
-    assert (
-        _payload("moss_voicegen_bf16_codec_f16_decode", audio_cpp_seed=7)["options"][
+        _payload("moss_voicegen_bf16_codec_f16_decode", audio_cpp_seed=4294967294)["options"][
             "seed"
         ]
-        == 7
+        == -2
     )
+    assert _payload("moss_voicegen_bf16_codec_f16_decode", audio_cpp_seed=7)["options"]["seed"] == 7
 
 
 def test_kale_tts_segments_stay_inside_its_phoneme_budget():

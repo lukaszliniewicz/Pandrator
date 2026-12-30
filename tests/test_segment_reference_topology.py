@@ -11,16 +11,17 @@ import pytest
 from sqlalchemy import event, func, select, text
 from sqlalchemy.orm import Session
 
-from pandrator.web import generation_topology, plan_blocks, speech_inputs
-from pandrator.web import models as m
-from pandrator.web.project_speech_references import (
+from pandrator.web.cast import plan_blocks, speech_inputs
+from pandrator.web.cast.project_speech_references import (
     get_project_speech_reference,
     put_project_speech_reference,
     speech_reference_selector,
 )
+from pandrator.web.cast.speech_input_contracts import SpeechInputError, SpeechInputOwner
+from pandrator.web.db import models as m
+from pandrator.web.plans import generation_topology
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
 from pandrator.web.projects.speech_reference_models import ProjectSpeechReference
-from pandrator.web.speech_input_contracts import SpeechInputError, SpeechInputOwner
 from tests.test_performance_plans import case as case
 
 _MISMATCH = (
@@ -126,17 +127,19 @@ def _count(case: dict[str, Any], model: Any) -> int:
     with case["services"]["database"].session() as session:
         statement = select(func.count())
         if model is m.ArtifactEdge:
-            statement = statement.select_from(model).join(
-                m.Artifact, m.Artifact.id == model.parent_artifact_id
-            ).where(m.Artifact.session_id == case["session_id"])
-        elif model is m.GenerationPlanRevision:
-            statement = statement.select_from(model).join(
-                m.GenerationPlan, m.GenerationPlan.id == model.plan_id
-            ).where(m.GenerationPlan.session_id == case["session_id"])
-        else:
-            statement = statement.select_from(model).where(
-                model.session_id == case["session_id"]
+            statement = (
+                statement.select_from(model)
+                .join(m.Artifact, m.Artifact.id == model.parent_artifact_id)
+                .where(m.Artifact.session_id == case["session_id"])
             )
+        elif model is m.GenerationPlanRevision:
+            statement = (
+                statement.select_from(model)
+                .join(m.GenerationPlan, m.GenerationPlan.id == model.plan_id)
+                .where(m.GenerationPlan.session_id == case["session_id"])
+            )
+        else:
+            statement = statement.select_from(model).where(model.session_id == case["session_id"])
         value = session.scalar(statement)
         assert value is not None
         return value
@@ -178,9 +181,7 @@ def _segment_snapshot(case: dict[str, Any], revision_id: str) -> list[tuple[Any,
         return [tuple(deepcopy(getattr(row, field)) for field in fields) for row in rows]
 
 
-def test_split_copies_pinned_selection_and_unchanged_neighbor_without_file_io(
-    case, monkeypatch
-):
+def test_split_copies_pinned_selection_and_unchanged_neighbor_without_file_io(case, monkeypatch):
     source_ids = case["segment_ids"]
     first_pin = make_pin(case, "a" * 64)
     first = save_reference(case, source_ids[0], pin=first_pin)
@@ -436,9 +437,7 @@ def test_resegmentation_copies_same_saved_identity_to_descendants(case):
     assert targets
     for target_id in targets:
         incoming = sorted(
-            source_id
-            for source_id in selected
-            if target_id in result["lineage"][source_id]
+            source_id for source_id in selected if target_id in result["lineage"][source_id]
         )
         target = saved_reference(case, target_id)
         source = source_references[incoming[0]]
@@ -449,9 +448,7 @@ def test_resegmentation_copies_same_saved_identity_to_descendants(case):
         assert target.binding == source.binding
 
 
-def test_retired_reference_metadata_follows_split_but_material_stays_unusable(
-    case, monkeypatch
-):
+def test_retired_reference_metadata_follows_split_but_material_stays_unusable(case, monkeypatch):
     source_id = case["segment_ids"][0]
     pin = make_pin(case, "e" * 64)
     source = save_reference(case, source_id, pin=pin)
@@ -503,14 +500,10 @@ def test_canonical_unretained_topology_uses_only_header_probe(case):
             cursor=5,
         )
     finally:
-        event.remove(
-            case["services"]["database"].engine, "before_cursor_execute", capture_sql
-        )
+        event.remove(case["services"]["database"].engine, "before_cursor_execute", capture_sql)
 
     reference_selects = [
-        sql.lower()
-        for sql in statements
-        if "from project_speech_references" in sql.lower()
+        sql.lower() for sql in statements if "from project_speech_references" in sql.lower()
     ]
     assert len(reference_selects) == 1
     assert "select project_speech_references.slot_key" in reference_selects[0]
@@ -549,8 +542,6 @@ def test_unretained_legacy_segment_ids_keep_topology_compatible_without_referenc
             cursor=5,
         )
     finally:
-        event.remove(
-            case["services"]["database"].engine, "before_cursor_execute", capture_sql
-        )
+        event.remove(case["services"]["database"].engine, "before_cursor_execute", capture_sql)
     assert len(result["lineage"][legacy_ids[0]]) == 2
     assert not any("project_speech_references" in sql.lower() for sql in statements)

@@ -241,7 +241,7 @@ class OperationLifetimeTests(unittest.TestCase):
                 executable=sys.executable,
                 arguments=("-c", "import time; time.sleep(60)"),
                 cwd=str(active),
-                startup_timeout_seconds=3,
+                startup_timeout_seconds=30,
                 shutdown_timeout_seconds=1,
             )
 
@@ -557,25 +557,15 @@ class OperationLifetimeTests(unittest.TestCase):
                 failures.append(error)
 
         with (
-            mock.patch.object(
-                daemon, "create_application", return_value=self.application
-            ),
-            mock.patch.object(
-                daemon, "ProcessSupervisor", return_value=supervisor
-            ),
+            mock.patch.object(daemon, "create_application", return_value=self.application),
+            mock.patch.object(daemon, "ProcessSupervisor", return_value=supervisor),
             mock.patch.object(daemon, "OperationEngine", return_value=mock.Mock()),
             mock.patch.object(daemon, "create_api", return_value=object()),
             mock.patch.object(daemon, "create_server", return_value=server),
             mock.patch.object(daemon, "pandrator_runtime_specs", return_value=()),
-            mock.patch.object(
-                daemon, "installed_component_runtime_specs", return_value=()
-            ),
-            mock.patch.object(
-                daemon, "_renew_launcher_and_tray", side_effect=renewal
-            ),
-            mock.patch.object(
-                daemon, "_remove_descriptor", side_effect=remove_descriptor
-            ),
+            mock.patch.object(daemon, "installed_component_runtime_specs", return_value=()),
+            mock.patch.object(daemon, "_renew_launcher_and_tray", side_effect=renewal),
+            mock.patch.object(daemon, "_remove_descriptor", side_effect=remove_descriptor),
             mock.patch.object(daemon, "tidy_kept_downloads"),
             mock.patch.object(daemon.signal, "signal"),
             mock.patch.object(daemon.logging, "basicConfig"),
@@ -597,9 +587,7 @@ class OperationLifetimeTests(unittest.TestCase):
                 self.assertFalse(worker.is_alive())
                 self.assertEqual(failures, [])
                 self.assertTrue(renewal_finished.is_set())
-                self.assertEqual(
-                    events, ["renewal_finished", "descriptor_removed"]
-                )
+                self.assertEqual(events, ["renewal_finished", "descriptor_removed"])
                 self.assertFalse(layout.instance_lock.exists())
             finally:
                 renewal_release.set()

@@ -5,9 +5,10 @@ from __future__ import annotations
 import html
 import logging
 import re
+from collections import Counter
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, Literal, NamedTuple, cast
 
 from pandrator.logic.speaker_labels import (
     normalize_speaker_label,
@@ -42,11 +43,11 @@ _WEBVTT_MARKUP_RE = re.compile(
     re.IGNORECASE,
 )
 # The reading printed over a character says the same word once more.
-_RUBY_READING_RE = re.compile(r"<rt(?:\.[^>]*)?>.*?(?:</rt>|(?=</ruby>)|$)", re.IGNORECASE | re.DOTALL)
-_VOICE_TAG_RE = re.compile(r"<v(?:\.[^\s>]+)?\s+([^>]+)>", re.IGNORECASE)
-_VTT_ALLOWED_TAG_RE = re.compile(
-    r"</?(?:i|b|u|c|v|lang|ruby)(?=[\s./>])[^>]*>", re.IGNORECASE
+_RUBY_READING_RE = re.compile(
+    r"<rt(?:\.[^>]*)?>.*?(?:</rt>|(?=</ruby>)|$)", re.IGNORECASE | re.DOTALL
 )
+_VOICE_TAG_RE = re.compile(r"<v(?:\.[^\s>]+)?\s+([^>]+)>", re.IGNORECASE)
+_VTT_ALLOWED_TAG_RE = re.compile(r"</?(?:i|b|u|c|v|lang|ruby)(?=[\s./>])[^>]*>", re.IGNORECASE)
 
 
 def read_caption_text(path: str | Path) -> str:
@@ -187,24 +188,23 @@ def format_vtt_timestamp(milliseconds: int) -> str:
     return format_srt_timestamp(milliseconds).replace(",", ".")
 
 
-def parse_srt(srt_content: str, *, infer_speakers: bool = False) -> list[SubtitleSegment]:
-    """Parse SRT content into subtitle segments.
+class _ParsedCue(NamedTuple):
+    number: int
+    start_ms: int
+    end_ms: int
+    speaker: str | None
+    text: str
+    # The file has the caption end at or before its beginning; ``end_ms`` is mended.
+    without_time: bool
 
-    Invalid blocks are skipped, which mirrors the forgiving behavior Pandrator
-    needs for user-supplied subtitle files.
 
-    ``infer_speakers`` is off by default: Pandrator's own files never carry
-    ``Name:`` labels, so guessing on them only takes ordinary words such as
-    "Chapter One:" out of a caption. A subtitle file from outside is read once
-    with inference, when it is adopted (see ``subtitle_sources``), and only a
-    label that occurs at least twice in the file counts as a speaker.
-    """
+def _parse_cues(srt_content: str) -> list[_ParsedCue]:
     normalized = str(srt_content or "").replace("\ufeff", "")
     normalized = normalized.replace("\r\n", "\n").replace("\r", "\n").strip(" \t\r\n")
     if not normalized:
         return []
 
-    parsed_segments: list[tuple[int, int, int, str | None, str]] = []
+    cues: list[_ParsedCue] = []
     for fallback_index, block in enumerate(re.split(r"\n[ \t]*\n+", normalized), start=1):
         lines = [line.rstrip(" \t") for line in block.split("\n") if line.strip(" \t")]
         if not lines:
@@ -235,39 +235,60 @@ def parse_srt(srt_content: str, *, infer_speakers: bool = False) -> list[Subtitl
         )
         if not text:
             continue
-        if end_ms <= start_ms:
-            end_ms = start_ms + 100
-        parsed_segments.append((index, start_ms, end_ms, speaker, text))
+        without_time = end_ms <= start_ms
+        cues.append(
+            _ParsedCue(
+                index,
+                start_ms,
+                start_ms + 100 if without_time else end_ms,
+                speaker,
+                text,
+                without_time,
+            )
+        )
+    return cues
 
-    candidate_counts: dict[str, int] = {}
-    for _index, _start_ms, _end_ms, speaker, text in parsed_segments:
-        if speaker:
-            continue
-        candidate = speaker_label_candidate(text)
-        if candidate is not None:
-            label, _payload = candidate
-            key = label.casefold()
-            candidate_counts[key] = candidate_counts.get(key, 0) + 1
-    repeated_speakers = {
-        label for label, count in candidate_counts.items() if count >= 2
-    }
 
+def _repeated_speakers(cues: list[_ParsedCue]) -> set[str]:
+    """Labels such as ``Anna:`` that at least two captions begin with."""
+    candidates = (speaker_label_candidate(cue.text) for cue in cues if not cue.speaker)
+    counts = Counter(candidate[0].casefold() for candidate in candidates if candidate is not None)
+    return {label for label, count in counts.items() if count >= 2}
+
+
+def cues_without_time(srt_content: str) -> set[int]:
+    """Positions in ``parse_srt``'s list of captions that end before they begin."""
+    return {position for position, cue in enumerate(_parse_cues(srt_content)) if cue.without_time}
+
+
+def parse_srt(srt_content: str, *, infer_speakers: bool = False) -> list[SubtitleSegment]:
+    """Parse SRT content into subtitle segments.
+
+    Invalid blocks are skipped, which mirrors the forgiving behavior Pandrator
+    needs for user-supplied subtitle files.
+
+    ``infer_speakers`` is off by default: Pandrator's own files never carry
+    ``Name:`` labels, so guessing on them only takes ordinary words such as
+    "Chapter One:" out of a caption. A subtitle file from outside is read once
+    with inference, when it is adopted (see ``subtitle_sources``), and only a
+    label that occurs at least twice in the file counts as a speaker.
+    """
+    parsed = _parse_cues(srt_content)
+    repeated_speakers = _repeated_speakers(parsed) if infer_speakers else set()
     segments: list[SubtitleSegment] = []
-    for index, start_ms, end_ms, speaker, text in parsed_segments:
-        normalized_speaker, normalized_text = speaker, text
-        if speaker is None and infer_speakers and repeated_speakers:
+    for cue in parsed:
+        speaker, text = cue.speaker, cue.text
+        if speaker is None and repeated_speakers:
             candidate = speaker_label_candidate(text)
             if candidate is not None and candidate[0].casefold() in repeated_speakers:
-                normalized_speaker, normalized_text = normalize_speaker_label(
-                    text, repeated_speakers
-                )
+                speaker, text = normalize_speaker_label(text, repeated_speakers)
         segments.append(
             SubtitleSegment(
-                index=index,
-                start_ms=start_ms,
-                end_ms=end_ms,
-                text=normalized_text,
-                speaker=normalized_speaker or "",
+                index=cue.number,
+                start_ms=cue.start_ms,
+                end_ms=cue.end_ms,
+                text=text,
+                speaker=speaker or "",
             )
         )
     return segments
@@ -335,9 +356,7 @@ def compose_vtt(segments: list[SubtitleSegment]) -> str:
 
     blocks = []
     for segment in segments:
-        text = escape_vtt_text(
-            close_empty_lines(split_speaker_label(str(segment.text or ""))[1])
-        )
+        text = escape_vtt_text(close_empty_lines(split_speaker_label(str(segment.text or ""))[1]))
         if not text:
             continue
         blocks.append(
@@ -531,9 +550,7 @@ def create_translation_blocks(
             "end_ms": segment.end_ms,
             "_source_language": source_language,
             "speaker": str(
-                (speaker_by_subtitle or {}).get(segment.index)
-                or segment.speaker
-                or ""
+                (speaker_by_subtitle or {}).get(segment.index) or segment.speaker or ""
             ).strip(),
         }
         if overlap_ms:
@@ -547,30 +564,36 @@ def create_translation_blocks(
         if int(right.get("overlap_with_previous_ms") or 0) > 0:
             return False
         gap = int(right.get("gap_from_previous_ms") or 0)
-        same_speaker = str(left.get("speaker") or "").casefold() == str(right.get("speaker") or "").casefold()
+        same_speaker = (
+            str(left.get("speaker") or "").casefold() == str(right.get("speaker") or "").casefold()
+        )
         # Do not deliberately choose a batch seam that prevents the model
         # from repairing an unfinished phrase. Character/count limits remain
         # hard request-size limits; this is a choice among feasible seams.
-        unfinished_pause = substantial_gap_ms is not None and same_speaker and may_bridge_unfinished_pause(
-            str(left.get("text") or ""), str(right.get("text") or ""), gap,
-            ordinary_gap_ms=max(0, substantial_gap_ms - 1),
-            continuation_gap_ms=DEFAULT_CONTINUATION_GAP_MS,
-            language_code=source_language,
-            combined_span_ms=int(right["end_ms"]) - int(left["start_ms"]),
+        unfinished_pause = (
+            substantial_gap_ms is not None
+            and same_speaker
+            and may_bridge_unfinished_pause(
+                str(left.get("text") or ""),
+                str(right.get("text") or ""),
+                gap,
+                ordinary_gap_ms=max(0, substantial_gap_ms - 1),
+                continuation_gap_ms=DEFAULT_CONTINUATION_GAP_MS,
+                language_code=source_language,
+                combined_span_ms=int(right["end_ms"]) - int(left["start_ms"]),
+            )
         )
         return bool(
             is_sentence_ending(str(left.get("text") or ""))
             or (
                 str(left.get("speaker") or "")
                 and str(right.get("speaker") or "")
-                and str(left.get("speaker")).casefold()
-                != str(right.get("speaker")).casefold()
+                and str(left.get("speaker")).casefold() != str(right.get("speaker")).casefold()
             )
             or (
                 substantial_gap_ms is not None
                 and not unfinished_pause
-                and int(right.get("gap_from_previous_ms") or 0)
-                >= substantial_gap_ms
+                and int(right.get("gap_from_previous_ms") or 0) >= substantial_gap_ms
             )
         )
 
@@ -603,18 +626,13 @@ def create_translation_blocks(
 
     for record in records:
         while current_block and (
-            (
-                max_subtitles_per_block is not None
-                and len(current_block) >= max_subtitles_per_block
-            )
+            (max_subtitles_per_block is not None and len(current_block) >= max_subtitles_per_block)
             or current_char_count + len(str(record["text"])) > char_limit
         ):
             split_at = preferred_split(current_block, record)
             blocks.append(current_block[:split_at])
             current_block = current_block[split_at:]
-            current_char_count = sum(
-                len(str(item.get("text") or "")) for item in current_block
-            )
+            current_char_count = sum(len(str(item.get("text") or "")) for item in current_block)
 
         current_block.append(record)
         current_char_count += len(str(record["text"]))

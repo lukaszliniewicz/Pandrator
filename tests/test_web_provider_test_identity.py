@@ -11,9 +11,9 @@ from flask import Flask
 from flask.testing import FlaskClient
 
 from pandrator.logic.llm_handler import ChatCompletionResult, _resolve_model_request_details
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.provider_settings import build_llm_settings
+from pandrator.web.providers.provider_settings import build_llm_settings
 from tests.web_test_support import prepare_web_test_data_root
 
 

@@ -50,22 +50,22 @@ if str(REPO_ROOT) not in sys.path:
 from pydub import AudioSegment  # noqa: E402
 from sqlalchemy import event, func, select, update  # noqa: E402
 
-from pandrator.web import models as m  # noqa: E402
+from pandrator.web.accounts.auth import BootstrapTokenStore  # noqa: E402
 from pandrator.web.api import create_app  # noqa: E402
-from pandrator.web.auth import BootstrapTokenStore  # noqa: E402
-from pandrator.web.database import WriteTiming, write_observers  # noqa: E402
-from pandrator.web.generation_controls import (  # noqa: E402
+from pandrator.web.cast.generation_controls import (  # noqa: E402
     get_generation_controls,
     save_generation_controls,
 )
-from pandrator.web.jobs import Worker  # noqa: E402
-from pandrator.web.speech_plan_context import plan_signature  # noqa: E402
-from pandrator.web.speech_selection_sounds import (  # noqa: E402
+from pandrator.web.db import models as m  # noqa: E402
+from pandrator.web.db.database import WriteTiming, write_observers  # noqa: E402
+from pandrator.web.jobs.jobs import Worker  # noqa: E402
+from pandrator.web.plans.speech_plan_context import plan_signature  # noqa: E402
+from pandrator.web.plans.speech_selection_sounds import (  # noqa: E402
     apply_speech_selection,
     get_speech_selection_context,
     preview_speech_selection,
 )
-from pandrator.web.tts_providers import TtsBatchResult, TtsCapabilities  # noqa: E402
+from pandrator.web.providers.tts_providers import TtsBatchResult, TtsCapabilities  # noqa: E402
 
 TAKE_MS = 300
 ENTRY_BATCH = 100
@@ -226,9 +226,7 @@ class Bench:
 
     def add_step(self, name: str, milliseconds: float) -> None:
         size = self.database_bytes()
-        self.steps.append(
-            {"name": name, "ms": round(milliseconds, 3), "database_bytes": size}
-        )
+        self.steps.append({"name": name, "ms": round(milliseconds, 3), "database_bytes": size})
         print(f"{name:26s} {milliseconds:9.1f} ms  database {size / 1024:9.1f} kB")
 
     def blocks(self) -> list[Block]:
@@ -248,9 +246,7 @@ class Bench:
                 text=row.text,
                 spoken=str(row.optimized_text or row.text or ""),
                 speaker=str(row.speaker or ""),
-                section=str(
-                    (row.speech_block_provenance_json or {}).get("section_id") or ""
-                ),
+                section=str((row.speech_block_provenance_json or {}).get("section_id") or ""),
                 voice_id=row.voice_id,
                 voice=row.voice,
                 language=row.language,
@@ -339,15 +335,10 @@ class Bench:
                 for item in get_generation_controls(session, self.session_id)["characters"]
                 if isinstance(item, dict)
             }
-        usable = [
-            item
-            for item in frozen
-            if isinstance(item, dict) and str(item.get("id")) in live
-        ]
+        usable = [item for item in frozen if isinstance(item, dict) and str(item.get("id")) in live]
         if not usable:
             raise ScenarioSkipped(
-                "the plan's character dictionary has no character the session's "
-                "controls still hold"
+                "the plan's character dictionary has no character the session's controls still hold"
             )
         return str(usable[0]["id"])
 
@@ -414,9 +405,7 @@ def _word_window(text: str, count: int = 2) -> tuple[int, int] | None:
     return spans[first][0], spans[first + count - 1][1]
 
 
-def _selection_body(
-    bench: Bench, block: Block, character_id: str | None = None
-) -> dict[str, Any]:
+def _selection_body(bench: Bench, block: Block, character_id: str | None = None) -> dict[str, Any]:
     """The inspector's request for a few words in the middle of one block."""
     window = _word_window(block.spoken)
     if window is None:
@@ -451,9 +440,7 @@ def _file_texts(path: Path) -> list[str]:
         if not collapsed:
             continue
         sentences.extend(
-            part.strip()
-            for part in re.split(r"(?<=[.!?])\s+", collapsed)
-            if part.strip()
+            part.strip() for part in re.split(r"(?<=[.!?])\s+", collapsed) if part.strip()
         )
     if not sentences:
         raise SystemExit(f"--text-from file has no sentences: {path}")
@@ -489,9 +476,7 @@ def _stubbed_speech(handlers: Any) -> Iterator[None]:
     def synthesize(_text: str, _settings: dict[str, Any], **_options: Any) -> AudioSegment:
         return _silent_audio()
 
-    def synthesize_batch(
-        items: Any, **_options: Any
-    ) -> Iterator[TtsBatchResult]:
+    def synthesize_batch(items: Any, **_options: Any) -> Iterator[TtsBatchResult]:
         for item in items:
             yield TtsBatchResult(id=item.id, audio=_silent_audio())
 
@@ -502,12 +487,8 @@ def _stubbed_speech(handlers: Any) -> Iterator[None]:
     )
     with (
         patch.object(handlers.tts_providers, "synthesize", side_effect=synthesize),
-        patch.object(
-            handlers.tts_providers, "synthesize_batch", side_effect=synthesize_batch
-        ),
-        patch.object(
-            handlers.tts_providers, "synthesis_capabilities", return_value=capabilities
-        ),
+        patch.object(handlers.tts_providers, "synthesize_batch", side_effect=synthesize_batch),
+        patch.object(handlers.tts_providers, "synthesis_capabilities", return_value=capabilities),
     ):
         yield
 
@@ -520,9 +501,7 @@ def _adopt(bench: Bench, plan_id: str, version: int) -> None:
     _check(bench.post(f"{bench.plans_base}/{plan_id}/adopt", payload), 200)
 
 
-def _run_generation(
-    bench: Bench, segment_ids: list[str] | None
-) -> dict[str, Any]:
+def _run_generation(bench: Bench, segment_ids: list[str] | None) -> dict[str, Any]:
     started = bench.generation.start(
         bench.session_id,
         segment_ids=segment_ids,
@@ -576,9 +555,7 @@ def speaker_context(bench: Bench) -> Callable[[], dict[str, Any] | None]:
 
     def run() -> None:
         with bench.database.session() as session:
-            get_speech_selection_context(
-                bench.services, session, bench.session_id, body
-            )
+            get_speech_selection_context(bench.services, session, bench.session_id, body)
 
     return run
 
@@ -590,9 +567,7 @@ def speaker_preview(bench: Bench) -> Callable[[], dict[str, Any] | None]:
 
     def run() -> None:
         with bench.database.session() as session:
-            preview = preview_speech_selection(
-                bench.services, session, bench.session_id, body
-            )
+            preview = preview_speech_selection(bench.services, session, bench.session_id, body)
         if character not in str(preview.get("speech_xml") or ""):
             raise RuntimeError("the preview did not assign the words to the character")
 
@@ -606,9 +581,7 @@ def speaker_apply(bench: Bench) -> Callable[[], dict[str, Any] | None]:
 
     def run() -> None:
         with bench.database.session() as session:
-            preview = preview_speech_selection(
-                bench.services, session, bench.session_id, body
-            )
+            preview = preview_speech_selection(bench.services, session, bench.session_id, body)
         with bench.database.immediate_session() as session:
             applied = apply_speech_selection(
                 bench.services,
@@ -617,9 +590,7 @@ def speaker_apply(bench: Bench) -> Callable[[], dict[str, Any] | None]:
                 {**body, "expected_preview_revision": preview["preview_revision"]},
             )
         written = applied.get("performance_plan") or {}
-        if not written.get("id") or written["id"] == preview.get(
-            "source_performance_plan_id"
-        ):
+        if not written.get("id") or written["id"] == preview.get("source_performance_plan_id"):
             raise RuntimeError("the apply wrote no new speaker plan")
         if character not in str(applied.get("speech_xml") or ""):
             raise RuntimeError("the applied markup does not name the character")
@@ -757,9 +728,7 @@ def start_few(bench: Bench) -> Callable[[], dict[str, Any] | None]:
     offset = 0
     while len(chosen) < 5 and offset < total:
         page = bench.plan_page(plan["id"], offset, 50)
-        chosen.extend(
-            item["id"] for item in page.get("items") or [] if item.get("speech_xml")
-        )
+        chosen.extend(item["id"] for item in page.get("items") or [] if item.get("speech_xml"))
         offset += 50
     if len(chosen) < 5:
         raise ScenarioSkipped("the adopted plan has fewer than five reviewable entries")
@@ -820,9 +789,7 @@ def _start_preserving(
             raise ScenarioSkipped(f"fewer than {10 * count} rendered blocks")
         step = len(ids) // count
         chosen = [ids[index * step + 7] for index in range(count)]
-        session.execute(
-            update(blocks).where(blocks.c.id.in_(chosen)).values(status="ready")
-        )
+        session.execute(update(blocks).where(blocks.c.id.in_(chosen)).values(status="ready"))
 
     def run() -> dict[str, Any]:
         started = time.perf_counter()
@@ -980,9 +947,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     if args.repeat < 1:
         parser.error("--repeat must be at least 1")
     if args.only:
-        names = list(
-            dict.fromkeys(part.strip() for part in args.only.split(",") if part.strip())
-        )
+        names = list(dict.fromkeys(part.strip() for part in args.only.split(",") if part.strip()))
         unknown = [name for name in names if name not in SCENARIO_FACTORIES]
         if unknown:
             parser.error(
@@ -999,12 +964,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def _data_root(args: argparse.Namespace) -> Iterator[Path]:
     if args.keep is not None:
         destination = args.keep.expanduser().resolve()
-        if destination.exists() and (
-            not destination.is_dir() or any(destination.iterdir())
-        ):
-            raise SystemExit(
-                f"--keep directory must not exist or be empty: {destination}"
-            )
+        if destination.exists() and (not destination.is_dir() or any(destination.iterdir())):
+            raise SystemExit(f"--keep directory must not exist or be empty: {destination}")
         destination.mkdir(parents=True, exist_ok=True)
         yield destination
         return
@@ -1070,9 +1031,7 @@ def _adopt_existing(bench: Bench) -> None:
 def _build(bench: Bench) -> None:
     args = bench.args
     texts = (
-        _file_texts(args.text_from)
-        if args.text_from is not None
-        else _generated_texts(args.blocks)
+        _file_texts(args.text_from) if args.text_from is not None else _generated_texts(args.blocks)
     )
     texts = [texts[index % len(texts)] for index in range(args.blocks)]
     speakers = _speakers(args.blocks, args.speakers)
@@ -1138,8 +1097,7 @@ def _build(bench: Bench) -> None:
                     {
                         "segment_id": block.id,
                         "speech_xml": (
-                            f'<segment id="{block.id}">{emphasis}'
-                            f"{escape(block.text)}</segment>"
+                            f'<segment id="{block.id}">{emphasis}{escape(block.text)}</segment>'
                         ),
                     }
                 )
@@ -1207,7 +1165,9 @@ def _build(bench: Bench) -> None:
     print(f"database after build: {bench.database_bytes() / 1024:.1f} kB")
 
 
-def _profiled(name: str, run: Callable[[], dict[str, Any] | None]) -> Callable[[], dict[str, Any] | None]:
+def _profiled(
+    name: str, run: Callable[[], dict[str, Any] | None]
+) -> Callable[[], dict[str, Any] | None]:
     """Run under cProfile and print where the time went; the timings are then inflated."""
 
     def profiled() -> dict[str, Any] | None:
@@ -1216,7 +1176,9 @@ def _profiled(name: str, run: Callable[[], dict[str, Any] | None]) -> Callable[[
             return profiler.runcall(run)
         finally:
             output = io.StringIO()
-            pstats.Stats(profiler, stream=output).strip_dirs().sort_stats("cumulative").print_stats(30)
+            pstats.Stats(profiler, stream=output).strip_dirs().sort_stats("cumulative").print_stats(
+                30
+            )
             print(f"\n== profile of {name}\n{output.getvalue()}")
 
     return profiled
@@ -1312,9 +1274,7 @@ def _run_scenarios(
     return runs, medians
 
 
-def _print_table(
-    medians: dict[str, dict[str, Any]], runs: dict[str, list[dict[str, Any]]]
-) -> None:
+def _print_table(medians: dict[str, dict[str, Any]], runs: dict[str, list[dict[str, Any]]]) -> None:
     print()
     header = (
         f"{'scenario':18s} {'wall ms':>10s} {'cpu ms':>10s} {'lock ms':>10s} {'longest':>10s} "
@@ -1325,11 +1285,13 @@ def _print_table(
     for name, values in medians.items():
         if not values:
             # A scenario that never measured anything says why.
-            reasons = sorted({
-                record.get("error") or f"skipped: {record.get('skipped')}"
-                for record in runs.get(name) or []
-                if "error" in record or "skipped" in record
-            })
+            reasons = sorted(
+                {
+                    record.get("error") or f"skipped: {record.get('skipped')}"
+                    for record in runs.get(name) or []
+                    if "error" in record or "skipped" in record
+                }
+            )
             print(f"{name:18s} {'failed':>10s}  {'; '.join(reasons)}")
             continue
         print(
@@ -1340,11 +1302,13 @@ def _print_table(
     for name, records in runs.items():
         if not medians.get(name):
             continue
-        for reason in sorted({
-            record.get("error") or f"skipped: {record.get('skipped')}"
-            for record in records
-            if "error" in record or "skipped" in record
-        }):
+        for reason in sorted(
+            {
+                record.get("error") or f"skipped: {record.get('skipped')}"
+                for record in records
+                if "error" in record or "skipped" in record
+            }
+        ):
             print(f"{name}: {reason}")
     for name, values in medians.items():
         extra = values.get("extra") or {}
@@ -1387,9 +1351,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         services = app.extensions["pandrator"]
         client = app.test_client()
         authenticated = client.post("/api/v1/auth/bootstrap", json={"token": token})
-        headers = {
-            "X-CSRF-Token": _check(authenticated, 200)["csrf_token"]
-        }
+        headers = {"X-CSRF-Token": _check(authenticated, 200)["csrf_token"]}
         app_ms = (time.perf_counter() - started) * 1000
         bench = Bench(
             args=args,

@@ -3,13 +3,14 @@ from unittest.mock import patch
 
 import pytest
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.voice_catalog import (
+from pandrator.web.voices.voice_catalog import (
     VoiceCatalogQuery,
     catalog_entries,
     model_modes,
     query_catalog,
+    safe_catalog_view,
 )
 from tests.web_test_support import prepare_web_test_data_root
 
@@ -22,9 +23,7 @@ def catalog_client():
         token = bootstrap.issue()
         app = create_app(data_root=directory, testing=True, bootstrap_tokens=bootstrap)
         client = app.test_client()
-        csrf = client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
-            "csrf_token"
-        ]
+        csrf = client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()["csrf_token"]
         yield client, {"X-CSRF-Token": csrf}, app
         app.extensions["pandrator"]["database"].dispose()
 
@@ -101,15 +100,10 @@ def test_trait_filters_match_age_and_delivery_exactly_and_tags_case_insensitivel
         [],
     )
 
-    assert (
-        query_catalog(entries, VoiceCatalogQuery(perceived_age="adult"))["total"] == 1
-    )
-    assert query_catalog(
-        entries, VoiceCatalogQuery(delivery_preset="storytelling")
-    )["total"] == 1
+    assert query_catalog(entries, VoiceCatalogQuery(perceived_age="adult"))["total"] == 1
+    assert query_catalog(entries, VoiceCatalogQuery(delivery_preset="storytelling"))["total"] == 1
     assert [
-        item["id"]
-        for item in query_catalog(entries, VoiceCatalogQuery(tag="nArRaToR"))["items"]
+        item["id"] for item in query_catalog(entries, VoiceCatalogQuery(tag="nArRaToR"))["items"]
     ] == ["match"]
 
 
@@ -137,9 +131,7 @@ def test_trait_filters_apply_requested_and_reviewed_evidence_gates(field, value)
         "described",
         "reviewed",
     }
-    reviewed = query_catalog(
-        entries, VoiceCatalogQuery(**{field: value, "reviewed_only": True})
-    )
+    reviewed = query_catalog(entries, VoiceCatalogQuery(**{field: value, "reviewed_only": True}))
     assert [item["id"] for item in reviewed["items"]] == ["reviewed"]
 
 
@@ -159,9 +151,7 @@ def test_requested_accent_is_not_a_demonstrated_match():
     result = query_catalog(entries, VoiceCatalogQuery(language="en", accent="Scottish"))
     assert [v["id"] for v in result["items"]] == ["described"]
     assert (
-        query_catalog(
-            entries, VoiceCatalogQuery(accent="Scottish", reviewed_only=True)
-        )["total"]
+        query_catalog(entries, VoiceCatalogQuery(accent="Scottish", reviewed_only=True))["total"]
         == 0
     )
 
@@ -183,9 +173,7 @@ def test_reviewed_accent_has_audition_evidence():
     )
 
     assert (
-        query_catalog(
-            entries, VoiceCatalogQuery(accent="Scottish", reviewed_only=True)
-        )["total"]
+        query_catalog(entries, VoiceCatalogQuery(accent="Scottish", reviewed_only=True))["total"]
         == 1
     )
 
@@ -238,19 +226,84 @@ def test_optional_reference_does_not_imply_voice_design():
 def test_pagination_has_no_duplicates_and_rejects_changed_filters():
     entries = catalog_entries([_voice(f"voice-{i}") for i in range(5)], {}, [])
     first = query_catalog(entries, VoiceCatalogQuery(limit=2))
+    second = query_catalog(entries, VoiceCatalogQuery(limit=2, cursor=first["next_cursor"]))
+    assert {v["key"] for v in first["items"]}.isdisjoint(v["key"] for v in second["items"])
+    with pytest.raises(ValueError, match="changed"):
+        query_catalog(entries, VoiceCatalogQuery(query="voice", cursor=first["next_cursor"]))
+    changed = [
+        *entries,
+        {**entries[0], "key": "new", "id": "new", "name": "new"},
+    ]
+    restarted = query_catalog(changed, VoiceCatalogQuery(limit=2, cursor=first["next_cursor"]))
+    fresh = query_catalog(changed, VoiceCatalogQuery(limit=2))
+    assert [v["key"] for v in restarted["items"]] == [v["key"] for v in fresh["items"]]
+    assert restarted["catalog_revision"] != first["catalog_revision"]
+    assert "cursor_reset" in restarted
+
+
+def test_a_collection_that_changes_between_two_pages_starts_the_list_again():
+    entries = catalog_entries([_voice(f"voice-{i}") for i in range(3)], {}, [])
+    for entry in entries:
+        entry["collections"] = [{"id": "favourites", "name": "Favourites"}]
+    first = query_catalog(entries, VoiceCatalogQuery(collection_id="favourites", limit=1))
+    gone = first["items"][0]["key"]
+    changed = [{**entry, "collections": []} if entry["key"] == gone else entry for entry in entries]
     second = query_catalog(
-        entries, VoiceCatalogQuery(limit=2, cursor=first["next_cursor"])
+        changed,
+        VoiceCatalogQuery(collection_id="favourites", limit=3, cursor=first["next_cursor"]),
     )
-    assert {v["key"] for v in first["items"]}.isdisjoint(
-        v["key"] for v in second["items"]
+    assert "cursor_reset" in second
+    assert {item["key"] for item in second["items"]} == {
+        entry["key"] for entry in entries if entry["key"] != gone
+    }
+
+
+@pytest.mark.parametrize("described", [None, "a name", {}])
+def test_a_voice_without_a_readable_description_is_still_listed(described):
+    view = safe_catalog_view(
+        {"services": [{"id": "custom", "voice_catalogues": {"basic": {"speaker": described}}}]}
     )
-    with pytest.raises(ValueError, match="changed"):
-        query_catalog(
-            entries, VoiceCatalogQuery(query="voice", cursor=first["next_cursor"])
-        )
-    changed = [*entries, {**entries[0], "key": "new"}]
-    with pytest.raises(ValueError, match="changed"):
-        query_catalog(changed, VoiceCatalogQuery(cursor=first["next_cursor"]))
+    assert view["services"][0]["voice_catalogues"] == {"basic": [{"id": "speaker"}]}
+
+
+def test_query_catalog_filters_before_copying_and_survives_health_expiry():
+    from copy import deepcopy
+
+    voices = [_voice(f"voice-{i}") for i in range(50)]
+    service = {
+        "id": "audio_cpp",
+        "adapter": "audio_cpp",
+        "available": True,
+        "health_checked_at": "checked",
+        "models": ["basic"],
+        "model_catalog": [
+            {"id": "basic", "voice_mode": "cloning", "reference_text": "required_with_reference"}
+        ],
+    }
+    entries = catalog_entries(voices, {"services": [service]}, [])
+    first = query_catalog(entries, VoiceCatalogQuery(limit=10))
+    entry_ids = {id(item) for item in entries}
+    copied = []
+
+    def counting_deepcopy(value):
+        if id(value) in entry_ids:
+            copied.append(value["key"])
+        return deepcopy(value)
+
+    with patch("pandrator.web.voices.voice_catalog.deepcopy", side_effect=counting_deepcopy):
+        second = query_catalog(entries, VoiceCatalogQuery(limit=10, cursor=first["next_cursor"]))
+        assert len(copied) == 10
+    assert "cursor_reset" not in second
+    assert len({item["key"] for item in first["items"] + second["items"]}) == 20
+
+    # A health observation expiring between page one and Load more is not a
+    # catalogue change: keys, names and revisions stay the same.
+    expired = dict(service, available=None, health_checked_at=None)
+    after_expiry = catalog_entries(voices, {"services": [expired]}, [])
+    resumed = query_catalog(after_expiry, VoiceCatalogQuery(limit=10, cursor=first["next_cursor"]))
+    assert "cursor_reset" not in resumed
+    assert [item["key"] for item in resumed["items"]] == [item["key"] for item in second["items"]]
+    assert all(item["compatibility"][0]["service_available"] is None for item in resumed["items"])
 
 
 def test_model_language_support_is_separate_from_native_accent():
@@ -277,12 +330,7 @@ def test_model_language_support_is_separate_from_native_accent():
     dylan = next(v for v in result["items"] if v["id"] == "Dylan")
     assert dylan["profile"]["languages"][0]["accent"] == "Beijing"
     assert "unreviewed" in dylan["match_reasons"][-1]
-    assert (
-        query_catalog(entries, VoiceCatalogQuery(language="en", accent="Scottish"))[
-            "total"
-        ]
-        == 0
-    )
+    assert query_catalog(entries, VoiceCatalogQuery(language="en", accent="Scottish"))["total"] == 0
 
 
 def test_provider_metadata_and_existing_clones_are_discoverable_per_model():
@@ -336,9 +384,14 @@ def test_preset_names_and_voice_specific_languages_reach_catalog_search():
     french = query_catalog(entries, VoiceCatalogQuery(model="kokoro_82m_q8_0", language="fr"))
     assert [voice["id"] for voice in french["items"]] == ["ff_siwis"]
     assert french["items"][0]["name"] == "Siwis"
-    voxtral = query_catalog(entries, VoiceCatalogQuery(
-        model="voxtral_4b_tts_2603_q8_0", language="de", limit=100,
-    ))
+    voxtral = query_catalog(
+        entries,
+        VoiceCatalogQuery(
+            model="voxtral_4b_tts_2603_q8_0",
+            language="de",
+            limit=100,
+        ),
+    )
     assert voxtral["total"] == 20
     voice = next(voice for voice in voxtral["items"] if voice["id"] == "fr_female")
     assert voice["name"] == "French · Female"
@@ -348,19 +401,32 @@ def test_preset_names_and_voice_specific_languages_reach_catalog_search():
 
 
 def test_language_default_resolves_for_generation_without_changing_saved_voice(catalog_client):
-    from pandrator.web.workspace_settings import WorkspaceSettingsService
+    from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
 
     client, headers, app = catalog_client
-    session_id = client.post("/api/v1/sessions", json={"name": "Voxtral language default"}, headers=headers).get_json()["id"]
+    session_id = client.post(
+        "/api/v1/sessions", json={"name": "Voxtral language default"}, headers=headers
+    ).get_json()["id"]
     path = f"/api/v1/sessions/{session_id}/settings/tts"
-    response = client.put(path, json={"value": {
-        "service": "audio_cpp", "model": "voxtral_4b_tts_2603_q8_0", "language": "fr-FR", "voice": "",
-    }}, headers={**headers, "If-Match": '"0"'})
+    response = client.put(
+        path,
+        json={
+            "value": {
+                "service": "audio_cpp",
+                "model": "voxtral_4b_tts_2603_q8_0",
+                "language": "fr-FR",
+                "voice": "",
+            }
+        },
+        headers={**headers, "If-Match": '"0"'},
+    )
     assert response.status_code == 200, response.get_json()
     settings = WorkspaceSettingsService(app.extensions["pandrator"]["database"])
     resolved, _ = settings.resolve(session_id, ["tts"])
     assert resolved["tts"]["voice"] == "fr_male"
-    response = client.patch(path, json={"value": {"voice": "fr_female"}}, headers={**headers, "If-Match": '"1"'})
+    response = client.patch(
+        path, json={"value": {"voice": "fr_female"}}, headers={**headers, "If-Match": '"1"'}
+    )
     assert response.status_code == 200, response.get_json()
     resolved, _ = settings.resolve(session_id, ["tts"])
     assert resolved["tts"]["voice"] == "fr_female"
@@ -378,7 +444,7 @@ def test_profile_roundtrip_preserves_provider_registration(catalog_client):
         },
         headers=headers,
     ).get_json()
-    from pandrator.web.models import Voice
+    from pandrator.web.db.models import Voice
 
     with app.extensions["pandrator"]["database"].session() as session:
         row = session.get(Voice, voice["id"])
@@ -392,10 +458,7 @@ def test_profile_roundtrip_preserves_provider_registration(catalog_client):
         headers={**headers, "If-Match": f'"{voice["revision"]}"'},
     )
     assert response.status_code == 200, response.get_json()
-    assert (
-        response.get_json()["metadata_json"]["providers"]["custom"]["voice_id"]
-        == "stable"
-    )
+    assert response.get_json()["metadata_json"]["providers"]["custom"]["voice_id"] == "stable"
     assert response.get_json()["profile"]["pitch"] == "high"
     conflict = client.patch(
         f"/api/v1/voices/{voice['id']}",
@@ -412,9 +475,7 @@ def test_reviewed_evidence_requires_audio_and_category_edits_clear_old_evidence(
     extension = app.extensions["pandrator"]
     audio = extension["paths"].artifacts / "review-evidence.wav"
     audio.write_bytes(b"test-only audio evidence")
-    artifact = extension["artifacts"].register(
-        audio, kind="audio", role="tts_voice_preview"
-    )
+    artifact = extension["artifacts"].register(audio, kind="audio", role="tts_voice_preview")
     evidence = {
         "source": "audition_review",
         "status": "reviewed",
@@ -445,9 +506,7 @@ def test_reviewed_evidence_requires_audio_and_category_edits_clear_old_evidence(
         headers={**headers, "If-Match": str(changed.get_json()["revision"])},
     )
     assert invalid.status_code == 422
-    current = client.get(f"/api/v1/voice-catalog?query={voice['id']}").get_json()[
-        "items"
-    ][0]
+    current = client.get(f"/api/v1/voice-catalog?query={voice['id']}").get_json()["items"][0]
     assert current["name"] == "Reviewed voice"
     assert current["revision"] == changed.get_json()["revision"]
 
@@ -481,7 +540,7 @@ def test_shared_query_and_collection_mutations_are_revisioned(catalog_client):
     assert replay.status_code == 200
     assert replay.headers["Idempotency-Replayed"] == "true"
     with patch(
-        "pandrator.web.tts_providers.TtsCatalogueService.snapshot",
+        "pandrator.web.providers.tts_providers.TtsCatalogueService.internal_catalog",
         return_value=({"services": []}, 1),
     ):
         result = client.get(
@@ -507,7 +566,7 @@ def test_provider_metadata_survives_catalog_refresh(catalog_client):
         "voice": "stable-id",
     }
     with patch(
-        "pandrator.web.tts_providers.TtsCatalogueService.snapshot",
+        "pandrator.web.providers.tts_providers.TtsCatalogueService.internal_catalog",
         return_value=({"services": [service]}, 1),
     ):
         saved = client.patch(
@@ -520,9 +579,7 @@ def test_provider_metadata_survives_catalog_refresh(catalog_client):
             headers={**headers, "Idempotency-Key": "provider-metadata-1"},
         )
         assert saved.status_code == 200, saved.get_json()
-        result = client.get(
-            "/api/v1/voice-catalog?kind=provider&query=narrator"
-        ).get_json()
+        result = client.get("/api/v1/voice-catalog?kind=provider&query=narrator").get_json()
     assert result["items"][0]["name"] == "My narrator"
     assert result["items"][0]["profile"]["pitch"] == "low"
     assert result["items"][0]["reference"] == ref

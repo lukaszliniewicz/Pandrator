@@ -10,7 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
-from pandrator.web import soundtrack_export, video_tail_fast
+from pandrator.web.exports import soundtrack_export, video_tail_fast
 from tests.fake_programs import fake_program
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -126,9 +126,7 @@ class SubprocessTextEncodingTests(unittest.TestCase):
                 "run",
                 side_effect=_windows_like_run(subprocess.run),
             ):
-                payload = video_tail_fast._run_probe(
-                    str(ffprobe), [], threading.Event()
-                )
+                payload = video_tail_fast._run_probe(str(ffprobe), [], threading.Event())
         self.assertEqual("日本語", payload["format"]["tags"]["title"])
 
 

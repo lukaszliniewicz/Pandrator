@@ -17,9 +17,11 @@ from alembic.config import Config
 from sqlalchemy import func, select
 
 from pandrator.runtime import DataPaths
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database, sqlite_url
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.artifacts.upload_publication import publish_multipart_upload
+from pandrator.web.artifacts.uploads import ChunkUploadService
+from pandrator.web.db.database import Database, sqlite_url
+from pandrator.web.db.models import (
     Artifact,
     Project,
     SessionRecord,
@@ -28,24 +30,24 @@ from pandrator.web.models import (
     Workspace,
 )
 from pandrator.web.projects.identity import initial_personal_workspace
-from pandrator.web.session_forks import SessionForkService
-from pandrator.web.sessions import SessionService
-from pandrator.web.source_library import SourceLibraryService
-from pandrator.web.source_management import (
+from pandrator.web.sessions.session_forks import SessionForkService
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.sources.source_library import SourceLibraryService
+from pandrator.web.sources.source_management import (
     change_source_in_session,
     preview_source_change,
     start_new_source_session_in_session,
 )
-from pandrator.web.upload_publication import publish_multipart_upload
-from pandrator.web.uploads import ChunkUploadService
-from pandrator.web.workflow_source import SourceWorkflowContext, reuse_source
+from pandrator.web.workflow.workflow_source import SourceWorkflowContext, reuse_source
 from tests.web_test_support import prepare_web_test_data_root
 
 
 def _use_pre_constraint_schema(database: Database) -> None:
     """Keep corrupt-link service defenses covered on their genuine predecessor."""
     config = Config()
-    config.set_main_option("script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations"))
+    config.set_main_option(
+        "script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations")
+    )
     config.set_main_option("sqlalchemy.url", sqlite_url(database.path))
     command.downgrade(config, "0076_project_graph_consistency")
 
@@ -67,7 +69,11 @@ class Sources:
         )
 
     def artifact(
-        self, name: str, *, record: SessionRecord | None = None, role: str = "upload",
+        self,
+        name: str,
+        *,
+        record: SessionRecord | None = None,
+        role: str = "upload",
         workspace_id: str | None = None,
     ) -> Artifact:
         path = self.paths.uploads / name
@@ -205,7 +211,7 @@ def test_source_change_rejects_foreign_input_before_reset_or_root_creation(
     )
     with sources.database.session() as db:
         roots_before = set(db.scalars(select(Project.id)))
-    with patch("pandrator.web.source_management._reset_results") as reset:
+    with patch("pandrator.web.sources.source_management._reset_results") as reset:
         with pytest.raises(ValueError, match="workspace"):
             with sources.database.immediate_session() as db:
                 if operation == "preview":
@@ -244,7 +250,9 @@ def test_foreign_subtitle_adoption_rejects_corrupt_attachment_before_promotion(s
     # Simulate a corrupt internal link; normal attachment commands reject this.
     with sources.database.session() as db:
         db.add(SessionSource(session_id=own.id, source_asset_id=asset.id, role="primary"))
-    with patch("pandrator.web.subtitle_sources.adopt_subtitle_source_in_session") as promote:
+    with patch(
+        "pandrator.web.subtitles.subtitle_sources.adopt_subtitle_source_in_session"
+    ) as promote:
         with pytest.raises(ValueError, match="workspace"):
             sources.library.adopt_subtitles(own.id, asset.id)
         promote.assert_not_called()
@@ -271,7 +279,7 @@ def test_reuse_checks_scope_before_copying_and_keeps_original_bytes(
         ),
     )
     if foreign:
-        with patch("pandrator.web.workflow_source.shutil.copy2") as copy:
+        with patch("pandrator.web.workflow.workflow_source.shutil.copy2") as copy:
             with pytest.raises(ValueError, match="workspace"):
                 reuse_source(
                     context,

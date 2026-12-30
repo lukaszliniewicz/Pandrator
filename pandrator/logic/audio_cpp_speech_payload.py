@@ -50,12 +50,20 @@ _TTS_FORBIDDEN_LEGACY_OPTIONS = {
     "higgs_audio_tts": {"repetition_penalty"},
     "voxtral_tts": {"instruction", "instruct", "instructions", "reference_text"},
     "fish_drama3": {
-        "encode_reference_only", "references", "multi_reference_cond",
-        "previous_takes", "previous_takes_file",
+        "encode_reference_only",
+        "references",
+        "multi_reference_cond",
+        "previous_takes",
+        "previous_takes_file",
     },
     "plapre": {
-        "word_duration_frames", "pronunciations", "edit_start_frame", "edit_end_frame",
-        "context_text", "context_audio_file", "same_speaker",
+        "word_duration_frames",
+        "pronunciations",
+        "edit_start_frame",
+        "edit_end_frame",
+        "context_text",
+        "context_audio_file",
+        "same_speaker",
     },
     "ming3_audio": {"system_prompt", "enable_thinking", "prompt", "max_tokens"},
 }
@@ -105,9 +113,7 @@ _LINKED_REFERENCE_TRANSCRIPT_FAMILIES = {
 _LOGGER = logging.getLogger(__name__)
 
 
-def _forwardable_legacy_options(
-    family: str, model: str, options: dict[str, Any]
-) -> dict[str, Any]:
+def _forwardable_legacy_options(family: str, model: str, options: dict[str, Any]) -> dict[str, Any]:
     """Keep the raw option names a model declares, plus those the builder owns.
 
     A path-typed option is refused, never sent: audio.cpp would read or write
@@ -341,11 +347,10 @@ def _omit_neutral_speed(fields: dict[str, Any], family_name: str) -> None:
         )
 
 
-def _ming3_tts_template(
-    options: Mapping[str, Any], voice: str, instructions: str
-) -> str:
+def _ming3_tts_template(options: Mapping[str, Any], voice: str, instructions: str) -> str:
     groups = [
-        name for name, keys in (
+        name
+        for name, keys in (
             ("basic", ("speed", "pitch", "volume")),
             ("emotion", ("emotion",)),
             ("dialect", ("dialect",)),
@@ -375,30 +380,18 @@ def _require_auk_duration_without_reference(
     linked_reference: bool,
     validate_options: ModelOptionsValidator,
 ) -> None:
-    if (
-        family != "auk"
-        or model.casefold() not in _AUK_GENERATOR_MODEL_IDS
-        or linked_reference
-    ):
+    if family != "auk" or model.casefold() not in _AUK_GENERATOR_MODEL_IDS or linked_reference:
         return
 
     model_settings = tts_settings.get("audio_cpp_model_settings")
-    selected = (
-        model_settings.get(model)
-        if isinstance(model_settings, dict)
-        else None
-    )
+    selected = model_settings.get(model) if isinstance(model_settings, dict) else None
     if isinstance(model_settings, dict) and model in model_settings:
         duration_value = selected.get("duration_sec") if isinstance(selected, dict) else None
     else:
         raw_options = tts_settings.get("audio_cpp_options")
         if raw_options is None:
             raw_options = tts_settings.get("options")
-        duration_value = (
-            raw_options.get("duration_sec")
-            if isinstance(raw_options, dict)
-            else None
-        )
+        duration_value = raw_options.get("duration_sec") if isinstance(raw_options, dict) else None
 
     message = (
         "AuK generation without linked reference audio requires a finite positive "
@@ -483,8 +476,6 @@ _AUDIO_CPP_FIRERED_DIALECTS = (
 )
 
 
-
-
 def _audio_cpp_language(
     model: str,
     language: object,
@@ -526,8 +517,13 @@ def _audio_cpp_language(
         return ""
     iso = str(native_language).split("-", 1)[0]
     if family in {
-        "fish_audio_s2", "fish_audio", "fish_drama3", "plapre",
-        "voxcpm2", "breeze_tts", "cosyvoice3",
+        "fish_audio_s2",
+        "fish_audio",
+        "fish_drama3",
+        "plapre",
+        "voxcpm2",
+        "breeze_tts",
+        "cosyvoice3",
     }:
         # These sessions infer language from text; a hint is not consumed.
         return ""
@@ -619,7 +615,10 @@ def _build_audio_cpp_audio_payload(
         raise ValueError("Select one of the model IDs configured in the audio.cpp server.")
 
     metadata = model_metadata(model, endpoint)
-    if metadata.get("entry_role") == "component" or _package_metadata(model).get("entry_role") == "component":
+    if (
+        metadata.get("entry_role") == "component"
+        or _package_metadata(model).get("entry_role") == "component"
+    ):
         raise ValueError(f"audio.cpp package '{model}' is a component, not a speech model.")
     voice_mode = str(metadata.get("voice_mode") or "cloning").lower()
     is_design = voice_mode == "design"
@@ -628,7 +627,12 @@ def _build_audio_cpp_audio_payload(
     raw_voice_ref = tts_settings.get("audio_cpp_voice_ref")
     linked_reference = isinstance(raw_voice_ref, dict) and bool(raw_voice_ref)
     reference_text = str(tts_settings.get("audio_cpp_reference_text") or "").strip()
-    if family == "moss_ttsd" and linked_reference and reference_text and not reference_text.startswith("[S1]"):
+    if (
+        family == "moss_ttsd"
+        and linked_reference
+        and reference_text
+        and not reference_text.startswith("[S1]")
+    ):
         reference_text = f"[S1] {reference_text}"
     if family == "index_tts2" and not _has_managed_wav_reference(raw_voice_ref):
         raise ValueError("IndexTTS2 requires a linked WAV reference audio file.")
@@ -656,8 +660,10 @@ def _build_audio_cpp_audio_payload(
         name = "Ming3 TTS" if family == "ming3_tts" else "Ming3 Audio"
         raise ValueError(f"{name} requires a linked WAV reference audio file.")
     legacy_reference_text = typed_reference_text(tts_settings, model)
-    if family in {"ming3_tts", "ming3_audio"} and not linked_reference and (
-        reference_text or legacy_reference_text
+    if (
+        family in {"ming3_tts", "ming3_audio"}
+        and not linked_reference
+        and (reference_text or legacy_reference_text)
     ):
         name = "Ming3 TTS" if family == "ming3_tts" else "Ming3 Audio"
         raise ValueError(f"{name} reference text requires linked reference audio.")
@@ -679,12 +685,12 @@ def _build_audio_cpp_audio_payload(
             f"{family_name} linked voice references require a matching reference transcript."
             + _missing_transcript_remedy(tts_settings)
         )
-    if family == "moss_tts_nano" and not linked_reference and (
-        reference_text or legacy_reference_text
+    if (
+        family == "moss_tts_nano"
+        and not linked_reference
+        and (reference_text or legacy_reference_text)
     ):
-        raise ValueError(
-            "MOSS-TTS-Nano reference text requires linked reference audio."
-        )
+        raise ValueError("MOSS-TTS-Nano reference text requires linked reference audio.")
     _require_auk_duration_without_reference(
         tts_settings,
         model,
@@ -693,10 +699,7 @@ def _build_audio_cpp_audio_payload(
         validate_options,
     )
     if family == "lfm2_audio" and "_jp_" in model.casefold():
-        if any(
-            str(tts_settings.get(key) or "").strip()
-            for key in ("speaker", "voice")
-        ):
+        if any(str(tts_settings.get(key) or "").strip() for key in ("speaker", "voice")):
             raise ValueError(
                 "The Japanese LFM checkpoint uses its built-in voice; clear the selected voice."
             )
@@ -754,12 +757,7 @@ def _build_audio_cpp_audio_payload(
     if compiled.instructions and not transport:
         payload["instructions"] = compiled.instructions
 
-    if (
-        reference_text
-        and not is_prebuilt
-        and not is_design
-        and family_takes_reference_text(family)
-    ):
+    if reference_text and not is_prebuilt and not is_design and family_takes_reference_text(family):
         payload["reference_text"] = reference_text
     voice_ref = raw_voice_ref
     if not is_prebuilt and not is_design and isinstance(voice_ref, dict) and voice_ref:
@@ -961,9 +959,7 @@ def _build_audio_cpp_audio_payload(
     # In particular, Fish's generated bracket controls require tag-aware splits.
     options.update(compiled.request_options)
     if family in {"fish_audio_s2", "fish_audio"}:
-        options.setdefault(
-            "text_chunk_size", FISH_AUDIO_TTS_TEXT_CHUNK_SIZE_DEFAULT
-        )
+        options.setdefault("text_chunk_size", FISH_AUDIO_TTS_TEXT_CHUNK_SIZE_DEFAULT)
     if family == "moss_ttsd" and linked_reference:
         option_reference_text = options.get("reference_text")
         if isinstance(option_reference_text, str) and option_reference_text.strip():
@@ -980,10 +976,14 @@ def _build_audio_cpp_audio_payload(
         if compiled.instructions:
             options[transport.split(".", 1)[1]] = compiled.instructions
     if model.casefold() in {
-        "irodori_tts_500m_v3_f16", "irodori_tts_500m_v3_q8_0",
-        "irodori_tts_600m_v3_voicedesign_f16", "irodori_tts_600m_v3_voicedesign_q8_0",
-        "irodori_tts_v4_small_f16", "irodori_tts_v4_small_q8_0",
-        "irodori_tts_v4_1_small_mf_f16", "irodori_tts_v4_1_small_mf_q8_0",
+        "irodori_tts_500m_v3_f16",
+        "irodori_tts_500m_v3_q8_0",
+        "irodori_tts_600m_v3_voicedesign_f16",
+        "irodori_tts_600m_v3_voicedesign_q8_0",
+        "irodori_tts_v4_small_f16",
+        "irodori_tts_v4_small_q8_0",
+        "irodori_tts_v4_1_small_mf_f16",
+        "irodori_tts_v4_1_small_mf_q8_0",
     }:
         options["no_ref"] = not linked_reference
     if family in _UNSUPPORTED_SPEED_FAMILIES:
@@ -1001,11 +1001,13 @@ def _build_audio_cpp_audio_payload(
     if family == "kokoro_tts":
         configured = (endpoint.get("default_voices_by_language") or {}).get(model) or {}
         selected = (
-            voice or str(options.get("voice_id") or "")
+            voice
+            or str(options.get("voice_id") or "")
             or language_default_voice(configured, raw_language)
             or (endpoint.get("default_voices") or {}).get(model)
             or (endpoint.get("default_voice") if endpoint.get("default_model") == model else "")
-            or preferred_preset_voice(family, raw_language) or "af_heart"
+            or preferred_preset_voice(family, raw_language)
+            or "af_heart"
         )
         native_language = kokoro_voice_language(str(selected))
         if native_language:

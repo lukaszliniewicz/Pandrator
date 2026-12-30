@@ -12,7 +12,7 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy import select
 
-from pandrator.web.models import ApiIdempotency, Job, JobEvent, utcnow
+from pandrator.web.db.models import ApiIdempotency, Job, JobEvent, utcnow
 from tests import test_web_media_edit_routes as route_tests
 
 KEY = "media-enqueue:fixture:1"
@@ -142,9 +142,7 @@ def finish_job(harness: Harness, job_id: str) -> None:
 
 @pytest.mark.parametrize("operation", OPERATIONS)
 @pytest.mark.parametrize("change", ["revision", "settings"])
-def test_replay_precedes_mutable_admission(
-    harness: Harness, operation: str, change: str
-) -> None:
+def test_replay_precedes_mutable_admission(harness: Harness, operation: str, change: str) -> None:
     original, value = first_request(harness, operation)
     finish_job(harness, value["id"])
     settings = harness.services["workspace_settings"]

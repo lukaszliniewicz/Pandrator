@@ -54,20 +54,14 @@ def _arguments(workspace_id: str | None = None) -> dict[str, Any]:
 def test_audition_workspace_input_is_optional_strict_trimmed_and_bounded():
     values = _arguments()
     assert AuditionVoiceInput.model_validate(values).workspace_id is None
+    assert AuditionVoiceInput.model_validate(values | {"workspace_id": None}).workspace_id is None
     assert (
-        AuditionVoiceInput.model_validate(values | {"workspace_id": None}).workspace_id
-        is None
-    )
-    assert (
-        AuditionVoiceInput.model_validate(
-            values | {"workspace_id": "  workspace-1  "}
-        ).workspace_id
+        AuditionVoiceInput.model_validate(values | {"workspace_id": "  workspace-1  "}).workspace_id
         == "workspace-1"
     )
     assert AuditionVoiceInput.model_validate(values).generation_prompt is None
     assert (
-        AuditionVoiceInput.model_validate(values | {"generation_prompt": ""})
-        .generation_prompt
+        AuditionVoiceInput.model_validate(values | {"generation_prompt": ""}).generation_prompt
         == ""
     )
     for invalid in ("", "   ", True, 7, ["workspace"], "w" * 81):
@@ -92,7 +86,7 @@ def test_audition_request_builder_keeps_route_body_key_and_legacy_omission():
         generation_prompt=None,
         seed=None,
         idempotency_key="audition:voice:scoped:1",
-        workspace_id="  workspace-1  ",
+        workspace_id="workspace-1",
     )
     application.audition_voice(
         service_id="legacy service",
@@ -181,7 +175,8 @@ def test_audition_tool_forwards_scope_and_returns_safe_rootless_work_action():
     assert outcome.next_actions[0].tool == "pandrator_get_work"
     assert outcome.next_actions[0].arguments == {
         "work_id": "job-1",
-        "work_type": "job", "wait_seconds": 25,
+        "work_type": "job",
+        "wait_seconds": 25,
     }
     GetWorkInput.model_validate(outcome.next_actions[0].arguments)
     assert "workspace_id" not in outcome.next_actions[0].arguments
@@ -217,9 +212,7 @@ def test_build_server_exposes_callable_typed_audition_tool():
     workspace_schema = properties["workspace_id"]
     if workspace_schema.get("type") != "string":
         workspace_schema = next(
-            branch
-            for branch in workspace_schema["anyOf"]
-            if branch.get("type") == "string"
+            branch for branch in workspace_schema["anyOf"] if branch.get("type") == "string"
         )
     assert workspace_schema["minLength"] == 1
     assert workspace_schema["maxLength"] == 80

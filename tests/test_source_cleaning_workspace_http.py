@@ -9,14 +9,14 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import func, select
 
-from pandrator.web import models as m
 from pandrator.web.accounts.execution_actor import (
     HostActor,
     actor_from_principal,
     execution_actor_scope,
 )
-from pandrator.web.jobs import Worker
-from pandrator.web.settings_policy import stable_hash
+from pandrator.web.db import models as m
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.settings.settings_policy import stable_hash
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_evidence_access_routes import body, headers, team
 from tests.test_provider_workspace_access import model, provider, scoped_token
@@ -237,9 +237,7 @@ def test_agentic_worker_completes_owned_run_and_records_one_response(cleaning, m
     assert path.read_text() == TEXT
 
 
-def test_empty_answer_cost_is_recorded_once_when_the_provider_then_refuses(
-    cleaning, monkeypatch
-):
+def test_empty_answer_cost_is_recorded_once_when_the_provider_then_refuses(cleaning, monkeypatch):
     f, u = cleaning, cleaning.u
     record = book(f, u.alice, u.ah, u.workspace_id)
     original, path = source(f, record)
@@ -297,9 +295,7 @@ def test_empty_answer_cost_is_recorded_once_when_the_provider_then_refuses(
     assert path.read_text() == TEXT
 
 
-def test_queued_cleaning_cancelled_during_a_model_request_ends_cancelled(
-    cleaning, monkeypatch
-):
+def test_queued_cleaning_cancelled_during_a_model_request_ends_cancelled(cleaning, monkeypatch):
     f, u = cleaning, cleaning.u
     record = book(f, u.alice, u.ah, u.workspace_id)
     original, path = source(f, record)
@@ -443,7 +439,7 @@ def test_cancel_during_hash_keeps_incurred_usage_without_publishing_output(clean
     with f.case.database.snapshot_session() as unit:
         run = unit.get_one(m.AgentRun, receipt["id"])
         assert run.status == "interrupted" and run.result_artifact_id is None
-    from pandrator.web.agentic_runs import AgenticRunStore
+    from pandrator.web.jobs.agentic_runs import AgenticRunStore
 
     resumed, previous_job = prepare_agent_resume(AgenticRunStore(f.case.database), receipt["id"])
     assert resumed.status == "retrying"

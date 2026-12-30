@@ -15,17 +15,17 @@ from unittest.mock import patch
 
 from sqlalchemy import select, text
 
-from pandrator.web import models as m
-from pandrator.web import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.cast.generation_controls import save_generation_controls
+from pandrator.web.db import models as m
+from pandrator.web.plans import (
     performance_entries,
     performance_plans,
-    plan_blocks,
     speech_plan_context,
     speech_selection,
     speech_selection_batch,
 )
-from pandrator.web.generation_controls import save_generation_controls
-from pandrator.web.speech_selection_sounds import (
+from pandrator.web.plans.speech_selection_sounds import (
     apply_speech_selection,
     preview_speech_selection,
 )
@@ -85,9 +85,7 @@ def body(case, index, **values):
 
 def preview(case, payload):
     with case["services"]["database"].session() as session:
-        return preview_speech_selection(
-            case["services"], session, case["session_id"], payload
-        )
+        return preview_speech_selection(case["services"], session, case["session_id"], payload)
 
 
 def apply_one(case, index, **values):
@@ -107,9 +105,7 @@ def apply_one(case, index, **values):
 def apply_batch(case, indexes):
     """One inspector batch apply over these blocks."""
 
-    changes = [
-        body(case, index, delivery={"pace": "slower"}) for index in indexes
-    ]
+    changes = [body(case, index, delivery={"pace": "slower"}) for index in indexes]
     with case["services"]["database"].session() as session:
         seen = speech_selection_batch.preview_speech_selection_batch(
             case["services"], session, case["session_id"], {"changes": changes}
@@ -128,9 +124,7 @@ def apply_batch(case, indexes):
 
 def entry_count(case) -> int:
     with case["services"]["database"].session() as session:
-        return int(
-            session.execute(text("SELECT COUNT(*) FROM performance_entries")).scalar_one()
-        )
+        return int(session.execute(text("SELECT COUNT(*) FROM performance_entries")).scalar_one())
 
 
 def listings(case, plan_id) -> dict[str, str]:
@@ -140,8 +134,7 @@ def listings(case, plan_id) -> dict[str, str]:
         return dict(
             session.execute(
                 text(
-                    "SELECT block_id, entry_id FROM performance_plan_entries "
-                    "WHERE plan_id = :plan"
+                    "SELECT block_id, entry_id FROM performance_plan_entries WHERE plan_id = :plan"
                 ),
                 {"plan": plan_id},
             ).all()
@@ -194,10 +187,21 @@ def test_one_apply_lists_the_blocks_it_does_not_change(case):
     assert new_id != adopted["id"]
     # The response is the one the three calls gave, from the same keys.
     assert set(result) == {
-        "id", "status", "version", "plan_revision_id", "accepted_unchanged",
-        "adopted", "selection", "speech_xml", "source_performance_plan_id",
-        "current_plan_revision", "current_plan_revision_id", "performance_plan",
-        "current_flags", "sound_plan_revision", "sound_changes",
+        "id",
+        "status",
+        "version",
+        "plan_revision_id",
+        "accepted_unchanged",
+        "adopted",
+        "selection",
+        "speech_xml",
+        "source_performance_plan_id",
+        "current_plan_revision",
+        "current_plan_revision_id",
+        "performance_plan",
+        "current_flags",
+        "sound_plan_revision",
+        "sound_changes",
     }
     assert result["adopted"]["status"] == "adopted"
     assert result["adopted"]["version"] == 3
@@ -366,7 +370,9 @@ def test_a_character_added_between_applies_is_in_the_amendments_dictionary(case)
     }
     assert settings["character_dictionary_revision"] == 2
     # It amended: the block it did not touch lists the adopted plan's entry.
-    assert listings(case, new_id)[third] == listings(case, result["source_performance_plan_id"])[third]
+    assert (
+        listings(case, new_id)[third] == listings(case, result["source_performance_plan_id"])[third]
+    )
     assert entry_count(case) == rows_before + 2
     units, records = content(case, new_id)
     assert "bob" in records[second]["_speech_xml"]
@@ -386,8 +392,7 @@ def test_an_apply_resolves_and_reads_only_what_it_changes(case, monkeypatch):
     signature_reads: list[str] = []
     compiled: list[str] = []
     real = {
-        name: getattr(performance_entries, name)
-        for name in ("units", "unit_map", "annotations")
+        name: getattr(performance_entries, name) for name in ("units", "unit_map", "annotations")
     }
 
     def recording(name):
@@ -417,22 +422,14 @@ def test_an_apply_resolves_and_reads_only_what_it_changes(case, monkeypatch):
             stack.enter_context(patch.object(performance_entries, name, recording(name)))
         for module in (speech_plan_context, performance_plans, speech_selection):
             stack.enter_context(
-                patch.object(
-                    module, "plan_signature_parts", counting(real_parts, parts_reads)
-                )
+                patch.object(module, "plan_signature_parts", counting(real_parts, parts_reads))
             )
             stack.enter_context(
-                patch.object(
-                    module, "plan_signature", counting(real_signature, signature_reads)
-                )
+                patch.object(module, "plan_signature", counting(real_signature, signature_reads))
             )
-        stack.enter_context(
-            patch.object(performance_plans, "preview_segment", counting_preview)
-        )
+        stack.enter_context(patch.object(performance_plans, "preview_segment", counting_preview))
         with case["services"]["database"].immediate_session() as session:
-            apply_speech_selection(
-                case["services"], session, case["session_id"], request
-            )
+            apply_speech_selection(case["services"], session, case["session_id"], request)
 
     # One resolution: the revision's signature is read once, as its parts.
     assert len(parts_reads) + len(signature_reads) == 1

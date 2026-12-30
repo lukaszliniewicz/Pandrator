@@ -1,12 +1,13 @@
-"""Pass-2 history summaries: fast lists, null-not-zero counts, on-demand detail.
+"""Short history lists, null-not-zero counts, on-demand detail.
 
-- Summary lists must not inspect audio reuse (no takes/artifacts/identity
-  queries) and must not evaluate undo guards (no repair_state_hash/idle checks).
+- Lists never inspect audio reuse (no takes/artifacts/identity queries); the
+  summary flag only skips undo guards (no repair_state_hash/idle checks).
 - Unchecked counts are null (never 0) with audio_reuse_checked=false; summary
   repair eligibility is can_undo=None with undo_checked=false.
-- Legacy default payloads stay full; malformed summary flags answer 422.
-- Single-revision detail is always full and session-scoped; undo stays
-  server-authoritative.
+- The summary flag is accepted and validated for older clients; malformed
+  values answer 422.
+- Single-revision detail always computes audio reuse and is session-scoped;
+  undo stays server-authoritative.
 """
 
 import sqlite3
@@ -15,11 +16,10 @@ import wave
 import pytest
 from sqlalchemy import event, func, select
 
-from pandrator.web import plan_blocks
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.generation_review import parse_summary_flag
-from pandrator.web.models import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db.models import (
     AudioTake,
     GenerationPlan,
     GenerationPlanRevision,
@@ -27,7 +27,8 @@ from pandrator.web.models import (
     GenerationSegment,
     SessionSetting,
 )
-from pandrator.web.repair_batches import (
+from pandrator.web.generation.generation_review import parse_summary_flag
+from pandrator.web.repair.repair_batches import (
     GUARD_KEY,
     capture_repair_base,
     record_accepted_repair,
@@ -166,18 +167,23 @@ class SummaryFlagTests:
 
 def test_revision_list_summary_has_null_counts_and_same_grouping(workspace):
     w = workspace
-    full = w["client"].get(w["url"].replace("/generation-plan", "/generation-plan/revisions")).get_json()
-    summary = w["client"].get(
-        w["url"].replace("/generation-plan", "/generation-plan/revisions"), query_string={"summary": "true"}
-    ).get_json()
+    full = (
+        w["client"]
+        .get(w["url"].replace("/generation-plan", "/generation-plan/revisions"))
+        .get_json()
+    )
+    summary = (
+        w["client"]
+        .get(
+            w["url"].replace("/generation-plan", "/generation-plan/revisions"),
+            query_string={"summary": "true"},
+        )
+        .get_json()
+    )
     assert [item["id"] for item in full["items"]] == [item["id"] for item in summary["items"]]
-    assert full["total"] == summary["total"]
-    assert full["audio_reuse_checked"] is True
+    assert full == summary
+    assert full["audio_reuse_checked"] is False
     assert summary["audio_reuse_checked"] is False
-    for item in full["items"]:
-        assert item["audio_reuse_checked"] is True
-        assert isinstance(item["reusable_segment_count"], int)
-        assert isinstance(item["stale_segment_count"], int)
     for item in summary["items"]:
         assert item["audio_reuse_checked"] is False
         assert item["reusable_segment_count"] is None
@@ -187,6 +193,18 @@ def test_revision_list_summary_has_null_counts_and_same_grouping(workspace):
         # Cheap fields still present for grouping/selection.
         assert item["segment_count"] >= 0
         assert item["revision_number"] >= 1
+    detail = (
+        w["client"]
+        .get(
+            w["url"].replace(
+                "/generation-plan", f"/generation-plan/revisions/{summary['items'][0]['id']}"
+            )
+        )
+        .get_json()["revision"]
+    )
+    assert detail["audio_reuse_checked"] is True
+    assert isinstance(detail["reusable_segment_count"], int)
+    assert isinstance(detail["stale_segment_count"], int)
 
 
 def test_malformed_summary_is_422(workspace):
@@ -201,12 +219,14 @@ def test_malformed_summary_is_422(workspace):
         == 422
     )
     assert (
-        w["client"].get(w["url"] + "/history", query_string={"summary": "bogus"}).status_code
-        == 422
+        w["client"].get(w["url"] + "/history", query_string={"summary": "bogus"}).status_code == 422
     )
     assert (
         w["client"]
-        .get(w["url"].replace("/generation-plan", "/generation-plan/status"), query_string={"summary": "bogus"})
+        .get(
+            w["url"].replace("/generation-plan", "/generation-plan/status"),
+            query_string={"summary": "bogus"},
+        )
         .status_code
         == 422
     )
@@ -222,6 +242,8 @@ def test_grouped_summary_skips_guards_and_matches_full_grouping(workspace):
     ]
     assert full["total"] == summary["total"]
     assert full["checkpoint_total"] == summary["checkpoint_total"]
+    assert full["audio_reuse_checked"] is False
+    assert summary["audio_reuse_checked"] is False
     assert full["undo_checked"] is True
     assert summary["undo_checked"] is False
     batch_full = next(item for item in full["items"] if item.get("repair_batch"))["repair_batch"]
@@ -252,11 +274,9 @@ def test_summary_issues_no_take_artifact_or_guard_queries(workspace):
 
     event.listen(w["database"].engine, "before_cursor_execute", recorder)
     try:
-        from pandrator.web import repair_batches as batches
+        from pandrator.web.repair import repair_batches as batches
 
-        batches.grouped_revision_history(
-            w["database"], w["sid"], include_audio_reuse=False, include_undo_eligibility=False
-        )
+        batches.grouped_revision_history(w["database"], w["sid"], include_undo_eligibility=False)
     finally:
         event.remove(w["database"].engine, "before_cursor_execute", recorder)
     assert not [item for item in log if "FROM audio_takes" in item], log
@@ -265,26 +285,47 @@ def test_summary_issues_no_take_artifact_or_guard_queries(workspace):
 
 def test_single_revision_detail_matches_full_and_is_session_scoped(workspace):
     w = workspace
-    full = w["client"].get(w["url"].replace("/generation-plan", "/generation-plan/revisions")).get_json()
+    full = (
+        w["client"]
+        .get(w["url"].replace("/generation-plan", "/generation-plan/revisions"))
+        .get_json()
+    )
     target = full["items"][0]
     detail = w["client"].get(
         w["url"].replace("/generation-plan", f"/generation-plan/revisions/{target['id']}")
     )
     assert detail.status_code == 200, detail.get_json()
     body = detail.get_json()
-    assert body["revision"] == target
+    reuse_fields = {
+        key
+        for key in body["revision"]
+        if key.endswith(("_count", "_checked"))
+        and key not in {"segment_count", "active_segment_count"}
+    }
+    assert {key: value for key, value in target.items() if key not in reuse_fields} == {
+        key: value for key, value in body["revision"].items() if key not in reuse_fields
+    }
     assert body["revision"]["audio_reuse_checked"] is True
-    assert w["client"].get(
-        w["url"].replace("/generation-plan", "/generation-plan/revisions/does-not-exist")
-    ).status_code == 404
-    other_headers = {key: value for key, value in w["headers"].items() if key != "Idempotency-Key"}
-    other = w["client"].post(
-        "/api/v1/sessions",
-        json={"name": "Other session", "workflow_kind": "voiceover"},
-        headers=other_headers,
-    ).get_json()["id"]
     assert (
-        w["client"].get(f"/api/v1/sessions/{other}/generation-plan/revisions/{target['id']}").status_code
+        w["client"]
+        .get(w["url"].replace("/generation-plan", "/generation-plan/revisions/does-not-exist"))
+        .status_code
+        == 404
+    )
+    other_headers = {key: value for key, value in w["headers"].items() if key != "Idempotency-Key"}
+    other = (
+        w["client"]
+        .post(
+            "/api/v1/sessions",
+            json={"name": "Other session", "workflow_kind": "voiceover"},
+            headers=other_headers,
+        )
+        .get_json()["id"]
+    )
+    assert (
+        w["client"]
+        .get(f"/api/v1/sessions/{other}/generation-plan/revisions/{target['id']}")
+        .status_code
         == 404
     )
 
@@ -311,8 +352,8 @@ def test_status_summary_keeps_selection_fields_with_null_counts(workspace):
         assert item["reviewed"] is False
         assert item["reviewed_at"] is None
 
-    from pandrator.web.models import SpeechPlanReview
-    from pandrator.web.speech_plan_context import plan_signature
+    from pandrator.web.db.models import SpeechPlanReview
+    from pandrator.web.plans.speech_plan_context import plan_signature
 
     with w["database"].session() as session:
         session.add(
@@ -335,7 +376,7 @@ def test_status_summary_keeps_selection_fields_with_null_counts(workspace):
 
 
 def test_history_metadata_uses_covering_index_and_keeps_rows_and_types(workspace):
-    from pandrator.web.repair_batches import _history_metadata
+    from pandrator.web.repair.repair_batches import _history_metadata
 
     w = workspace
     snapshot = {
@@ -345,9 +386,7 @@ def test_history_metadata_uses_covering_index_and_keeps_rows_and_types(workspace
         "extra": {"nested": [1, 2]},
     }
     with w["database"].immediate_session() as session:
-        plan = session.scalar(
-            select(GenerationPlan).where(GenerationPlan.session_id == w["sid"])
-        )
+        plan = session.scalar(select(GenerationPlan).where(GenerationPlan.session_id == w["sid"]))
         session.add_all(
             [
                 GenerationPlanRevision(

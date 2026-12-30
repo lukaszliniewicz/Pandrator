@@ -8,6 +8,7 @@ from typing import Any, Literal
 from urllib.parse import quote
 
 from .application_project_sounds import ApplicationProjectSoundMethods
+from .application_requests import workspace_parameters as _workspace_parameters
 from .application_sound_validation import (
     _AUDIO_EXTENSIONS,
     MAX_AUDIO_IMPORT_BYTES,
@@ -23,9 +24,6 @@ from .application_sound_validation import (
 )
 from .application_sound_validation import (
     revision as _revision,
-)
-from .application_sound_validation import (
-    workspace_parameters as _workspace_parameters,
 )
 
 _SOUND_UPDATE_FIELDS = frozenset({"name", "tags", "archived", "preferred_variant_id"})
@@ -197,8 +195,7 @@ class ApplicationSoundMethods(ApplicationProjectSoundMethods):
         workspace_id: str | None = None,
     ) -> dict[str, Any]:
         path = (
-            f"/api/v1/sounds/candidates/"
-            f"{quote(_identifier(candidate_id, 'candidate_id'), safe='')}"
+            f"/api/v1/sounds/candidates/{quote(_identifier(candidate_id, 'candidate_id'), safe='')}"
         )
         scope_parameters = _workspace_parameters(workspace_id)
         if not scope_parameters:
@@ -238,7 +235,6 @@ class ApplicationSoundMethods(ApplicationProjectSoundMethods):
             "method": "POST",
             "body": body,
             "idempotency_key": _idempotency_key(idempotency_key),
-            "maximum_body_bytes": 16 * 1024,
         }
         scope_parameters = _workspace_parameters(workspace_id)
         if scope_parameters:
@@ -279,7 +275,6 @@ class ApplicationSoundMethods(ApplicationProjectSoundMethods):
             "method": "PATCH",
             "body": body,
             "idempotency_key": _idempotency_key(idempotency_key),
-            "maximum_body_bytes": 16 * 1024,
         }
         scope_parameters = _workspace_parameters(workspace_id)
         if scope_parameters:
@@ -352,14 +347,10 @@ class ApplicationSoundMethods(ApplicationProjectSoundMethods):
         }
         if workspace_id is not None:
             if not isinstance(workspace_id, str):
-                raise ValueError(
-                    "workspace_id must be a nonblank string of at most 80 characters."
-                )
+                raise ValueError("workspace_id must be a nonblank string of at most 80 characters.")
             normalized_workspace_id = workspace_id.strip()
             if not normalized_workspace_id or len(normalized_workspace_id) > 80:
-                raise ValueError(
-                    "workspace_id must be a nonblank string of at most 80 characters."
-                )
+                raise ValueError("workspace_id must be a nonblank string of at most 80 characters.")
             request_kwargs["parameters"] = _workspace_parameters(normalized_workspace_id)
         return self._request_binary_json(path, **request_kwargs)
 

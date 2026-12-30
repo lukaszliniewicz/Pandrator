@@ -116,10 +116,7 @@ def test_audio_cpp_package_must_have_tts_operation():
 def test_audio_cpp_preflight_preserves_regional_locales_and_firered_dialects():
     assert tts_handler._audio_cpp_language("magpie_tts_q8_0", "ar-AE") == "ar-AE"
     assert tts_handler._audio_cpp_language("magpie_tts_q8_0", "pt-BR") == "pt-BR"
-    assert (
-        tts_handler._audio_cpp_language("fireredtts3_base_q8_0", "ZH_Anhui")
-        == "ZH_Anhui"
-    )
+    assert tts_handler._audio_cpp_language("fireredtts3_base_q8_0", "ZH_Anhui") == "ZH_Anhui"
 
 
 @pytest.mark.parametrize(("language", "native"), [("az", "aze"), ("myv", "erz")])
@@ -218,8 +215,7 @@ def test_claim_outside_language_list_is_reported_unverified_not_rejected():
     )
 
     assert any(
-        item["control"] == "language" and item["status"] == "unverified"
-        for item in compiled.report
+        item["control"] == "language" and item["status"] == "unverified" for item in compiled.report
     )
 
 

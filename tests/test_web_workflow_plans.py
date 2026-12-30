@@ -6,22 +6,19 @@ from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from pandrator.logic.dubbing.repair_markers import (
     EARLY_REPAIR_MARKER_KEY,
     EARLY_REPAIR_REASON,
 )
 from pandrator.logic.source_cleaning.left_out import LeftOut
-from pandrator.web import plan_disclosures
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
-from pandrator.web.artifact_selection import choose_artifact
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.generation_history_reads import GenerationHistoryReader
-from pandrator.web.jobs import Worker
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifact_selection import choose_artifact
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.models import (
     Artifact,
     GenerationPlan,
     GenerationPlanRevision,
@@ -39,18 +36,21 @@ from pandrator.web.models import (
     WorkspaceSetting,
     utcnow,
 )
+from pandrator.web.exports.output_assembly import output_assembly_settings_hash
+from pandrator.web.generation.generation_history_reads import GenerationHistoryReader
+from pandrator.web.jobs.jobs import Worker
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
-from pandrator.web.subtitle_sources import adopt_subtitle_source_in_session
-from pandrator.web.workflow_plans import (
+from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
+from pandrator.web.subtitles.subtitle_sources import adopt_subtitle_source_in_session
+from pandrator.web.workflow import plan_disclosures
+from pandrator.web.workflow.workflow_plans import (
     FINGERPRINT_EXPORT,
     WorkflowExecutionPlanService,
     _flat_speech_override_of,
     canonical_digest,
 )
-from pandrator.web.workflow_prerequisites import WorkflowPrerequisiteService
-from pandrator.web.workflows import ResolvedWorkflowStage, WorkflowService
-from pandrator.web.workspace import output_assembly_settings_hash
-from pandrator.web.workspace_settings import WorkspaceSettingsService
+from pandrator.web.workflow.workflow_prerequisites import WorkflowPrerequisiteService
+from pandrator.web.workflow.workflows import ResolvedWorkflowStage, WorkflowService
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -102,10 +102,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         self.assertEqual(201, created.status_code, created.get_json())
         session_id = created.get_json()["id"]
         self.source_counter += 1
-        source_path = (
-            Path(self.temporary.name)
-            / f"workflow-plan-{self.source_counter}.{suffix}"
-        )
+        source_path = Path(self.temporary.name) / f"workflow-plan-{self.source_counter}.{suffix}"
         if suffix == "srt":
             source_path.write_text(
                 "1\n00:00:00,000 --> 00:00:01,000\nHello\n",
@@ -123,9 +120,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             session_id=session_id,
             metadata={"original_filename": source_path.name},
         )
-        source_asset = self.extension[
-            "source_library"
-        ].ensure_for_artifact(
+        source_asset = self.extension["source_library"].ensure_for_artifact(
             artifact.id,
             display_name=source_path.name,
             kind=suffix,
@@ -187,9 +182,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             )
             if imported is not None:
                 source_id = imported.id
-        translation_path = (
-            Path(self.temporary.name) / f"plan-translation-{self.source_counter}.srt"
-        )
+        translation_path = Path(self.temporary.name) / f"plan-translation-{self.source_counter}.srt"
         self.source_counter += 1
         translation_path.write_text(
             "1\n00:00:00,000 --> 00:00:01,000\nCześć\n",
@@ -231,9 +224,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             else:
                 outcome.value_json = value
                 outcome.revision += 1
-            selection = db_session.get(
-                SessionStageSelection, (session_id, "translate")
-            )
+            selection = db_session.get(SessionStageSelection, (session_id, "translate"))
             if selection is None:
                 db_session.add(
                     SessionStageSelection(
@@ -249,10 +240,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
     def _selected_transcription(self, session_id, source_id):
         """Register a finished transcription and select it for its stage."""
 
-        path = (
-            Path(self.temporary.name)
-            / f"plan-transcription-{self.source_counter}.srt"
-        )
+        path = Path(self.temporary.name) / f"plan-transcription-{self.source_counter}.srt"
         self.source_counter += 1
         path.write_text(
             "1\n00:00:00,000 --> 00:00:01,000\nHello\n",
@@ -269,9 +257,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             parent_ids=[source_id],
         )
         with self.extension["database"].session() as db_session:
-            selection = db_session.get(
-                SessionStageSelection, (session_id, "transcribe")
-            )
+            selection = db_session.get(SessionStageSelection, (session_id, "transcribe"))
             if selection is None:
                 db_session.add(
                     SessionStageSelection(
@@ -324,9 +310,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             json={
                 "plan_digest": digest or plan["plan_digest"],
                 "accepted_confirmations": (
-                    plan["required_confirmations"]
-                    if confirmations is None
-                    else confirmations
+                    plan["required_confirmations"] if confirmations is None else confirmations
                 ),
             },
             headers={
@@ -337,9 +321,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
 
     def _job_count(self):
         with self.extension["database"].session() as db_session:
-            return db_session.scalar(
-                select(func.count()).select_from(Job)
-            )
+            return db_session.scalar(select(func.count()).select_from(Job))
 
     def _assert_direct_run_snapshot(self, stage_key, last_section):
         session_id, original_source, _ = self._ready_session()
@@ -349,7 +331,9 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         changed = False
 
         def replace_after_settings(
-            *args, _read_context=None, _service_config_cache=None,
+            *args,
+            _read_context=None,
+            _service_config_cache=None,
         ):
             db_session, target, section, workspace_id = args[-4:]
             nonlocal changed
@@ -366,13 +350,18 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
                 # Commit on a separate connection between settings resolution
                 # and input selection. Both changes become visible together.
                 with database.session() as writer:
-                    writer.add(SessionSetting(
-                        session_id=session_id, section="text",
-                        value_json={"max_sentence_length": 999},
-                    ))
-                    attachment = writer.scalar(select(SessionSource).where(
-                        SessionSource.session_id == session_id,
-                    ))
+                    writer.add(
+                        SessionSetting(
+                            session_id=session_id,
+                            section="text",
+                            value_json={"max_sentence_length": 999},
+                        )
+                    )
+                    attachment = writer.scalar(
+                        select(SessionSource).where(
+                            SessionSource.session_id == session_id,
+                        )
+                    )
                     attachment.source_asset_id = replacement_asset
                     attachment.revision += 1
             return result
@@ -380,7 +369,8 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         with patch.object(WorkspaceSettingsService, "_get_in_workspace", replace_after_settings):
             response = self.client.post(
                 f"/api/v1/sessions/{session_id}/stages/{stage_key}/run",
-                json={}, headers=self.headers,
+                json={},
+                headers=self.headers,
             )
         self.assertEqual(202, response.status_code, response.get_json())
         payload = response.get_json()["payload_json"]
@@ -388,17 +378,23 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         self.assertEqual(200, payload["settings"]["max_sentence_length"])
         # A queued stage is not run twice, so the first run is cancelled.
         cancelled = self.client.post(
-            f"/api/v1/jobs/{response.get_json()['id']}/cancel", headers=self.headers,
+            f"/api/v1/jobs/{response.get_json()['id']}/cancel",
+            headers=self.headers,
         )
         self.assertIn(cancelled.status_code, {200, 202}, cancelled.get_json())
         # The concurrent edit committed; a subsequent run must see all of it.
         following = self.client.post(
             f"/api/v1/sessions/{session_id}/stages/{stage_key}/run",
-            json={}, headers=self.headers,
+            json={},
+            headers=self.headers,
         )
         self.assertEqual(202, following.status_code, following.get_json())
-        self.assertEqual(replacement_source, following.get_json()["payload_json"]["source_artifact_id"])
-        self.assertEqual(999, following.get_json()["payload_json"]["settings"]["max_sentence_length"])
+        self.assertEqual(
+            replacement_source, following.get_json()["payload_json"]["source_artifact_id"]
+        )
+        self.assertEqual(
+            999, following.get_json()["payload_json"]["settings"]["max_sentence_length"]
+        )
 
     def test_export_endpoint_queues_variant_before_first_assembly(self):
         session_id, _artifact_id, _asset_id = self._ready_session()
@@ -452,27 +448,40 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         original_get = WorkspaceSettingsService._get_in_workspace
         with database.session() as writer:
             workspace_id = initial_personal_workspace(writer).id
-            writer.merge(WorkspaceSetting(
-                workspace_id=workspace_id,
-                key="services.tts",
-                value_json={"service": "kokoro"},
-            ))
+            writer.merge(
+                WorkspaceSetting(
+                    workspace_id=workspace_id,
+                    key="services.tts",
+                    value_json={"service": "kokoro"},
+                )
+            )
 
         def replace_after_text(
-            *args, _read_context=None, _service_config_cache=None,
+            *args,
+            _read_context=None,
+            _service_config_cache=None,
         ):
             db_session, target, section, workspace_id = args[-4:]
             result = original_get(
-                db_session, target, section, workspace_id,
+                db_session,
+                target,
+                section,
+                workspace_id,
                 _read_context=_read_context,
                 _service_config_cache=_service_config_cache,
             )
             if target == session_id and section == "text":
                 with database.session() as writer:
                     workspace_id = initial_personal_workspace(writer).id
-                    writer.add_all([
-                        SessionSetting(session_id=session_id, section="text", value_json={"max_sentence_length": 999}),
-                    ])
+                    writer.add_all(
+                        [
+                            SessionSetting(
+                                session_id=session_id,
+                                section="text",
+                                value_json={"max_sentence_length": 999},
+                            ),
+                        ]
+                    )
                     audio = writer.get(SessionSetting, (session_id, "audio"))
                     audio.value_json = {**audio.value_json, "sentence_silence_ms": 999}
                     connection = writer.get(WorkspaceSetting, (workspace_id, "services.tts"))
@@ -501,16 +510,20 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             # Resolution's snapshot is closed; inject the same concurrent edit
             # before the user-scoped enqueue acquires its immediate writer.
             with service.database.session() as writer:
-                writer.add(SessionSetting(
-                    session_id=session_id, section="text",
-                    value_json={"max_sentence_length": 999},
-                ))
+                writer.add(
+                    SessionSetting(
+                        session_id=session_id,
+                        section="text",
+                        value_json={"max_sentence_length": 999},
+                    )
+                )
             return resolved
 
         with patch.object(WorkflowService, "resolve_stage", update_before_enqueue):
             response = self.client.post(
                 f"/api/v1/sessions/{session_id}/stages/generate_audio/run",
-                json={"text": {"max_sentence_length": 321}}, headers=self.headers,
+                json={"text": {"max_sentence_length": 321}},
+                headers=self.headers,
             )
         self.assertEqual(202, response.status_code, response.get_json())
         payload = response.get_json()["payload_json"]
@@ -519,7 +532,10 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         self.assertEqual(321, payload["resolved_settings_snapshot"]["text"]["max_sentence_length"])
         self.assertEqual(321, payload["stage_settings"]["prepare_text"]["max_sentence_length"])
         with self.extension["database"].session() as reader:
-            self.assertEqual(999, reader.get(SessionSetting, (session_id, "text")).value_json["max_sentence_length"])
+            self.assertEqual(
+                999,
+                reader.get(SessionSetting, (session_id, "text")).value_json["max_sentence_length"],
+            )
             self.assertEqual(payload, reader.get(Job, response.get_json()["id"]).payload_json)
 
     def test_plan_still_rejects_edits_committed_during_snapshot_resolution(self):
@@ -529,7 +545,9 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         changed = False
 
         def update_once(
-            *args, _read_context=None, _service_config_cache=None,
+            *args,
+            _read_context=None,
+            _service_config_cache=None,
         ):
             db_session, target, section, workspace_id = args[-4:]
             nonlocal changed
@@ -544,31 +562,33 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             if target == session_id and not changed:
                 changed = True
                 with database.session() as writer:
-                    writer.add(SessionSetting(
-                        session_id=session_id, section="text",
-                        value_json={"max_sentence_length": 999},
-                    ))
+                    writer.add(
+                        SessionSetting(
+                            session_id=session_id,
+                            section="text",
+                            value_json={"max_sentence_length": 999},
+                        )
+                    )
             return result
 
         with patch.object(WorkspaceSettingsService, "_get_in_workspace", update_once):
             response = self.client.post(
                 f"/api/v1/sessions/{session_id}/workflow-plans",
-                json={"target_stage": "generate_audio"}, headers=self.headers,
+                json={"target_stage": "generate_audio"},
+                headers=self.headers,
             )
         self.assertEqual(409, response.status_code, response.get_json())
         self.assertEqual("planning_conflict", response.get_json()["error"]["code"])
         self.assertEqual(0, self._job_count())
         with database.session() as reader:
-            self.assertEqual(0, reader.scalar(select(func.count()).select_from(WorkflowExecutionPlan)))
+            self.assertEqual(
+                0, reader.scalar(select(func.count()).select_from(WorkflowExecutionPlan))
+            )
 
     def test_plan_is_reviewable_canonical_and_execute_once(self):
         session_id, _artifact_id, _asset_id = self._ready_session()
         plan = self._plan(session_id)
-        public_plan = {
-            key: value
-            for key, value in plan.items()
-            if key != "plan_digest"
-        }
+        public_plan = {key: value for key, value in plan.items() if key != "plan_digest"}
 
         self.assertEqual(
             plan["plan_digest"],
@@ -612,7 +632,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         )
 
     def test_what_was_put_back_binds_only_a_plan_that_cleans(self):
-        from pandrator.web.source_left_out import choice_for, set_choices
+        from pandrator.web.sources.source_left_out import choice_for, set_choices
 
         session_id, _artifact_id, _asset_id = self._ready_session()
 
@@ -676,9 +696,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             translation = db_session.get(Artifact, translation_id)
             assert translation is not None
             source_id = str(translation.metadata_json["source_artifact_id"])
-        correction_path = (
-            Path(self.temporary.name) / f"plan-correction-{self.source_counter}.srt"
-        )
+        correction_path = Path(self.temporary.name) / f"plan-correction-{self.source_counter}.srt"
         self.source_counter += 1
         correction_path.write_text(
             "1\n00:00:00,000 --> 00:00:01,000\nHello!\n",
@@ -717,9 +735,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
                 "correction": True,
             }
             outcome.value_json = value
-            selection = db_session.get(
-                SessionStageSelection, (session_id, "correct")
-            )
+            selection = db_session.get(SessionStageSelection, (session_id, "correct"))
             if selection is None:
                 db_session.add(
                     SessionStageSelection(
@@ -821,14 +837,10 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         self.assertEqual("optimize_tts", history.get_json()["stage_key"])
 
         voiceover_id, _translation_id = self._voiceover_session_with_translation()
-        plan = self._plan(
-            voiceover_id, target_stage="optimize_document", continuation=False
-        )
+        plan = self._plan(voiceover_id, target_stage="optimize_document", continuation=False)
 
         self.assertEqual("optimize_tts", plan["target_stage"])
-        self.assertEqual(
-            ["optimize_tts"], [step["stage"] for step in plan["ordered_steps"]]
-        )
+        self.assertEqual(["optimize_tts"], [step["stage"] for step in plan["ordered_steps"]])
 
     def _optimised_result(self, session_id, translation_id):
         path = Path(self.temporary.name) / f"plan-optimised-{self.source_counter}.srt"
@@ -849,11 +861,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         """A voiceover session whose translation is optimised for speech."""
 
         session_id, translation_id = self._voiceover_session_with_translation()
-        flag = (
-            "llm_tts_document_optimization"
-            if timing == "document"
-            else "llm_tts_optimization"
-        )
+        flag = "llm_tts_document_optimization" if timing == "document" else "llm_tts_optimization"
         with self.extension["database"].session() as db_session:
             outcome = db_session.get(OutcomePlan, session_id)
             value = dict(outcome.value_json)
@@ -1099,9 +1107,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
 
         by_stage = {step["stage"]: step for step in plan["ordered_steps"]}
         self.assertEqual("reuse_if_unchanged", by_stage["translate"]["decision"])
-        self.assertEqual(
-            "current_settings_unavailable", by_stage["translate"]["reuse_basis"]
-        )
+        self.assertEqual("current_settings_unavailable", by_stage["translate"]["reuse_basis"])
         self.assertIn(
             "Prerequisite stage 'translate' is reused, but its settings could not be "
             "compared with the current configuration. Include 'translate' in "
@@ -1123,9 +1129,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         self.assertEqual("builtin", effective["video_tail_extension_policy"]["origin"])
         self.assertEqual("builtin", effective["synchronization_speed"]["origin"])
         self.assertEqual(1.15, effective["synchronization_speed"]["effective"])
-        self.assertFalse(
-            [item for item in plan["warnings"] if "soundtrack" in item]
-        )
+        self.assertFalse([item for item in plan["warnings"] if "soundtrack" in item])
 
         with self.extension["database"].session() as db_session:
             db_session.add(
@@ -1159,9 +1163,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             {"effective": "mixed", "origin": "run_override"},
             requested["settings"]["effective"]["audio_mode"],
         )
-        self.assertFalse(
-            [item for item in requested["warnings"] if "soundtrack" in item]
-        )
+        self.assertFalse([item for item in requested["warnings"] if "soundtrack" in item])
 
     def test_export_plan_refuses_a_no_run_export_with_another_format(self):
         session_id, _artifact_id, _asset_id = self._ready_session(
@@ -1169,9 +1171,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         )
         path = Path(self.temporary.name) / "narration.m4b"
         path.write_bytes(b"synthetic narration")
-        ArtifactService(
-            self.extension["database"], self.extension["paths"]
-        ).register(
+        ArtifactService(self.extension["database"], self.extension["paths"]).register(
             path,
             kind="audio",
             role="assembled_audio",
@@ -1202,9 +1202,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
                     overrides={"audio": {"synchronization_speed": speed}},
                     continuation=False,
                 )
-                warnings = [
-                    item for item in plan["warnings"] if "rushed" in item
-                ]
+                warnings = [item for item in plan["warnings"] if "rushed" in item]
                 self.assertEqual([], warnings)
         for speed, expected in ((1.21, "1.21"), (130, "130")):
             with self.subTest(speed=speed):
@@ -1259,17 +1257,16 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         plan = self._plan(session_id, target_stage="transcribe")
         effective = plan["settings"]["effective"]
 
-        self.assertEqual(
-            {"effective": "moss", "origin": "global"}, effective["stt_engine"]
-        )
+        self.assertEqual({"effective": "moss", "origin": "global"}, effective["stt_engine"])
         self.assertEqual("global", effective["stt_model_quantization"]["origin"])
         self.assertIn("stt_language", effective)
         self.assertTrue(
             [
                 item
                 for item in plan["warnings"]
-                if item.startswith("Speech recognition will use moss, inherited from "
-                                   "the global settings")
+                if item.startswith(
+                    "Speech recognition will use moss, inherited from the global settings"
+                )
             ],
             plan["warnings"],
         )
@@ -1296,9 +1293,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             {"effective": "parakeet", "origin": "session_override"},
             plan["settings"]["effective"]["stt_engine"],
         )
-        self.assertFalse(
-            [item for item in plan["warnings"] if "Speech recognition" in item]
-        )
+        self.assertFalse([item for item in plan["warnings"] if "Speech recognition" in item])
 
     def test_transcribe_readiness_also_covers_an_explicit_rerun(self):
         session_id, _artifact_id, _asset_id = self._ready_session(
@@ -1323,8 +1318,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         }
 
         with patch(
-            "pandrator.logic.dubbing.transcription_readiness."
-            "diagnose_transcription_readiness",
+            "pandrator.logic.dubbing.transcription_readiness.diagnose_transcription_readiness",
             return_value=missing,
         ):
             plan = self._plan(
@@ -1389,11 +1383,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         stages = [
             {
                 **stage,
-                "status": (
-                    "completed"
-                    if stage["key"] == "generate_audio"
-                    else stage["status"]
-                ),
+                "status": ("completed" if stage["key"] == "generate_audio" else stage["status"]),
                 "selected_artifact_id": (
                     "ready-generation"
                     if stage["key"] == "generate_audio"
@@ -1411,9 +1401,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             plan = self._plan(session_id, target_stage="export")
 
         by_stage = {step["stage"]: step for step in plan["ordered_steps"]}
-        self.assertEqual(
-            "reuse_if_unchanged", by_stage["generate_audio"]["decision"]
-        )
+        self.assertEqual("reuse_if_unchanged", by_stage["generate_audio"]["decision"])
         self.assertNotIn("estimated_seconds", by_stage["generate_audio"])
         self.assertNotIn("estimate_basis", by_stage["generate_audio"])
         self.assertIn(
@@ -1444,23 +1432,19 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         calls = []
 
         def tally(reusable):
-            def history(_database, _session_id, *, revision_ids, limit):
-                calls.append(revision_ids)
+            def detail(_database, _session_id, revision_id):
+                calls.append([revision_id])
                 return {
-                    "items": [
-                        {"active_segment_count": 21, "reusable_segment_count": reusable}
-                    ]
+                    "revision": {"active_segment_count": 21, "reusable_segment_count": reusable}
                 }
 
-            return history
+            return detail
 
         def warnings_for(reusable, overrides=None):
             with patch(
-                "pandrator.web.generation_review.revision_history", tally(reusable)
+                "pandrator.web.generation.generation_review.revision_detail", tally(reusable)
             ):
-                plan = self._plan(
-                    session_id, target_stage="generate_audio", overrides=overrides
-                )
+                plan = self._plan(session_id, target_stage="generate_audio", overrides=overrides)
             self.assertEqual("run", plan["ordered_steps"][-1]["decision"])
             return [item for item in plan["warnings"] if "reusable take" in item]
 
@@ -1497,9 +1481,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
 
         for arguments in ({}, {"rerun_stages": ["generate_audio"]}):
             with self.subTest(**arguments):
-                error = self._plan_error(
-                    session_id, target_stage="export", **arguments
-                )
+                error = self._plan_error(session_id, target_stage="export", **arguments)
                 self.assertEqual("export_excludes_generation", error["code"])
                 # Nothing was generated yet, so keeping it is no route.
                 self.assertEqual(
@@ -1567,9 +1549,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         )
 
         # The audio read is best effort; the refusal does not depend on it.
-        with patch.object(
-            WorkflowExecutionPlanService, "_export_audio_version", return_value=None
-        ):
+        with patch.object(WorkflowExecutionPlanService, "_export_audio_version", return_value=None):
             unread = self._plan_error(
                 session_id,
                 target_stage="export",
@@ -1584,13 +1564,9 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             overrides={"output": output},
             continuation=False,
         )
-        self.assertNotIn(
-            "generate_audio", [step["stage"] for step in direct["ordered_steps"]]
-        )
+        self.assertNotIn("generate_audio", [step["stage"] for step in direct["ordered_steps"]])
         self.assertEqual("named", direct["export_audio"]["status"])
-        self.assertEqual(
-            artifact_id, direct["export_audio"]["version"]["artifact_id"]
-        )
+        self.assertEqual(artifact_id, direct["export_audio"]["version"]["artifact_id"])
 
     def test_generate_audio_plan_warns_about_an_inherited_unverified_route(self):
         session_id, _artifact_id, _asset_id = self._ready_session(
@@ -1619,8 +1595,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             [
                 item
                 for item in plan["warnings"]
-                if "was inherited from the global settings and is not verified for ja"
-                in item
+                if "was inherited from the global settings and is not verified for ja" in item
             ],
             plan["warnings"],
         )
@@ -1634,12 +1609,12 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             "defaults.tts",
             {"service": "openai", "model": "tts-1", "voice": "alloy", "language": "en"},
         )
-        with patch(
-            "pandrator.logic.tts_model_lifecycle._today", return_value=date(2027, 1, 7)
-        ):
+        with patch("pandrator.logic.tts_model_lifecycle._today", return_value=date(2027, 1, 7)):
             plan = self._plan(session_id, target_stage="generate_audio")
 
-        self.assertEqual("supported", plan["settings"]["effective"]["language_support"]["effective"])
+        self.assertEqual(
+            "supported", plan["settings"]["effective"]["language_support"]["effective"]
+        )
         self.assertEqual(
             1,
             sum(
@@ -1677,9 +1652,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
                 ),
             ):
                 self._set_global_setting("defaults.tts", {**saved, "language": "en"})
-                plan = self._plan(
-                    session_id, target_stage="generate_audio", overrides=overrides
-                )
+                plan = self._plan(session_id, target_stage="generate_audio", overrides=overrides)
                 self.assertEqual(
                     warned,
                     any("shutdown date for tts-1" in item for item in plan["warnings"]),
@@ -1717,14 +1690,12 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
                     _flat_speech_override_of(overrides, resolved.payload),
                 )
 
-        effective = self._plan(
-            session_id, target_stage="generate_audio", overrides=override
-        )["settings"]["effective"]
+        effective = self._plan(session_id, target_stage="generate_audio", overrides=override)[
+            "settings"
+        ]["effective"]
         self.assertEqual("ja", effective["language_support"]["language"])
         for key, value in override.items():
-            self.assertEqual(
-                {"effective": value, "origin": "run_override"}, effective[key]
-            )
+            self.assertEqual({"effective": value, "origin": "run_override"}, effective[key])
 
     def test_generate_audio_plan_keeps_quiet_when_the_session_chooses_the_route(self):
         session_id, _artifact_id, _asset_id = self._ready_session(
@@ -1758,9 +1729,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
 
         self.assertEqual("session_override", effective["service"]["origin"])
         self.assertEqual("unverified", effective["language_support"]["effective"])
-        self.assertFalse(
-            [item for item in plan["warnings"] if "speech route" in item]
-        )
+        self.assertFalse([item for item in plan["warnings"] if "speech route" in item])
 
     def test_export_plan_does_not_warn_about_dubbing_without_source_audio(self):
         session_id, _artifact_id, _asset_id = self._ready_session(
@@ -1783,9 +1752,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             {"effective": "dubbing_only", "origin": "clamped"},
             plan["settings"]["effective"]["audio_mode"],
         )
-        self.assertFalse(
-            [item for item in plan["warnings"] if "soundtrack" in item]
-        )
+        self.assertFalse([item for item in plan["warnings"] if "soundtrack" in item])
 
     def test_export_plan_reads_the_resolved_snapshot_of_the_planned_run(self):
         session_id, _artifact_id, _asset_id = self._ready_session(
@@ -1818,9 +1785,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             {},
             ResolvedWorkflowStage(
                 job_kind="export.create",
-                payload={
-                    "resolved_settings_snapshot": {"output": {"audio_mode": "preserve"}}
-                },
+                payload={"resolved_settings_snapshot": {"output": {"audio_mode": "preserve"}}},
                 resource_keys=(),
                 session_revision=1,
                 workflow_kind="voiceover",
@@ -1869,7 +1834,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
     ):
         """Create a completed run plus the assembly an export plan will reuse."""
 
-        from pandrator.web.workspace import expected_output_assembly_snapshot
+        from pandrator.web.exports.output_assembly import expected_output_assembly_snapshot
 
         database = self.extension["database"]
         with database.session() as db_session:
@@ -1918,9 +1883,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
                 kind="audio",
                 role="assembled_audio",
                 relative_path=f"timing-assembly-{run_id}.wav",
-                content_hash=hashlib.sha256(
-                    f"timing-assembly-{run_id}".encode()
-                ).hexdigest(),
+                content_hash=hashlib.sha256(f"timing-assembly-{run_id}".encode()).hexdigest(),
                 state="current",
             )
             db_session.add(artifact)
@@ -1932,9 +1895,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
                     status="completed",
                     artifact_id=artifact.id,
                     settings_json={
-                        "resolved": expected_output_assembly_snapshot(
-                            db_session, run, snapshot
-                        ),
+                        "resolved": expected_output_assembly_snapshot(db_session, run, snapshot),
                         "plan_revision_id": run.plan_revision_id,
                         "duration_ms": duration_ms,
                         "synchronization": synchronization,
@@ -1967,7 +1928,8 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             duration_ms=2_000,
             timing_drift=stored_drift,
         )
-        plan = self._plan(            session_id,
+        plan = self._plan(
+            session_id,
             target_stage="export",
             overrides={
                 "output": {
@@ -1984,11 +1946,9 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         self.assertEqual(stored_drift, speech_timing["timing_drift"])
         self.assertEqual(
             "reuse_if_unchanged",
-            next(
-                step
-                for step in plan["ordered_steps"]
-                if step["stage"] == "assemble_audio"
-            )["decision"],
+            next(step for step in plan["ordered_steps"] if step["stage"] == "assemble_audio")[
+                "decision"
+            ],
         )
         self.assertEqual(
             [
@@ -2000,7 +1960,11 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
                 "inside speech blocks that merge several cues. Timing repair "
                 "(repair-timing) splits and regenerates such blocks.",
             ],
-            [warning for warning in plan["warnings"] if warning.startswith("Speech drifts") or "subtitle cues appear" in warning],
+            [
+                warning
+                for warning in plan["warnings"]
+                if warning.startswith("Speech drifts") or "subtitle cues appear" in warning
+            ],
         )
 
     def test_export_plan_computes_metrics_for_an_older_assembly(self):
@@ -2040,9 +2004,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         self.assertIsNone(drift["late_cues"])
         self.assertIsNone(drift["worst_cue_lag_ms"])
         self.assertIsNone(drift["cues"])
-        self.assertTrue(
-            any(warning.startswith("Speech drifts") for warning in plan["warnings"])
-        )
+        self.assertTrue(any(warning.startswith("Speech drifts") for warning in plan["warnings"]))
 
     def test_export_plan_predicts_the_tail_outcome(self):
         cases = [
@@ -2067,7 +2029,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
                     duration_ms=duration_ms,
                 )
                 with patch(
-                    "pandrator.web.soundtrack_export.probe_soundtrack_media",
+                    "pandrator.web.exports.soundtrack_export.probe_soundtrack_media",
                     return_value={
                         "video_duration": 2.0,
                         "duration": 2.0,
@@ -2157,7 +2119,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         }
         run_id = self._assembly_for_plan(session_id, output, duration_ms=2_600)
         with patch(
-            "pandrator.web.soundtrack_export.probe_soundtrack_media",
+            "pandrator.web.exports.soundtrack_export.probe_soundtrack_media",
             return_value={
                 "duration": 2.0,
                 "video_duration": None,
@@ -2187,16 +2149,14 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             ],
             [warning for warning in plan["warnings"] if "past the end" in warning],
         )
-        export_step = next(
-            step for step in plan["ordered_steps"] if step["stage"] == "export"
-        )
+        export_step = next(step for step in plan["ordered_steps"] if step["stage"] == "export")
         # No frame is held, so the plan promises no frozen tail.
         self.assertNotIn("tail_extension", export_step)
 
     def test_export_plan_measures_the_tail_against_the_rendered_recording(self):
         """A cut session renders its edited media, which is shorter than the source."""
 
-        from pandrator.web import workflow_resolution as resolution_module
+        from pandrator.web.workflow import workflow_resolution as resolution_module
 
         session_id, source_id, _asset_id = self._ready_session(
             workflow_kind="voiceover",
@@ -2216,9 +2176,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         build_contract = resolution_module.build_export_contract
 
         def contract_for_the_render(*, workflow_kind, settings, source):
-            contract = build_contract(
-                workflow_kind=workflow_kind, settings=settings, source=source
-            )
+            contract = build_contract(workflow_kind=workflow_kind, settings=settings, source=source)
             return {**contract, "source_artifact_id": edited.id}
 
         def probe(path, **_kwargs):
@@ -2231,12 +2189,10 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             "audio_mode": "mixed",
             "video_tail_extension_policy": "ask",
         }
-        with patch.object(
-            resolution_module, "build_export_contract", contract_for_the_render
-        ):
+        with patch.object(resolution_module, "build_export_contract", contract_for_the_render):
             run_id = self._assembly_for_plan(session_id, output, duration_ms=1_900)
             with patch(
-                "pandrator.web.soundtrack_export.probe_soundtrack_media",
+                "pandrator.web.exports.soundtrack_export.probe_soundtrack_media",
                 side_effect=probe,
             ):
                 plan = self._plan(
@@ -2336,9 +2292,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         self.assertTrue(version["active_revision"])
         self.assertTrue(version["assembled_at"])
         self.assertNotIn("relative_path", str(export_audio))
-        self.assertEqual(
-            400, plan["speech_timing"]["timing_drift"]["worst_block_lag_ms"]
-        )
+        self.assertEqual(400, plan["speech_timing"]["timing_drift"]["worst_block_lag_ms"])
 
     def test_a_no_run_export_plan_runs_only_the_assembly_it_measured(self):
         """A replaced or removed assembly is refused, not rendered unreviewed."""
@@ -2373,9 +2327,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
                     stored = db_session.get(WorkflowExecutionPlan, plan["plan_id"])
                     self.assertEqual(
                         artifact_id,
-                        stored.plan_json["_execution"]["payload"][
-                            "expected_assembly_artifact_id"
-                        ],
+                        stored.plan_json["_execution"]["payload"]["expected_assembly_artifact_id"],
                     )
                 change(session_id, artifact_id)
                 response = self._execute(plan, key=f"no-run-assembly-{name}")
@@ -2392,9 +2344,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         )
         self._assembly_for_plan(session_id, output)
         artifact_id, _assembly_id = self._current_takes_assembly(session_id)
-        with patch.object(
-            WorkflowExecutionPlanService, "_export_speech_timing", return_value=None
-        ):
+        with patch.object(WorkflowExecutionPlanService, "_export_speech_timing", return_value=None):
             plan = self._plan(
                 session_id,
                 target_stage="export",
@@ -2657,7 +2607,8 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
                 source_generation_run_id=run_id,
                 status="completed",
                 settings_snapshot_json={
-                    **root.settings_snapshot_json, EARLY_REPAIR_MARKER_KEY: run_id,
+                    **root.settings_snapshot_json,
+                    EARLY_REPAIR_MARKER_KEY: run_id,
                 },
             )
             db_session.add(repaired)
@@ -2666,11 +2617,15 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
 
         # A run that voiced passages again into the first one, before the repair.
         before_id = self._extra_run(
-            run_id, sequence_number=2, operation="regenerate",
+            run_id,
+            sequence_number=2,
+            operation="regenerate",
             output_generation_run_id=run_id,
         )
         for chosen_id, successor in (
-            (run_id, repaired_id), (repaired_id, None), (before_id, repaired_id),
+            (run_id, repaired_id),
+            (repaired_id, None),
+            (before_id, repaired_id),
         ):
             with self.subTest(chosen=chosen_id):
                 plan = self._plan(
@@ -2697,13 +2652,9 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             version = plan["export_audio"]["version"]
             self.assertEqual(run_id, version["generation_run_id"])
             self.assertEqual(repaired_id, version["repaired_generation_run_id"])
-            self.assertEqual(
-                1, len([text for text in plan["warnings"] if repaired_id in text])
-            )
+            self.assertEqual(1, len([text for text in plan["warnings"] if repaired_id in text]))
 
-            with patch.object(
-                GenerationHistoryReader, "repair_result", side_effect=RuntimeError
-            ):
+            with patch.object(GenerationHistoryReader, "repair_result", side_effect=RuntimeError):
                 unread = self._plan(
                     session_id,
                     target_stage="export",
@@ -2718,7 +2669,10 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         # Voiced again after the repair, which is without those passages. What
         # a run voiced before it failed counts too.
         after_id = self._extra_run(
-            run_id, sequence_number=4, operation="regenerate", status="failed",
+            run_id,
+            sequence_number=4,
+            operation="regenerate",
+            status="failed",
             output_generation_run_id=run_id,
         )
         for chosen_id in (run_id, before_id):
@@ -2729,9 +2683,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
                     overrides={"output": {**output, "generation_run_id": chosen_id}},
                     continuation=False,
                 )
-                self.assertIsNone(
-                    plan["export_audio"]["chosen_run"]["repaired_generation_run_id"]
-                )
+                self.assertIsNone(plan["export_audio"]["chosen_run"]["repaired_generation_run_id"])
         with self.extension["database"].session() as db_session:
             db_session.delete(db_session.get(GenerationRun, after_id))
 
@@ -2742,7 +2694,8 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
                 db_session.get(GenerationRun, repaired_id).plan_revision_id,
             )
             revision.operation_json = {
-                **revision.operation_json, "repair_status": "not_applied",
+                **revision.operation_json,
+                "repair_status": "not_applied",
             }
         for chosen_id in (run_id, repaired_id):
             with self.subTest(rejected=chosen_id):
@@ -2752,9 +2705,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
                     overrides={"output": {**output, "generation_run_id": chosen_id}},
                     continuation=False,
                 )
-                self.assertIsNone(
-                    plan["export_audio"]["chosen_run"]["repaired_generation_run_id"]
-                )
+                self.assertIsNone(plan["export_audio"]["chosen_run"]["repaired_generation_run_id"])
 
     def _extra_run(self, run_id, **fields):
         """A second run on the revision of ``run_id``."""
@@ -2775,7 +2726,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
     def _finalized_regenerate_into(self, output_run_id, *, sequence_number, declined=0):
         """A regenerate settled by the real finalization, as 0.16 writes it."""
 
-        from pandrator.web.workflow_generation_finalization import (
+        from pandrator.web.generation.workflow_generation_finalization import (
             finalize_generation_run,
         )
 
@@ -2808,9 +2759,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         )
         output = {"export_mode": "media", "audio_mode": "mixed"}
         output_run_id = self._assembly_for_plan(session_id, output)
-        first_id, first_status = self._finalized_regenerate_into(
-            output_run_id, sequence_number=2
-        )
+        first_id, first_status = self._finalized_regenerate_into(output_run_id, sequence_number=2)
         self.assertEqual("completed", first_status)
 
         def chosen_for(run_id):
@@ -2878,7 +2827,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
                 # Reading a recast side needs its pinned takes; the choice of
                 # side is what is under test, so the assembly lookup is stubbed.
                 with patch(
-                    "pandrator.web.workspace.find_matching_output_assembly",
+                    "pandrator.web.exports.output_assembly.find_matching_output_assembly",
                     return_value=(None, {}, ""),
                 ):
                     plan = self._plan(
@@ -2934,9 +2883,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         _first, second_id = self._current_takes_assembly(
             session_id, revision_number=2, name="second"
         )
-        _third, third_id = self._current_takes_assembly(
-            session_id, revision_number=3, name="third"
-        )
+        _third, third_id = self._current_takes_assembly(session_id, revision_number=3, name="third")
         with self.extension["database"].session() as db_session:
             generation_plan = db_session.scalar(
                 select(GenerationPlan).where(GenerationPlan.session_id == session_id)
@@ -2963,17 +2910,13 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         self.assertIsNone(export_audio["version"])
         candidates = export_audio["candidates"]
         self.assertEqual(3, len(candidates))
-        self.assertTrue(
-            {second_id, third_id} <= {item["assembly_id"] for item in candidates}
-        )
+        self.assertTrue({second_id, third_id} <= {item["assembly_id"] for item in candidates})
         self.assertEqual(
             sorted((item["assembled_at"] for item in candidates), reverse=True),
             [item["assembled_at"] for item in candidates],
         )
         self.assertFalse(any(item["active_revision"] for item in candidates))
-        self.assertEqual(
-            {1, 2, 3}, {item["plan_revision_number"] for item in candidates}
-        )
+        self.assertEqual({1, 2, 3}, {item["plan_revision_number"] for item in candidates})
         # Nothing is measured when the export cannot tell which one to use.
         self.assertIsNone(plan["speech_timing"])
 
@@ -3008,7 +2951,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             duration_ms=30_000,
         )
         with patch(
-            "pandrator.web.soundtrack_export.probe_soundtrack_media",
+            "pandrator.web.exports.soundtrack_export.probe_soundtrack_media",
             side_effect=AssertionError("an unmatched timeline is not measured"),
         ):
             plan = self._plan(
@@ -3039,7 +2982,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             duration_ms=30_000,
         )
         with patch(
-            "pandrator.web.soundtrack_export.probe_soundtrack_media",
+            "pandrator.web.exports.soundtrack_export.probe_soundtrack_media",
             side_effect=ValueError("The recording duration could not be determined."),
         ):
             plan = self._plan(
@@ -3057,9 +3000,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
 
         tail = plan["speech_timing"]["tail"]
         self.assertFalse(tail["checked"])
-        self.assertEqual(
-            "The source recording's duration could not be probed.", tail["reason"]
-        )
+        self.assertEqual("The source recording's duration could not be probed.", tail["reason"])
         self.assertEqual(
             [],
             [
@@ -3116,9 +3057,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         self.assertEqual(run_id, plan["export_audio"]["chosen_run"]["generation_run_id"])
         self.assertIsNone(plan["export_audio"]["chosen_run"]["assembly_id"])
         self.assertIsNone(plan["export_audio"]["chosen_run"]["assembled_at"])
-        export_step = next(
-            step for step in plan["ordered_steps"] if step["stage"] == "export"
-        )
+        export_step = next(step for step in plan["ordered_steps"] if step["stage"] == "export")
         self.assertNotIn("tail_extension", export_step)
 
     def test_export_plan_fingerprints_the_effective_settings_block(self):
@@ -3128,9 +3067,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         )
 
         plan = self._plan(session_id, target_stage="export", continuation=False)
-        public_plan = {
-            key: value for key, value in plan.items() if key != "plan_digest"
-        }
+        public_plan = {key: value for key, value in plan.items() if key != "plan_digest"}
 
         self.assertIn("effective", public_plan["settings"])
         # One plan response: its digest covers the block it returns.
@@ -3187,7 +3124,10 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             path = self.extension["paths"].uploads / f"assembly-export-{role}.srt"
             path.write_text("1\n00:00:00,000 --> 00:00:01,000\nCaption\n", encoding="utf-8")
             self.extension["services"].artifacts.register(
-                path, kind="srt", role=role, session_id=session_id,
+                path,
+                kind="srt",
+                role=role,
+                session_id=session_id,
             )
         with self.extension["database"].session() as db_session:
             generation_plan = GenerationPlan(session_id=session_id)
@@ -3272,17 +3212,13 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             run_id = run.id
 
         output_override["generation_run_id"] = run_id
-        resolved, _settings_hash = WorkspaceSettingsService(
-            self.extension["database"]
-        ).resolve(
+        resolved, _settings_hash = WorkspaceSettingsService(self.extension["database"]).resolve(
             session_id,
             sections=["audio", "output"],
             run_override={"output": output_override},
         )
         with self.extension["database"].session() as db_session:
-            artifact_ownership = resolve_artifact_ownership(
-                db_session, session_id=session_id
-            )
+            artifact_ownership = resolve_artifact_ownership(db_session, session_id=session_id)
             deleted = Artifact(
                 session_id=session_id,
                 workspace_id=artifact_ownership.workspace_id,
@@ -3315,9 +3251,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             continuation=False,
         )
 
-        assemble = next(
-            item for item in plan["ordered_steps"] if item["stage"] == "assemble_audio"
-        )
+        assemble = next(item for item in plan["ordered_steps"] if item["stage"] == "assemble_audio")
         self.assertEqual("run", assemble["decision"])
         self.assertEqual("ready", assemble["current_status"])
         self.assertIsNone(assemble["artifact_id"])
@@ -3350,9 +3284,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             )
             db_session.add(run)
             db_session.flush()
-            artifact_ownership = resolve_artifact_ownership(
-                db_session, session_id=session_id
-            )
+            artifact_ownership = resolve_artifact_ownership(db_session, session_id=session_id)
             artifact = Artifact(
                 session_id=session_id,
                 workspace_id=artifact_ownership.workspace_id,
@@ -3369,7 +3301,9 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
                 generation_run_id=run.id,
                 status="completed",
                 artifact_id=artifact.id,
-                settings_json={"resolved": {"speech_boundaries": {"one": {"silence_after_ms": 10}}}},
+                settings_json={
+                    "resolved": {"speech_boundaries": {"one": {"silence_after_ms": 10}}}
+                },
                 settings_hash="same-material-hash",
             )
             db_session.add(assembly)
@@ -3378,13 +3312,9 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             assembly_id = assembly.id
 
         with database.session() as db_session:
-            before = WorkflowExecutionPlanService._state_fingerprint(
-                db_session, session_id
-            )
+            before = WorkflowExecutionPlanService._state_fingerprint(db_session, session_id)
             run = db_session.get(GenerationRun, run_id)
-            run.settings_snapshot_json = {
-                "speech_boundaries": {"one": {"silence_after_ms": 20}}
-            }
+            run.settings_snapshot_json = {"speech_boundaries": {"one": {"silence_after_ms": 20}}}
         with database.session() as db_session:
             after_run_change = WorkflowExecutionPlanService._state_fingerprint(
                 db_session, session_id
@@ -3468,11 +3398,9 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
                 workflow_kind=workflow_kind,
                 suffix=suffix,
             ):
-                session_id, _artifact_id, _asset_id = (
-                    self._ready_session(
-                        workflow_kind=workflow_kind,
-                        suffix=suffix,
-                    )
+                session_id, _artifact_id, _asset_id = self._ready_session(
+                    workflow_kind=workflow_kind,
+                    suffix=suffix,
                 )
                 plan = self._plan(
                     session_id,
@@ -3557,9 +3485,13 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         ):
             setting = db_session.get(SessionSetting, (session_id, "tts"))
             if setting is None:
-                db_session.add(SessionSetting(
-                    session_id=session_id, section="tts", value_json={"speed": 1.01},
-                ))
+                db_session.add(
+                    SessionSetting(
+                        session_id=session_id,
+                        section="tts",
+                        value_json={"speed": 1.01},
+                    )
+                )
             else:
                 setting.value_json = {**setting.value_json, "speed": 1.01}
                 setting.revision += 1
@@ -3575,9 +3507,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             with self.subTest(change=name):
                 session_id, artifact_id, asset_id = self._ready_session()
                 plan = self._plan(session_id)
-                with self.extension[
-                    "database"
-                ].immediate_session() as db_session:
+                with self.extension["database"].immediate_session() as db_session:
                     mutation(
                         db_session,
                         session_id,
@@ -3609,7 +3539,10 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         path = Path(self.temporary.name) / filename
         path.write_text("1\n00:00:00,000 --> 00:00:01,000\nHello\n", encoding="utf-8")
         return self.extension["artifacts"].register(
-            path, kind=kind, role=role, session_id=session_id,
+            path,
+            kind=kind,
+            role=role,
+            session_id=session_id,
         )
 
     def _export_artifact(self, session_id):
@@ -3645,7 +3578,8 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
 
     def test_two_subtitle_export_plans_both_execute_back_to_back(self):
         session_id, _artifact_id, _asset_id = self._ready_session(
-            workflow_kind="subtitles", suffix="srt",
+            workflow_kind="subtitles",
+            suffix="srt",
         )
         srt_plan = self._sibling_export_plan(session_id, "srt")
         vtt_plan = self._sibling_export_plan(session_id, "vtt")
@@ -3664,7 +3598,8 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
 
     def test_an_audio_export_plan_survives_the_assembly_its_sibling_built(self):
         session_id, _artifact_id, _asset_id = self._ready_session(
-            workflow_kind="voiceover", suffix="mp4",
+            workflow_kind="voiceover",
+            suffix="mp4",
         )
         with self.extension["database"].session() as db_session:
             generation_plan = GenerationPlan(session_id=session_id)
@@ -3715,7 +3650,9 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         # Write what that execution publishes: the assembly row, its published
         # audio artifact, and the export file itself.
         assembled = self._publish(
-            session_id, role="assembled_audio", filename="sibling-assembly.wav",
+            session_id,
+            role="assembled_audio",
+            filename="sibling-assembly.wav",
             kind="audio",
         )
         with self.extension["database"].session() as db_session:
@@ -3738,23 +3675,27 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         def settings_change(db_session, session_id, _artifact_id, _asset_id):
             setting = db_session.get(SessionSetting, (session_id, "output"))
             if setting is None:
-                db_session.add(SessionSetting(
-                    session_id=session_id, section="output",
-                    value_json={"subtitle_format": "vtt"},
-                ))
+                db_session.add(
+                    SessionSetting(
+                        session_id=session_id,
+                        section="output",
+                        value_json={"subtitle_format": "vtt"},
+                    )
+                )
             else:
                 setting.value_json = {**setting.value_json, "subtitle_format": "vtt"}
                 setting.revision += 1
 
         def selection_change(db_session, session_id, artifact_id, _asset_id):
-            selection = db_session.get(
-                SessionStageSelection, (session_id, "translate")
-            )
+            selection = db_session.get(SessionStageSelection, (session_id, "translate"))
             if selection is None:
-                db_session.add(SessionStageSelection(
-                    session_id=session_id, stage_key="translate",
-                    artifact_id=artifact_id,
-                ))
+                db_session.add(
+                    SessionStageSelection(
+                        session_id=session_id,
+                        stage_key="translate",
+                        artifact_id=artifact_id,
+                    )
+                )
             else:
                 selection.revision += 1
 
@@ -3786,7 +3727,8 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         ):
             with self.subTest(change=name):
                 session_id, artifact_id, asset_id = self._ready_session(
-                    workflow_kind="subtitles", suffix="srt",
+                    workflow_kind="subtitles",
+                    suffix="srt",
                 )
                 plan = self._sibling_export_plan(session_id, "srt")
                 with self.extension["database"].immediate_session() as db_session:
@@ -3801,11 +3743,11 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         database = self.extension["database"]
         self._export_artifact(session_id)
         with database.session() as db_session:
-            full = WorkflowExecutionPlanService._state_fingerprint(
-                db_session, session_id
-            )
+            full = WorkflowExecutionPlanService._state_fingerprint(db_session, session_id)
             export = WorkflowExecutionPlanService._state_fingerprint(
-                db_session, session_id, fingerprint_variant=FINGERPRINT_EXPORT,
+                db_session,
+                session_id,
+                fingerprint_variant=FINGERPRINT_EXPORT,
             )
         self.assertNotEqual(full, export)
         response = self._execute(plan, key="non-export-fingerprint")
@@ -3814,23 +3756,26 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
 
     def test_an_export_artifact_does_not_move_an_export_plan_fingerprint(self):
         session_id, _artifact_id, _asset_id = self._ready_session(
-            workflow_kind="subtitles", suffix="srt",
+            workflow_kind="subtitles",
+            suffix="srt",
         )
         plan = self._sibling_export_plan(session_id, "srt")
         database = self.extension["database"]
         with database.session() as db_session:
             before = WorkflowExecutionPlanService._state_fingerprint(
-                db_session, session_id, fingerprint_variant=FINGERPRINT_EXPORT,
+                db_session,
+                session_id,
+                fingerprint_variant=FINGERPRINT_EXPORT,
             )
         self._export_artifact(session_id)
         # A mixed sibling export caches its soundtrack master; that is derived
         # output, not an input this plan reviewed.
-        self._publish(
-            session_id, role="soundtrack_master", filename="soundtrack-master.wav"
-        )
+        self._publish(session_id, role="soundtrack_master", filename="soundtrack-master.wav")
         with database.session() as db_session:
             after = WorkflowExecutionPlanService._state_fingerprint(
-                db_session, session_id, fingerprint_variant=FINGERPRINT_EXPORT,
+                db_session,
+                session_id,
+                fingerprint_variant=FINGERPRINT_EXPORT,
             )
         self.assertEqual(before, after)
         response = self._execute(plan, key="export-artifact-ignored")
@@ -3845,9 +3790,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
                 "overrides": {
                     "tts": {
                         "service": "OpenAI",
-                        "base_url": (
-                            "https://api.openai.com/v1?token=secret"
-                        ),
+                        "base_url": ("https://api.openai.com/v1?token=secret"),
                     }
                 },
             },
@@ -3947,7 +3890,8 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
     def _caption_project(self, *, included_stages=None):
         """A voiceover session whose recogniser and translator are stand-ins."""
         session_id, source_id, _asset_id = self._ready_session(
-            workflow_kind="voiceover", suffix="mp4",
+            workflow_kind="voiceover",
+            suffix="mp4",
             included_stages=included_stages,
         )
         with self.extension["database"].session() as db_session:
@@ -3962,15 +3906,13 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         def stand_in(role, text):
             def handler(payload, progress, cancel_event):
                 ran.append(role)
-                path = (
-                    Path(self.temporary.name)
-                    / f"caption-stand-in-{role}-{len(ran)}.srt"
-                )
-                path.write_text(
-                    f"1\n00:00:00,000 --> 00:00:01,500\n{text}\n", encoding="utf-8"
-                )
+                path = Path(self.temporary.name) / f"caption-stand-in-{role}-{len(ran)}.srt"
+                path.write_text(f"1\n00:00:00,000 --> 00:00:01,500\n{text}\n", encoding="utf-8")
                 artifact = artifacts.register(
-                    path, kind="srt", role=role, session_id=session_id,
+                    path,
+                    kind="srt",
+                    role=role,
+                    session_id=session_id,
                     parent_ids=[payload["source_artifact_id"]],
                     settings=payload.get("settings"),
                     metadata={
@@ -3979,6 +3921,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
                     },
                 )
                 return {"artifact_id": artifact.id}
+
             return handler
 
         registry = dict(handlers.handler_registry)
@@ -3989,16 +3932,14 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             # Nothing may reach a speech service.
             with self.extension["database"].session() as db_session:
                 artifact = db_session.get(Artifact, payload["source_artifact_id"])
-                text = (
-                    self.extension["paths"].root / artifact.relative_path
-                ).read_text(encoding="utf-8")
+                text = (self.extension["paths"].root / artifact.relative_path).read_text(
+                    encoding="utf-8"
+                )
             spoken.append(
                 " ".join(
                     line.strip()
                     for line in text.splitlines()
-                    if line.strip()
-                    and "-->" not in line
-                    and not line.strip().isdigit()
+                    if line.strip() and "-->" not in line and not line.strip().isdigit()
                 )
             )
             return {}
@@ -4025,10 +3966,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         self.fail("The continuation jobs did not finish.")
 
     def _stage_decisions(self, plan) -> dict[str, str]:
-        return {
-            str(step["stage"]): str(step["decision"])
-            for step in plan["ordered_steps"]
-        }
+        return {str(step["stage"]): str(step["decision"]) for step in plan["ordered_steps"]}
 
     def test_captions_saved_as_the_transcription_are_spoken_instead_of_transcribed_again(self):
         session_id, _source_id, ran, spoken, registry = self._caption_project(
@@ -4044,16 +3982,12 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
 
         plan = self._plan(session_id)
 
-        self.assertNotIn(
-            self._stage_decisions(plan).get("transcribe"), {"run", "rerun_explicit"}
-        )
+        self.assertNotIn(self._stage_decisions(plan).get("transcribe"), {"run", "rerun_explicit"})
         response = self._execute(plan, key="captions-kept")
         self.assertEqual(202, response.status_code, response.get_json())
         self._run_caption_jobs(registry)
         self.assertNotIn("transcription", ran)
-        self.assertEqual(
-            ["My careful wording. Second careful line."], spoken
-        )
+        self.assertEqual(["My careful wording. Second careful line."], spoken)
 
     def test_a_transcript_corrected_in_the_browser_is_kept(self):
         session_id, source_id, ran, spoken, registry = self._caption_project(
@@ -4070,9 +4004,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
 
         plan = self._plan(session_id)
 
-        self.assertNotIn(
-            self._stage_decisions(plan).get("transcribe"), {"run", "rerun_explicit"}
-        )
+        self.assertNotIn(self._stage_decisions(plan).get("transcribe"), {"run", "rerun_explicit"})
         response = self._execute(plan, key="edited-transcript-kept")
         self.assertEqual(202, response.status_code, response.get_json())
         self._run_caption_jobs(registry)
@@ -4104,11 +4036,12 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             [{"start_ms": 0, "end_ms": 1500, "text": "My careful wording."}],
         )
         accepted = Path(self.temporary.name) / "accepted-translation.srt"
-        accepted.write_text(
-            "1\n00:00:00,000 --> 00:00:01,500\nAngenommen.\n", encoding="utf-8"
-        )
+        accepted.write_text("1\n00:00:00,000 --> 00:00:01,500\nAngenommen.\n", encoding="utf-8")
         self.extension["artifacts"].register(
-            accepted, kind="srt", role="translation", session_id=session_id,
+            accepted,
+            kind="srt",
+            role="translation",
+            session_id=session_id,
             parent_ids=[review["artifact_id"]],
             metadata={
                 "source_artifact_id": review["artifact_id"],
@@ -4145,9 +4078,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         plan = self._plan(
             session_id,
             target_stage="export",
-            overrides={
-                "output": {"export_mode": "subtitles", "subtitle_format": "srt"}
-            },
+            overrides={"output": {"export_mode": "subtitles", "subtitle_format": "srt"}},
         )
 
         decisions = self._stage_decisions(plan)
@@ -4163,9 +4094,9 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         exported_path = self._latest_artifact(session_id, exported[0])
         self.assertIn(
             "My careful wording.",
-            (
-                self.extension["paths"].root / exported_path.relative_path
-            ).read_text(encoding="utf-8"),
+            (self.extension["paths"].root / exported_path.relative_path).read_text(
+                encoding="utf-8"
+            ),
         )
         self.assertEqual([], spoken)
 
@@ -4174,7 +4105,10 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         path.write_bytes(content)
         kind = path.suffix.lstrip(".")
         artifact = self.extension["artifacts"].register(
-            path, kind=kind, role="upload", session_id=session_id,
+            path,
+            kind=kind,
+            role="upload",
+            session_id=session_id,
             metadata={"original_filename": name},
         )
         asset = self.extension["source_library"].ensure_for_artifact(
@@ -4191,9 +4125,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
                     included_stages=["transcribe", "generate_audio"],
                 )
                 name = order.replace(" ", "-")
-                captions_id, asset_id = self._register_source(
-                    session_id, f"{name}.srt", captions
-                )
+                captions_id, asset_id = self._register_source(session_id, f"{name}.srt", captions)
                 if order == "before the recording":
                     library = self.extension["source_library"]
                     library.attach(session_id, asset_id)
@@ -4233,7 +4165,10 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         replacement = Path(self.temporary.name) / "replacement-recording.mp4"
         replacement.write_bytes(b"a different recording")
         replacement_artifact = self.extension["artifacts"].register(
-            replacement, kind="mp4", role="upload", session_id=session_id,
+            replacement,
+            kind="mp4",
+            role="upload",
+            session_id=session_id,
             metadata={"original_filename": replacement.name},
         )
         library = self.extension["source_library"]
@@ -4246,9 +4181,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
 
         plan = self._plan(session_id)
 
-        self.assertIn(
-            self._stage_decisions(plan).get("transcribe"), {"run", "rerun_explicit"}
-        )
+        self.assertIn(self._stage_decisions(plan).get("transcribe"), {"run", "rerun_explicit"})
 
     def test_rerun_stages_transcribes_over_saved_captions(self):
         session_id, _source_id, _ran, _spoken, _registry = self._caption_project()
@@ -4260,6 +4193,130 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         plan = self._plan(session_id, rerun_stages=["transcribe"])
 
         self.assertEqual("rerun_explicit", self._stage_decisions(plan).get("transcribe"))
+
+    def test_fingerprint_uses_the_six_artifact_columns_and_changes_with_each(self):
+        session_id, _artifact_id, _asset_id = self._ready_session()
+        database = self.extension["database"]
+        with database.session() as db_session:
+            before = WorkflowExecutionPlanService._state_fingerprint(db_session, session_id)
+            artifact = db_session.scalar(
+                select(Artifact)
+                .where(Artifact.session_id == session_id, Artifact.role == "upload")
+                .order_by(Artifact.id)
+            )
+            self.assertIsNotNone(artifact)
+            # Metadata_json is not one of the six fingerprinted columns.
+            artifact.metadata_json = {"large": "x" * 10000}
+        with database.session() as db_session:
+            self.assertEqual(
+                before, WorkflowExecutionPlanService._state_fingerprint(db_session, session_id)
+            )
+        with database.session() as db_session:
+            original = {
+                column: getattr(db_session.get(Artifact, artifact.id), column)
+                for column in (
+                    "role",
+                    "kind",
+                    "state",
+                    "content_hash",
+                    "settings_hash",
+                )
+            }
+        for column, value in (
+            ("role", "prepared_text"),
+            ("kind", "video"),
+            ("state", "stale"),
+            ("content_hash", "new-hash"),
+            ("settings_hash", "new-settings-hash"),
+        ):
+            with database.session() as db_session:
+                setattr(db_session.get(Artifact, artifact.id), column, value)
+            with database.session() as db_session:
+                self.assertNotEqual(
+                    before,
+                    WorkflowExecutionPlanService._state_fingerprint(db_session, session_id),
+                    column,
+                )
+            # Restore the column so each case discriminates on its own.
+            with database.session() as db_session:
+                setattr(db_session.get(Artifact, artifact.id), column, original[column])
+
+    def test_a_language_with_the_subtitles_of_its_original_has_nothing_to_transcribe(self):
+        from pandrator.web.workflow.workflow_resolution import resolve_workflow_stage_in_session
+
+        original, _artifact_id, asset_id = self._ready_session(
+            workflow_kind="subtitles", suffix="srt"
+        )
+        language, _artifact_id, _asset_id = self._ready_session(
+            workflow_kind="subtitles", suffix="mp4"
+        )
+        database = self.extension["database"]
+        with database.immediate_session() as session:
+            # The language works on the file of the original and has none of its own.
+            session.execute(
+                update(SessionSource)
+                .where(SessionSource.session_id == language)
+                .values(source_asset_id=asset_id)
+            )
+        for project in (original, language):
+            with (
+                self.subTest(project=project),
+                database.immediate_session() as session,
+                self.assertRaisesRegex(ValueError, "'transcribe' cannot be run"),
+            ):
+                resolve_workflow_stage_in_session(
+                    database, session, project, "transcribe", {}, continuation=False
+                )
+
+    def test_storing_a_plan_deletes_unconsumed_expired_plans(self):
+        from pandrator.web.db.model_base import utcnow
+
+        session_id, _artifact_id, _asset_id = self._ready_session()
+        database = self.extension["database"]
+        with database.immediate_session() as db_session:
+            stale = WorkflowExecutionPlan(
+                session_id=session_id,
+                principal_subject="owner",
+                target_instance_id="",
+                plan_digest="a" * 64,
+                plan_json={"stale": True},
+                state_fingerprint="b" * 64,
+                expires_at=utcnow() - timedelta(days=2),
+            )
+            consumed = WorkflowExecutionPlan(
+                session_id=session_id,
+                principal_subject="owner",
+                target_instance_id="",
+                plan_digest="c" * 64,
+                plan_json={"consumed": True},
+                state_fingerprint="d" * 64,
+                expires_at=utcnow() - timedelta(days=2),
+                consumed_at=utcnow() - timedelta(minutes=4),
+            )
+            fresh = WorkflowExecutionPlan(
+                session_id=session_id,
+                principal_subject="owner",
+                target_instance_id="",
+                plan_digest="e" * 64,
+                plan_json={"fresh": True},
+                state_fingerprint="f" * 64,
+                expires_at=utcnow() + timedelta(minutes=55),
+            )
+            db_session.add_all([stale, consumed, fresh])
+            db_session.flush()
+            stale_id, consumed_id, fresh_id = stale.id, consumed.id, fresh.id
+        self._plan(session_id)
+        with database.session() as db_session:
+            remaining = set(
+                db_session.scalars(
+                    select(WorkflowExecutionPlan.id).where(
+                        WorkflowExecutionPlan.session_id == session_id
+                    )
+                ).all()
+            )
+        self.assertNotIn(stale_id, remaining)
+        self.assertIn(consumed_id, remaining)
+        self.assertIn(fresh_id, remaining)
 
 
 if __name__ == "__main__":

@@ -14,13 +14,13 @@ import pytest
 from sqlalchemy import select
 
 from pandrator.logic import tts_handler
+from pandrator.logic.media.media_process import MediaProcessCancelled
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.execution_actor import HostActor, execution_actor_scope
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.media_process import MediaProcessCancelled
-from pandrator.web.models import Artifact, ArtifactEdge, Voice, VoiceSample
-from pandrator.web.voice_lifecycle_schemas import VoiceReferenceImportRequest
-from pandrator.web.voice_reference_trim import (
+from pandrator.web.db.models import Artifact, ArtifactEdge, Voice, VoiceSample
+from pandrator.web.voices.voice_lifecycle_schemas import VoiceReferenceImportRequest
+from pandrator.web.voices.voice_reference_trim import (
     VoiceReferenceAudioInfo,
     VoiceReferenceTrimError,
     inspect_voice_reference_trim,
@@ -170,7 +170,7 @@ def test_crop_probe_honors_existing_managed_audio_duration_limit(monkeypatch, tm
         )
     )
     monkeypatch.setattr(
-        "pandrator.web.voice_reference_trim.run_media_process",
+        "pandrator.web.voices.voice_reference_trim.run_media_process",
         lambda *args, **kwargs: result,
     )
     with pytest.raises(VoiceReferenceTrimError, match="300 seconds"):

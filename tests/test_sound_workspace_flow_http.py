@@ -12,11 +12,12 @@ import pytest
 from flask.wrappers import Request
 
 from pandrator.logic import audio_cpp_sfx
-from pandrator.web import audio_import_routes, sound_imports
-from pandrator.web import models as m
 from pandrator.web.access.contracts import WorkspaceNotFound
 from pandrator.web.accounts.execution_actor import actor_from_principal, execution_actor_scope
-from pandrator.web.jobs import Worker
+from pandrator.web.db import models as m
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.sounds import sound_imports
+from pandrator.web.voices import audio_import_routes
 from pandrator_mcp.clients.application_sounds import ApplicationSoundMethods
 from pandrator_mcp.schemas.sounds import GenerateSoundInput
 from pandrator_mcp.tools.sounds import generate_sound
@@ -288,7 +289,7 @@ def test_foreign_generation_and_import_deny_before_body_runtime_or_staging(libra
 def test_service_entrypoints_prove_workspace_before_runtime_and_audio_inspection(
     library, monkeypatch
 ):
-    from pandrator.web import sound_service
+    from pandrator.web.sounds import sound_service
 
     f, u = library, library.users
     actor = actor_from_principal(current_browser_principal(replace(f.case, client=u.alice)))

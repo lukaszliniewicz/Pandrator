@@ -8,9 +8,15 @@ export async function showGenerationTextLayer(
     name: 'Display options',
     exact: true
   });
-  await options.click();
-  // Fail here, not after the test timeout, if the click did not open it.
-  await expect(options).toHaveAttribute('aria-expanded', 'true');
+  // The toolbar is drawn again when the plan changes, and a click in that
+  // moment is lost.
+  await expect(async () => {
+    if ((await options.getAttribute('aria-expanded')) !== 'true')
+      await options.click();
+    await expect(options).toHaveAttribute('aria-expanded', 'true', {
+      timeout: 1000
+    });
+  }).toPass();
   await page
     .getByRole('button', {
       name:

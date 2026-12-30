@@ -11,7 +11,7 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from ..accounts.actor_authorization import require_actor_in_session
 from ..accounts.execution_actor import UserActor
-from ..models import Artifact, UsageEvent
+from ..db.models import Artifact, UsageEvent
 from .artifact_visibility import resource_visibility_clause
 from .contracts import AccessContext, AccessDenied
 from .not_found import NotFound
@@ -123,6 +123,7 @@ class ArtifactContent:
     mime_type: str | None
     content_hash: str | None
     state: str
+    role: str
 
 
 def require_artifact_content_access(
@@ -138,8 +139,12 @@ def require_artifact_content_access(
     """
     actor = _fresh_actor(session, context)
     statement = select(
-        Artifact.id, Artifact.relative_path, Artifact.mime_type,
-        Artifact.content_hash, Artifact.state,
+        Artifact.id,
+        Artifact.relative_path,
+        Artifact.mime_type,
+        Artifact.content_hash,
+        Artifact.state,
+        Artifact.role,
     ).where(Artifact.id == artifact_id)
     with session.no_autoflush:
         row = session.execute(

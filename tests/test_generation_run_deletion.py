@@ -8,11 +8,11 @@ from typing import Any
 
 import pytest
 
-from pandrator.web import plan_blocks
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.model_base import utcnow
-from pandrator.web.models import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db.model_base import utcnow
+from pandrator.web.db.models import (
     AudioTake,
     GenerationPlan,
     GenerationRun,
@@ -28,9 +28,9 @@ def book(tmp_path):
     app = create_app(data_root=tmp_path, testing=True, bootstrap_tokens=bootstrap)
     client = app.test_client()
     headers = {
-        "X-CSRF-Token": client.post(
-            "/api/v1/auth/bootstrap", json={"token": token}
-        ).get_json()["csrf_token"]
+        "X-CSRF-Token": client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
+            "csrf_token"
+        ]
     }
     services = app.extensions["pandrator"]
     session_id = client.post(
@@ -43,9 +43,7 @@ def book(tmp_path):
         json={"segments": [{"text": "One."}, {"text": "Two."}]},
         headers=headers,
     )
-    items = client.get(
-        f"/api/v1/sessions/{session_id}/generation-segments"
-    ).get_json()["items"]
+    items = client.get(f"/api/v1/sessions/{session_id}/generation-segments").get_json()["items"]
     yield SimpleNamespace(
         client=client,
         headers=headers,
@@ -154,9 +152,7 @@ def delete(book: SimpleNamespace, run_id: str):
 
 def selection(book: SimpleNamespace, block_id: str) -> tuple[list[str], str]:
     with book.database.session() as session:
-        takes = session.query(AudioTake).filter_by(
-            generation_segment_id=block_id, is_active=True
-        )
+        takes = session.query(AudioTake).filter_by(generation_segment_id=block_id, is_active=True)
         block = plan_blocks.block_by_id(session, block_id)
         assert block is not None
         return [take.id for take in takes], block.status
@@ -249,9 +245,7 @@ def test_cancelling_a_run_that_has_stopped_never_reports_it_finished(
 ) -> None:
     run_id = add_run(book, status, result)
 
-    response = book.client.post(
-        f"/api/v1/generation-runs/{run_id}/cancel", headers=book.headers
-    )
+    response = book.client.post(f"/api/v1/generation-runs/{run_id}/cancel", headers=book.headers)
 
     assert response.status_code == 202
     assert response.get_json()["status"] == expected

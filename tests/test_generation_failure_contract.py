@@ -12,10 +12,10 @@ from pydub import AudioSegment
 from pandrator.logic import tts_handler
 from pandrator.logic.retry_utils import wait_for_retry
 from pandrator.logic.tts_retry import TtsRetryGate
-from pandrator.web import plan_blocks
-from pandrator.web.jobs import Worker
-from pandrator.web.models import GenerationRun, Job
-from pandrator.web.tts_providers import TtsCapabilities
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db.models import GenerationRun, Job
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.providers.tts_providers import TtsCapabilities
 from tests import test_generation_missing_only as missing_only
 
 
@@ -30,14 +30,10 @@ class FailureContractTests(unittest.TestCase):
     def _execute(self, started, synthesize, *, capabilities=None):
         payload = self._job_payload(started["job_id"])
         details = []
-        caps = capabilities or TtsCapabilities(
-            batch_synthesis=False, streaming_batch=False
-        )
+        caps = capabilities or TtsCapabilities(batch_synthesis=False, streaming_batch=False)
         with (
             patch.object(self.handlers.tts_providers, "synthesize", side_effect=synthesize),
-            patch.object(
-                self.handlers.tts_providers, "synthesis_capabilities", return_value=caps
-            ),
+            patch.object(self.handlers.tts_providers, "synthesis_capabilities", return_value=caps),
         ):
             finished = self.handlers.run_generation(
                 {
@@ -80,16 +76,23 @@ class FailureContractTests(unittest.TestCase):
         self.assertEqual(started["id"], entry["run_id"])
         self.assertTrue(any("Skipped passage 3 of 6" in item for item in details))
 
-        passages = self.client.get(
-            f"/api/v1/sessions/{session_id}/generation-segments"
-        ).get_json()["items"]
+        passages = self.client.get(f"/api/v1/sessions/{session_id}/generation-segments").get_json()[
+            "items"
+        ]
         self.assertEqual(
-            [None, None, {
-                "message": "FAILTTS: the provider would not speak it.",
-                "kind": "provider_error",
-                "run_id": started["id"],
-                "kept_previous": False,
-            }, None, None, None],
+            [
+                None,
+                None,
+                {
+                    "message": "FAILTTS: the provider would not speak it.",
+                    "kind": "provider_error",
+                    "run_id": started["id"],
+                    "kept_previous": False,
+                },
+                None,
+                None,
+                None,
+            ],
             [item["failure"] for item in passages],
         )
         self.assertEqual(
@@ -117,9 +120,9 @@ class FailureContractTests(unittest.TestCase):
             regenerated,
             lambda *_a, **_k: AudioSegment.silent(duration=20),
         )
-        passages = self.client.get(
-            f"/api/v1/sessions/{session_id}/generation-segments"
-        ).get_json()["items"]
+        passages = self.client.get(f"/api/v1/sessions/{session_id}/generation-segments").get_json()[
+            "items"
+        ]
         self.assertIsNone(passages[2]["failure"])
         self.assertEqual("completed", passages[2]["status"])
         run = self.client.get(f"/api/v1/generation-runs/{started['id']}").get_json()
@@ -142,9 +145,9 @@ class FailureContractTests(unittest.TestCase):
         )
         started = self.generation.start(session_id, run_override=self._override(max_attempts=1))
         self._execute(started, synthesize)
-        passages = self.client.get(
-            f"/api/v1/sessions/{session_id}/generation-segments"
-        ).get_json()["items"]
+        passages = self.client.get(f"/api/v1/sessions/{session_id}/generation-segments").get_json()[
+            "items"
+        ]
         self.assertIsNotNone(passages[1]["failure"])
 
         changed = self.client.patch(
@@ -156,9 +159,9 @@ class FailureContractTests(unittest.TestCase):
             },
         )
         self.assertEqual(200, changed.status_code, changed.get_json())
-        passages = self.client.get(
-            f"/api/v1/sessions/{session_id}/generation-segments"
-        ).get_json()["items"]
+        passages = self.client.get(f"/api/v1/sessions/{session_id}/generation-segments").get_json()[
+            "items"
+        ]
         self.assertIsNone(passages[1]["failure"])
         self.assertEqual("stale", passages[1]["status"])
 
@@ -189,9 +192,7 @@ class FailureContractTests(unittest.TestCase):
                 "The service is not answering.", retryable=True, reason="unreachable"
             )
 
-        session_id, _revision, _segment_ids = self._create_case(
-            texts=["One", "Two", "Three"]
-        )
+        session_id, _revision, _segment_ids = self._create_case(texts=["One", "Two", "Three"])
         started = self.generation.start(session_id, run_override=self._override(max_attempts=1))
         with self.assertRaises(tts_handler.TtsGenerationError):
             self._execute(started, synthesize)
@@ -219,9 +220,7 @@ class FailureContractTests(unittest.TestCase):
         gate.publish_429("scope", 30.0)
         pause = threading.Event()
         pause.set()
-        self.assertIsNone(
-            gate.wait_for_admission("scope", pause_event=pause)
-        )
+        self.assertIsNone(gate.wait_for_admission("scope", pause_event=pause))
 
     def test_cancel_works_while_a_run_is_pausing(self):
         session_id, _revision, _ids = self._create_case(texts=["One", "Two"])
@@ -254,9 +253,9 @@ class FailureReceiptTests(unittest.TestCase):
     _execute = FailureContractTests._execute
 
     def _passages(self, session_id):
-        return self.client.get(
-            f"/api/v1/sessions/{session_id}/generation-segments"
-        ).get_json()["items"]
+        return self.client.get(f"/api/v1/sessions/{session_id}/generation-segments").get_json()[
+            "items"
+        ]
 
     def _run_as_worker(self, synthesize):
         worker = Worker(
@@ -292,14 +291,16 @@ class FailureReceiptTests(unittest.TestCase):
         with self.database.immediate_session() as session:
             first = session.get(Job, started["job_id"])
             for _index in range(55):
-                session.add(Job(
-                    kind="generation.run",
-                    workspace_id=first.workspace_id,
-                    project_id=first.project_id,
-                    session_id=session_id,
-                    status="succeeded",
-                    result_json={"failed_segments": [{"segment_id": segment_ids[0]}]},
-                ))
+                session.add(
+                    Job(
+                        kind="generation.run",
+                        workspace_id=first.workspace_id,
+                        project_id=first.project_id,
+                        session_id=session_id,
+                        status="succeeded",
+                        result_json={"failed_segments": [{"segment_id": segment_ids[0]}]},
+                    )
+                )
 
         failure = self._passages(session_id)[1]["failure"]
 
@@ -336,7 +337,8 @@ class FailureReceiptTests(unittest.TestCase):
             }
 
         run = next(
-            item for item in self.client.get(
+            item
+            for item in self.client.get(
                 f"/api/v1/sessions/{session_id}/generation-runs"
             ).get_json()["items"]
             if item["id"] == started["id"]
@@ -347,9 +349,7 @@ class FailureReceiptTests(unittest.TestCase):
         self.assertIsNotNone(self._passages(session_id)[1]["failure"])
         with self.database.immediate_session() as session:
             session.get(GenerationRun, started["id"]).status = "paused"
-        summary = self.client.get(
-            f"/api/v1/sessions/{session_id}/generation/summary"
-        ).get_json()
+        summary = self.client.get(f"/api/v1/sessions/{session_id}/generation/summary").get_json()
         self.assertEqual(1, summary["active_run"]["failed_count"])
 
     def test_passage_numbers_count_the_whole_plan(self):
@@ -385,16 +385,14 @@ class FailureReceiptTests(unittest.TestCase):
         failure = self._passages(session_id)[0]["failure"]
         self.assertIsNotNone(failure)
         self.assertEqual("provider_unavailable", failure["kind"])
-        run = self.client.get(
-            f"/api/v1/sessions/{session_id}/generation-runs"
-        ).get_json()["items"][0]
+        run = self.client.get(f"/api/v1/sessions/{session_id}/generation-runs").get_json()["items"][
+            0
+        ]
         self.assertEqual(1, run["failed_count"])
         self.assertEqual(segment_ids[:1], run["failed_segment_ids"])
 
     def test_a_run_stopped_by_failures_in_a_row_keeps_every_reason(self):
-        session_id, _revision, _ids = self._create_case(
-            texts=["One", "Two", "Three", "Four"]
-        )
+        session_id, _revision, _ids = self._create_case(texts=["One", "Two", "Three", "Four"])
         started = self.generation.start(session_id, run_override=self._override(max_attempts=1))
         with self.database.immediate_session() as session:
             session.get(Job, started["job_id"]).max_attempts = 1
@@ -407,7 +405,7 @@ class FailureReceiptTests(unittest.TestCase):
         )
 
     def test_the_silent_passage_that_ends_a_run_is_counted_once(self):
-        from pandrator.web import workflow_generation_execution as execution
+        from pandrator.web.generation import segment_renderer as execution
 
         session_id, _revision, ids = self._create_case(texts=["One", "Two", "Three", "Four"])
         started = self.generation.start(session_id, run_override=self._override(max_attempts=1))

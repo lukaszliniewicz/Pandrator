@@ -32,22 +32,22 @@ from unittest.mock import patch
 from pydub import AudioSegment
 from sqlalchemy import select
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.execution_actor import (
     actor_from_storage,
     execution_actor_scope,
 )
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.job_execution import current_job_lease
-from pandrator.web.model_base import utcnow
-from pandrator.web.models import (
+from pandrator.web.db.job_execution import current_job_lease
+from pandrator.web.db.model_base import utcnow
+from pandrator.web.db.models import (
     Artifact,
     AudioTake,
     GenerationRun,
     Job,
     JobActorRecord,
 )
-from pandrator.web.tts_providers import TtsBatchResult, TtsCapabilities
+from pandrator.web.providers.tts_providers import TtsBatchResult, TtsCapabilities
 
 
 def _silent(text, _settings, **_kwargs):
@@ -104,9 +104,7 @@ class FirstRegenerationTests(unittest.TestCase):
 
     # -- helpers ---------------------------------------------------------
     def _segments(self):
-        response = self.client.get(
-            f"/api/v1/sessions/{self.session_id}/generation-segments"
-        )
+        response = self.client.get(f"/api/v1/sessions/{self.session_id}/generation-segments")
         self.assertEqual(200, response.status_code, response.get_json())
         return response.get_json()
 
@@ -158,9 +156,7 @@ class FirstRegenerationTests(unittest.TestCase):
             job.lease_expires_at = utcnow() + timedelta(minutes=5)
             record = session.get(JobActorRecord, job.id)
             self.assertIsNotNone(record, "The job must record its creating actor")
-            actor = actor_from_storage(
-                record.user_id, record.auth_revision, record.context_json
-            )
+            actor = actor_from_storage(record.user_id, record.auth_revision, record.context_json)
             self.assertIsNotNone(actor)
             job_id = job.id
         lease_token = current_job_lease.set(
@@ -206,9 +202,9 @@ class FirstRegenerationTests(unittest.TestCase):
         with self.database.session() as session:
             rows = list(
                 session.scalars(
-                    select(Artifact).join(
-                        AudioTake, AudioTake.artifact_id == Artifact.id
-                    ).where(AudioTake.generation_run_id == run_id)
+                    select(Artifact)
+                    .join(AudioTake, AudioTake.artifact_id == Artifact.id)
+                    .where(AudioTake.generation_run_id == run_id)
                 )
             )
             return [(row.metadata_json or {}).get("synthesized_text") for row in rows]
@@ -296,9 +292,7 @@ class FirstRegenerationTests(unittest.TestCase):
         # ... and success leaves no spurious stale behind.
         page_done = self._segments()
         statuses = {
-            item["id"]: item["status"]
-            for item in page_done["items"]
-            if item["id"] == edited["id"]
+            item["id"]: item["status"] for item in page_done["items"] if item["id"] == edited["id"]
         }
         self.assertEqual({edited["id"]: "completed"}, statuses)
 
@@ -327,9 +321,7 @@ class FirstRegenerationTests(unittest.TestCase):
             }
         )
         live_r2 = self._segments()
-        current_r2 = next(
-            item for item in live_r2["items"] if item["id"] == edited["id"]
-        )
+        current_r2 = next(item for item in live_r2["items"] if item["id"] == edited["id"])
         self._patch_segment(
             current_r2["id"], current_r2["revision"], {"optimized_text": "One respoken"}
         )
@@ -400,7 +392,6 @@ class FirstRegenerationTests(unittest.TestCase):
             expected=409,
         )
 
-
     def test_combined_patch_honors_explicit_optimized_text(self):
         """Voiceover cue-only replacement preserves an existing TTS override."""
         page = self._segments()
@@ -421,9 +412,7 @@ class FirstRegenerationTests(unittest.TestCase):
         self.assertEqual("One spoken", combined["optimized_text"])
         self.assertTrue(combined["optimization_reviewed"])
         self.assertEqual("reviewed", combined["optimization_status"])
-        self.assertEqual(
-            "One spoken", (combined.get("speech_plan") or {}).get("compiled_text")
-        )
+        self.assertEqual("One spoken", (combined.get("speech_plan") or {}).get("compiled_text"))
 
     def test_text_only_patch_keeps_legacy_clear(self):
         """Audiobook text-only PATCH still clears the override (legacy)."""
@@ -434,9 +423,7 @@ class FirstRegenerationTests(unittest.TestCase):
         )
         live = self._segments()
         current = next(i for i in live["items"] if i["id"] == seeded["id"])
-        cleared = self._patch_segment(
-            current["id"], current["revision"], {"text": "One edited"}
-        )
+        cleared = self._patch_segment(current["id"], current["revision"], {"text": "One edited"})
         self.assertEqual("One edited", cleared["text"])
         self.assertIsNone(cleared["optimized_text"])
         self.assertEqual("stale", cleared["optimization_status"])

@@ -9,7 +9,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..models import ProjectFolder, SessionRecord
+from ..db.models import ProjectFolder, SessionRecord
 from ..projects.models import Project
 from .contracts import AccessContext
 from .not_found import NotFound
@@ -36,7 +36,9 @@ def require_folder_workspace(
 ) -> FolderWorkspace:
     """Resolve one current content scope before metadata, writes or receipts."""
     access = require_workspace_access(
-        session, context, workspace_id,
+        session,
+        context,
+        workspace_id,
         action=WorkspaceAction.EDIT if write else WorkspaceAction.READ,
     )
     return FolderWorkspace(access.id, access.kind)

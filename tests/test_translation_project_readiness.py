@@ -7,11 +7,10 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy import func, select
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.job_identity import job_creation_ownership
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     Artifact,
     Document,
     DocumentRevision,
@@ -22,9 +21,10 @@ from pandrator.web.models import (
     WorkspaceSetting,
     utcnow,
 )
-from pandrator.web.output_settings_snapshot import build_output_settings_snapshot
-from pandrator.web.project_readiness import enrich_project_payload
-from pandrator.web.translation_projects import get_project
+from pandrator.web.languages.project_readiness import enrich_project_payload
+from pandrator.web.languages.translation_projects import get_project
+from pandrator.web.ownership.job_identity import job_creation_ownership
+from pandrator.web.settings.output_settings_snapshot import build_output_settings_snapshot
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -280,7 +280,8 @@ def test_copied_effective_limits_and_target_settings_mismatch(project_case):
         db.add(
             WorkspaceSetting(
                 workspace_id=workspace_id,
-                key="defaults.subtitles", value_json={"max_chars_per_line": 42, "max_cps": 15}
+                key="defaults.subtitles",
+                value_json={"max_chars_per_line": 42, "max_cps": 15},
             )
         )
     branches = _branches(project_case, carry=True)
@@ -389,9 +390,7 @@ def test_invalid_stored_tts_language_keeps_readiness(project_case):
 
     with services.database.session() as db:
         payload = get_project(db, project_case[-1]["id"])
-    readiness = enrich_project_payload(services, payload)["project"]["branches"][0][
-        "readiness"
-    ]
+    readiness = enrich_project_payload(services, payload)["project"]["branches"][0]["readiness"]
     assert readiness["voice"]["status"] == "blocked"
     assert readiness["tts_route"]["language_support"] == "unverified"
     assert readiness["tts_route"]["language_support_language"] is None

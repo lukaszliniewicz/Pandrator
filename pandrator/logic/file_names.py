@@ -6,15 +6,20 @@ import re
 import unicodedata
 
 _FORBIDDEN = frozenset('<>:"/\\|?*')
-_WINDOWS_DEVICES = frozenset({
-    "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
-    *(f"{prefix}{digit}" for prefix in ("COM", "LPT") for digit in "123456789¹²³"),
-})
+_WINDOWS_DEVICES = frozenset(
+    {
+        "CON",
+        "PRN",
+        "AUX",
+        "NUL",
+        "CONIN$",
+        "CONOUT$",
+        *(f"{prefix}{digit}" for prefix in ("COM", "LPT") for digit in "123456789¹²³"),
+    }
+)
 
 
-def safe_file_stem(
-    value: str, *, max_bytes: int, max_chars: int | None = None, empty: str
-) -> str:
+def safe_file_stem(value: str, *, max_bytes: int, max_chars: int | None = None, empty: str) -> str:
     """Return a bounded stem that keeps the letters of every script.
 
     Dropped are control characters and what a file system forbids. A name that

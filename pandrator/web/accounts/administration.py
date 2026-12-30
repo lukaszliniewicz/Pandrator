@@ -6,7 +6,7 @@ from collections.abc import Iterable, Mapping
 from types import MappingProxyType
 from typing import cast
 
-from ..database import Database
+from ..db.database import Database
 from .actor_authorization import ActorAuthorizationDenied, require_actor_in_session
 from .auth_contracts import normalize_scopes
 from .auth_state import AccountState
@@ -59,7 +59,7 @@ def require_administrator_actor(
         raise AdministratorRequired()
     scopes = _requested_scope_set(required_scopes) | frozenset({"app.admin"})
     try:
-        with database.immediate_session() as session:
+        with database.snapshot_session() as session:
             return require_actor_in_session(
                 session,
                 current_execution_actor.get(),
@@ -82,7 +82,7 @@ def require_execution_administrator_actor(
         raise AdministratorRequired()
     scopes = _requested_scope_set(required_scopes) | frozenset({"app.admin"})
     try:
-        with database.immediate_session() as session:
+        with database.snapshot_session() as session:
             return require_execution_actor_in_session(
                 session,
                 current_execution_actor.get(),

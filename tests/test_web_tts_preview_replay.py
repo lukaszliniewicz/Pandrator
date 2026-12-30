@@ -10,7 +10,7 @@ from flask.testing import FlaskClient
 from sqlalchemy import select
 
 from pandrator.web.api import create_app
-from pandrator.web.models import ApiIdempotency, Job
+from pandrator.web.db.models import ApiIdempotency, Job
 from tests.web_test_support import prepare_web_test_data_root
 
 PREVIEW = "/api/v1/services/tts/xtts/preview"
@@ -63,7 +63,9 @@ def test_preview_replay_precedes_catalogue_lookup_and_keeps_one_owned_job(
         assert jobs[0].max_attempts == 1
         assert jobs[0].resource_keys_json == ["service:tts:xtts"]
         assert jobs[0].payload_json == {
-            "text": BODY["text"], "settings": SETTINGS, "workspace_id": jobs[0].workspace_id,
+            "text": BODY["text"],
+            "settings": SETTINGS,
+            "workspace_id": jobs[0].workspace_id,
             "speech_input": None,
             "tts_settings_revisions": {"defaults.tts": 0, "services.tts": 0},
         }

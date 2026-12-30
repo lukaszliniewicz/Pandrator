@@ -14,17 +14,18 @@ from alembic import command
 from alembic.config import Config
 from sqlalchemy import func, select, text
 
-from pandrator.web import models as m
-from pandrator.web import performance_entries, plan_blocks, speech_plan_context, speech_plan_preview
-from pandrator.web import performance_plans as plans
-from pandrator.web.database import Database, sqlite_url, upgrade_database
-from pandrator.web.session_purge import SessionPurgeService
-from pandrator.web.sessions import SessionService
-from pandrator.web.speech_plan_context import semantic_context_window
-from pandrator.web.speech_selection import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db import models as m
+from pandrator.web.db.database import Database, sqlite_url, upgrade_database
+from pandrator.web.plans import performance_entries, speech_plan_context, speech_plan_preview
+from pandrator.web.plans import performance_plans as plans
+from pandrator.web.plans.speech_plan_context import semantic_context_window
+from pandrator.web.plans.speech_selection import (
     get_speech_selection_context,
     preview_speech_selection,
 )
+from pandrator.web.sessions.session_purge import SessionPurgeService
+from pandrator.web.sessions.sessions import SessionService
 from tests.test_performance_plans import adopt, create, edit, get
 from tests.test_performance_plans import case as case  # noqa: F401
 from tests.web_test_support import prepare_web_test_data_root
@@ -166,10 +167,7 @@ def test_a_manual_edit_made_during_a_lease_survives_the_batch(case):
     plan = create(case, mode="passive")
     claim = case["post"]("/" + plan["id"] + "/claim").get_json()
     edit(case, plan, index=0, instruction="Written while leased")
-    items = [
-        {"segment_id": key, "annotation": {"decision": "none"}}
-        for key in case["segment_ids"]
-    ]
+    items = [{"segment_id": key, "annotation": {"decision": "none"}} for key in case["segment_ids"]]
     submitted = case["post"](
         f"/{plan['id']}/batches/{claim['batch_id']}/submit",
         {"lease_token": claim["lease_token"], "items": items},
@@ -182,11 +180,23 @@ def test_a_manual_edit_made_during_a_lease_survives_the_batch(case):
     first = records[case["segment_ids"][0]]
     assert first["locked"] is True
     assert first["delivery"]["instruction"] == "Written while leased"
-    assert records[case["segment_ids"][1]] == {"decision": "none", "confidence": "medium",
-        "delivery": {"cadence": "", "emotion": "", "emotion_intensity": None,
-            "emphasis": "", "instruction": "", "pace": ""},
-        "events": [], "locked": False, "reason": "", "schema": "pandrator.performance/v1",
-        "spans": []}
+    assert records[case["segment_ids"][1]] == {
+        "decision": "none",
+        "confidence": "medium",
+        "delivery": {
+            "cadence": "",
+            "emotion": "",
+            "emotion_intensity": None,
+            "emphasis": "",
+            "instruction": "",
+            "pace": "",
+        },
+        "events": [],
+        "locked": False,
+        "reason": "",
+        "schema": "pandrator.performance/v1",
+        "spans": [],
+    }
 
 
 def test_a_plan_count_reads_a_batch_record_and_a_manual_one(case):
@@ -255,10 +265,7 @@ def listing_rows(session, plan) -> dict[str, str]:
 
     return dict(
         session.execute(
-            text(
-                "SELECT block_id, entry_id FROM performance_plan_entries "
-                "WHERE plan_id = :plan"
-            ),
+            text("SELECT block_id, entry_id FROM performance_plan_entries WHERE plan_id = :plan"),
             {"plan": plan.id},
         ).all()
     )
@@ -289,18 +296,12 @@ def test_a_shared_plan_writes_its_own_rows(case):
             session, plan, {ids[0]: {"decision": "none"}}, manual=True
         )
         assert performance_entries.annotations(session, source) == source_records
-        assert performance_entries.annotations(session, plan)[ids[0]] == {
-            "decision": "none"
-        }
+        assert performance_entries.annotations(session, plan)[ids[0]] == {"decision": "none"}
         # So is a unit written on it.
         changed = {**unit_values[1], "spoken_text": TEXTS[0]}
         performance_entries.set_units(session, plan, [changed])
-        assert performance_entries.unit_map(session, source)[ids[1]]["spoken_text"] == (
-            TEXTS[1]
-        )
-        assert performance_entries.unit_map(session, plan)[ids[1]]["spoken_text"] == (
-            TEXTS[0]
-        )
+        assert performance_entries.unit_map(session, source)[ids[1]]["spoken_text"] == (TEXTS[1])
+        assert performance_entries.unit_map(session, plan)[ids[1]]["spoken_text"] == (TEXTS[0])
         # A move and a drop on the new plan leave the source's rows as they were.
         performance_entries.drop(session, plan, [ids[2]])
         performance_entries.move(
@@ -330,16 +331,10 @@ def test_an_entry_only_one_plan_lists_is_updated_in_place(case):
         performance_entries.set_annotations(
             session, plan, {ids[0]: {"decision": "steer"}}, manual=True
         )
-        performance_entries.set_units(
-            session, plan, [{**unit_values[1], "spoken_text": TEXTS[0]}]
-        )
+        performance_entries.set_units(session, plan, [{**unit_values[1], "spoken_text": TEXTS[0]}])
         assert entry_rows(session) == written
-        assert performance_entries.annotations(session, plan)[ids[0]] == {
-            "decision": "steer"
-        }
-        assert performance_entries.unit_map(session, plan)[ids[1]]["spoken_text"] == (
-            TEXTS[0]
-        )
+        assert performance_entries.annotations(session, plan)[ids[0]] == {"decision": "steer"}
+        assert performance_entries.unit_map(session, plan)[ids[1]]["spoken_text"] == (TEXTS[0])
 
 
 def test_deleting_one_of_two_plans_leaves_the_other_whole(case):
@@ -428,9 +423,7 @@ def test_states_reports_what_an_entry_holds(case):
         states = performance_entries.states(session, plan, ids + [extra.id])
         # A unit made before the structure fields were recorded, with its
         # record put into its own root's form so only the fields are missing.
-        performance_entries.set_units(
-            session, plan, [{"id": ids[1], "spoken_text": TEXTS[1]}]
-        )
+        performance_entries.set_units(session, plan, [{"id": ids[1], "spoken_text": TEXTS[1]}])
         performance_entries.set_annotations(
             session,
             plan,
@@ -542,10 +535,8 @@ def test_states_tells_a_unit_that_is_its_records_markup_from_one_that_is_not(cas
             session,
             plan,
             [
-                {"id": ids[0], "ordinal": 0, "spoken_text": TEXTS[0],
-                 "speech_xml": same},
-                {"id": ids[1], "ordinal": 1, "spoken_text": TEXTS[1],
-                 "speech_xml": other},
+                {"id": ids[0], "ordinal": 0, "spoken_text": TEXTS[0], "speech_xml": same},
+                {"id": ids[1], "ordinal": 1, "spoken_text": TEXTS[1], "speech_xml": other},
                 # A unit with no markup at all, for a record with one.
                 {"id": ids[2], "ordinal": 2, "spoken_text": TEXTS[2]},
             ],
@@ -608,12 +599,13 @@ def test_a_purged_session_leaves_no_entry_behind(tmp_path):
         result = purge.purge(record.id, trashed.revision, preview["impact_token"])
         assert result["state"] == "complete"
         with database.session() as session:
-            assert session.execute(
-                text("SELECT COUNT(*) FROM performance_entries")
-            ).scalar_one() == 0
-            assert session.execute(
-                text("SELECT COUNT(*) FROM performance_plan_entries")
-            ).scalar_one() == 0
+            assert (
+                session.execute(text("SELECT COUNT(*) FROM performance_entries")).scalar_one() == 0
+            )
+            assert (
+                session.execute(text("SELECT COUNT(*) FROM performance_plan_entries")).scalar_one()
+                == 0
+            )
     finally:
         database.dispose()
 
@@ -622,9 +614,7 @@ def _more_block(session, case, ordinal: int, text: str) -> str:
     """One more block in the case's revision, after the three it was built with."""
 
     plan_id = session.scalar(
-        select(m.GenerationPlan.id).where(
-            m.GenerationPlan.session_id == case["session_id"]
-        )
+        select(m.GenerationPlan.id).where(m.GenerationPlan.session_id == case["session_id"])
     )
     block = m.GenerationSegment(
         plan_id=plan_id,
@@ -682,9 +672,7 @@ def entries_case(case) -> tuple[str, list[str], str]:
             )
         )
     # A half of the split block that this revision does not list.
-    unlisted = next(
-        block for block in split["lineage"][ids[2]] if block not in listed
-    )
+    unlisted = next(block for block in split["lineage"][ids[2]] if block not in listed)
     with case["services"]["database"].immediate_session() as session:
         plan = stored_plan(session, case)
         performance_entries.write_plan(
@@ -712,9 +700,7 @@ def test_counts_and_a_page_read_the_entries_columns(case):
 
     # Every record, including the two the units do not give: one entry holds a
     # record alone and one is for a block this revision does not list.
-    assert counts == performance_entries.RecordCounts(
-        records=5, steered=2, locked=2
-    )
+    assert counts == performance_entries.RecordCounts(records=5, steered=2, locked=2)
     assert [unit["id"] for unit in whole] == [ids[0], ids[1], ids[2], ids[4]]
     assert total == len(whole) == 4
     assert page == whole
@@ -742,7 +728,9 @@ def test_each_filter_counts_and_pages_where_it_pages(case):
         assert [unit["id"] for unit in read(offset=1, limit=2)[1]] == [ids[1], ids[2]]
         assert read(offset=9, limit=2) == (4, [])
         # A page limited to blocks and to a filter at once.
-        assert [unit["id"] for unit in read(block_ids=[ids[0], ids[4]], filter="unreviewed")[1]] == [ids[4]]
+        assert [
+            unit["id"] for unit in read(block_ids=[ids[0], ids[4]], filter="unreviewed")[1]
+        ] == [ids[4]]
         assert read(block_ids=[ids[0], ids[4]], filter="directed")[0] == 1
         # No page at all: a caller that needs only the count.
         assert performance_entries.unit_page(
@@ -777,8 +765,7 @@ def test_the_page_and_the_inspector_read_their_own_blocks(case, monkeypatch):
 
     reads: list[tuple[str, object]] = []
     originals = {
-        name: getattr(performance_entries, name)
-        for name in ("units", "unit_map", "annotations")
+        name: getattr(performance_entries, name) for name in ("units", "unit_map", "annotations")
     }
     for name, original in originals.items():
 
@@ -792,9 +779,7 @@ def test_the_page_and_the_inspector_read_their_own_blocks(case, monkeypatch):
 
     def counted_contexts(session, revision_id, *, around=None, before=0, after=0):
         contexts.append(around)
-        return original_contexts(
-            session, revision_id, around=around, before=before, after=after
-        )
+        return original_contexts(session, revision_id, around=around, before=before, after=after)
 
     monkeypatch.setattr(plans, "semantic_context_units", counted_contexts)
     monkeypatch.setattr(speech_plan_preview, "semantic_context_units", counted_contexts)
@@ -814,9 +799,7 @@ def test_the_page_and_the_inspector_read_their_own_blocks(case, monkeypatch):
         context = get_speech_selection_context(
             case["services"], session, case["session_id"], request
         )
-        preview = preview_speech_selection(
-            case["services"], session, case["session_id"], request
-        )
+        preview = preview_speech_selection(case["services"], session, case["session_id"], request)
 
     assert context["speech_xml"] == xml
     assert preview["speech_xml"]
@@ -1057,9 +1040,7 @@ def test_the_migration_moves_every_plan_to_entries(tmp_path):
             )
             columns = {
                 row[0]
-                for row in session.execute(
-                    text("PRAGMA table_info(performance_plans)")
-                ).all()
+                for row in session.execute(text("PRAGMA table_info(performance_plans)")).all()
             }
         # Key for key: a unit the revision lists comes back as the document
         # held it; a unit whose block it does not list, or whose block is gone,
@@ -1173,11 +1154,7 @@ def entry_shapes(case) -> tuple[str, str, list[str]]:
                     3,
                     speech_xml=f'<segment id="{ids[0]}">another block</segment>',
                 ),
-                {
-                    key: value
-                    for key, value in unit(ids[4], 4).items()
-                    if key != "node_kind"
-                },
+                {key: value for key, value in unit(ids[4], 4).items() if key != "node_kind"},
             ],
             {
                 ids[0]: {"locked": False, "_speech_xml": unit(ids[0], 0)["speech_xml"]},
@@ -1328,9 +1305,7 @@ def test_share_kept_takes_a_long_exclusion_list_as_blocks(case, monkeypatch):
         listed_short = performance_entries.share_kept(
             session, short_way, source, case["revision_id"], target, [ids[1]]
         )
-        assert listings_of(session, long_way.id) == listings_of(
-            session, short_way.id
-        )
+        assert listings_of(session, long_way.id) == listings_of(session, short_way.id)
     # The long way round asks the source's own entries for the blocks it keeps,
     # which leaves out the block without a unit as well as the excluded one.
     assert calls == [[ids[0]]]

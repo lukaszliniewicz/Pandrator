@@ -15,16 +15,15 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import event, func, select, text, update
 
-from pandrator.web import application_services, cli, jobs, storage_admission
+from pandrator.web import application_services, cli
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.auth_models import BrowserAuthSession
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.database import Database
-from pandrator.web.job_execution import current_job_lease
-from pandrator.web.job_lease_fence import JobLeaseLost
-from pandrator.web.jobs import JobQueue, Worker
-from pandrator.web.model_base import as_utc
-from pandrator.web.models import (
+from pandrator.web.db import storage_admission
+from pandrator.web.db.database import Database
+from pandrator.web.db.job_execution import current_job_lease
+from pandrator.web.db.model_base import as_utc
+from pandrator.web.db.models import (
     AgentRun,
     GenerationPlan,
     GenerationPlanRevision,
@@ -33,9 +32,12 @@ from pandrator.web.models import (
     StorageReservation,
     utcnow,
 )
-from pandrator.web.output_storage import reserve_output_space
-from pandrator.web.sessions import SessionService
-from pandrator.web.workflow_generation_finalization import finalize_generation_run
+from pandrator.web.generation.workflow_generation_finalization import finalize_generation_run
+from pandrator.web.jobs import jobs
+from pandrator.web.jobs.job_lease_fence import JobLeaseLost
+from pandrator.web.jobs.jobs import JobQueue, Worker
+from pandrator.web.jobs.output_storage import reserve_output_space
+from pandrator.web.sessions.sessions import SessionService
 from tests.web_test_support import prepare_web_test_data_root
 
 # Longer than a test's lock is held, or shorter where the wait has to run out.
@@ -121,7 +123,10 @@ def test_a_finished_job_is_recorded_once_the_lock_is_free(database):
     [
         ("UPDATE jobs SET lease_owner = 'successor', lease_generation = 9", "running"),
         ("UPDATE jobs SET status = 'cancel_requested'", "canceled"),
-        ("UPDATE jobs SET status = 'failed', lease_owner = NULL, lease_expires_at = NULL", "failed"),
+        (
+            "UPDATE jobs SET status = 'failed', lease_owner = NULL, lease_expires_at = NULL",
+            "failed",
+        ),
     ],
     ids=["taken over", "cancelled", "reaped"],
 )
@@ -180,17 +185,20 @@ def test_a_failure_keeps_its_reason_while_its_reserved_space_is_released(databas
     [("", ""), ("", EXPIRE), (EXPIRE, "")],
     ids=["in time", "lease ends before it is recorded", "lease ends before it fails"],
 )
-def test_a_write_that_never_gets_the_lock_fails_the_job_in_plain_words(
-    database, before, meanwhile
-):
+def test_a_write_that_never_gets_the_lock_fails_the_job_in_plain_words(database, before, meanwhile):
     holders = []
 
     def write_into_a_lock(payload, _progress, _cancel):
         with database.immediate_session() as session:
             job = session.get_one(Job, payload["_job_id"])
-            session.add(AgentRun(
-                kind="translation", session_id=job.session_id, job_id=job.id, status="running",
-            ))
+            session.add(
+                AgentRun(
+                    kind="translation",
+                    session_id=job.session_id,
+                    job_id=job.id,
+                    status="running",
+                )
+            )
         if before:
             with database.immediate_session() as session:
                 session.execute(text(before))
@@ -257,24 +265,33 @@ def test_a_run_is_not_settled_by_a_worker_that_lost_it(database):
         session.flush()
         revision_id = revision.id
         run = GenerationRun(
-            session_id=session_id, job_id=job.id, plan_revision_id=revision_id,
-            status="running", operation="missing_only",
+            session_id=session_id,
+            job_id=job.id,
+            plan_revision_id=revision_id,
+            status="running",
+            operation="missing_only",
         )
         session.add(run)
-        session.execute(update(Job).values(
-            status="running", lease_owner="successor", lease_generation=2,
-            lease_expires_at=utcnow() + timedelta(minutes=5),
-        ))
+        session.execute(
+            update(Job).values(
+                status="running",
+                lease_owner="successor",
+                lease_generation=2,
+                lease_expires_at=utcnow() + timedelta(minutes=5),
+            )
+        )
         session.flush()
         run_id = run.id
-    lease = current_job_lease.set(
-        {"job_id": job.id, "owner_id": "late", "lease_generation": 1}
-    )
+    lease = current_job_lease.set({"job_id": job.id, "owner_id": "late", "lease_generation": 1})
     try:
         with pytest.raises(JobLeaseLost):
             finalize_generation_run(
-                database, run_id=run_id, output_run_id=run_id, plan_revision_id=revision_id,
-                operation="missing_only", repair_requested=True,
+                database,
+                run_id=run_id,
+                output_run_id=run_id,
+                plan_revision_id=revision_id,
+                operation="missing_only",
+                repair_requested=True,
             )
     finally:
         current_job_lease.reset(lease)
@@ -345,9 +362,7 @@ def test_a_reservation_measures_the_disk_again_after_a_wait(database, disk):
     assert (job.status, job.error_code) == ("queued", "storage_pressure")
 
 
-def test_a_reservation_measures_again_when_one_long_wait_gets_the_lock(
-    database, disk, monkeypatch
-):
+def test_a_reservation_measures_again_when_one_long_wait_gets_the_lock(database, disk, monkeypatch):
     monkeypatch.setattr(storage_admission, "_LOCK_TRY_MS", 10_000)
     monkeypatch.setattr(storage_admission, "_MEASUREMENT_MAX_AGE_SECONDS", 0.1)
     database.write_wait_ms = 10_000
@@ -391,9 +406,9 @@ def browser(monkeypatch, tmp_path):
 def test_opening_a_page_does_not_wait_for_the_lock(browser):
     database = browser.application.extensions["pandrator"]["database"]
     with database.immediate_session() as session:
-        session.execute(update(BrowserAuthSession).values(
-            last_seen_at=utcnow() - timedelta(minutes=5)
-        ))
+        session.execute(
+            update(BrowserAuthSession).values(last_seen_at=utcnow() - timedelta(minutes=5))
+        )
     waits = []
 
     def wait_like_a_server(connection, *_):
@@ -423,10 +438,15 @@ def test_reading_a_job_does_not_wait_for_the_lock(database):
     session_id = SessionService(database).create("Busy database").id
     job = queue.enqueue("busy.test", session_id=session_id, max_attempts=1)
     with database.immediate_session() as session:
-        session.execute(update(Job).values(
-            status="running", lease_owner="gone", lease_generation=1, attempts=1,
-            lease_expires_at=utcnow() - timedelta(minutes=5),
-        ))
+        session.execute(
+            update(Job).values(
+                status="running",
+                lease_owner="gone",
+                lease_generation=1,
+                attempts=1,
+                lease_expires_at=utcnow() - timedelta(minutes=5),
+            )
+        )
     # Whoever reads an abandoned job ends it, but not at the price of waiting.
     with held_lock(database.path):
         started = time.monotonic()

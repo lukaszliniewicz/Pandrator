@@ -225,9 +225,7 @@ class TTSEndpointDiscoveryTests(unittest.TestCase):
             "http://127.0.0.1:9000/tts/v1/audio/voices": FakeResponse(
                 200, {"data": [{"id": "nova"}]}
             ),
-            "http://127.0.0.1:9000/tts/v1/audio/speech": FakeResponse(
-                404, None, "text/plain"
-            ),
+            "http://127.0.0.1:9000/tts/v1/audio/speech": FakeResponse(404, None, "text/plain"),
         }
         calls = []
 
@@ -239,9 +237,7 @@ class TTSEndpointDiscoveryTests(unittest.TestCase):
             "pandrator.logic.tts_endpoint_discovery.requests.get",
             side_effect=fake_get,
         ):
-            result = tts_endpoint_discovery.discover_tts_endpoint(
-                base, api_key="server-key"
-            )
+            result = tts_endpoint_discovery.discover_tts_endpoint(base, api_key="server-key")
 
         self.assertTrue(result["success"])
         self.assertTrue(result["route_assumed"])
@@ -335,26 +331,18 @@ class TTSEndpointDiscoveryTests(unittest.TestCase):
         }
         for url, expected in cases.items():
             with self.subTest(url=url):
-                self.assertEqual(
-                    expected, tts_endpoint_discovery._base_path_url(url)
-                )
+                self.assertEqual(expected, tts_endpoint_discovery._base_path_url(url))
         self.assertEqual(
             "http://h:8000/tts",
-            tts_endpoint_discovery._base_path_url(
-                "http://h:8000/tts", strip_common_path=False
-            ),
+            tts_endpoint_discovery._base_path_url("http://h:8000/tts", strip_common_path=False),
         )
         self.assertEqual(
             "http://h:8000/api/v1/models",
-            tts_endpoint_discovery._url_for_path(
-                "http://h:8000/api", "/api/v1/models"
-            ),
+            tts_endpoint_discovery._url_for_path("http://h:8000/api", "/api/v1/models"),
         )
         self.assertEqual(
             "http://h:8000/api/v1/models",
-            tts_endpoint_discovery._url_for_path(
-                "http://h:8000/api", "/v1/models"
-            ),
+            tts_endpoint_discovery._url_for_path("http://h:8000/api", "/v1/models"),
         )
         self.assertEqual(
             "/api/v1/models",
@@ -372,9 +360,7 @@ class TTSEndpointDiscoveryTests(unittest.TestCase):
             with self.subTest(url=url):
                 calls = []
 
-                def fake_get(
-                    call_url, _calls=calls, _expected=expected_speech_path, **kwargs
-                ):
+                def fake_get(call_url, _calls=calls, _expected=expected_speech_path, **kwargs):
                     del kwargs
                     _calls.append(call_url)
                     origin = (
@@ -405,15 +391,9 @@ class TTSEndpointDiscoveryTests(unittest.TestCase):
 
     def test_ambiguous_tts_path_is_tried_as_prefix_first(self):
         responses = {
-            "http://h:8000/tts/v1/models": FakeResponse(
-                200, {"data": [{"id": "prefix-model"}]}
-            ),
-            "http://h:8000/tts/v1/audio/speech": FakeResponse(
-                405, None, "text/plain"
-            ),
-            "http://h:8000/v1/models": FakeResponse(
-                200, {"data": [{"id": "origin-model"}]}
-            ),
+            "http://h:8000/tts/v1/models": FakeResponse(200, {"data": [{"id": "prefix-model"}]}),
+            "http://h:8000/tts/v1/audio/speech": FakeResponse(405, None, "text/plain"),
+            "http://h:8000/v1/models": FakeResponse(200, {"data": [{"id": "origin-model"}]}),
         }
         calls = []
 
@@ -469,9 +449,7 @@ class TTSEndpointDiscoveryTests(unittest.TestCase):
                     }
                 }
             },
-            "responses": {
-                "200": {"content": {"audio/wav": {"schema": {"type": "string"}}}}
-            },
+            "responses": {"200": {"content": {"audio/wav": {"schema": {"type": "string"}}}}},
         }
         openapi = {
             "info": {"title": "Mounted API"},
@@ -503,9 +481,7 @@ class TTSEndpointDiscoveryTests(unittest.TestCase):
 
     def test_ambiguous_tts_path_falls_back_to_speech_route_after_empty_prefix(self):
         responses = {
-            "http://h:8000/v1/models": FakeResponse(
-                200, {"data": [{"id": "origin-model"}]}
-            ),
+            "http://h:8000/v1/models": FakeResponse(200, {"data": [{"id": "origin-model"}]}),
             "http://h:8000/tts": FakeResponse(405, None, "text/plain"),
         }
         calls = []
@@ -547,9 +523,7 @@ class TTSEndpointDiscoveryTests(unittest.TestCase):
                         }
                     }
                 },
-                "responses": {
-                    "200": {"content": {"audio/wav": {"schema": {"type": "string"}}}}
-                },
+                "responses": {"200": {"content": {"audio/wav": {"schema": {"type": "string"}}}}},
             }
 
         openapi = {
@@ -563,9 +537,7 @@ class TTSEndpointDiscoveryTests(unittest.TestCase):
         }
         responses = {
             "http://h:8000/openapi.json": FakeResponse(200, openapi),
-            "http://h:8000/api/v1/models": FakeResponse(
-                200, {"data": [{"id": "api-model"}]}
-            ),
+            "http://h:8000/api/v1/models": FakeResponse(200, {"data": [{"id": "api-model"}]}),
         }
         calls = []
 
@@ -578,9 +550,7 @@ class TTSEndpointDiscoveryTests(unittest.TestCase):
             "pandrator.logic.tts_endpoint_discovery.requests.get",
             side_effect=fake_get,
         ):
-            result = tts_endpoint_discovery.discover_tts_endpoint(
-                "http://h:8000/api/v1"
-            )
+            result = tts_endpoint_discovery.discover_tts_endpoint("http://h:8000/api/v1")
 
         self.assertTrue(result["success"], result)
         self.assertEqual(result["adapter"], "openai_compatible")
@@ -591,9 +561,7 @@ class TTSEndpointDiscoveryTests(unittest.TestCase):
             "OpenAPI schema found at http://h:8000/openapi.json.",
             result["evidence"],
         )
-        self.assertIn(
-            "Only OpenAPI paths under /api were used.", result["evidence"]
-        )
+        self.assertIn("Only OpenAPI paths under /api were used.", result["evidence"])
         self.assertIn(
             calls.index("http://h:8000/api/openapi.json"),
             range(len(calls)),
@@ -657,24 +625,20 @@ class TTSEndpointDiscoveryTests(unittest.TestCase):
             "pandrator.logic.tts_endpoint_discovery.requests.get",
             side_effect=fake_get,
         ):
-            result = tts_endpoint_discovery.discover_tts_endpoint(
-                "http://h:8000/api/v1"
-            )
+            result = tts_endpoint_discovery.discover_tts_endpoint("http://h:8000/api/v1")
 
         self.assertFalse(result["success"])
         self.assertEqual(
             result["message"], "Could not identify a supported speech-generation route."
         )
-        self.assertNotIn(
-            "OpenAPI schema found at http://h:8000/openapi.json.", result["evidence"]
-        )
+        self.assertNotIn("OpenAPI schema found at http://h:8000/openapi.json.", result["evidence"])
         self.assertIn("http://h:8000/api/v1/models", calls)
         self.assertFalse(any("/other/" in url for url in calls))
         self.assertFalse(any("/api-docs/" in url for url in calls))
 
     def test_small_server_under_prefix_with_key_is_found_saved_used_and_priced(self):
         from pandrator.logic import tts_handler
-        from pandrator.web.settings_policy import adapt_runtime_settings
+        from pandrator.web.settings.settings_policy import adapt_runtime_settings
 
         output = io.BytesIO()
         with wave.open(output, "wb") as stream:
@@ -753,9 +717,7 @@ class TTSEndpointDiscoveryTests(unittest.TestCase):
                 "voices": result["voices"],
                 "default_voice": result["voices"][0],
                 "api_key": "server-key",
-                "pricing": {
-                    "tts-local": {"input_cost_per_million_characters": 10.0}
-                },
+                "pricing": {"tts-local": {"input_cost_per_million_characters": 10.0}},
             }
             runtime = adapt_runtime_settings(
                 "tts",
@@ -767,9 +729,7 @@ class TTSEndpointDiscoveryTests(unittest.TestCase):
             )
             audio = tts_handler.text_to_audio("Hello.", runtime, max_attempts=1)
             self.assertIsNotNone(audio)
-            self.assertIn(
-                ("POST", "/tts/v1/audio/speech", "Bearer server-key"), seen
-            )
+            self.assertIn(("POST", "/tts/v1/audio/speech", "Bearer server-key"), seen)
             usage = tts_handler.estimate_tts_usage("Hello.", 100, runtime)
             self.assertIsNotNone(usage)
             self.assertAlmostEqual(usage["cost_usd"], 6 * 10.0 / 1_000_000)
@@ -778,7 +738,6 @@ class TTSEndpointDiscoveryTests(unittest.TestCase):
             server.server_close()
             thread.join(timeout=30)
             self.assertFalse(thread.is_alive())
-
 
     def test_real_server_404_first_path_then_405_takes_the_later_route(self):
         seen = []
@@ -837,9 +796,7 @@ class TTSEndpointDiscoveryTests(unittest.TestCase):
             "Models were found, but the server does not say how it is asked for speech. "
             "It may be an OpenAI-compatible service: try it with a short sentence before you add it.",
         )
-        self.assertIn(
-            "Speech route /v1/audio/speech is assumed, not found.", result["evidence"]
-        )
+        self.assertIn("Speech route /v1/audio/speech is assumed, not found.", result["evidence"])
 
     def test_real_server_auth_refusal_everywhere_is_reported(self):
         class Handler(BaseHTTPRequestHandler):

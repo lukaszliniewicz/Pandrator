@@ -56,9 +56,7 @@ def normalize_tts_voice_aliases(values: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-def prepare_tts_provider_switch(
-    previous: dict[str, Any], value: dict[str, Any]
-) -> dict[str, Any]:
+def prepare_tts_provider_switch(previous: dict[str, Any], value: dict[str, Any]) -> dict[str, Any]:
     """Keep old selections intact, reset stale state when opting into audio.cpp.
 
     A provider switch must explicitly supply its target model and voice. Empty
@@ -67,10 +65,7 @@ def prepare_tts_provider_switch(
     """
     result = deepcopy(value)
     reviewed = result.pop("provider_switch_reviewed", False) is True
-    if (
-        _service(previous) not in COMPATIBILITY_SERVICE_IDS
-        or _service(value) != "audio_cpp"
-    ):
+    if _service(previous) not in COMPATIBILITY_SERVICE_IDS or _service(value) != "audio_cpp":
         return result
     for key in list(result):
         if key.startswith(_PROVIDER_PREFIXES) or key in _STALE_SELECTION_KEYS:
@@ -82,16 +77,14 @@ def prepare_tts_provider_switch(
     if (
         not reviewed
         and model
-        and model
-        in {str(previous.get("model") or ""), str(previous.get("xtts_model") or "")}
+        and model in {str(previous.get("model") or ""), str(previous.get("xtts_model") or "")}
     ):
         model = ""
     voice = str(result.get("voice") or "").strip()
     if (
         not reviewed
         and voice
-        and voice
-        in {str(previous.get("voice") or ""), str(previous.get("speaker") or "")}
+        and voice in {str(previous.get("voice") or ""), str(previous.get("speaker") or "")}
     ):
         voice = ""
     result.update(model=model, xtts_model=model, voice=voice, speaker=voice)

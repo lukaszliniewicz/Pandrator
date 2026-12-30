@@ -18,7 +18,7 @@ import logging
 import sqlalchemy as sa
 from alembic import op
 
-from pandrator.web.block_table_history import (
+from pandrator.web.db.block_table_history import (
     BLOCK_INDEXES_BEFORE_0090,
     block_schema_before_0090,
 )
@@ -54,6 +54,7 @@ _CONTENT = (
     "revision",
 )
 _BLOCK_INDEXES = ("plan_id", "optimization_status", "voice_id", "marked", "status")
+
 
 def _content_columns() -> list[sa.Column]:
     return [
@@ -98,13 +99,9 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(
             ["revision_id"], ["generation_plan_revisions.id"], ondelete="CASCADE"
         ),
-        sa.ForeignKeyConstraint(
-            ["block_id"], ["generation_segments.id"], ondelete="CASCADE"
-        ),
+        sa.ForeignKeyConstraint(["block_id"], ["generation_segments.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("revision_id", "block_id"),
-        sa.UniqueConstraint(
-            "revision_id", "ordinal", name="uq_generation_revision_block_ordinal"
-        ),
+        sa.UniqueConstraint("revision_id", "ordinal", name="uq_generation_revision_block_ordinal"),
     )
     _log.info("Filling the revision block lists.")
     op.execute(
@@ -161,8 +158,7 @@ def downgrade() -> None:
     bind = op.get_bind()
     if bind.execute(
         sa.text(
-            "SELECT 1 FROM generation_revision_blocks "
-            "GROUP BY block_id HAVING COUNT(*) > 1 LIMIT 1"
+            "SELECT 1 FROM generation_revision_blocks GROUP BY block_id HAVING COUNT(*) > 1 LIMIT 1"
         )
     ).first():
         raise RuntimeError("Cannot give every plan revision its own blocks again.")

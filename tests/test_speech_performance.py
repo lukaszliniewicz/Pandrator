@@ -11,7 +11,7 @@ from pandrator.logic.speech_performance import (
     resolve_capabilities,
     validate_annotation,
 )
-from pandrator.web.speech_plan_context import semantic_context_window
+from pandrator.web.plans.speech_plan_context import semantic_context_window
 
 
 def settings(model="fish_audio_s2_pro_q8_0", **overrides):
@@ -53,22 +53,33 @@ def test_elevenlabs_profiles_are_exact_model_and_route_intersections():
     assert v3["instruction_scope"] == ["request", "span"]
     assert v3["emotion"]["mode"] == "open_description"
     assert v3["event_tags"] == {
-        "laugh": "laughs", "sigh": "sighs", "clear_throat": "clears throat", "exhale": "exhales"
+        "laugh": "laughs",
+        "sigh": "sighs",
+        "clear_throat": "clears throat",
+        "exhale": "exhales",
     }
     assert v3["voice_design"] is False
     assert v3["semantic_context"] == "none"
     assert any("may be ignored" in note for note in v3["notes"])
     assert capabilities_for_model("eleven_v3", backend="elevenlabs")["instructions"] == "inline"
     assert capabilities_for_model("eleven_v3", backend="custom")["instructions"] == "none"
-    assert capabilities_for_model("eleven_v3_preview", backend="elevenlabs")["instructions"] == "none"
+    assert (
+        capabilities_for_model("eleven_v3_preview", backend="elevenlabs")["instructions"] == "none"
+    )
     for model in (
-        "eleven_multilingual_v2", "eleven_flash_v2", "eleven_flash_v2_5",
-        "eleven_turbo_v2", "eleven_turbo_v2_5",
+        "eleven_multilingual_v2",
+        "eleven_flash_v2",
+        "eleven_flash_v2_5",
+        "eleven_turbo_v2",
+        "eleven_turbo_v2_5",
     ):
         profile = capabilities_for_model(model, backend="elevenlabs_native")
         assert profile["semantic_context"] == "field"
         assert profile["instructions"] == "none"
-    assert capabilities_for_model("future_eleven", backend="elevenlabs_native")["semantic_context"] == "none"
+    assert (
+        capabilities_for_model("future_eleven", backend="elevenlabs_native")["semantic_context"]
+        == "none"
+    )
     custom = {"id": "custom", "adapter": "elevenlabs_native", "models": ["eleven_v3"]}
     decorate_service_capabilities(custom)
     assert custom["expressive_capabilities"]["eleven_v3"]["instructions"] == "inline"
@@ -77,13 +88,16 @@ def test_elevenlabs_profiles_are_exact_model_and_route_intersections():
 def test_eleven_v3_inline_scope_and_event_gating_preserve_transcript():
     text = "Hello again."
     options = {
-        "service": "elevenlabs", "model": "eleven_v3",
+        "service": "elevenlabs",
+        "model": "eleven_v3",
         "generation_prompt": "Measured narration",
         "_performance": steer(
             spans=[{"anchor": {"quote": "again"}, "delivery": {"emotion": "wistful"}}],
-            events=[{"kind": "laugh", "position": "after", "anchor": {"quote": "Hello"}},
-                    {"kind": "clear_throat", "position": "before"},
-                    {"kind": "chuckle", "position": "after"}],
+            events=[
+                {"kind": "laugh", "position": "after", "anchor": {"quote": "Hello"}},
+                {"kind": "clear_throat", "position": "before"},
+                {"kind": "chuckle", "position": "after"},
+            ],
         ),
     }
     disabled = compile_performance(text, options, {"adapter": "elevenlabs_native", "id": "custom"})
@@ -93,37 +107,53 @@ def test_eleven_v3_inline_scope_and_event_gating_preserve_transcript():
     assert "[laughs]" not in disabled.input
     assert disabled.instructions == ""
     enabled = compile_performance(
-        text, {**options, "performance_allow_vocalizations": True},
+        text,
+        {**options, "performance_allow_vocalizations": True},
         {"adapter": "elevenlabs_native", "id": "custom"},
     )
     assert "[clears throat]" in enabled.input
     assert "[laughs]" in enabled.input
     assert "[chuckle]" not in enabled.input
-    assert any(item["control"] == "span" and item["status"] == "approximated" for item in enabled.report)
-    assert any(item["control"] == "event" and item["status"] == "unsupported" for item in enabled.report)
+    assert any(
+        item["control"] == "span" and item["status"] == "approximated" for item in enabled.report
+    )
+    assert any(
+        item["control"] == "event" and item["status"] == "unsupported" for item in enabled.report
+    )
 
 
 def test_eleven_v3_rejects_nested_directions_and_excludes_stitching():
     options = {
-        "service": "elevenlabs", "model": "eleven_v3",
+        "service": "elevenlabs",
+        "model": "eleven_v3",
         "tts_context_mode": "both",
         "_semantic_context": {"before": "Earlier.", "after": "Later."},
     }
     compiled = compile_performance("Now.", options, {"adapter": "elevenlabs_native"})
     assert compiled.input == "Now."
     assert compiled.request_options == {}
-    assert any(item["control"] == "semantic_context" and item["status"] == "unsupported" for item in compiled.report)
+    assert any(
+        item["control"] == "semantic_context" and item["status"] == "unsupported"
+        for item in compiled.report
+    )
     with pytest.raises(ValueError, match="provider tags or control tokens"):
-        compile_performance("Now.", {**options, "generation_prompt": "[whisper]"}, {"adapter": "elevenlabs_native"})
+        compile_performance(
+            "Now.", {**options, "generation_prompt": "[whisper]"}, {"adapter": "elevenlabs_native"}
+        )
 
 
 @pytest.mark.parametrize(
-    "mode,expected", [("off", {}), ("before", {"previous_text": "Earlier."}),
-                      ("both", {"previous_text": "Earlier.", "next_text": "Later."})],
+    "mode,expected",
+    [
+        ("off", {}),
+        ("before", {"previous_text": "Earlier."}),
+        ("both", {"previous_text": "Earlier.", "next_text": "Later."}),
+    ],
 )
 def test_eleven_v2_context_compiles_into_fingerprinted_fields(mode, expected):
     options = {
-        "service": "elevenlabs", "model": "eleven_multilingual_v2",
+        "service": "elevenlabs",
+        "model": "eleven_multilingual_v2",
         "tts_context_mode": mode,
         "_semantic_context": {"before": "Earlier.", "after": "Later."},
         "generation_prompt": "Never speak this.",
@@ -132,11 +162,17 @@ def test_eleven_v2_context_compiles_into_fingerprinted_fields(mode, expected):
     assert compiled.input == compiled.transcript == "Now."
     assert compiled.request_options == expected
     assert compiled.instructions == ""
-    assert any(item["control"] == "direction" and item["status"] == "unsupported" for item in compiled.report)
+    assert any(
+        item["control"] == "direction" and item["status"] == "unsupported"
+        for item in compiled.report
+    )
     if mode != "off":
-        assert compiled.fingerprint != compile_performance(
-            "Now.", {**options, "tts_context_mode": "off"}, {"adapter": "elevenlabs_native"}
-        ).fingerprint
+        assert (
+            compiled.fingerprint
+            != compile_performance(
+                "Now.", {**options, "tts_context_mode": "off"}, {"adapter": "elevenlabs_native"}
+            ).fingerprint
+        )
 
 
 def test_resolved_capability_cache_is_input_complete_and_mutation_isolated(monkeypatch):
@@ -212,8 +248,7 @@ def test_qwen_compiles_one_global_instruction_not_more_segments():
     assert compiled.input == compiled.transcript
     assert "temporary" in compiled.instructions
     assert any(
-        item["control"] == "span" and item["status"] == "approximated"
-        for item in compiled.report
+        item["control"] == "span" and item["status"] == "approximated" for item in compiled.report
     )
 
 
@@ -269,20 +304,23 @@ def test_unsupported_instructions_never_become_spoken_text():
     )
     assert compiled.input == "Current text."
     assert compiled.instructions == ""
-    assert {
-        item["control"] for item in compiled.report if item["status"] == "unsupported"
-    } == {"direction", "semantic_context"}
+    assert {item["control"] for item in compiled.report if item["status"] == "unsupported"} == {
+        "direction",
+        "semantic_context",
+    }
 
 
 def test_unknown_gemini_does_not_inherit_known_tts_controls():
     compiled = compile_performance(
         "Current text.",
         settings(
-            "gemini-future-tts", service="vertex_ai",
+            "gemini-future-tts",
+            service="vertex_ai",
             generation_prompt="Do not read this direction.",
             _performance=steer(events=[{"kind": "laugh", "position": "before"}]),
             performance_allow_vocalizations=True,
-            tts_context_mode="both", _semantic_context={"before": "Do not read context."},
+            tts_context_mode="both",
+            _semantic_context={"before": "Do not read context."},
         ),
     )
     assert compiled.input == compiled.transcript == "Current text."
@@ -306,7 +344,9 @@ def test_omitting_metadata_preserves_literal_transcript_tokens():
 
 
 def test_legacy_gemini_events_are_limited_to_route_verified_spellings():
-    assert capabilities_for_model("gemini-2.5-flash-preview-tts", backend="gemini")["event_tags"] == {}
+    assert (
+        capabilities_for_model("gemini-2.5-flash-preview-tts", backend="gemini")["event_tags"] == {}
+    )
     vertex = capabilities_for_model("gemini-3.1-flash-tts-preview", backend="vertex_ai")
     assert vertex["event_tags"] == {"sigh": "sigh", "laugh": "laughs"}
 
@@ -317,9 +357,7 @@ def test_legacy_gemini_events_are_limited_to_route_verified_spellings():
         {"decision": "none", "delivery": {"instruction": "Whisper"}},
         {"decision": "steer", "text": "A rewrite"},
         steer("[whisper]"),
-        steer(
-            spans=[{"anchor": {"quote": "absent"}, "delivery": {"emphasis": "light"}}]
-        ),
+        steer(spans=[{"anchor": {"quote": "absent"}, "delivery": {"emphasis": "light"}}]),
         steer(spans=[{"anchor": {"quote": "yes"}, "delivery": {"emphasis": "light"}}]),
         steer(
             spans=[
@@ -363,9 +401,7 @@ def test_graphemes_cannot_be_split():
     with pytest.raises(ValueError, match="Unicode"):
         validate_annotation(
             "e\u0301",
-            steer(
-                spans=[{"anchor": {"quote": "e"}, "delivery": {"emphasis": "light"}}]
-            ),
+            steer(spans=[{"anchor": {"quote": "e"}, "delivery": {"emphasis": "light"}}]),
         )
 
 
@@ -381,9 +417,7 @@ def test_events_require_opt_in_and_do_not_affect_alignment_text():
 
 
 def test_reason_confidence_and_locks_do_not_invalidate_audio():
-    one = compile_performance(
-        "Text", settings(_performance=steer(reason="One", locked=False))
-    )
+    one = compile_performance("Text", settings(_performance=steer(reason="One", locked=False)))
     two = compile_performance(
         "Text",
         settings(_performance=steer(reason="Two", locked=True, confidence="low")),
@@ -406,9 +440,7 @@ def test_disabled_performance_leaves_general_direction_working():
 def test_context_zero_boundaries_and_shared_source_units():
     units = [
         {"id": str(i), "text": text, "speaker": speaker, "node_kind": "paragraph"}
-        for i, (text, speaker) in enumerate(
-            [("Old", "A"), ("Middle", "A"), ("New", "B")]
-        )
+        for i, (text, speaker) in enumerate([("Old", "A"), ("Middle", "A"), ("New", "B")])
     ]
     result = semantic_context_window(
         units, {"performance_context_before": 0, "performance_context_after": 0}
@@ -420,9 +452,7 @@ def test_context_zero_boundaries_and_shared_source_units():
         "before": "Old",
         "after": "[Other speaker: B] New",
     }
-    assert (
-        "[Other speaker: A] Middle" in semantic_context_window(units, {})["2"]["before"]
-    )
+    assert "[Other speaker: A] Middle" in semantic_context_window(units, {})["2"]["before"]
     assert set(semantic_context_window(units, {}, target_ids={"1"})) == {"1"}
 
 

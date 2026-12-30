@@ -224,9 +224,7 @@ _PARAMETER_HELP: dict[str, dict[str, str]] = {
             "Set it equal to the guidance scale to use one guidance for both, "
             "which needs less memory."
         ),
-        "semantic_temperature": (
-            "Semantic-code sampling temperature. Its makers recommend 0.92."
-        ),
+        "semantic_temperature": ("Semantic-code sampling temperature. Its makers recommend 0.92."),
         "semantic_repetition_penalty": (
             "Penalty on repeated semantic codec tokens. Its makers recommend 1.3."
         ),

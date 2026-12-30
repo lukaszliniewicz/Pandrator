@@ -10,8 +10,8 @@ from sqlalchemy.orm import Session
 
 from ..accounts.execution_actor import UserActor, current_execution_actor
 from ..accounts.private_work_models import QuickTranscriptionOwner
-from ..job_execution import current_job_lease
-from ..models import Job, QuickTranscription, utcnow
+from ..db.job_execution import current_job_lease
+from ..db.models import Job, QuickTranscription, utcnow
 from .contracts import AccessDenied
 from .private_transcription_policy import PrivateTranscriptionNotFound
 from .private_workspace_policy import require_private_execution_workspace

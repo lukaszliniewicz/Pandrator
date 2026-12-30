@@ -80,15 +80,12 @@ def get_work(
         def inspect() -> dict[str, Any]:
             return application.get_work(arguments.work_id)
 
-    poll_count = 0
-    timed_out = False
     no_clock_progress = False
     poll_delay = _poll_delay_seconds(work)
     while effective_seconds and not _work_is_terminal(work):
         now = time.monotonic()
         remaining = deadline - now
         if remaining <= 0:
-            timed_out = True
             break
         sleep_seconds = min(poll_delay, remaining)
         before_sleep = now
@@ -97,7 +94,6 @@ def get_work(
         no_clock_progress = after_sleep <= before_sleep
         previous_work = work
         result = inspect()
-        poll_count += 1
         if arguments.work_type == "manager_operation":
             work = manager_work_reference(result)
         else:
@@ -113,41 +109,37 @@ def get_work(
         if _work_is_terminal(work):
             break
         if no_clock_progress:
-            timed_out = True
             break
 
-    if effective_seconds:
-        elapsed_seconds = max(0.0, time.monotonic() - started)
-        if timed_out:
-            elapsed_seconds = min(float(effective_seconds), elapsed_seconds)
-        elapsed_seconds = round(elapsed_seconds, 3)
-    else:
-        elapsed_seconds = 0.0
     result = dict(result)
-    if arguments.work_type == "manager_operation" and work.state == "succeeded" and getattr(runtime, "application", None) is not None:
+    if (
+        arguments.work_type == "manager_operation"
+        and work.state == "succeeded"
+        and getattr(runtime, "application", None) is not None
+    ):
         from .e2e import _safe_tts_service
 
         try:
-            catalogue = runtime.require_application().tts_catalog(refresh=False)
+            catalogue = runtime.require_application().tts_catalog()
             result["tts_catalogue_refresh"] = {
                 "status": "inspected",
-                "services": [_safe_tts_service(item) for item in catalogue.get("services", []) if item.get("id") == "audio_cpp"],
+                "services": [
+                    _safe_tts_service(item)
+                    for item in catalogue.get("services", [])
+                    if item.get("id") == "audio_cpp"
+                ],
             }
         except PandratorMcpError:
             # An app restart must not hide the successful durable operation.
-            result["tts_catalogue_refresh"] = {"status": "application_unavailable", "retry_tool": "pandrator_get_tts_catalog"}
+            result["tts_catalogue_refresh"] = {
+                "status": "application_unavailable",
+                "retry_tool": "pandrator_get_tts_catalog",
+            }
     receipt = wait_receipt(
         requested=requested_seconds,
         effective=effective_seconds,
         terminal=_work_is_terminal(work),
     )
-    result["wait"] = {
-        "requested_seconds": requested_seconds,
-        "effective_seconds": effective_seconds,
-        "elapsed_seconds": elapsed_seconds,
-        "poll_count": poll_count,
-        "timed_out": receipt["timed_out"],
-    }
     result.update(receipt)
     if arguments.include_events:
         if arguments.work_type == "manager_operation":
@@ -259,7 +251,11 @@ def cancel_work(
             },
             work=work,
             next_actions=[
-                follow_work(work.id, work_type="manager_operation", reason="Confirm the durable Manager cancellation state and task boundary.")
+                follow_work(
+                    work.id,
+                    work_type="manager_operation",
+                    reason="Confirm the durable Manager cancellation state and task boundary.",
+                )
             ],
         )
     result = runtime.require_application().cancel_work(

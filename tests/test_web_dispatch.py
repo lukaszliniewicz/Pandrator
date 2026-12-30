@@ -6,16 +6,10 @@ from unittest.mock import Mock, patch
 
 from sqlalchemy import select
 
-from pandrator.web import dispatch as dispatch_module
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.artifact_selection import choose_artifact
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.dispatch import (
-    DispatchError,
-    DispatchRunService,
-    _finalize_dispatch_values,
-)
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifact_selection import choose_artifact
+from pandrator.web.db.models import (
     Artifact,
     ArtifactEdge,
     DispatchBatch,
@@ -31,32 +25,63 @@ from pandrator.web.models import (
     TimedWord,
     utcnow,
 )
-from pandrator.web.schemas import (
+from pandrator.web.dispatch import dispatch as dispatch_module
+from pandrator.web.dispatch.dispatch import (
+    DispatchError,
+    DispatchRunService,
+    _finalize_dispatch_values,
+)
+from pandrator.web.dispatch.dispatch_schemas import (
     DispatchBatchClaimResponse,
     DispatchBatchSubmitResponse,
 )
-from pandrator.web.workspace_settings import WorkspaceSettingsService
+from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
 from tests.web_test_support import prepare_web_test_data_root
 
 
 class DispatchWebTests(unittest.TestCase):
     def test_publication_reads_cut_words_without_disclosing_them_to_model(self):
         session_id, source_id = self._source(texts=("Cut text.",))
-        cut_id = self._stage_artifact(session_id, name="cut-words.srt",
-            role="media_edit_subtitles", text="Cut text.", parent_id=source_id)
-        corrected_id = self._stage_artifact(session_id, name="corrected-words.srt",
-            role="correction", text="Cut text.", parent_id=cut_id)
+        cut_id = self._stage_artifact(
+            session_id,
+            name="cut-words.srt",
+            role="media_edit_subtitles",
+            text="Cut text.",
+            parent_id=source_id,
+        )
+        corrected_id = self._stage_artifact(
+            session_id,
+            name="corrected-words.srt",
+            role="correction",
+            text="Cut text.",
+            parent_id=cut_id,
+        )
         with self.extension["database"].session() as session:
             original = session.get(Artifact, source_id)
             cut = session.get(Artifact, cut_id)
             corrected = session.get(Artifact, corrected_id)
-            session.add(TimedWord(revision_id=original.metadata_json["revision_id"],
-                ordinal=0, text="pre-cut", start_ms=9000, end_ms=9500))
+            session.add(
+                TimedWord(
+                    revision_id=original.metadata_json["revision_id"],
+                    ordinal=0,
+                    text="pre-cut",
+                    start_ms=9000,
+                    end_ms=9500,
+                )
+            )
             session.flush()
             self.assertEqual(([], None), DispatchRunService._timing_reference(session, corrected))
             cut_revision_id = cut.metadata_json["revision_id"]
-            session.add(TimedWord(revision_id=cut_revision_id, ordinal=0,
-                text="TIMING_ONLY_SENTINEL", start_ms=0, end_ms=900, speaker="A"))
+            session.add(
+                TimedWord(
+                    revision_id=cut_revision_id,
+                    ordinal=0,
+                    text="TIMING_ONLY_SENTINEL",
+                    start_ms=0,
+                    end_ms=900,
+                    speaker="A",
+                )
+            )
             session.flush()
             words, reference = DispatchRunService._timing_reference(session, corrected)
             self.assertEqual(0, words[0]["start_ms"])
@@ -66,9 +91,12 @@ class DispatchWebTests(unittest.TestCase):
         self.assertNotIn("TIMING_ONLY_SENTINEL", json.dumps(claim))
         response = self.client.post(
             f"/api/v1/dispatch-batches/{claim['batch_id']}/submit",
-            json={"lease_token": claim["lease_token"],
-                "result": {"kind": "correction", "operations": []}},
-            headers=self._headers("internal-word-submit"))
+            json={
+                "lease_token": claim["lease_token"],
+                "result": {"kind": "correction", "operations": []},
+            },
+            headers=self._headers("internal-word-submit"),
+        )
         self.assertEqual(200, response.status_code, response.get_json())
         with self.extension["database"].session() as session:
             artifact = session.get(Artifact, response.get_json()["result_artifact_id"])
@@ -84,32 +112,52 @@ class DispatchWebTests(unittest.TestCase):
         with self.extension["database"].session() as session:
             other = session.get(Artifact, other_id)
             source = session.get(Artifact, source_id)
-            session.add(TimedWord(revision_id=other.metadata_json["revision_id"],
-                ordinal=0, text="foreign-secret", start_ms=0, end_ms=900))
+            session.add(
+                TimedWord(
+                    revision_id=other.metadata_json["revision_id"],
+                    ordinal=0,
+                    text="foreign-secret",
+                    start_ms=0,
+                    end_ms=900,
+                )
+            )
             session.add(ArtifactEdge(parent_artifact_id=other_id, child_artifact_id=source_id))
             session.flush()
             self.assertNotEqual(session_id, other_session_id)
             self.assertEqual(([], None), DispatchRunService._timing_reference(session, source))
-            source.metadata_json = {**source.metadata_json,
-                "source_artifact_id":other_id, "source_revision_id":"mismatched-revision"}
+            source.metadata_json = {
+                **source.metadata_json,
+                "source_artifact_id": other_id,
+                "source_revision_id": "mismatched-revision",
+            }
             self.assertEqual(([], None), DispatchRunService._timing_reference(session, source))
 
     def test_display_reflow_repairs_inherited_tail_and_same_speaker_overlap(self):
         values = [
-            {"start_ms": 0, "end_ms": 6000,
-             "text": "Hopefully we have a future together, but we must work for", "speaker": "A"},
+            {
+                "start_ms": 0,
+                "end_ms": 6000,
+                "text": "Hopefully we have a future together, but we must work for",
+                "speaker": "A",
+            },
             {"start_ms": 6080, "end_ms": 6439, "text": "it.", "speaker": "A"},
             {"start_ms": 6200, "end_ms": 9400, "text": "That is our shared task.", "speaker": "A"},
         ]
-        result, _ = _finalize_dispatch_values(values, {
-            "subtitle_max_chars_per_line": 60, "subtitle_max_lines": 2,
-            "subtitle_max_duration_ms": 12000,
-        })
-        self.assertEqual(" ".join(v["text"] for v in values).split(),
-                         " ".join(v["text"] for v in result).split())
+        result, _ = _finalize_dispatch_values(
+            values,
+            {
+                "subtitle_max_chars_per_line": 60,
+                "subtitle_max_lines": 2,
+                "subtitle_max_duration_ms": 12000,
+            },
+        )
+        self.assertEqual(
+            " ".join(v["text"] for v in values).split(), " ".join(v["text"] for v in result).split()
+        )
         self.assertTrue(all(v["end_ms"] - v["start_ms"] >= 833 for v in result))
-        self.assertTrue(all(a["end_ms"] <= b["start_ms"]
-                            for a, b in zip(result, result[1:], strict=False)))
+        self.assertTrue(
+            all(a["end_ms"] <= b["start_ms"] for a, b in zip(result, result[1:], strict=False))
+        )
         self.assertEqual(0, result[0]["start_ms"])
         self.assertEqual(9400, result[-1]["end_ms"])
 
@@ -117,9 +165,16 @@ class DispatchWebTests(unittest.TestCase):
         values = [
             {"start_ms": 0, "end_ms": 240, "text": "Yes.", "speaker": "A"},
             {"start_ms": 320, "end_ms": 560, "text": "No.", "speaker": "B"},
-            {"start_ms": 640, "end_ms": 900, "text": "Name?", "speaker": "B",
-             "review_state": "uncertain", "review_note": "Check it",
-             "evidence_ids": ["e1"], "uncertain_source_cue_ids": [3]},
+            {
+                "start_ms": 640,
+                "end_ms": 900,
+                "text": "Name?",
+                "speaker": "B",
+                "review_state": "uncertain",
+                "review_note": "Check it",
+                "evidence_ids": ["e1"],
+                "uncertain_source_cue_ids": [3],
+            },
             {"start_ms": 3000, "end_ms": 4000, "text": "Later.", "speaker": "B"},
         ]
         result, _ = _finalize_dispatch_values(values, {})
@@ -131,37 +186,53 @@ class DispatchWebTests(unittest.TestCase):
 
     def test_no_edit_correction_preserves_source_review_metadata(self):
         session_id, source_id = self._source(texts=("Unclear.", "Bewegung: Eduard Baltzer."))
-        metadata = {"review_state": "uncertain", "review_note": "Source name unclear",
-                    "evidence_ids": ["original-evidence"], "uncertain_source_cue_ids": [143]}
+        metadata = {
+            "review_state": "uncertain",
+            "review_note": "Source name unclear",
+            "evidence_ids": ["original-evidence"],
+            "uncertain_source_cue_ids": [143],
+        }
         with self.extension["database"].session() as session:
             artifact = session.get(Artifact, source_id)
-            segment = session.scalar(select(Segment).where(
-                Segment.revision_id == artifact.metadata_json["revision_id"],
-                Segment.ordinal == 0,
-            ))
+            segment = session.scalar(
+                select(Segment).where(
+                    Segment.revision_id == artifact.metadata_json["revision_id"],
+                    Segment.ordinal == 0,
+                )
+            )
             segment.metadata_json = metadata
             # A translated/materialized cue has canonical text and a separate
             # speaker field; unlike raw SRT import it needs no label inference.
-            canonical = session.scalar(select(Segment).where(
-                Segment.revision_id == artifact.metadata_json["revision_id"],
-                Segment.ordinal == 1,
-            ))
+            canonical = session.scalar(
+                select(Segment).where(
+                    Segment.revision_id == artifact.metadata_json["revision_id"],
+                    Segment.ordinal == 1,
+                )
+            )
             canonical.text = "Bewegung: Eduard Baltzer."
             canonical.speaker = "Pascal Schilling"
         run = self._create(session_id, source_artifact_id=source_id)
         claim = self._claim(run["id"], "review-retention-claim")
         response = self.client.post(
             f"/api/v1/dispatch-batches/{claim['batch_id']}/submit",
-            json={"lease_token": claim["lease_token"],
-                  "result": {"kind": "correction", "operations": []}},
+            json={
+                "lease_token": claim["lease_token"],
+                "result": {"kind": "correction", "operations": []},
+            },
             headers=self._headers("review-retention-submit"),
         )
         self.assertEqual(200, response.status_code, response.get_json())
         with self.extension["database"].session() as session:
             persisted = session.get(DispatchRun, run["id"])
-            segments = list(session.scalars(select(Segment).where(
-                Segment.revision_id == persisted.result_revision_id,
-            ).order_by(Segment.ordinal)))
+            segments = list(
+                session.scalars(
+                    select(Segment)
+                    .where(
+                        Segment.revision_id == persisted.result_revision_id,
+                    )
+                    .order_by(Segment.ordinal)
+                )
+            )
         self.assertEqual(metadata, segments[0].metadata_json)
         self.assertEqual("clear", segments[1].metadata_json["review_state"])
         self.assertEqual("Bewegung: Eduard Baltzer.", segments[1].text)
@@ -170,16 +241,24 @@ class DispatchWebTests(unittest.TestCase):
         followup_claim = self._claim(followup["id"], "review-retention-followup-claim")
         response = self.client.post(
             f"/api/v1/dispatch-batches/{followup_claim['batch_id']}/submit",
-            json={"lease_token": followup_claim["lease_token"],
-                  "result": {"kind": "correction", "operations": []}},
+            json={
+                "lease_token": followup_claim["lease_token"],
+                "result": {"kind": "correction", "operations": []},
+            },
             headers=self._headers("review-retention-followup-submit"),
         )
         self.assertEqual(200, response.status_code, response.get_json())
         with self.extension["database"].session() as session:
             rerun = session.get(DispatchRun, followup["id"])
-            refined = list(session.scalars(select(Segment).where(
-                Segment.revision_id == rerun.result_revision_id,
-            ).order_by(Segment.ordinal)))
+            refined = list(
+                session.scalars(
+                    select(Segment)
+                    .where(
+                        Segment.revision_id == rerun.result_revision_id,
+                    )
+                    .order_by(Segment.ordinal)
+                )
+            )
             self.assertEqual("correction", rerun.output_role)
             self.assertEqual(persisted.result_artifact_id, rerun.source_artifact_id)
         self.assertEqual([s.text for s in segments], [s.text for s in refined])
@@ -189,15 +268,25 @@ class DispatchWebTests(unittest.TestCase):
     def test_finalization_preserves_text_overlap_and_uncertainty(self):
         text = "This is a longer contribution that must become several readable cues. " * 3
         values = [
-            {"start_ms": 0, "end_ms": 12000, "text": text,
-             "speaker": "A", "review_state": "uncertain",
-             "review_note": "Check the name", "evidence_ids": ["evidence-1"],
-             "uncertain_source_cue_ids": [1]},
+            {
+                "start_ms": 0,
+                "end_ms": 12000,
+                "text": text,
+                "speaker": "A",
+                "review_state": "uncertain",
+                "review_note": "Check the name",
+                "evidence_ids": ["evidence-1"],
+                "uncertain_source_cue_ids": [1],
+            },
             {"start_ms": 1000, "end_ms": 2200, "text": "Yes.", "speaker": "B"},
         ]
-        result, _ = _finalize_dispatch_values(values, {
-            "subtitle_max_chars_per_line": 30, "subtitle_max_lines": 2,
-        })
+        result, _ = _finalize_dispatch_values(
+            values,
+            {
+                "subtitle_max_chars_per_line": 30,
+                "subtitle_max_lines": 2,
+            },
+        )
         speaker_a = [item for item in result if item["speaker"] == "A"]
         self.assertGreater(len(speaker_a), 1)
         self.assertEqual(text.split(), " ".join(item["text"] for item in speaker_a).split())
@@ -217,13 +306,22 @@ class DispatchWebTests(unittest.TestCase):
             with self.subTest(kind=kind):
                 session_id, source_id = self._source(target_language="de", texts=("Source.",))
                 settings = WorkspaceSettingsService(self.extension["database"])
-                settings.update(session_id, "subtitles", 0, {"max_chars_per_line": 30, "max_lines": 2})
+                settings.update(
+                    session_id, "subtitles", 0, {"max_chars_per_line": 30, "max_lines": 2}
+                )
                 run = self._create(session_id, kind=kind, source_artifact_id=source_id)
-                settings.update(session_id, "subtitles", 1, {"max_chars_per_line": 100, "max_lines": 3})
+                settings.update(
+                    session_id, "subtitles", 1, {"max_chars_per_line": 100, "max_lines": 3}
+                )
                 claim = self._claim(run["id"], f"finalization-claim-{kind}")
-                result = ({"kind": kind, "operations": [{"action": "edit", "cue_ids": [1], "texts": [text]}]}
-                          if kind == "correction" else
-                          {"kind": kind, "translations": [{"cue_id": 1, "text": text}]})
+                result = (
+                    {
+                        "kind": kind,
+                        "operations": [{"action": "edit", "cue_ids": [1], "texts": [text]}],
+                    }
+                    if kind == "correction"
+                    else {"kind": kind, "translations": [{"cue_id": 1, "text": text}]}
+                )
                 response = self.client.post(
                     f"/api/v1/dispatch-batches/{claim['batch_id']}/submit",
                     json={"lease_token": claim["lease_token"], "result": result},
@@ -233,14 +331,25 @@ class DispatchWebTests(unittest.TestCase):
                 with self.extension["database"].session() as db:
                     saved_run = db.get(DispatchRun, run["id"])
                     artifact = db.get(Artifact, saved_run.result_artifact_id)
-                    cues = list(db.scalars(select(Segment).where(
-                        Segment.revision_id == saved_run.result_revision_id
-                    ).order_by(Segment.ordinal)))
+                    cues = list(
+                        db.scalars(
+                            select(Segment)
+                            .where(Segment.revision_id == saved_run.result_revision_id)
+                            .order_by(Segment.ordinal)
+                        )
+                    )
                     self.assertGreater(len(cues), 1)
                     self.assertEqual(text.split(), " ".join(cue.text for cue in cues).split())
-                    self.assertEqual(30, artifact.metadata_json["subtitle_finalization"]["subtitle_max_chars_per_line"])
+                    self.assertEqual(
+                        30,
+                        artifact.metadata_json["subtitle_finalization"][
+                            "subtitle_max_chars_per_line"
+                        ],
+                    )
                     self.assertTrue(all(cue.end_ms <= 1000 for cue in cues))
-                    self.assertTrue(all(len(line) <= 30 for cue in cues for line in cue.text.splitlines()))
+                    self.assertTrue(
+                        all(len(line) <= 30 for cue in cues for line in cue.text.splitlines())
+                    )
 
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -254,9 +363,9 @@ class DispatchWebTests(unittest.TestCase):
         )
         self.client = self.app.test_client()
         token = bootstrap.issue()
-        self.csrf = self.client.post(
-            "/api/v1/auth/bootstrap", json={"token": token}
-        ).get_json()["csrf_token"]
+        self.csrf = self.client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
+            "csrf_token"
+        ]
         self.extension = self.app.extensions["pandrator"]
 
     def tearDown(self):
@@ -291,7 +400,7 @@ class DispatchWebTests(unittest.TestCase):
             role="transcription",
             session_id=session.id,
         )
-        self.extension["workflow_handlers"]._store_srt_document(
+        self.extension["workflow_handlers"].subtitles.store_srt_document(
             session.id,
             artifact,
             "transcription",
@@ -325,7 +434,7 @@ class DispatchWebTests(unittest.TestCase):
             session_id=session_id,
             parent_ids=[parent_id],
         )
-        self.extension["workflow_handlers"]._store_srt_document(
+        self.extension["workflow_handlers"].subtitles.store_srt_document(
             session_id,
             artifact,
             role,
@@ -801,9 +910,7 @@ class DispatchWebTests(unittest.TestCase):
             "pandrator_request_subtitle_evidence",
             claim["task"]["quality_policy"]["evidence_tool"],
         )
-        self.assertIn(
-            "audio_llm", claim["task"]["quality_policy"]["available_routes"]
-        )
+        self.assertIn("audio_llm", claim["task"]["quality_policy"]["available_routes"])
         self.assertEqual(
             [
                 {
@@ -844,9 +951,7 @@ class DispatchWebTests(unittest.TestCase):
         result_artifact_id = response.get_json()["result_artifact_id"]
         with self.extension["database"].session() as session:
             artifact = session.get(Artifact, result_artifact_id)
-            revision = session.get(
-                DocumentRevision, artifact.metadata_json["revision_id"]
-            )
+            revision = session.get(DocumentRevision, artifact.metadata_json["revision_id"])
             segments = list(
                 session.scalars(
                     select(Segment)
@@ -856,9 +961,7 @@ class DispatchWebTests(unittest.TestCase):
             )
         self.assertEqual(1, artifact.metadata_json["uncertain_segment_count"])
         self.assertEqual("uncertain", segments[0].metadata_json["review_state"])
-        self.assertEqual(
-            ["evidence-request-1"], segments[0].metadata_json["evidence_ids"]
-        )
+        self.assertEqual(["evidence-request-1"], segments[0].metadata_json["evidence_ids"])
         self.assertEqual("clear", segments[1].metadata_json["review_state"])
 
         second_run = self._create(session_id, source_artifact_id=source_id)
@@ -869,12 +972,8 @@ class DispatchWebTests(unittest.TestCase):
                 "lease_token": second_claim["lease_token"],
                 "result": {
                     "kind": "correction",
-                    "operations": [
-                        {"action": "delete", "cue_ids": [1], "texts": []}
-                    ],
-                    "uncertainties": [
-                        {"cue_id": 1, "reason": "Cannot be both states."}
-                    ],
+                    "operations": [{"action": "delete", "cue_ids": [1], "texts": []}],
+                    "uncertainties": [{"cue_id": 1, "reason": "Cannot be both states."}],
                 },
             },
             headers=self._headers("delete-uncertain-submit"),
@@ -986,7 +1085,9 @@ class DispatchWebTests(unittest.TestCase):
         flagged = [segment for segment in segments if segment.start_ms < 1000]
         clean = [segment for segment in segments if segment.start_ms >= 1000]
         self.assertGreater(len(flagged), 1)
-        self.assertEqual(translation_text.split(), " ".join(segment.text for segment in flagged).split())
+        self.assertEqual(
+            translation_text.split(), " ".join(segment.text for segment in flagged).split()
+        )
         self.assertEqual("uncertain", flagged[0].metadata_json["review_state"])
         for segment in flagged:
             self.assertEqual(
@@ -1065,13 +1166,9 @@ class DispatchWebTests(unittest.TestCase):
             self.assertEqual("translation", result_artifact.role)
             self.assertEqual("current", result_artifact.state)
             self.assertEqual("stale", session.get(Artifact, translation_id).state)
-            self.assertIsNotNone(
-                session.get(ArtifactEdge, (translation_id, result_artifact.id))
-            )
+            self.assertIsNotNone(session.get(ArtifactEdge, (translation_id, result_artifact.id)))
             self.assertEqual("translation", result_artifact.metadata_json["stage"])
-            self.assertEqual(
-                "correction", result_artifact.metadata_json["dispatch_kind"]
-            )
+            self.assertEqual("correction", result_artifact.metadata_json["dispatch_kind"])
             self.assertEqual("de", result_artifact.metadata_json["language"])
             # It stands for the translation stage, in its own language.
             self.assertEqual(
@@ -1084,14 +1181,10 @@ class DispatchWebTests(unittest.TestCase):
                 result_artifact.metadata_json["settings_fingerprint"],
             )
 
-            result_revision = session.get(
-                DocumentRevision, payload["result_revision_id"]
-            )
+            result_revision = session.get(DocumentRevision, payload["result_revision_id"])
             self.assertEqual(source_document_id, result_revision.document_id)
             self.assertEqual(source_revision_id, result_revision.parent_revision_id)
-            self.assertEqual(
-                source_revision_number + 1, result_revision.revision_number
-            )
+            self.assertEqual(source_revision_number + 1, result_revision.revision_number)
             document = session.get(Document, result_revision.document_id)
             self.assertEqual("translation", document.stage)
             self.assertEqual("de", document.language)
@@ -1101,9 +1194,7 @@ class DispatchWebTests(unittest.TestCase):
                 select(Segment).where(Segment.revision_id == result_revision.id)
             )
             self.assertEqual("Das ist wichtig.", result_segment.text)
-            self.assertEqual(
-                (0, 1000), (result_segment.start_ms, result_segment.end_ms)
-            )
+            self.assertEqual((0, 1000), (result_segment.start_ms, result_segment.end_ms))
             self.assertIsNotNone(
                 session.scalar(
                     select(SegmentLineage).where(
@@ -1111,13 +1202,9 @@ class DispatchWebTests(unittest.TestCase):
                     )
                 )
             )
-            translation_selection = session.get(
-                SessionStageSelection, (session_id, "translate")
-            )
+            translation_selection = session.get(SessionStageSelection, (session_id, "translate"))
             self.assertEqual(result_artifact.id, translation_selection.artifact_id)
-            self.assertIsNone(
-                session.get(SessionStageSelection, (session_id, "correct"))
-            )
+            self.assertIsNone(session.get(SessionStageSelection, (session_id, "correct")))
 
     def test_translation_dispatch_refuses_a_target_equal_to_its_source(self):
         session_id, transcription_id = self._source(target_language="en")
@@ -1157,9 +1244,7 @@ class DispatchWebTests(unittest.TestCase):
             headers=self._headers(),
         )
         self.assertEqual(422, response.status_code, response.get_json())
-        self.assertEqual(
-            "source_language_mismatch", response.get_json()["error"]["code"]
-        )
+        self.assertEqual("source_language_mismatch", response.get_json()["error"]["code"])
 
     def test_correction_of_translation_is_fenced_by_translation_selection(self):
         session_id, transcription_id = self._source(target_language="de")
@@ -1211,8 +1296,7 @@ class DispatchWebTests(unittest.TestCase):
                 "result": {
                     "kind": "translation",
                     "translations": [
-                        {"cue_id": cue["cue_id"], "text": text}
-                        for cue in claim["batch"]["cues"]
+                        {"cue_id": cue["cue_id"], "text": text} for cue in claim["batch"]["cues"]
                     ],
                 },
             },
@@ -1340,7 +1424,12 @@ class DispatchWebTests(unittest.TestCase):
                 values = [
                     {"start_ms": 0, "end_ms": 12000, "text": text, "speaker": speakers[0]},
                     {"start_ms": 1000, "end_ms": 2200, "text": "Yes.", "speaker": speakers[1]},
-                    {"start_ms": 12100, "end_ms": 14000, "text": "And so on.", "speaker": speakers[0]},
+                    {
+                        "start_ms": 12100,
+                        "end_ms": 14000,
+                        "text": "And so on.",
+                        "speaker": speakers[0],
+                    },
                 ]
                 shown, integrity = _finalize_dispatch_values(values, {"subtitle_language": "en"})
                 self.assertGreater(len(shown), len(values))
@@ -1501,10 +1590,7 @@ class DispatchWebTests(unittest.TestCase):
             max_parallel_batches=3,
             context_capsule={"overview": "shared"},
         )
-        claims = [
-            self._claim(run["id"], f"parallel-claim-{ordinal:02d}")
-            for ordinal in range(3)
-        ]
+        claims = [self._claim(run["id"], f"parallel-claim-{ordinal:02d}") for ordinal in range(3)]
         self.assertEqual([1, 2, 3], [claim["batch_ordinal"] for claim in claims])
         self.assertEqual(
             [
@@ -1632,20 +1718,14 @@ class DispatchWebTests(unittest.TestCase):
 
         self.assertEqual(
             200,
-            submit(
-                second, "ordinal-submit-01", "C!", "late", {"Term": "later"}
-            ).status_code,
+            submit(second, "ordinal-submit-01", "C!", "late", {"Term": "later"}).status_code,
         )
         self.assertEqual(
             200,
-            submit(
-                first, "ordinal-submit-00", "A!", "early", {"Term": "earlier"}
-            ).status_code,
+            submit(first, "ordinal-submit-00", "A!", "early", {"Term": "earlier"}).status_code,
         )
         next_claim = self._claim(run["id"], "ordinal-claim-02")
-        self.assertEqual(
-            ["early", "late"], next_claim["delegation"]["context_capsule"]["notes"]
-        )
+        self.assertEqual(["early", "late"], next_claim["delegation"]["context_capsule"]["notes"])
         self.assertEqual({"Term": "later"}, next_claim["task"]["glossary"])
 
     def test_context_delta_retry_hash_requires_same_delta(self):
@@ -1692,9 +1772,7 @@ class DispatchWebTests(unittest.TestCase):
         )
         for cue in full_claim["batch"]["cues"]:
             self.assertNotIn("batch_ordinal", cue)
-            self.assertEqual(
-                {"start_ms", "end_ms"}, set(cue["timing"]) & {"start_ms", "end_ms"}
-            )
+            self.assertEqual({"start_ms", "end_ms"}, set(cue["timing"]) & {"start_ms", "end_ms"})
 
         none_run = self._create(
             session_id,
@@ -1730,9 +1808,9 @@ class DispatchWebTests(unittest.TestCase):
         self.assertEqual(422, invalid.status_code)
         self.assertEqual(
             "leased",
-            self.client.get(f"/api/v1/dispatch-runs/{run['id']}").get_json()["batches"][
-                0
-            ]["status"],
+            self.client.get(f"/api/v1/dispatch-runs/{run['id']}").get_json()["batches"][0][
+                "status"
+            ],
         )
         with self.extension["database"].session() as session:
             batch = session.get(DispatchBatch, claim["batch_id"])
@@ -1865,7 +1943,7 @@ class DispatchWebTests(unittest.TestCase):
             session_id=session_id,
             parent_ids=[source_id],
         )
-        self.extension["workflow_handlers"]._store_srt_document(
+        self.extension["workflow_handlers"].subtitles.store_srt_document(
             session_id, competitor, "correction", language="en"
         )
         response = self.client.post(
@@ -1956,39 +2034,54 @@ class DispatchWebTests(unittest.TestCase):
             "/api/v1/dispatch-batches/missing/release",
             "/api/v1/dispatch-batches/missing/submit",
         )
-        with patch.object(self.extension["services"].idempotency, "begin") as begin, \
-                patch.object(self.extension["dispatch"], "create_in_session") as create:
+        with (
+            patch.object(self.extension["services"].idempotency, "begin") as begin,
+            patch.object(self.extension["dispatch"], "create_in_session") as create,
+        ):
             for endpoint in endpoints:
                 with self.subTest(endpoint=endpoint):
-                    response = anonymous.post(endpoint, json={},
-                                              headers={"Idempotency-Key": "anonymous-dispatch"})
+                    response = anonymous.post(
+                        endpoint, json={}, headers={"Idempotency-Key": "anonymous-dispatch"}
+                    )
                     self.assertEqual(401, response.status_code, response.get_json())
-                    self.assertEqual("authentication_required", response.get_json()["error"]["code"])
+                    self.assertEqual(
+                        "authentication_required", response.get_json()["error"]["code"]
+                    )
             begin.assert_not_called()
             create.assert_not_called()
 
 
 class UncertaintyCueContractTests(unittest.TestCase):
     def test_missing_and_boolean_cue_ids_retain_validation_errors(self):
-        for item, error_type in (({}, ValueError), ({"cue_id": None}, ValueError),
-                                 ({"cue_id": True}, TypeError)):
+        for item, error_type in (
+            ({}, ValueError),
+            ({"cue_id": None}, ValueError),
+            ({"cue_id": True}, TypeError),
+        ):
             with self.subTest(item=item), self.assertRaisesRegex(error_type, "invalid cue ID"):
-                DispatchRunService._normalize_uncertainties(
-                    None, None, [{"index": 1}], [], [item]
-                )
+                DispatchRunService._normalize_uncertainties(None, None, [{"index": 1}], [], [item])
 
     def test_numeric_cue_id_coercion_is_retained(self):
         for cue_id in (1, "1", 1.0):
             with self.subTest(cue_id=cue_id):
                 result = DispatchRunService._normalize_uncertainties(
-                    None, None,
-                    [{"index": 1, "start_ms": 100, "end_ms": 300}], [],
+                    None,
+                    None,
+                    [{"index": 1, "start_ms": 100, "end_ms": 300}],
+                    [],
                     [{"cue_id": cue_id, "reason": "Ambiguous wording"}],
                 )
-                self.assertEqual({1: {
-                    "reason": "Ambiguous wording", "evidence_ids": [],
-                    "start_ms": 100, "end_ms": 300,
-                }}, result)
+                self.assertEqual(
+                    {
+                        1: {
+                            "reason": "Ambiguous wording",
+                            "evidence_ids": [],
+                            "start_ms": 100,
+                            "end_ms": 300,
+                        }
+                    },
+                    result,
+                )
 
 
 if __name__ == "__main__":

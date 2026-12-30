@@ -2,8 +2,8 @@ import json
 import tempfile
 import unittest
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -25,9 +25,7 @@ class ParameterDefinitionsApiTests(unittest.TestCase):
         self.temporary.cleanup()
 
     def authenticate(self):
-        response = self.client.post(
-            "/api/v1/auth/bootstrap", json={"token": self.token}
-        )
+        response = self.client.post("/api/v1/auth/bootstrap", json={"token": self.token})
         self.assertEqual(200, response.status_code)
         return response.get_json()["csrf_token"]
 
@@ -35,9 +33,7 @@ class ParameterDefinitionsApiTests(unittest.TestCase):
         response = self.client.get("/api/v1/parameter-definitions?section=tts")
 
         self.assertEqual(401, response.status_code)
-        self.assertEqual(
-            "authentication_required", response.get_json()["error"]["code"]
-        )
+        self.assertEqual("authentication_required", response.get_json()["error"]["code"])
 
     def test_single_and_repeated_filters_return_stable_named_results(self):
         self.authenticate()
@@ -119,9 +115,7 @@ class ParameterDefinitionsApiTests(unittest.TestCase):
                     "/api/v1/parameter-definitions", query_string=query_string
                 )
                 self.assertEqual(422, response.status_code)
-                self.assertEqual(
-                    "validation_error", response.get_json()["error"]["code"]
-                )
+                self.assertEqual("validation_error", response.get_json()["error"]["code"])
 
     def test_limit_reports_counts_and_truncation(self):
         self.authenticate()
@@ -195,9 +189,7 @@ class ParameterDefinitionsApiTests(unittest.TestCase):
             operation["security"][0],
         )
         self.assertIn({"nativeOAuth": ["app.read"]}, operation["security"])
-        parameters = {
-            parameter["name"]: parameter for parameter in operation["parameters"]
-        }
+        parameters = {parameter["name"]: parameter for parameter in operation["parameters"]}
         for name in ("section", "name"):
             parameter = parameters[name]
             self.assertEqual("query", parameter["in"])

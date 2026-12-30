@@ -122,10 +122,7 @@ def test_irodori_segment_window_accepts_256_rejects_257_and_ignores_other_models
 
 
 def test_irodori_byte_limiter_is_lossless_and_preserves_final_paragraph_marker() -> None:
-    phrases = [
-        f"café{index}𐐷, (naïve{index})—rocket{index}!"
-        for index in range(32)
-    ]
+    phrases = [f"café{index}𐐷, (naïve{index})—rocket{index}!" for index in range(32)]
     text = " ".join(phrases)
     source = {
         "original_sentence": text,
@@ -149,8 +146,7 @@ def test_irodori_byte_limiter_is_lossless_and_preserves_final_paragraph_marker()
 def test_word_limiter_splits_naturally_without_loss_and_exempts_chapters() -> None:
     words = [_numbered_short_word(index) for index in range(620)]
     punctuated_words = [
-        word + ("," if index % 24 == 23 else "")
-        for index, word in enumerate(words)
+        word + ("," if index % 24 == 23 else "") for index, word in enumerate(words)
     ]
     text = " ".join(punctuated_words) + "."
     source = {
@@ -212,10 +208,7 @@ def test_prepare_text_applies_voxtral_word_budget_but_manual_mode_keeps_configur
 
 def test_prepare_text_applies_irodori_v4_character_and_normalized_byte_budgets() -> None:
     words = [chr(0x10400 + (index % 80)) for index in range(96)]
-    punctuated_words = [
-        word + ("," if index % 8 == 7 else "")
-        for index, word in enumerate(words)
-    ]
+    punctuated_words = [word + ("," if index % 8 == 7 else "") for index, word in enumerate(words)]
     text = " ".join(punctuated_words) + "."
     settings = _preparation_settings("irodori_tts_v4_small_q8_0")
 

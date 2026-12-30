@@ -15,9 +15,9 @@ from pandrator.logic.dubbing import transcription
 from pandrator.logic.job_failures import explain_job_failure, without_ffmpeg_banner
 from pandrator.logic.tts_handler import TtsGenerationError
 from pandrator.runtime import DataPaths
-from pandrator.web.database import Database
-from pandrator.web.job_registry import JobHandlerRegistry
-from pandrator.web.jobs import JobQueue, Worker
+from pandrator.web.db.database import Database
+from pandrator.web.jobs.job_registry import JobHandlerRegistry
+from pandrator.web.jobs.jobs import JobQueue, Worker
 from tests.web_test_support import prepare_web_test_data_root
 
 BANNER = """ffmpeg version 8.1.2 Copyright (c) 2000-2026 the FFmpeg developers
@@ -98,7 +98,9 @@ def test_known_causes(error, code, words):
         ValueError("The chapter has no text."),
         FileNotFoundError(errno.ENOENT, "No such file or directory", "book.epub"),
         # A sentence of its own around FFmpeg's failure is kept.
-        caused("The cut could not be made.", subprocess.CalledProcessError(1, ["ffmpeg"], stderr="x")),
+        caused(
+            "The cut could not be made.", subprocess.CalledProcessError(1, ["ffmpeg"], stderr="x")
+        ),
         # The service answered: what it said is the reason.
         RuntimeError("Speech generation failed (Azure, HTTP 401) after 1 attempt(s): Key refused."),
         # Its answer may quote a connection of its own that failed.
@@ -172,7 +174,11 @@ class Refused(ValueError):
 @pytest.mark.parametrize(
     ("error", "code", "message"),
     [
-        (zipfile.BadZipFile("File is not a zip file"), "document_unreadable", "The file could not be"),
+        (
+            zipfile.BadZipFile("File is not a zip file"),
+            "document_unreadable",
+            "The file could not be",
+        ),
         (Refused("Output file does not contain any stream"), "not_allowed_here", "Output file"),
         (KeyError("chapter"), "KeyError", "'chapter'"),
     ],

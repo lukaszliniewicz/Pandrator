@@ -13,12 +13,17 @@ from flask import Flask
 from flask.testing import FlaskClient
 from sqlalchemy import func, select
 
+from pandrator.web.accounts.auth import (
+    ALL_SCOPES,
+    MCP_BOOTSTRAP_SCOPES,
+    AuthService,
+    BootstrapTokenStore,
+)
 from pandrator.web.accounts.auth_contracts import PrincipalKind
 from pandrator.web.accounts.commands import AccountActor
 from pandrator.web.api import create_app
-from pandrator.web.auth import ALL_SCOPES, MCP_BOOTSTRAP_SCOPES, AuthService, BootstrapTokenStore
-from pandrator.web.database import Database
-from pandrator.web.models import ApiToken, Job, utcnow
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import ApiToken, Job, utcnow
 from tests.web_test_support import AccountCommands, prepare_web_test_data_root
 
 
@@ -46,16 +51,6 @@ def case(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[RouteCase]
         background_maintenance=False,
     )
     services = app.extensions["pandrator"]
-    # Exercise ordinary queue admission with the same authenticated view wrapper.
-    job_view = next(
-        view for name, view in app.view_functions.items() if name.endswith(".job_create")
-    )
-    app.add_url_rule(
-        "/api/v1/synthetic/ordinary-jobs",
-        endpoint="synthetic_job_create",
-        view_func=job_view,
-        methods=["POST"],
-    )
     downstream = Mock(return_value=({"id": "synthetic-plan", "digest": "a" * 64}, 201))
     monkeypatch.setattr(services["manager_bridge"], "request_json", downstream)
     catalogue = Mock(return_value=({"services": []}, 0))
@@ -233,7 +228,7 @@ def test_admin_role_does_not_bypass_remote_manager_restriction(case: RouteCase) 
             {"kind": "install", "desired": {}},
             "administrator_required",
         ),
-        ("/api/v1/synthetic/ordinary-jobs", {"kind": "noop"}, "scope_denied"),
+        ("/api/v1/sessions", {"name": "Synthetic"}, "scope_denied"),
     ],
 )
 def test_revoked_between_principal_resolution_and_admission_has_no_side_effects(

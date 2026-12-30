@@ -76,9 +76,7 @@ def _provider_for_bare_model(
     matches: list[dict[str, Any]] = []
     for provider in provider_configs:
         models = provider.get("models", [])
-        if isinstance(models, list) and model_name in {
-            str(model).strip() for model in models
-        }:
+        if isinstance(models, list) and model_name in {str(model).strip() for model in models}:
             matches.append(provider)
     return matches[0] if len(matches) == 1 else None
 
@@ -106,20 +104,14 @@ def normalize_native_llm_model(
     if normalized_model.startswith("custom:"):
         remainder = normalized_model[len("custom:") :]
         custom_provider_id, separator, custom_model_id = remainder.partition("/")
-        if (
-            not separator
-            or not custom_provider_id.strip()
-            or not custom_model_id.strip()
-        ):
+        if not separator or not custom_provider_id.strip() or not custom_model_id.strip():
             return "default"
         if providers and _provider_by_id(custom_provider_id, providers) is None:
             return "default"
         return normalized_model
 
     provider = (
-        _provider_by_id(normalized_provider_id, providers)
-        if normalized_provider_id
-        else None
+        _provider_by_id(normalized_provider_id, providers) if normalized_provider_id else None
     )
     if provider and provider.get("is_custom", False):
         model_id = normalized_model
@@ -136,9 +128,7 @@ def normalize_native_llm_model(
     if provider is None:
         provider = _provider_for_bare_model(normalized_model, providers)
 
-    provider_key = (
-        str(provider.get("provider") or "").strip().lower() if provider else ""
-    )
+    provider_key = str(provider.get("provider") or "").strip().lower() if provider else ""
     if not provider_key:
         lowered = normalized_model.lower()
         if lowered.startswith("claude"):
@@ -162,9 +152,7 @@ def migrate_dubbing_payload(
     if "stt_language" not in migrated:
         migrated["stt_language"] = str(migrated.get("whisper_language") or "English")
 
-    legacy_stt = str(
-        migrated.get("stt_engine") or migrated.get("stt_backend") or "whisper"
-    ).strip()
+    legacy_stt = str(migrated.get("stt_engine") or migrated.get("stt_backend") or "whisper").strip()
     stt_engine = normalize_stt_backend(legacy_stt)
     migrated["stt_engine"] = stt_engine
     migrated["stt_backend"] = stt_engine
@@ -212,9 +200,9 @@ def migrate_dubbing_payload(
     migrated.setdefault("moss_ctc_aligner_model", "auto")
     migrated.setdefault("moss_ctc_padding_seconds", 0.5)
     migrated.setdefault("crispasr_vad_model", "silero")
-    migrated["caption_alignment_method"] = str(
-        migrated.get("caption_alignment_method") or "ctc"
-    ).strip().lower()
+    migrated["caption_alignment_method"] = (
+        str(migrated.get("caption_alignment_method") or "ctc").strip().lower()
+    )
     if migrated["caption_alignment_method"] not in {"ctc", "ctc_asr_fallback", "asr"}:
         migrated["caption_alignment_method"] = "ctc"
     migrated.setdefault("caption_alignment_ctc_model", "auto")
@@ -246,9 +234,7 @@ def migrate_dubbing_payload(
         except (TypeError, ValueError, OverflowError):
             migrated[key] = default
     if "crispasr_vad_enabled" not in migrated:
-        migrated["crispasr_vad_enabled"] = bool(
-            migrated.get("parakeet_vad_enabled", True)
-        )
+        migrated["crispasr_vad_enabled"] = bool(migrated.get("parakeet_vad_enabled", True))
     legacy_vad_fields = {
         "crispasr_vad_threshold": ("parakeet_vad_threshold", 0.5),
         "crispasr_vad_min_speech_ms": ("parakeet_vad_min_speech_ms", 250),
@@ -260,20 +246,14 @@ def migrate_dubbing_payload(
         if current_field not in migrated:
             migrated[current_field] = migrated.get(legacy_field, default)
     if "speech_block_merge_threshold" not in migrated:
-        migrated["speech_block_merge_threshold"] = migrated.get(
-            "subtitle_merge_threshold", 1500
-        )
-    migrated["correction_style"] = normalize_correction_style(
-        migrated.get("correction_style")
-    )
+        migrated["speech_block_merge_threshold"] = migrated.get("subtitle_merge_threshold", 1500)
+    migrated["correction_style"] = normalize_correction_style(migrated.get("correction_style"))
     # BACKEND source logical passages: validate/normalize when present, never
     # alter algorithm behavior. Canonical defaults live in
     # source_passage_settings.py so baseline 60/160/20 comparisons hold.
     raw_passages = migrated.get("source_passages")
     if raw_passages is not None:
-        migrated["source_passages"] = normalize_source_passage_settings(
-            raw_passages
-        )
+        migrated["source_passages"] = normalize_source_passage_settings(raw_passages)
     migrated.setdefault("speech_block_min_chars", 10)
     migrated.setdefault("speech_block_max_chars", 220)
     migrated.setdefault("speech_block_continuation_threshold_ms", 3000)
@@ -309,19 +289,13 @@ def migrate_dubbing_payload(
         # An explicitly requested preprocessing method that is invalid
         # must fail loudly, never silently skip to "off".
         try:
-            migrated["transcription_vocal_isolation"] = normalize_vocal_isolation(
-                raw_isolation
-            )
+            migrated["transcription_vocal_isolation"] = normalize_vocal_isolation(raw_isolation)
         except (ValueError, QwenASRError) as error:
-            raise ValueError(
-                f"Invalid transcription_vocal_isolation {raw_isolation!r}."
-            ) from error
+            raise ValueError(f"Invalid transcription_vocal_isolation {raw_isolation!r}.") from error
     chunk_mode = str(migrated.get("qwen_asr_chunk_mode") or "auto").strip().lower()
     if chunk_mode == "none":
         chunk_mode = "fixed"
-    migrated["qwen_asr_chunk_mode"] = (
-        chunk_mode if chunk_mode in QWEN3_CHUNK_MODES else "auto"
-    )
+    migrated["qwen_asr_chunk_mode"] = chunk_mode if chunk_mode in QWEN3_CHUNK_MODES else "auto"
     try:
         chunk_seconds = float(migrated.get("qwen_asr_chunk_seconds", 30))
     except (TypeError, ValueError):
@@ -345,13 +319,13 @@ def migrate_dubbing_payload(
     migrated["qwen_asr_timeout_seconds"] = max(60.0, min(14400.0, timeout_seconds))
     clamp = migrated.get("qwen_asr_clamp_timestamps", False)
     migrated["qwen_asr_clamp_timestamps"] = (
-        clamp if isinstance(clamp, bool) else str(clamp).strip().lower() in {"1", "true", "yes", "on"}
+        clamp
+        if isinstance(clamp, bool)
+        else str(clamp).strip().lower() in {"1", "true", "yes", "on"}
     )
     # Validate the Qwen language early (before any model resolution) when
     # selected; other engines keep their own coverage validation.
-    if normalize_stt_backend(
-        migrated.get("stt_engine") or migrated.get("stt_backend")
-    ) == "qwen3":
+    if normalize_stt_backend(migrated.get("stt_engine") or migrated.get("stt_backend")) == "qwen3":
         try:
             normalize_qwen_asr_language(
                 migrated.get("stt_language") or migrated.get("whisper_language")
@@ -369,9 +343,7 @@ def migrate_dubbing_payload(
                 migrated["speech_block_generation_mode"] = spec["default"]
         elif regroup_key == "speech_block_regroup_enabled":
             candidate = migrated.get(regroup_key, spec["default"])
-            migrated[regroup_key] = (
-                candidate if isinstance(candidate, bool) else spec["default"]
-            )
+            migrated[regroup_key] = candidate if isinstance(candidate, bool) else spec["default"]
         else:
             candidate = migrated.get(regroup_key, spec["default"])
             if (
@@ -394,9 +366,7 @@ def migrate_dubbing_payload(
             normalize_provider_id(legacy_provider) == TRANSLATION_BACKEND_DEEPL
             or legacy_model.lower() == TRANSLATION_BACKEND_DEEPL
         )
-        explicit_backend = (
-            TRANSLATION_BACKEND_DEEPL if is_legacy_deepl else TRANSLATION_BACKEND_LLM
-        )
+        explicit_backend = TRANSLATION_BACKEND_DEEPL if is_legacy_deepl else TRANSLATION_BACKEND_LLM
 
     backend = normalize_translation_backend(str(explicit_backend))
     migrated["translation_backend"] = backend
@@ -413,12 +383,8 @@ def migrate_dubbing_payload(
 
     correction_model = migrated.get("correction_model")
     if correction_model is None:
-        correction_model = (
-            legacy_model if backend == TRANSLATION_BACKEND_LLM else "default"
-        )
-        correction_provider = (
-            legacy_provider if backend == TRANSLATION_BACKEND_LLM else ""
-        )
+        correction_model = legacy_model if backend == TRANSLATION_BACKEND_LLM else "default"
+        correction_provider = legacy_provider if backend == TRANSLATION_BACKEND_LLM else ""
     else:
         correction_provider = ""
     migrated["correction_model"] = normalize_native_llm_model(
@@ -439,5 +405,3 @@ def migrate_dubbing_payload(
     ):
         migrated.pop(legacy_field, None)
     return migrated
-
-

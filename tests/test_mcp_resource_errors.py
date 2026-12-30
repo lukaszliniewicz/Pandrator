@@ -187,7 +187,7 @@ def test_native_resource_failure_channel(
     traceparent = context["headers"]["traceparent"]
     assert re.fullmatch(r"00-[a-f0-9]{32}-[a-f0-9]{16}-01", traceparent)
     assert traceparent.split("-")[1] == context["trace_id"]
-    assert captured.out == "" and captured.err.count(SENTINEL) == 1
+    assert captured.out.count(SENTINEL) == 1
     if mode == "unexpected":
         assert error.message == case.unexpected_message
         assert UNEXPECTED_MARKER not in json.dumps(
@@ -271,4 +271,4 @@ def test_handler_origin_validation_error_retains_generic_resource_failure(
     traceparent = context["headers"]["traceparent"]
     assert re.fullmatch(r"00-[a-f0-9]{32}-[a-f0-9]{16}-01", traceparent)
     assert traceparent.split("-")[1] == context["trace_id"]
-    assert captured.out == "" and captured.err.count(SENTINEL) == 1
+    assert captured.out.count(SENTINEL) == 1

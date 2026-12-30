@@ -6,11 +6,11 @@ import sys
 from pathlib import Path
 from unittest import mock
 
-from pandrator.web.tts_catalogue_projection import (
+from pandrator.web.providers.tts_catalogue_projection import (
     _decorate_model_language_support,
     _slim_model_catalog,
 )
-from pandrator.web.tts_providers import ElevenLabsAdapter, SileroAdapter
+from pandrator.web.providers.tts_providers import ElevenLabsAdapter, SileroAdapter
 
 
 def _models_by_id(service: dict) -> dict[str, dict]:
@@ -20,7 +20,7 @@ def _models_by_id(service: dict) -> dict[str, dict]:
 def test_catalogue_projections_import_without_provider_runtime():
     script = """
 import sys
-from pandrator.web import tts_catalogue_projection as projection
+from pandrator.web.providers import tts_catalogue_projection as projection
 
 assert projection._slim_model_catalog({
     "models": ["custom"], "model_voice_modes": {"custom": "cloning"}
@@ -29,8 +29,8 @@ assert projection._project_compact_service({
     "id": "custom", "api_key": "fixture-private"
 }) == {"id": "custom"}
 for module in (
-    "pandrator.web.tts_providers", "pandrator.logic.tts_handler",
-    "pandrator.web.database", "pandrator.web.credentials", "requests",
+    "pandrator.web.providers.tts_providers", "pandrator.logic.tts_handler",
+    "pandrator.web.db.database", "pandrator.web.credentials.credentials", "requests",
 ):
     assert module not in sys.modules, module
 """
@@ -53,7 +53,7 @@ def test_native_live_catalogue_languages_override_static_support_in_both_views()
 
     with (
         mock.patch(
-            "pandrator.web.tts_providers.tts_handler.get_elevenlabs_model_catalog",
+            "pandrator.web.providers.tts_providers.tts_handler.get_elevenlabs_model_catalog",
             return_value=[
                 {
                     "id": "eleven_multilingual_v2",
@@ -63,7 +63,7 @@ def test_native_live_catalogue_languages_override_static_support_in_both_views()
             ],
         ),
         mock.patch(
-            "pandrator.web.tts_providers.tts_handler.get_elevenlabs_voice_catalog",
+            "pandrator.web.providers.tts_providers.tts_handler.get_elevenlabs_voice_catalog",
             return_value=[],
         ),
     ):
@@ -102,20 +102,22 @@ def test_silero_native_catalogue_uses_model_languages_not_voice_locales():
         "models": ["v3_en"],
         "default_model": "v3_en",
     }
-    model_catalog = [{
-        "id": "v3_en",
-        "languages": [{"language_id": "en_US"}],
-        "status": {"installed": True},
-    }]
+    model_catalog = [
+        {
+            "id": "v3_en",
+            "languages": [{"language_id": "en_US"}],
+            "status": {"installed": True},
+        }
+    ]
     voices = [{"id": "fr_voice", "language": "fr", "accent": "French"}]
 
     with (
         mock.patch(
-            "pandrator.web.tts_providers.tts_handler.get_silero_model_catalog",
+            "pandrator.web.providers.tts_providers.tts_handler.get_silero_model_catalog",
             return_value=model_catalog,
         ),
         mock.patch(
-            "pandrator.web.tts_providers.tts_handler.get_silero_voice_catalog",
+            "pandrator.web.providers.tts_providers.tts_handler.get_silero_voice_catalog",
             return_value=voices,
         ),
     ):
@@ -144,7 +146,7 @@ def test_elevenlabs_enrichment_marks_only_language_bearing_native_rows_live():
 
     with (
         mock.patch(
-            "pandrator.web.tts_providers.tts_handler.get_elevenlabs_model_catalog",
+            "pandrator.web.providers.tts_providers.tts_handler.get_elevenlabs_model_catalog",
             return_value=[
                 {
                     "id": "eleven_multilingual_v2",
@@ -158,7 +160,7 @@ def test_elevenlabs_enrichment_marks_only_language_bearing_native_rows_live():
             ],
         ),
         mock.patch(
-            "pandrator.web.tts_providers.tts_handler.get_elevenlabs_voice_catalog",
+            "pandrator.web.providers.tts_providers.tts_handler.get_elevenlabs_voice_catalog",
             return_value=[{"voice_id": "voice", "accent": "French"}],
         ),
     ):
@@ -169,19 +171,15 @@ def test_elevenlabs_enrichment_marks_only_language_bearing_native_rows_live():
 
     assert models["eleven_multilingual_v2"]["discovery"] == "provider_live"
     assert models["eleven_multilingual_v2"]["language_coverage"] == "exact"
-    assert models["eleven_multilingual_v2"]["language_support"]["languages"] == [
-        "fr-fr"
-    ]
-    assert models["model-without-languages"]["language_support"]["coverage"] == (
-        "unknown"
-    )
+    assert models["eleven_multilingual_v2"]["language_support"]["languages"] == ["fr-fr"]
+    assert models["model-without-languages"]["language_support"]["coverage"] == ("unknown")
     prose_only = models["model-with-prose-only"]
     assert prose_only.get("discovery") != "provider_live"
     assert prose_only["language_support"]["coverage"] == "unknown"
     assert prose_only["supported_languages"] == []
-    compact_prose = {
-        item["id"]: item for item in _slim_model_catalog(service)
-    }["model-with-prose-only"]
+    compact_prose = {item["id"]: item for item in _slim_model_catalog(service)}[
+        "model-with-prose-only"
+    ]
     assert compact_prose["language_support"]["languages"] == []
     assert "languages" not in compact_prose
 

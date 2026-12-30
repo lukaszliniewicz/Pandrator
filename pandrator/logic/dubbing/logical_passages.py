@@ -161,9 +161,7 @@ def _boundary_reason(
     # the two resulting passages would receive so a split cannot introduce an
     # overlap within the cue.
     first = matched.get(start)
-    left_start = (
-        first.start_ms if first is not None and first.valid_timing else cue_start
-    )
+    left_start = first.start_ms if first is not None and first.valid_timing else cue_start
     left_end = previous.end_ms
     right_start = following.start_ms
     right_end = cue_end
@@ -179,8 +177,10 @@ def _boundary_reason(
     # boundary suitable. Clause/conjunction ranks reuse the shared TTS
     # grammar; sentence terminals use the SOURCE-only provisional assessment
     # instead, so ellipsis hesitations ("It's…") never count as complete.
-    left_window = _join_text([token.text for token in tokens[max(start, end_exclusive - 16):end_exclusive]])
-    right_window = _join_text([token.text for token in tokens[end_exclusive:end_exclusive + 16]])
+    left_window = _join_text(
+        [token.text for token in tokens[max(start, end_exclusive - 16) : end_exclusive]]
+    )
+    right_window = _join_text([token.text for token in tokens[end_exclusive : end_exclusive + 16]])
     if gap_ms > DEFAULT_CONTINUATION_GAP_MS:
         return "long_pause"
     # SOURCE-only assessment (never the shared TTS classifier): ellipsis
@@ -212,18 +212,14 @@ def _unit_from_tokens(
     start_timed = first_word is not None and first_word.valid_timing
     end_timed = last_word is not None and last_word.valid_timing
     endpoints_timed = start_timed and end_timed
-    start_ms = (
-        first_word.start_ms if start_timed and first_word is not None else cue_start
-    )
+    start_ms = first_word.start_ms if start_timed and first_word is not None else cue_start
     end_ms = last_word.end_ms if end_timed and last_word is not None else cue_end
     if end_ms < start_ms:
         endpoints_timed = False
         start_ms, end_ms = cue_start, cue_end
 
     source_word_ids = [
-        matched[index].row["id"]
-        for index in sorted(matched)
-        if start <= index < end_exclusive
+        matched[index].row["id"] for index in sorted(matched) if start <= index < end_exclusive
     ]
     token_count = end_exclusive - start
     coverage = len(source_word_ids) / token_count if token_count else 0.0
@@ -356,9 +352,7 @@ def _fallback_candidates(
                     ),
                 )
                 word_cursor += 1
-            max_end_seen = (
-                cue_end if max_end_seen is None else max(max_end_seen, cue_end)
-            )
+            max_end_seen = cue_end if max_end_seen is None else max(max_end_seen, cue_end)
 
         while expiry and expiry[0][0] <= cue_start:
             _, word_index = heapq.heappop(expiry)
@@ -381,8 +375,9 @@ def _word_for_cue(word: dict[str, Any], cue_start: int, cue_end: int) -> _Word:
     word_start, word_end, _ = _word_timing(word)
     confidence = word.get("confidence")
     confidence_ok = confidence is None or (
-        isinstance(confidence, (int, float)) and not isinstance(confidence, bool)
-        and .5 <= confidence <= 1
+        isinstance(confidence, (int, float))
+        and not isinstance(confidence, bool)
+        and 0.5 <= confidence <= 1
     )
     clamped = dict(word)
     clamped["start_ms"] = max(cue_start, word_start)
@@ -398,12 +393,8 @@ def _word_for_cue(word: dict[str, Any], cue_start: int, cue_end: int) -> _Word:
 
 def _match_cue_tokens(tokens: list[_Token], cue_words: list[_Word]) -> dict[int, _Word]:
     """Match the authoritative text without changing or duplicating word IDs."""
-    cue_lexical = [
-        (index, token.lexeme) for index, token in enumerate(tokens) if token.lexeme
-    ]
-    word_lexical = [
-        (index, word.lexeme) for index, word in enumerate(cue_words) if word.lexeme
-    ]
+    cue_lexical = [(index, token.lexeme) for index, token in enumerate(tokens) if token.lexeme]
+    word_lexical = [(index, word.lexeme) for index, word in enumerate(cue_words) if word.lexeme]
     matched: dict[int, _Word] = {}
     matcher = SequenceMatcher(
         a=[value for _, value in cue_lexical],
@@ -426,9 +417,7 @@ def _match_cue_tokens(tokens: list[_Token], cue_words: list[_Word]) -> dict[int,
             range(word_start_index, word_end_index),
             strict=False,
         ):
-            matched[cue_indices[cue_position]] = cue_words[
-                word_indices[word_position]
-            ]
+            matched[cue_indices[cue_position]] = cue_words[word_indices[word_position]]
 
     return matched
 
@@ -457,10 +446,14 @@ def build_source_passages(
     max_chars = _require_int(max_chars, "max_chars")
     max_span_ms = _require_int(max_span_ms, "max_span_ms")
     pause_ms = _require_int(pause_ms, "pause_ms")
-    if min_chars <= 0 or max_chars <= 0 or max_span_ms <= 0 or pause_ms < 0 or sentence_lookahead_chars < 0:
-        raise ValueError(
-            "source-passage limits must be positive (pause_ms may be zero)"
-        )
+    if (
+        min_chars <= 0
+        or max_chars <= 0
+        or max_span_ms <= 0
+        or pause_ms < 0
+        or sentence_lookahead_chars < 0
+    ):
+        raise ValueError("source-passage limits must be positive (pause_ms may be zero)")
 
     ordered_cues, ordered_words = _validate_inputs(cues, words)
     owned_by_segment: dict[str, list[dict[str, Any]]] = {}
@@ -479,10 +472,14 @@ def build_source_passages(
         if cue["id"] in owned_ids:
             owned_matches[cue["id"]] = _match_cue_tokens(
                 _tokens(_normalize_text(cue["text"])),
-                [_word_for_cue(w, cue["start_ms"], cue["end_ms"])
-                 for w in owned_by_segment[cue["id"]]],
+                [
+                    _word_for_cue(w, cue["start_ms"], cue["end_ms"])
+                    for w in owned_by_segment[cue["id"]]
+                ],
             )
-    reserved_word_ids = {w.row["id"] for matches in owned_matches.values() for w in matches.values()}
+    reserved_word_ids = {
+        w.row["id"] for matches in owned_matches.values() for w in matches.values()
+    }
     fallback_claimed: set[str] = set()
     aligned: list[tuple[dict[str, Any], list[_Token], dict[int, _Word]]] = []
     for cue_index, cue in enumerate(ordered_cues):
@@ -499,9 +496,7 @@ def build_source_passages(
                 for word in fallback_by_index.get(cue_index, [])
                 if word["id"] not in reserved_word_ids
                 and word["id"] not in fallback_claimed
-                and not (
-                    cue_speaker and _speaker(word) and _speaker(word) != cue_speaker
-                )
+                and not (cue_speaker and _speaker(word) and _speaker(word) != cue_speaker)
             ]
 
         matched = owned_matches.get(cue["id"])
@@ -517,13 +512,24 @@ def build_source_passages(
 
     labels_expected = document_has_speaker_labels(ordered_cues, ordered_words)
     output: list[dict[str, Any]] = []
-    for group in _aligned_runs(aligned, language_code=language_code, pause_ms=pause_ms,
-                               min_chars=min(min_chars, max_chars),
-                               labels_expected=labels_expected):
-        output.extend(_project_run(group, min_chars=min(min_chars, max_chars),
-                                   max_chars=max_chars, max_span_ms=max_span_ms,
-                                   pause_ms=pause_ms, lookahead_chars=sentence_lookahead_chars,
-                                   language_code=language_code))
+    for group in _aligned_runs(
+        aligned,
+        language_code=language_code,
+        pause_ms=pause_ms,
+        min_chars=min(min_chars, max_chars),
+        labels_expected=labels_expected,
+    ):
+        output.extend(
+            _project_run(
+                group,
+                min_chars=min(min_chars, max_chars),
+                max_chars=max_chars,
+                max_span_ms=max_span_ms,
+                pause_ms=pause_ms,
+                lookahead_chars=sentence_lookahead_chars,
+                language_code=language_code,
+            )
+        )
     return output
 
 
@@ -542,9 +548,14 @@ def _reliable_cue(record: tuple) -> bool:
     return True
 
 
-def _aligned_runs(aligned: list[tuple], *, language_code: str, pause_ms: int,
-                 min_chars: int = DEFAULT_MIN_CHARS,
-                 labels_expected: bool = True) -> list[list[tuple]]:
+def _aligned_runs(
+    aligned: list[tuple],
+    *,
+    language_code: str,
+    pause_ms: int,
+    min_chars: int = DEFAULT_MIN_CHARS,
+    labels_expected: bool = True,
+) -> list[list[tuple]]:
     """Remove verified cue-container edges before looking for sentence endings.
 
     Never flatten an uncertain cue, overlapping evidence, or a speaker change.
@@ -580,7 +591,7 @@ def _aligned_runs(aligned: list[tuple], *, language_code: str, pause_ms: int,
         same_speaker = _same_speaker(
             _speaker(left_cue), _speaker(cue), labels_expected=labels_expected
         )
-        gap = (matched[0].start_ms - left_matched[len(left_tokens)-1].end_ms) if reliable else 0
+        gap = (matched[0].start_ms - left_matched[len(left_tokens) - 1].end_ms) if reliable else 0
         # Hold a short genuine seam only for bounded structures, assessed
         # with the same rule as in-run selection against the follower head
         # (up to the right cue's first genuine sentence, so "Yes…" heads
@@ -592,47 +603,67 @@ def _aligned_runs(aligned: list[tuple], *, language_code: str, pause_ms: int,
         # unfinished-phrase continuation below.
         ordinary_hold = max(0, min(pause_ms, DEFAULT_CONTINUATION_GAP_MS))
         hold_short_sentence = (
-            genuine and reliable and same_speaker
+            genuine
+            and reliable
+            and same_speaker
             and hold_short_sentence_reason(
-                left_text, head_until_genuine(right_text, language_code),
-                language_code, min_chars) is not None
+                left_text, head_until_genuine(right_text, language_code), language_code, min_chars
+            )
+            is not None
             and 0 <= gap <= ordinary_hold
-            and left_cue['end_ms'] <= cue['start_ms']
+            and left_cue["end_ms"] <= cue["start_ms"]
         )
         if genuine and not hold_short_sentence:
             runs.append([record])
             budget = 0
             continue
         first_cue, first_tokens, first_matched = runs[-1][0]
-        span = (matched[len(tokens)-1].end_ms - first_matched[0].start_ms) if reliable else 0
+        span = (matched[len(tokens) - 1].end_ms - first_matched[0].start_ms) if reliable else 0
         ordinary = max(0, min(pause_ms, DEFAULT_CONTINUATION_GAP_MS))
         # Unknown/mixed languages bypass the shared hesitation classifier
         # (which would apply English conjunction grammar); only an ordinary
         # pause may join there.
         if is_supported_source_language(language_code):
             gap_ok = 0 <= gap <= ordinary or may_bridge_unfinished_pause(
-                left_text, right_text, gap, ordinary_gap_ms=ordinary,
-                continuation_gap_ms=DEFAULT_CONTINUATION_GAP_MS, language_code=language_code,
-                bridged_pause_ms=budget, combined_span_ms=span,
+                left_text,
+                right_text,
+                gap,
+                ordinary_gap_ms=ordinary,
+                continuation_gap_ms=DEFAULT_CONTINUATION_GAP_MS,
+                language_code=language_code,
+                bridged_pause_ms=budget,
+                combined_span_ms=span,
             )
         else:
             gap_ok = 0 <= gap <= ordinary
-        if (reliable and same_speaker and left_cue['end_ms'] <= cue['start_ms']
-                and gap_ok and 0 < span <= MAX_CONTINUATION_SPAN_MS):
-            record[0]['_bridged_pause_ms'] = gap if gap > ordinary else 0
-            budget += record[0]['_bridged_pause_ms']
+        if (
+            reliable
+            and same_speaker
+            and left_cue["end_ms"] <= cue["start_ms"]
+            and gap_ok
+            and 0 < span <= MAX_CONTINUATION_SPAN_MS
+        ):
+            record[0]["_bridged_pause_ms"] = gap if gap > ordinary else 0
+            budget += record[0]["_bridged_pause_ms"]
             runs[-1].append(record)
         else:
             if rank is None:
-                left_cue['_unresolved_source_seam'] = True
+                left_cue["_unresolved_source_seam"] = True
             runs.append([record])
             budget = 0
     return runs
 
 
-def _project_run(group: list[tuple], *, min_chars: int, max_chars: int,
-                 max_span_ms: int, pause_ms: int, lookahead_chars: int,
-                 language_code: str) -> list[dict[str, Any]]:
+def _project_run(
+    group: list[tuple],
+    *,
+    min_chars: int,
+    max_chars: int,
+    max_span_ms: int,
+    pause_ms: int,
+    lookahead_chars: int,
+    language_code: str,
+) -> list[dict[str, Any]]:
     """Project chosen word ranges back onto their original cue/word identities."""
     tokens: list[_Token] = []
     matched: dict[int, _Word] = {}
@@ -644,19 +675,36 @@ def _project_run(group: list[tuple], *, min_chars: int, max_chars: int,
         ranges.append((base, len(tokens), cue, local_tokens, local_matched))
     if not tokens:
         cue = group[0][0]
-        return [_unit_from_tokens(cue, [], {}, 0, 0, 'cue')]
+        return [_unit_from_tokens(cue, [], {}, 0, 0, "cue")]
     candidates = {}
     for position in range(1, len(tokens)):
-        reason = _boundary_reason(tokens, 0, position, matched, group[0][0]['start_ms'],
-                                  group[-1][0]['end_ms'], language_code=language_code)
+        reason = _boundary_reason(
+            tokens,
+            0,
+            position,
+            matched,
+            group[0][0]["start_ms"],
+            group[-1][0]["end_ms"],
+            language_code=language_code,
+        )
         if reason:
             candidates[position] = reason
     tail_window = _join_text([t.text for t in tokens[-16:]])
-    candidates[len(tokens)] = ('sentence' if matched.get(len(tokens)-1) is not None and matched[len(tokens)-1].valid_timing and is_genuine_source_sentence(
-        tail_window, '', language_code=language_code) else 'cue')
-    boundaries = select_boundaries([t.text for t in tokens], candidates, min_chars=min_chars,
-                                   preferred_chars=max_chars, lookahead_chars=lookahead_chars,
-                                   language_code=language_code)
+    candidates[len(tokens)] = (
+        "sentence"
+        if matched.get(len(tokens) - 1) is not None
+        and matched[len(tokens) - 1].valid_timing
+        and is_genuine_source_sentence(tail_window, "", language_code=language_code)
+        else "cue"
+    )
+    boundaries = select_boundaries(
+        [t.text for t in tokens],
+        candidates,
+        min_chars=min_chars,
+        preferred_chars=max_chars,
+        lookahead_chars=lookahead_chars,
+        language_code=language_code,
+    )
     result = []
     start = 0
     for boundary in boundaries:
@@ -668,59 +716,76 @@ def _project_run(group: list[tuple], *, min_chars: int, max_chars: int,
             if stop <= start or base >= end:
                 continue
             local_start, local_end = max(start, base) - base, min(end, stop) - base
-            piece = _unit_from_tokens(cue, local_tokens, local_matched,
-                                      local_start, local_end, boundary.reason)
+            piece = _unit_from_tokens(
+                cue, local_tokens, local_matched, local_start, local_end, boundary.reason
+            )
             pieces.append(piece)
-            token_ranges.append({'source_cue_id': cue['id'], 'range': [local_start, local_end]})
+            token_ranges.append({"source_cue_id": cue["id"], "range": [local_start, local_end]})
             if base > start:
-                bridged += int(cue.get('_bridged_pause_ms') or 0)
+                bridged += int(cue.get("_bridged_pause_ms") or 0)
         row = dict(pieces[0])
         if len(pieces) > 1:
-            unit_ids = [u for piece in pieces for u in piece['source_unit_ids']]
-            row.update(id='joined-' + hashlib.sha256('\0'.join(unit_ids).encode()).hexdigest()[:16],
-                       text=_join_text([p['text'] for p in pieces]), end_ms=pieces[-1]['end_ms'],
-                       source_cue_ids=[p['source_cue_ids'][0] for p in pieces],
-                       source_word_ids=[w for p in pieces for w in p['source_word_ids']],
-                       source_unit_ids=unit_ids, source_token_ranges=token_ranges,
-                       construction_reason='natural_passage_across_source_cues', bridged_pause_ms=bridged)
-            row.pop('source_token_range', None)
+            unit_ids = [u for piece in pieces for u in piece["source_unit_ids"]]
+            row.update(
+                id="joined-" + hashlib.sha256("\0".join(unit_ids).encode()).hexdigest()[:16],
+                text=_join_text([p["text"] for p in pieces]),
+                end_ms=pieces[-1]["end_ms"],
+                source_cue_ids=[p["source_cue_ids"][0] for p in pieces],
+                source_word_ids=[w for p in pieces for w in p["source_word_ids"]],
+                source_unit_ids=unit_ids,
+                source_token_ranges=token_ranges,
+                construction_reason="natural_passage_across_source_cues",
+                bridged_pause_ms=bridged,
+            )
+            row.pop("source_token_range", None)
         speakers = {_speaker(matched[i].row) for i in range(start, end) if i in matched}
         if len(speakers) == 1 and next(iter(speakers)):
-            row['speaker'] = next(iter(speakers))
+            row["speaker"] = next(iter(speakers))
         flags = []
-        if end == len(tokens) and group[-1][0].get('_unresolved_source_seam'):
-            flags.append('unresolved_source_seam')
-        if boundary.reason in {'speaker', 'long_pause'}:
-            flags.append('source_boundary_guard')
+        if end == len(tokens) and group[-1][0].get("_unresolved_source_seam"):
+            flags.append("unresolved_source_seam")
+        if boundary.reason in {"speaker", "long_pause"}:
+            flags.append("source_boundary_guard")
         if boundary.preferred_length_exceeded:
-            flags.append('passage_length_preference_exceeded')
+            flags.append("passage_length_preference_exceeded")
         if flags:
-            row['boundary_flags'] = flags
+            row["boundary_flags"] = flags
         # Unknown evidence remains a plain cue window with no claimed precision.
-        if row['timing_basis'] == 'word_boundaries':
-            row['boundary_selection'] = {
-                'policy': SOURCE_PASSAGE_POLICY_VERSION, 'reason': boundary.selection_reason,
-                'policy_version': SOURCE_PASSAGE_POLICY_VERSION,
-                'soft_min_chars': min_chars, 'preferred_chars': max_chars,
-                'sentence_lookahead_chars': lookahead_chars, 'actual_chars': len(row['text']),
-                'max_span_ms': max_span_ms, 'pause_ms': pause_ms,
-                'language_code': language_code,
-                'length_preference_exceeded': boundary.preferred_length_exceeded,
-                'span_preference_exceeded': row['end_ms'] - row['start_ms'] > max_span_ms,
-                'suppressed_sentence_splits': [
-                    {'offset': entry.get('offset'), 'reason': entry.get('reason'),
-                     'length': entry.get('length')}
+        if row["timing_basis"] == "word_boundaries":
+            row["boundary_selection"] = {
+                "policy": SOURCE_PASSAGE_POLICY_VERSION,
+                "reason": boundary.selection_reason,
+                "policy_version": SOURCE_PASSAGE_POLICY_VERSION,
+                "soft_min_chars": min_chars,
+                "preferred_chars": max_chars,
+                "sentence_lookahead_chars": lookahead_chars,
+                "actual_chars": len(row["text"]),
+                "max_span_ms": max_span_ms,
+                "pause_ms": pause_ms,
+                "language_code": language_code,
+                "length_preference_exceeded": boundary.preferred_length_exceeded,
+                "span_preference_exceeded": row["end_ms"] - row["start_ms"] > max_span_ms,
+                "suppressed_sentence_splits": [
+                    {
+                        "offset": entry.get("offset"),
+                        "reason": entry.get("reason"),
+                        "length": entry.get("length"),
+                    }
                     for entry in (boundary.suppressed or ())
                 ],
             }
         result.append(row)
         start = end
-    if any(a['end_ms'] > b['start_ms'] for a, b in zip(result, result[1:], strict=False)):
+    if any(a["end_ms"] > b["start_ms"] for a, b in zip(result, result[1:], strict=False)):
         # An unmatched edge must never fabricate overlapping child windows.
         fallbacks = []
         for cue, local_tokens, local_matched in group:
-            fallback = _unit_from_tokens(cue, local_tokens, local_matched, 0, len(local_tokens), 'cue')
-            fallback.update(start_ms=cue['start_ms'], end_ms=cue['end_ms'], timing_basis='cue_window')
+            fallback = _unit_from_tokens(
+                cue, local_tokens, local_matched, 0, len(local_tokens), "cue"
+            )
+            fallback.update(
+                start_ms=cue["start_ms"], end_ms=cue["end_ms"], timing_basis="cue_window"
+            )
             fallbacks.append(fallback)
         return fallbacks
     return result

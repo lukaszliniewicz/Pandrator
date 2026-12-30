@@ -89,13 +89,21 @@ class PDFIngestionTests(unittest.TestCase):
                 pdf.save(source)
             error = ModuleNotFoundError("No module named 'paddleocr'", name="paddleocr")
             with patch(
-                "pandrator.logic.source_cleaning.pdf_adapter.importlib.import_module", side_effect=error
+                "pandrator.logic.source_cleaning.pdf_adapter.importlib.import_module",
+                side_effect=error,
             ) as load:
-                document = build_pdf_source_document(str(source), PDFIngestionConfig(ocr_mode="force"))
+                document = build_pdf_source_document(
+                    str(source), PDFIngestionConfig(ocr_mode="force")
+                )
             load.assert_called_once_with("paddleocr")
-            self.assertTrue(any("Native narration survives" in block.text for block in document.blocks))
             self.assertTrue(
-                all(block.attributes["source_method"] == "native_fallback" for block in document.blocks)
+                any("Native narration survives" in block.text for block in document.blocks)
+            )
+            self.assertTrue(
+                all(
+                    block.attributes["source_method"] == "native_fallback"
+                    for block in document.blocks
+                )
             )
             self.assertTrue(
                 any(
@@ -172,8 +180,16 @@ class PDFIngestionTests(unittest.TestCase):
                 line("A Study of Extraction", [72, 82, 300, 106], 19),
                 line("Ada Example", [72, 132, 170, 148], 13),
                 line("I. INTRODUCTION", [72, 170, 200, 184], 11),
-                line("Narration begins on this line and continues through a substantial explanation", [72, 196, 430, 209], 11),
-                line("without becoming a separate paragraph, preserving the complete argument for narration.", [72, 210, 410, 223], 11),
+                line(
+                    "Narration begins on this line and continues through a substantial explanation",
+                    [72, 196, 430, 209],
+                    11,
+                ),
+                line(
+                    "without becoming a separate paragraph, preserving the complete argument for narration.",
+                    [72, 210, 410, 223],
+                    11,
+                ),
             ],
             fitz.Rect(0, 0, 500, 700),
             "native",
@@ -190,7 +206,9 @@ class PDFIngestionTests(unittest.TestCase):
             ],
         )
 
-        document = SourceDocument(source_type="pdf_structured", source_path="fixture.pdf", filename="fixture.pdf")
+        document = SourceDocument(
+            source_type="pdf_structured", source_path="fixture.pdf", filename="fixture.pdf"
+        )
         for index, payload in enumerate(payloads, start=1):
             document.blocks.append(
                 SourceBlock(
@@ -213,7 +231,9 @@ class PDFIngestionTests(unittest.TestCase):
         by_text = {block.text: block for block in document.blocks}
         self.assertGreaterEqual(by_text["JOURNAL TITLE"].role_score("running_header"), 0.98)
         self.assertGreaterEqual(by_text["12"].role_score("page_number"), 0.99)
-        self.assertGreaterEqual(by_text["I. INTRODUCTION"].role_score("deterministic_chapter"), 0.85)
+        self.assertGreaterEqual(
+            by_text["I. INTRODUCTION"].role_score("deterministic_chapter"), 0.85
+        )
         self.assertLess(by_text["A Study of Extraction"].role_score("deterministic_chapter"), 0.85)
 
     def _write_native_fixture(self, path):
@@ -244,14 +264,18 @@ class PDFIngestionTests(unittest.TestCase):
             header_blocks = [block for block in document.blocks if block.text == "Running Header"]
             self.assertEqual(len(header_blocks), 3)
             self.assertTrue(all(block.attributes.get("bbox") for block in header_blocks))
-            self.assertTrue(all(block.role_score("repeated_marginal") >= 0.95 for block in header_blocks))
+            self.assertTrue(
+                all(block.role_score("repeated_marginal") >= 0.95 for block in header_blocks)
+            )
             operations = propose_deterministic_operations(document)
             cleaned = apply_cleaning_operations(document, operations)
             self.assertNotIn("Running Header", cleaned.cleaned_text)
             self.assertIn("[[Chapter]]Chapter 1", cleaned.cleaned_text)
             self.assertTrue(os.path.isfile(os.path.join(artifacts, "source_document.json")))
 
-            with open(os.path.join(artifacts, "ingestion_report.json"), "r", encoding="utf-8") as file_handle:
+            with open(
+                os.path.join(artifacts, "ingestion_report.json"), "r", encoding="utf-8"
+            ) as file_handle:
                 report = json.load(file_handle)
             self.assertEqual(len(report["pages"]), 3)
             self.assertIn("Ingesting PDF page 1/3...", progress_messages)
@@ -275,7 +299,9 @@ class PDFIngestionTests(unittest.TestCase):
             )
 
             self.assertIn("OCR narration begins here.", structured.plain_text())
-            self.assertTrue(all(block.attributes["source_method"] == "ocr" for block in structured.blocks))
+            self.assertTrue(
+                all(block.attributes["source_method"] == "ocr" for block in structured.blocks)
+            )
             self.assertEqual(
                 structured.attributes["pdf_ingestion"]["pages"][0]["ocr"]["engine"],
                 "fake",
@@ -330,15 +356,15 @@ class PDFIngestionTests(unittest.TestCase):
             native.save(native_path)
             native.close()
 
-            structured = build_source_document(native_path, pdf_config=PDFIngestionConfig(ocr_mode="off"))
+            structured = build_source_document(
+                native_path, pdf_config=PDFIngestionConfig(ocr_mode="off")
+            )
             by_text = {block.text: block for block in structured.blocks}
             self.assertEqual(
                 by_text[
                     "boundary and preserves the single paragraph for the audiobook listener "
                     "instead of creating an artificial pause."
-                ].attributes[
-                    "continuation_from_block_id"
-                ],
+                ].attributes["continuation_from_block_id"],
                 by_text[
                     "This deliberately long narration carries an unfinished thought across the physical page "
                     "boundary without ending its paragraph at the artificial PDF"
@@ -351,7 +377,9 @@ class PDFIngestionTests(unittest.TestCase):
                 ].attributes["continuation_join"],
                 "remove_hyphen",
             )
-            cleaned = apply_cleaning_operations(structured, propose_deterministic_operations(structured))
+            cleaned = apply_cleaning_operations(
+                structured, propose_deterministic_operations(structured)
+            )
             self.assertIn(
                 "This deliberately long narration carries an unfinished thought across the physical page boundary "
                 "without ending its paragraph at the artificial PDF "
@@ -453,9 +481,7 @@ class PDFIngestionTests(unittest.TestCase):
             self.assertNotIn("continuation_from_block_id", next_page_text.attributes)
             self.assertGreaterEqual(
                 next(
-                    block
-                    for block in structured.blocks
-                    if block.text == "List of Abbreviations"
+                    block for block in structured.blocks if block.text == "List of Abbreviations"
                 ).role_score("non_narrative_section"),
                 0.85,
             )
@@ -483,7 +509,9 @@ class PDFIngestionTests(unittest.TestCase):
 
             structured = build_source_document(path, pdf_config=PDFIngestionConfig(ocr_mode="off"))
             english_text = next(
-                block for block in structured.blocks if block.text.startswith("this English translation")
+                block
+                for block in structured.blocks
+                if block.text.startswith("this English translation")
             )
             self.assertNotIn("continuation_from_block_id", english_text.attributes)
 
@@ -542,9 +570,7 @@ class PDFIngestionTests(unittest.TestCase):
         _annotate_page_continuations(document)
 
         self.assertNotIn("continuation_from_block_id", header.attributes)
-        self.assertEqual(
-            continuation.attributes["continuation_from_block_id"], previous.block_id
-        )
+        self.assertEqual(continuation.attributes["continuation_from_block_id"], previous.block_id)
 
     def test_page_continuation_does_not_cross_an_acknowledgments_heading(self):
         base = {
@@ -651,7 +677,12 @@ class PDFIngestionTests(unittest.TestCase):
 
             text = structured.plain_text()
             self.assertLess(text.index("Left two."), text.index("Right one."))
-            self.assertTrue(any(block.attributes["reading_order"] == "two_columns" for block in structured.blocks))
+            self.assertTrue(
+                any(
+                    block.attributes["reading_order"] == "two_columns"
+                    for block in structured.blocks
+                )
+            )
 
     def test_word_fragmented_native_rows_are_not_mistaken_for_columns(self):
         words = [
@@ -688,7 +719,6 @@ class PDFIngestionTests(unittest.TestCase):
             blocks[0]["text"],
         )
 
-
     def test_two_columns_can_reach_slightly_into_the_nominal_gutter(self):
         lines = []
         for row_index in range(5):
@@ -720,9 +750,7 @@ class PDFIngestionTests(unittest.TestCase):
         text = "\n".join(block["text"] for block in blocks)
 
         self.assertTrue(blocks)
-        self.assertTrue(
-            all(block["reading_order"] == "two_columns" for block in blocks)
-        )
+        self.assertTrue(all(block["reading_order"] == "two_columns" for block in blocks))
         self.assertLess(text.index("Left line 4"), text.index("Right line 0"))
 
     def test_multi_column_order_supports_more_than_two_text_lanes(self):
@@ -735,9 +763,7 @@ class PDFIngestionTests(unittest.TestCase):
                 "font_size": 14.0,
             }
         ]
-        for column, (x0, x1) in enumerate(
-            ((40.0, 170.0), (225.0, 355.0), (410.0, 540.0)), start=1
-        ):
+        for column, (x0, x1) in enumerate(((40.0, 170.0), (225.0, 355.0), (410.0, 540.0)), start=1):
             for row in range(4):
                 lines.append(
                     {
@@ -877,9 +903,7 @@ class PDFIngestionTests(unittest.TestCase):
             document.blocks[1].attributes["layout_continuation_from_block_id"],
             "pdf:1:1",
         )
-        self.assertNotIn(
-            "layout_continuation_from_block_id", document.blocks[3].attributes
-        )
+        self.assertNotIn("layout_continuation_from_block_id", document.blocks[3].attributes)
 
     def test_layout_continuations_preserve_clear_paragraph_and_verse_boundaries(self):
         base = {
@@ -961,9 +985,7 @@ class PDFIngestionTests(unittest.TestCase):
 
         for document in fixtures:
             _annotate_layout_continuations(document)
-            self.assertNotIn(
-                "layout_continuation_from_block_id", document.blocks[1].attributes
-            )
+            self.assertNotIn("layout_continuation_from_block_id", document.blocks[1].attributes)
 
     def test_dense_short_prose_needs_repeated_columns_to_be_tabular(self):
         def document(left_positions: list[float]) -> SourceDocument:
@@ -1001,12 +1023,8 @@ class PDFIngestionTests(unittest.TestCase):
         _annotate_structural_roles(prose)
         _annotate_structural_roles(table)
 
-        self.assertTrue(
-            all(block.role_score("tabular_region") < 0.90 for block in prose.blocks)
-        )
-        self.assertTrue(
-            all(block.role_score("tabular_region") >= 0.90 for block in table.blocks)
-        )
+        self.assertTrue(all(block.role_score("tabular_region") < 0.90 for block in prose.blocks))
+        self.assertTrue(all(block.role_score("tabular_region") >= 0.90 for block in table.blocks))
 
     def test_tabular_rows_are_not_annotated_as_cross_block_continuations(self):
         attributes = {
@@ -1056,10 +1074,7 @@ class PDFIngestionTests(unittest.TestCase):
 
         _annotate_layout_continuations(document)
 
-        self.assertNotIn(
-            "layout_continuation_from_block_id", document.blocks[1].attributes
-        )
-
+        self.assertNotIn("layout_continuation_from_block_id", document.blocks[1].attributes)
 
     def test_centered_multiline_heading_across_native_blocks_stays_one_block(self):
         lines = [
@@ -1135,19 +1150,13 @@ class PDFIngestionTests(unittest.TestCase):
                 "Ordinary body narration remains intact and must never absorb a vertical download stamp.",
                 fontsize=11,
             )
-            page.insert_text(
-                (10, 560), "Downloaded by Example University", fontsize=9, rotate=90
-            )
+            page.insert_text((10, 560), "Downloaded by Example University", fontsize=9, rotate=90)
             document.save(path)
             document.close()
 
-            structured = build_source_document(
-                path, pdf_config=PDFIngestionConfig(ocr_mode="off")
-            )
+            structured = build_source_document(path, pdf_config=PDFIngestionConfig(ocr_mode="off"))
             rotated = next(
-                block
-                for block in structured.blocks
-                if block.text.startswith("Downloaded by")
+                block for block in structured.blocks if block.text.startswith("Downloaded by")
             )
             cleaned = apply_cleaning_operations(
                 structured, propose_deterministic_operations(structured)
@@ -1155,9 +1164,7 @@ class PDFIngestionTests(unittest.TestCase):
 
             self.assertGreaterEqual(rotated.role_score("repeated_marginal"), 0.95)
             self.assertNotIn("Downloaded by Example University", cleaned.cleaned_text)
-            self.assertIn(
-                "Ordinary body narration remains intact", cleaned.cleaned_text
-            )
+            self.assertIn("Ordinary body narration remains intact", cleaned.cleaned_text)
 
     def test_short_horizontal_rule_marks_the_lower_footnote_area(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1178,9 +1185,7 @@ class PDFIngestionTests(unittest.TestCase):
             document.save(path)
             document.close()
 
-            structured = build_source_document(
-                path, pdf_config=PDFIngestionConfig(ocr_mode="off")
-            )
+            structured = build_source_document(path, pdf_config=PDFIngestionConfig(ocr_mode="off"))
             note = next(
                 block
                 for block in structured.blocks
@@ -1188,9 +1193,7 @@ class PDFIngestionTests(unittest.TestCase):
             )
 
             self.assertGreaterEqual(note.role_score("footnote"), 0.90)
-            self.assertNotIn(
-                "layout_continuation_from_block_id", note.attributes
-            )
+            self.assertNotIn("layout_continuation_from_block_id", note.attributes)
 
     def test_page_rotation_is_applied_to_native_body_geometry(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1207,13 +1210,9 @@ class PDFIngestionTests(unittest.TestCase):
             document.save(path)
             document.close()
 
-            structured = build_source_document(
-                path, pdf_config=PDFIngestionConfig(ocr_mode="off")
-            )
+            structured = build_source_document(path, pdf_config=PDFIngestionConfig(ocr_mode="off"))
             body = next(
-                block
-                for block in structured.blocks
-                if block.text.startswith("Rotated metadata")
+                block for block in structured.blocks if block.text.startswith("Rotated metadata")
             )
             cleaned = apply_cleaning_operations(
                 structured, propose_deterministic_operations(structured)
@@ -1234,9 +1233,7 @@ class PDFIngestionTests(unittest.TestCase):
             document.save(path)
             document.close()
 
-            structured = build_source_document(
-                path, pdf_config=PDFIngestionConfig(ocr_mode="off")
-            )
+            structured = build_source_document(path, pdf_config=PDFIngestionConfig(ocr_mode="off"))
             page_record = structured.attributes["pdf_ingestion"]["pages"][0]
 
             self.assertEqual(page_record["horizontal_rules"], [])
@@ -1283,7 +1280,6 @@ class PDFIngestionTests(unittest.TestCase):
         _annotate_page_continuations(document)
 
         self.assertNotIn("continuation_from_block_id", document.blocks[1].attributes)
-
 
     def test_decimal_ocr_artifact_is_not_marked_as_chapter(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1343,13 +1339,10 @@ class PDFIngestionTests(unittest.TestCase):
 
         _annotate_structural_roles(document)
         marked = [
-            block
-            for block in document.blocks
-            if block.role_score("deterministic_chapter") >= 0.85
+            block for block in document.blocks if block.role_score("deterministic_chapter") >= 0.85
         ]
 
         self.assertEqual([block.text for block in marked], ["Understanding a Command"])
-
 
     def test_spaced_ocr_folio_is_page_number_not_chapter(self):
         document = SourceDocument(
@@ -1457,7 +1450,9 @@ class PDFIngestionTests(unittest.TestCase):
 
         self.assertGreaterEqual(chapter.role_score("deterministic_chapter"), 0.85)
 
-    def test_pdf_heading_policy_promotes_content_openers_without_promoting_title_or_notes_pages(self):
+    def test_pdf_heading_policy_promotes_content_openers_without_promoting_title_or_notes_pages(
+        self,
+    ):
         with tempfile.TemporaryDirectory() as directory:
             path = os.path.join(directory, "headings.pdf")
             document = fitz.open()
@@ -1485,7 +1480,9 @@ class PDFIngestionTests(unittest.TestCase):
 
             noisy_page = document.new_page(width=500, height=700)
             noisy_page.insert_text((72, 80), "13 INTRODUCTION", fontsize=8)
-            noisy_page.insert_text((72, 130), "I was thinking about ordinary narration.", fontsize=11)
+            noisy_page.insert_text(
+                (72, 130), "I was thinking about ordinary narration.", fontsize=11
+            )
             noisy_page.insert_text((230, 680), "1 30", fontsize=8)
 
             bibliography_page = document.new_page(width=500, height=700)
@@ -1533,15 +1530,29 @@ class PDFIngestionTests(unittest.TestCase):
             self.assertLess(by_text["EXAMPLE ANTHOLOGY"].role_score("deterministic_chapter"), 0.85)
             self.assertGreaterEqual(by_text["Chapter 1"].role_score("deterministic_chapter"), 0.85)
             self.assertLess(by_text["Chapter 1"].role_score("toc_candidate"), 0.85)
-            self.assertGreaterEqual(by_text["A Short Story"].role_score("deterministic_chapter"), 0.85)
-            self.assertLess(by_text["I was thinking about ordinary narration."].role_score("heading"), 0.45)
+            self.assertGreaterEqual(
+                by_text["A Short Story"].role_score("deterministic_chapter"), 0.85
+            )
+            self.assertLess(
+                by_text["I was thinking about ordinary narration."].role_score("heading"), 0.45
+            )
             self.assertLess(by_text["1 30"].role_score("heading"), 0.45)
             self.assertGreaterEqual(by_text["13 INTRODUCTION"].role_score("running_header"), 0.98)
-            self.assertGreaterEqual(by_text["Select Bibliography"].role_score("non_narrative_section"), 0.85)
-            self.assertLess(by_text["Select Bibliography"].role_score("deterministic_chapter"), 0.85)
-            self.assertGreaterEqual(by_text["List of Abbreviations"].role_score("non_narrative_section"), 0.85)
-            self.assertLess(by_text["List of Abbreviations"].role_score("deterministic_chapter"), 0.85)
-            self.assertGreaterEqual(by_text["Works by Chekhov"].role_score("non_narrative_section"), 0.85)
+            self.assertGreaterEqual(
+                by_text["Select Bibliography"].role_score("non_narrative_section"), 0.85
+            )
+            self.assertLess(
+                by_text["Select Bibliography"].role_score("deterministic_chapter"), 0.85
+            )
+            self.assertGreaterEqual(
+                by_text["List of Abbreviations"].role_score("non_narrative_section"), 0.85
+            )
+            self.assertLess(
+                by_text["List of Abbreviations"].role_score("deterministic_chapter"), 0.85
+            )
+            self.assertGreaterEqual(
+                by_text["Works by Chekhov"].role_score("non_narrative_section"), 0.85
+            )
             self.assertLess(by_text["Works by Chekhov"].role_score("deterministic_chapter"), 0.85)
             self.assertLess(by_text["in Public Address"].role_score("deterministic_chapter"), 0.85)
 
@@ -1633,13 +1644,8 @@ class PDFIngestionTests(unittest.TestCase):
 
         _annotate_structural_roles(document)
 
-        self.assertTrue(
-            all(block.role_score("toc") < 0.92 for block in document.blocks)
-        )
-        self.assertTrue(
-            all(block.role_score("toc_candidate") < 0.70 for block in document.blocks)
-        )
-
+        self.assertTrue(all(block.role_score("toc") < 0.92 for block in document.blocks))
+        self.assertTrue(all(block.role_score("toc_candidate") < 0.70 for block in document.blocks))
 
     def test_pdf_chapter_references_in_prose_are_not_chapter_boundaries(self):
         document = SourceDocument(
@@ -1738,7 +1744,9 @@ class PDFIngestionTests(unittest.TestCase):
 
         _annotate_structural_roles(document)
         actual_title = next(block for block in document.blocks if block.text == "Chapter 1")
-        repeated_headers = [block for block in document.blocks if block.text.startswith("Chapter 18")]
+        repeated_headers = [
+            block for block in document.blocks if block.text.startswith("Chapter 18")
+        ]
 
         self.assertGreaterEqual(actual_title.role_score("deterministic_chapter"), 0.85)
         self.assertLess(actual_title.role_score("repeated_marginal"), 0.95)
@@ -1818,8 +1826,12 @@ class PDFIngestionTests(unittest.TestCase):
 
             body_page = document.new_page(width=500, height=700)
             body_page.insert_text((72, 90), "Chapter 1", fontsize=15)
-            body_page.insert_text((72, 140), "Narration continues here with ordinary body text.", fontsize=11)
-            body_page.insert_text((72, 620), "I A textual note for the printed edition.", fontsize=7)
+            body_page.insert_text(
+                (72, 140), "Narration continues here with ordinary body text.", fontsize=11
+            )
+            body_page.insert_text(
+                (72, 620), "I A textual note for the printed edition.", fontsize=7
+            )
 
             document.save(path)
             document.close()
@@ -1827,10 +1839,14 @@ class PDFIngestionTests(unittest.TestCase):
             structured = build_source_document(path, pdf_config=PDFIngestionConfig(ocr_mode="off"))
             toc_blocks = [block for block in structured.blocks if block.page in {1, 2}]
             copyright_blocks = [block for block in structured.blocks if block.page == 3]
-            note = next(block for block in structured.blocks if block.text.startswith("I A textual note"))
+            note = next(
+                block for block in structured.blocks if block.text.startswith("I A textual note")
+            )
 
             self.assertTrue(all(block.role_score("toc") >= 0.92 for block in toc_blocks))
-            self.assertTrue(all(block.role_score("boilerplate") >= 0.98 for block in copyright_blocks))
+            self.assertTrue(
+                all(block.role_score("boilerplate") >= 0.98 for block in copyright_blocks)
+            )
             self.assertGreaterEqual(note.role_score("footnote"), 0.92)
 
             operations = propose_deterministic_operations(structured, remove_footnotes=True)
@@ -1899,9 +1915,7 @@ class PDFKeepsTextTests(unittest.TestCase):
                 draw(document.new_page(width=420, height=595), index)
             document.save(path)
             document.close()
-            structured = build_source_document(
-                path, pdf_config=PDFIngestionConfig(ocr_mode="off")
-            )
+            structured = build_source_document(path, pdf_config=PDFIngestionConfig(ocr_mode="off"))
         operations = propose_deterministic_operations(structured, **options)
         cleaned = apply_cleaning_operations(
             structured, operations, trusted_operations=len(operations)
@@ -1918,21 +1932,32 @@ class PDFKeepsTextTests(unittest.TestCase):
             if index:
                 self._write(page, 100, "Second page body.")
                 return
-            self._write(page, 80, "Abstract. This study looks at how people read aloud and",
-                        "what they remember of it afterwards in daily life.")
-            self._write(page, 200, "Introduction text that carries the argument of the paper",
-                        "and must be narrated in full to the listener.")
+            self._write(
+                page,
+                80,
+                "Abstract. This study looks at how people read aloud and",
+                "what they remember of it afterwards in daily life.",
+            )
+            self._write(
+                page,
+                200,
+                "Introduction text that carries the argument of the paper",
+                "and must be narrated in full to the listener.",
+            )
             self._write(page, 520, "(c) The Author(s) 2021. All rights reserved.", size=8)
             self._write(page, 540, "12 Example Street", size=8)
             self._write(page, 560, "Published by Example Press. ISBN 978-0-00-000000-0", size=8)
 
-        self.assertEqual(self._clean(draw, pages=2), [
-            "Abstract. This study looks at how people read aloud and what they remember of it "
-            "afterwards in daily life.",
-            "Introduction text that carries the argument of the paper and must be narrated in full "
-            "to the listener.",
-            "Second page body.",
-        ])
+        self.assertEqual(
+            self._clean(draw, pages=2),
+            [
+                "Abstract. This study looks at how people read aloud and what they remember of it "
+                "afterwards in daily life.",
+                "Introduction text that carries the argument of the paper and must be narrated in full "
+                "to the listener.",
+                "Second page body.",
+            ],
+        )
 
     def test_an_introduction_may_tell_when_the_book_was_published(self):
         story = [
@@ -1944,8 +1969,12 @@ class PDFKeepsTextTests(unittest.TestCase):
 
         def draw(page, index):
             if index == 2:
-                self._write(page, 60, "The novel was first published in 1911 by a small house in the",
-                            "north, after six others had refused it.")
+                self._write(
+                    page,
+                    60,
+                    "The novel was first published in 1911 by a small house in the",
+                    "north, after six others had refused it.",
+                )
                 self._write(page, 150, story[1])
                 self._write(page, 250, story[2])
             else:
@@ -1960,14 +1989,21 @@ class PDFKeepsTextTests(unittest.TestCase):
                 return
             self._write(page, 60, "Contents", size=13)
             self._write(page, 90, "1. Scope 2", "2. Method 2")
-            self._write(page, 220, "This report opens with a summary that the listener needs",
-                        "to hear before anything else is said about the work.")
+            self._write(
+                page,
+                220,
+                "This report opens with a summary that the listener needs",
+                "to hear before anything else is said about the work.",
+            )
 
-        self.assertEqual(self._clean(draw, pages=2), [
-            "This report opens with a summary that the listener needs to hear before anything else "
-            "is said about the work.",
-            "Second page body.",
-        ])
+        self.assertEqual(
+            self._clean(draw, pages=2),
+            [
+                "This report opens with a summary that the listener needs to hear before anything else "
+                "is said about the work.",
+                "Second page body.",
+            ],
+        )
 
     def test_a_contents_page_with_spaced_dots_still_goes(self):
         def draw(page, index):
@@ -1976,16 +2012,27 @@ class PDFKeepsTextTests(unittest.TestCase):
                 return
             if index == 0:
                 self._write(page, 60, "Contents", size=13)
-            for number, title in enumerate(("The Mill", "The River and the Long Road", "The House")):
-                self._write(page, 100 + number * 40, f"{title} {'. ' * 40}{index * 10 + number + 101}", size=8)
+            for number, title in enumerate(
+                ("The Mill", "The River and the Long Road", "The House")
+            ):
+                self._write(
+                    page,
+                    100 + number * 40,
+                    f"{title} {'. ' * 40}{index * 10 + number + 101}",
+                    size=8,
+                )
 
         self.assertEqual(self._clean(draw, pages=3), [" ".join(self.TOP)])
 
     def test_a_speaker_on_top_of_two_pages_is_no_running_header(self):
         def draw(page, index):
             self._write(page, 50, "HAMLET")
-            self._write(page, 72, f"Speech number {index} begins here and goes on for a little while",
-                        "so that the page has some real text on it to read.")
+            self._write(
+                page,
+                72,
+                f"Speech number {index} begins here and goes on for a little while",
+                "so that the page has some real text on it to read.",
+            )
 
         self.assertEqual(self._clean(draw, pages=2)[::2], ["HAMLET", "HAMLET"])
 
@@ -2011,10 +2058,14 @@ class PDFKeepsTextTests(unittest.TestCase):
                 self._write(page, 100, *self.TOP)
                 return
             self._write(page, 60, "ISBN 978-0-00-000000-0")
-            self._write(page, 100, "This work is subject to copyright. All rights are solely and",
-                        "exclusively licensed by the Publisher, whether the whole or part",
-                        "of the material is concerned, specifically the rights of",
-                        "translation, recitation and broadcasting.")
+            self._write(
+                page,
+                100,
+                "This work is subject to copyright. All rights are solely and",
+                "exclusively licensed by the Publisher, whether the whole or part",
+                "of the material is concerned, specifically the rights of",
+                "translation, recitation and broadcasting.",
+            )
             self._write(page, 220, "Copyright 2021 by the Author, Example City")
 
         self.assertEqual(self._clean(draw, pages=2), [" ".join(self.TOP)])
@@ -2084,10 +2135,12 @@ class PDFKeepsTextTests(unittest.TestCase):
 
     def test_notes_below_a_rule_go_when_asked(self):
         for note, size in (
-            ("A note in smaller type.", 8.5), ("1 A note in body type.", 11),
+            ("A note in smaller type.", 8.5),
+            ("1 A note in body type.", 11),
             ("ii This note explains the word.", 11),
         ):
             with self.subTest(note=note):
+
                 def draw(page, _index, note=note, size=size):
                     self._write(page, 100, *self.TOP)
                     page.draw_line((50, 480), (130, 480), width=0.5)
@@ -2098,22 +2151,34 @@ class PDFKeepsTextTests(unittest.TestCase):
     def test_a_first_person_paragraph_runs_on_over_the_page_break(self):
         for word in ("I", "We", "Did he say he"):
             with self.subTest(word=word):
+
                 def draw(page, index, word=word):
                     if index == 0:
                         self._write(page, 100, *self.TOP)
-                        self._write(page, 470, f"{word} walked on through the long and narrow streets",
-                                    "until the lamps were lit and the shops had shut their",
-                                    "doors, and still could not decide whether to go back to the")
+                        self._write(
+                            page,
+                            470,
+                            f"{word} walked on through the long and narrow streets",
+                            "until the lamps were lit and the shops had shut their",
+                            "doors, and still could not decide whether to go back to the",
+                        )
                     else:
-                        self._write(page, 60, "house where the letters lay or to take the last train and",
-                                    "never see it again.")
+                        self._write(
+                            page,
+                            60,
+                            "house where the letters lay or to take the last train and",
+                            "never see it again.",
+                        )
 
-                self.assertEqual(self._clean(draw, pages=2)[1:], [
-                    f"{word} walked on through the long and narrow streets until the lamps were lit "
-                    "and the shops had shut their doors, and still could not decide whether to go "
-                    "back to the house where the letters lay or to take the last train and never see "
-                    "it again.",
-                ])
+                self.assertEqual(
+                    self._clean(draw, pages=2)[1:],
+                    [
+                        f"{word} walked on through the long and narrow streets until the lamps were lit "
+                        "and the shops had shut their doors, and still could not decide whether to go "
+                        "back to the house where the letters lay or to take the last train and never see "
+                        "it again.",
+                    ],
+                )
 
     def test_a_small_paragraph_that_begins_with_i_is_not_removed_as_a_note(self):
         letter = "I walked home and said nothing of it to anybody there."
@@ -2403,9 +2468,7 @@ class PDFIngestionCacheTests(unittest.TestCase):
             self.assertEqual(fresh.warnings, repaired.warnings)
             self.assertEqual(self._rows(fresh), self._rows(repaired))
             self.assertEqual(fresh.to_dict(), repaired.to_dict())
-            self.assertEqual(
-                repaired.to_dict(), json.loads(cache_path.read_text(encoding="utf-8"))
-            )
+            self.assertEqual(repaired.to_dict(), json.loads(cache_path.read_text(encoding="utf-8")))
 
             messages: list[str] = []
             reused = self._ingest(source, cache_dir, messages=messages)
@@ -2474,9 +2537,9 @@ class SourceWithoutTextTests(unittest.TestCase):
     """A source that gives no text is an error with a reason, through ``clean_source``."""
 
     def setUp(self):
-        from pandrator.web.database import Database
-        from pandrator.web.sessions import SessionService
-        from pandrator.web.workflow_handlers import WorkflowHandlers
+        from pandrator.web.db.database import Database
+        from pandrator.web.sessions.sessions import SessionService
+        from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
         from tests.web_test_support import prepare_web_test_data_root
 
         directory = tempfile.TemporaryDirectory()
@@ -2490,7 +2553,7 @@ class SourceWithoutTextTests(unittest.TestCase):
         self.project_dir.mkdir()
 
     def _register(self, path):
-        from pandrator.web.artifacts import ArtifactService
+        from pandrator.web.artifacts.artifacts import ArtifactService
 
         return ArtifactService(self.database, self.paths).register(
             path, kind="source", role="upload", session_id=self.project.id
@@ -2518,7 +2581,9 @@ class SourceWithoutTextTests(unittest.TestCase):
                 page = pdf.new_page()
                 page.insert_image(page.rect, pixmap=picture)
             if text_page:
-                pdf.new_page().insert_text((72, 110), "A printed page with a text layer of its own.")
+                pdf.new_page().insert_text(
+                    (72, 110), "A printed page with a text layer of its own."
+                )
             pdf.save(path)
         return self._register(path)
 
@@ -2536,8 +2601,11 @@ class SourceWithoutTextTests(unittest.TestCase):
 
     def test_a_scan_without_ocr_fails_and_works_once_ocr_is_there(self):
         source = self._scan()
-        with self._without_ocr(), self.assertRaisesRegex(
-            ValueError, r"text recognition \(OCR\) is not installed\. Install PaddleOCR"
+        with (
+            self._without_ocr(),
+            self.assertRaisesRegex(
+                ValueError, r"text recognition \(OCR\) is not installed\. Install PaddleOCR"
+            ),
         ):
             self._clean(source)
         with self._with_ocr() as recognize:
@@ -2550,10 +2618,13 @@ class SourceWithoutTextTests(unittest.TestCase):
 
     def test_a_failed_recognition_is_named_and_tried_again(self):
         source = self._scan()
-        with patch(
-            "pandrator.logic.source_cleaning.pdf_adapter.PaddleOCRMediumEngine.recognize",
-            side_effect=OSError("the models could not be downloaded"),
-        ), self.assertRaisesRegex(ValueError, "the models could not be downloaded"):
+        with (
+            patch(
+                "pandrator.logic.source_cleaning.pdf_adapter.PaddleOCRMediumEngine.recognize",
+                side_effect=OSError("the models could not be downloaded"),
+            ),
+            self.assertRaisesRegex(ValueError, "the models could not be downloaded"),
+        ):
             self._clean(source)
         with self._with_ocr():
             self.assertIn("OCR narration begins here.", self._clean(source)[0])
@@ -2585,8 +2656,11 @@ class SourceWithoutTextTests(unittest.TestCase):
         document.new_page()
         document.save(path)
         document.close()
-        with self._with_ocr() as recognize, self.assertRaisesRegex(
-            ValueError, r"did not try text recognition \(OCR\)\. Set PDF OCR to always"
+        with (
+            self._with_ocr() as recognize,
+            self.assertRaisesRegex(
+                ValueError, r"did not try text recognition \(OCR\)\. Set PDF OCR to always"
+            ),
         ):
             self._clean(self._register(path))
         recognize.assert_not_called()
@@ -2606,7 +2680,9 @@ class SourceWithoutTextTests(unittest.TestCase):
         with fitz.open() as pdf:
             pdf.new_page()
             pdf.new_page().insert_text((72, 200), "For Anna")
-            pdf.new_page().insert_text((72, 110), "The first page of the book has enough text on it.")
+            pdf.new_page().insert_text(
+                (72, 110), "The first page of the book has enough text on it."
+            )
             pdf.save(path)
         with self._with_ocr() as recognize:
             text, report = self._clean(self._register(path))
@@ -2623,10 +2699,13 @@ class SourceWithoutTextTests(unittest.TestCase):
             pdf.save(path)
         source = self._register(path)
         for found in ([], [{"text": "Part", "bbox": [72, 190, 90, 202], "font_size": 11}]):
-            with self.subTest(found=found), patch(
-                "pandrator.logic.source_cleaning.pdf_adapter.PaddleOCRMediumEngine.recognize",
-                return_value=(found, {"engine": "fake"}),
-            ) as recognize:
+            with (
+                self.subTest(found=found),
+                patch(
+                    "pandrator.logic.source_cleaning.pdf_adapter.PaddleOCRMediumEngine.recognize",
+                    return_value=(found, {"engine": "fake"}),
+                ) as recognize,
+            ):
                 text, _report = self._clean(source, pdf_ocr_dpi=200 + len(found))
                 recognize.assert_called_once()
                 self.assertIn("Part One: The River", text)
@@ -2636,8 +2715,9 @@ class SourceWithoutTextTests(unittest.TestCase):
         path.write_text(" \n\n", encoding="utf-8")
         source = self._register(path)
         for settings in ({}, {"agentic": True}):
-            with self.subTest(settings=settings), self.assertRaisesRegex(
-                ValueError, r"empty\.txt holds no text"
+            with (
+                self.subTest(settings=settings),
+                self.assertRaisesRegex(ValueError, r"empty\.txt holds no text"),
             ):
                 self._clean(source, **settings)
 
@@ -2649,11 +2729,17 @@ class SourceWithoutTextTests(unittest.TestCase):
         document.close()
 
         def everything(document, **_options):
-            return [{"op": "delete_blocks", "block_ids": [block.block_id for block in document.blocks]}]
+            return [
+                {"op": "delete_blocks", "block_ids": [block.block_id for block in document.blocks]}
+            ]
 
-        with patch(
-            "pandrator.logic.source_cleaning.propose_deterministic_operations", side_effect=everything
-        ), self.assertRaisesRegex(ValueError, "removed all the text of words.pdf"):
+        with (
+            patch(
+                "pandrator.logic.source_cleaning.propose_deterministic_operations",
+                side_effect=everything,
+            ),
+            self.assertRaisesRegex(ValueError, "removed all the text of words.pdf"),
+        ):
             self._clean(self._register(path))
 
     def test_a_model_may_not_remove_everything_and_its_audit_is_kept(self):
@@ -2664,17 +2750,23 @@ class SourceWithoutTextTests(unittest.TestCase):
         source = self._register(path)
 
         def remove_all(document, **_options):
-            return PipelineResult(all_operations=[{
-                "op": "delete_blocks",
-                "block_ids": [block.block_id for block in document.blocks],
-                "reason": "all of it",
-                "confidence": 1.0,
-            }])
+            return PipelineResult(
+                all_operations=[
+                    {
+                        "op": "delete_blocks",
+                        "block_ids": [block.block_id for block in document.blocks],
+                        "reason": "all of it",
+                        "confidence": 1.0,
+                    }
+                ]
+            )
 
-        with patch(
-            "pandrator.web.provider_settings.build_llm_settings", return_value=(None, "openai/test")
-        ), patch(
-            "pandrator.logic.source_cleaning.run_cleaning_pipeline", side_effect=remove_all
+        with (
+            patch(
+                "pandrator.web.providers.provider_settings.build_llm_settings",
+                return_value=(None, "openai/test"),
+            ),
+            patch("pandrator.logic.source_cleaning.run_cleaning_pipeline", side_effect=remove_all),
         ):
             text = self._clean(source, agentic=True)[0]
         self.assertIn("A beginning.", text)
@@ -2768,18 +2860,10 @@ class PDFParagraphReflowTests(unittest.TestCase):
     def test_soft_hyphens_and_cyrillic_greek_and_capital_letters_join_correctly(self):
         from pandrator.logic.source_cleaning.pdf_native_layout import _join_lines
 
-        self.assertEqual(
-            _join_lines([{"text": "сло-"}, {"text": "во"}]), "слово"
-        )
-        self.assertEqual(
-            _join_lines([{"text": "λέ-"}, {"text": "ξη"}]), "λέξη"
-        )
-        self.assertEqual(
-            _join_lines([{"text": "exam\u00ad"}, {"text": "ple"}]), "example"
-        )
-        self.assertEqual(
-            _join_lines([{"text": "Stani-"}, {"text": "Ławski"}]), "Stani-Ławski"
-        )
+        self.assertEqual(_join_lines([{"text": "сло-"}, {"text": "во"}]), "слово")
+        self.assertEqual(_join_lines([{"text": "λέ-"}, {"text": "ξη"}]), "λέξη")
+        self.assertEqual(_join_lines([{"text": "exam\u00ad"}, {"text": "ple"}]), "example")
+        self.assertEqual(_join_lines([{"text": "Stani-"}, {"text": "Ławski"}]), "Stani-Ławski")
 
     def test_page_break_hyphen_stays_when_the_book_also_prints_it_inside_a_line(self):
         def draw_first(page):
@@ -2788,9 +2872,7 @@ class PDFParagraphReflowTests(unittest.TestCase):
             page.insert_text((50, 500), "He called the whole thing a careful re-", fontsize=11)
 
         def draw_second(page):
-            page.insert_text(
-                (50, 80), "creation of the original painting by the sea.", fontsize=11
-            )
+            page.insert_text((50, 80), "creation of the original painting by the sea.", fontsize=11)
 
         text = self._clean([draw_first, draw_second])
 
@@ -2818,13 +2900,10 @@ class PDFParagraphReflowTests(unittest.TestCase):
             page.insert_text((50, 500), "He had never seen such a lst-", fontsize=11)
 
         def draw_second(page):
-            page.insert_text(
-                (50, 80), "ring thing in all his years of travel.", fontsize=11
-            )
+            page.insert_text((50, 80), "ring thing in all his years of travel.", fontsize=11)
 
         text = self._clean([draw_first, draw_second])
         self.assertIn("lst-ring thing", text)
-
 
     def test_non_narrative_headings_and_prose_table(self):
         from pandrator.logic.source_cleaning.pdf_structure import _is_non_narrative_heading
@@ -2889,6 +2968,7 @@ class PDFParagraphReflowTests(unittest.TestCase):
             ["1000. First requirement", "1001. Next requirement"],
         ):
             with self.subTest(items=items):
+
                 def draw(page, items=items):
                     for index, line in enumerate(items):
                         page.insert_text((50, 110 + index * 14), line, fontsize=11)

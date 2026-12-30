@@ -13,12 +13,12 @@ from sqlalchemy import select
 from werkzeug.test import TestResponse
 
 from pandrator.logic.dubbing.llm_correction import CorrectionResult
-from pandrator.web import models as m
+from pandrator.logic.media.media_process import resolve_ffmpeg_executable
 from pandrator.web.accounts.actor_models import JobActorRecord
-from pandrator.web.jobs import Worker
-from pandrator.web.media_process import resolve_ffmpeg_executable
-from pandrator.web.projects.copy_publication import ProjectCopyResult
-from pandrator.web.subtitle_sources import parse_subtitle_source
+from pandrator.web.db import models as m
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.project_copy.copy_publication import ProjectCopyResult
+from pandrator.web.subtitles.subtitle_sources import parse_subtitle_source
 from tests.project_copy_test_support import seed_copy_model
 from tests.test_account_authentication_integration import AuthCase
 from tests.test_account_authentication_integration import case as case  # noqa: F401
@@ -392,13 +392,24 @@ def test_named_users_copy_video_cuts_and_continue_after_creator_leaves(
     )
     assert not preview["ready"]
     assert {item["purpose"] for item in preview["connection_requirements"]} == {
-        "correction", "translation"
+        "correction",
+        "translation",
     }
-    choices = [{"requirement_id": item["id"], "provider_id": destination_provider,
-        "provider_model_id": destination_model} for item in preview["connection_requirements"]]
-    preview = _body(editor.post(f"/api/v1/projects/{root}/copy-preview",
-        json={"destination_workspace_id": team["id"], "destination_connections": choices},
-        headers=editor_csrf))
+    choices = [
+        {
+            "requirement_id": item["id"],
+            "provider_id": destination_provider,
+            "provider_model_id": destination_model,
+        }
+        for item in preview["connection_requirements"]
+    ]
+    preview = _body(
+        editor.post(
+            f"/api/v1/projects/{root}/copy-preview",
+            json={"destination_workspace_id": team["id"], "destination_connections": choices},
+            headers=editor_csrf,
+        )
+    )
     assert preview["ready"], preview["blockers"]
     assert preview["counts"]["media_edit_plans"] >= 1
     assert preview["counts"]["media_edit_plan_revisions"] >= 1

@@ -29,7 +29,6 @@ from .components.crispasr import CRISPASR_VERSION
 from .components.slots import active_component_path
 from .context import ManagerContext
 from .models import ComponentState
-from .releases.bundles import active_release_bundle
 from .tls import dulwich_config_with_ca
 
 KEEP = timedelta(hours=12)
@@ -72,9 +71,6 @@ def _read_version(path: Path) -> str | None:
 
 
 def installed_pandrator(context: ManagerContext) -> str | None:
-    release = active_release_bundle(context.layout)
-    if release is not None:
-        return release.metadata.version
     active = active_component_path(context.layout, "pandrator")
     root = active or context.layout.root / "Pandrator"
     return _read_version(root / "pyproject.toml")
@@ -183,8 +179,7 @@ class UpdateCheck:
 
     def _recent(self, answer: dict[str, Any] | None) -> bool:
         return (
-            answer is not None
-            and self._now() - datetime.fromisoformat(answer["checked_at"]) < KEEP
+            answer is not None and self._now() - datetime.fromisoformat(answer["checked_at"]) < KEEP
         )
 
     def _answer(self, *, refresh: bool) -> dict[str, dict[str, Any]]:
@@ -227,11 +222,7 @@ class UpdateCheck:
 
     def read(self, *, refresh: bool = False) -> dict[str, Any]:
         answer = self._answer(refresh=refresh)
-        items = [
-            item
-            for item in self._components()
-            if item["inspection"]["state"] in _INSTALLED
-        ]
+        items = [item for item in self._components() if item["inspection"]["state"] in _INSTALLED]
         has_pandrator = any(item["definition"]["id"] == "pandrator" for item in items)
         installed = {
             "pandrator": installed_pandrator(self.context) if has_pandrator else None,

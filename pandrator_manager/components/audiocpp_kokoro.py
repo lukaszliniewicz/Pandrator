@@ -196,7 +196,9 @@ def _dictionary_resources(
             if path.is_absolute() or ".." in path.parts or "\\" in relative:
                 raise ValueError("Invalid UniDic resource path.")
             if relative.startswith("licenses/"):
-                selected["licenses/unidic-dictionary/" + relative.removeprefix("licenses/")] = member
+                selected["licenses/unidic-dictionary/" + relative.removeprefix("licenses/")] = (
+                    member
+                )
             elif relative == "README":
                 selected["licenses/unidic-dictionary-README"] = member
         if not any(name.startswith("licenses/") for name in selected):

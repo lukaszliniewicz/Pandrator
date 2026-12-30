@@ -5,9 +5,9 @@ from contextlib import contextmanager
 import pytest
 from sqlalchemy import select
 
-from pandrator.web import models as m
-from pandrator.web import speech_inputs
-from pandrator.web.speech_input_contracts import SpeechInputOwner
+from pandrator.web.cast import speech_inputs
+from pandrator.web.cast.speech_input_contracts import SpeechInputOwner
+from pandrator.web.db import models as m
 from tests.test_evidence_access_routes import body
 from tests.test_retained_preview_workspace import case as case  # noqa: F401
 from tests.test_retained_preview_workspace import design as design  # noqa: F401
@@ -95,7 +95,9 @@ def test_rolled_back_reference_removes_only_its_unpublished_files(retained, monk
     with pytest.raises(RuntimeError, match="before retained-input commit"):
         submit(r, key="rolled-back-retained-input")
     with r.f.case.database.snapshot_session() as session:
-        assert session.scalar(select(m.Artifact.id).where(m.Artifact.role == "speech_input")) is None
+        assert (
+            session.scalar(select(m.Artifact.id).where(m.Artifact.role == "speech_input")) is None
+        )
         assert session.scalar(select(m.Job.id).where(m.Job.kind == "tts.preview")) is None
     assert created and all(not r.f.services.paths.managed_path(path).exists() for path in created)
     assert r.path.is_file(), "Rollback removed the original reusable library sample"

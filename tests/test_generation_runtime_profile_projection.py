@@ -8,9 +8,9 @@ import pytest
 
 from pandrator.logic.frozen import FrozenDict, freeze
 from pandrator.logic.speech_performance import compile_performance
-from pandrator.web.generation_audio_identity import _material_settings
-from pandrator.web.generation_runtime_speech import GenerationSpeechRuntime
-from pandrator.web.generation_speech_connections import _connection_fingerprint
+from pandrator.web.generation.generation_runtime_speech import GenerationSpeechRuntime
+from pandrator.web.generation.generation_speech_connections import _connection_fingerprint
+from pandrator.web.plans.generation_audio_identity import _material_settings
 
 
 class DeepcopyBomb:
@@ -152,7 +152,8 @@ def test_selected_canonical_profile_owns_ordered_casefold_rows_and_skips_unselec
     [(False, None), (True, {"id": "fixture-model-a"}), (True, None)],
 )
 def test_selected_canonical_profile_preserves_missing_and_nonlist_catalogue_shape(
-    has_catalogue: bool, catalogue_value: Any,
+    has_catalogue: bool,
+    catalogue_value: Any,
 ):
     profile = _profile()
     profile.pop("model_catalog")
@@ -219,16 +220,10 @@ def test_selected_profile_reuse_preserves_material_compiled_and_transport_identi
             selected_b_profile,
         ),
     ):
-        full_working_settings = GenerationSpeechRuntime._canonical(
-            _settings(model), full_source
-        )
+        full_working_settings = GenerationSpeechRuntime._canonical(_settings(model), full_source)
         full_profile = full_working_settings["provider_configs"][0]
-        full_material = _material_settings(
-            {"tts": full_working_settings, "audio": {}}, {}
-        )
-        selected_material = _material_settings(
-            {"tts": selected_settings, "audio": {}}, {}
-        )
+        full_material = _material_settings({"tts": full_working_settings, "audio": {}}, {})
+        selected_material = _material_settings({"tts": selected_settings, "audio": {}}, {})
         assert full_material == selected_material
 
         full_compiled = compile_performance(
@@ -242,9 +237,7 @@ def test_selected_profile_reuse_preserves_material_compiled_and_transport_identi
             endpoint=selected_profile,
         )
         assert full_compiled.fingerprint == selected_compiled.fingerprint
-        assert _connection_fingerprint(full_profile) == _connection_fingerprint(
-            selected_profile
-        )
+        assert _connection_fingerprint(full_profile) == _connection_fingerprint(selected_profile)
 
     assert frozen_profile == frozen_before
     assert runtime_profile == runtime_before
@@ -264,9 +257,7 @@ def test_selected_azure_alias_keeps_canonical_model_metadata():
     ]
     source_before = deepcopy(profile)
 
-    canonical = GenerationSpeechRuntime._canonical(
-        _settings(alias), profile, selected_model=alias
-    )
+    canonical = GenerationSpeechRuntime._canonical(_settings(alias), profile, selected_model=alias)
     projected = canonical["provider_configs"][0]
 
     assert [row["id"] for row in projected["model_catalog"]] == [
@@ -282,9 +273,7 @@ def _frozen_catalogue_profile() -> dict[str, Any]:
     profile["voice_metadata"] = freeze(
         {"fixture-model-a": {"voice_id": "fixture-voice", "labels": ["a"]}}
     )
-    profile["expressive_capabilities"] = freeze(
-        {"fixture-model-a": {"styles": ["neutral"]}}
-    )
+    profile["expressive_capabilities"] = freeze({"fixture-model-a": {"styles": ["neutral"]}})
     profile["voice_catalogues"] = freeze(
         {"fixture-model-a": ["Fixture Voice"], "fixture-model-b": ["Fixture Voice"]}
     )

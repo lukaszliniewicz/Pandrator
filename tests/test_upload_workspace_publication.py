@@ -15,12 +15,13 @@ from alembic.config import Config
 from sqlalchemy import select
 
 from pandrator.runtime import DataPaths
-from pandrator.web import upload_publication
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.accounts.models import Workspace
-from pandrator.web.artifacts import ArtifactService, sha256_file
-from pandrator.web.database import Database, sqlite_url
-from pandrator.web.models import (
+from pandrator.web.artifacts import upload_publication
+from pandrator.web.artifacts.artifacts import ArtifactService, sha256_file
+from pandrator.web.artifacts.uploads import ChunkUploadService
+from pandrator.web.db.database import Database, sqlite_url
+from pandrator.web.db.models import (
     Artifact,
     SessionRecord,
     SessionSource,
@@ -29,9 +30,8 @@ from pandrator.web.models import (
     UploadSessionRecord,
 )
 from pandrator.web.projects.identity import session_project
-from pandrator.web.sessions import SessionService
-from pandrator.web.source_library import SourceLibraryService
-from pandrator.web.uploads import ChunkUploadService
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.sources.source_library import SourceLibraryService
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -228,7 +228,9 @@ def test_changed_project_cannot_publish_under_the_new_root(
     harness = upload_harness
     # Exercise the publication fence on the genuine schema that allowed retargeting.
     config = Config()
-    config.set_main_option("script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations"))
+    config.set_main_option(
+        "script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations")
+    )
     config.set_main_option("sqlalchemy.url", sqlite_url(harness.database.path))
     command.downgrade(config, "0075_mandatory_ownership")
     session_id = harness.sessions["alpha"]
@@ -308,7 +310,7 @@ def test_status_and_completed_replay_reject_inconsistent_retained_results(
     def unexpected_media_io(*_args: Any, **_kwargs: Any) -> None:
         raise AssertionError("Result validation reached upload media paths")
 
-    from pandrator.web import uploads as uploads_module
+    from pandrator.web.artifacts import uploads as uploads_module
 
     monkeypatch.setattr(uploads_module, "managed_upload_directory", unexpected_media_io)
     for read in (service.status, service.complete):

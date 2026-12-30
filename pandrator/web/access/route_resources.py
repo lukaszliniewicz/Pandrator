@@ -13,7 +13,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import models as m
+from ..db import models as m
 from .artifact_policy import require_artifact_access
 from .contracts import AccessContext, ProjectAction
 from .project_policy import require_project_access
@@ -92,7 +92,10 @@ ITEM_RULES: dict[str, tuple[str, frozenset[str]]] = {
     ),
     "/source-cleaning-dispatch-runs/<run_id>": ("source_dispatch_run", frozenset({"GET"})),
     "/source-cleaning-dispatch-runs/<run_id>/claim": ("source_dispatch_run", frozenset({"POST"})),
-    "/source-cleaning-dispatch-runs/<run_id>/terminate": ("source_dispatch_run", frozenset({"POST"})),
+    "/source-cleaning-dispatch-runs/<run_id>/terminate": (
+        "source_dispatch_run",
+        frozenset({"POST"}),
+    ),
     "/source-cleaning-dispatch-batches/<batch_id>/renew": (
         "source_dispatch_batch",
         frozenset({"POST"}),
@@ -148,7 +151,6 @@ ITEM_RULES: dict[str, tuple[str, frozenset[str]]] = {
     "/agent-runs/<run_id>/accept": ("agent_run", frozenset({"POST"})),
     "/agent-runs/<run_id>/resume": ("agent_run", frozenset({"POST"})),
     # For accounts only: a project link may not use these.
-    "/knowledge/<ledger_id>": ("knowledge", frozenset()),
     "/translation-projects/<project_id>/settings/<section>": ("translation_project", frozenset()),
     "/translation-branches/<branch_id>/passages": ("translation_branch", frozenset()),
     "/translation-branches/<branch_id>/revisions": ("translation_branch", frozenset()),
@@ -187,7 +189,6 @@ _SESSION_ROWS: dict[str, tuple[str, Any]] = {
     "dispatch_run": ("run_id", m.DispatchRun),
     "evidence": ("evidence_id", m.SubtitleEvidence),
     "generation_run": ("run_id", m.GenerationRun),
-    "knowledge": ("ledger_id", m.KnowledgeLedger),
     "media_dispatch_run": ("run_id", m.MediaEditDispatchRun),
     "source_dispatch_run": ("run_id", m.SourceCleaningDispatchRun),
     "speech_dispatch_run": ("run_id", m.SpeechOptimizationDispatchRun),
@@ -212,7 +213,6 @@ _NAMES = {
     "evidence": "Subtitle evidence",
     "generation_run": "Generation run",
     "generation_segment": "Generation segment",
-    "knowledge": "Knowledge ledger",
     "media_dispatch_batch": "Media-edit dispatch batch",
     "media_dispatch_run": "Media-edit dispatch run",
     "project": "Project",

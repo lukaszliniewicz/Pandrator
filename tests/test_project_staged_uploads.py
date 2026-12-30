@@ -10,8 +10,8 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import select
 
-from pandrator.web import models as m
-from pandrator.web.public_link_http import cookie_name
+from pandrator.web.db import models as m
+from pandrator.web.public_links.public_link_http import cookie_name
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_provider_workspace_access import no_network as no_network  # noqa: F401
 
@@ -332,7 +332,7 @@ def test_guest_staging_denies_foreign_revoked_and_stale_receipts(case):
 
 
 def test_chunk_writer_rechecks_attachment_flag_and_staged_result_roots(case, monkeypatch):
-    from pandrator.web.upload_identity import validate_upload_result
+    from pandrator.web.ownership.upload_identity import validate_upload_result
 
     record = session(case)
     services = case.app.extensions["pandrator"]["services"]
@@ -405,12 +405,13 @@ def test_fresh_history_and_staged_flag_downgrade_guard(case):
     from alembic.operations import Operations
     from sqlalchemy import inspect, text
 
+    from pandrator.web.db.database import SCHEMA_HEAD
     from tests.test_public_link_foundation import migration
 
     with case.database.engine.connect() as connection:
         assert (
             connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-            == "0100_job_quick"
+            == SCHEMA_HEAD
         )
         column = next(
             item

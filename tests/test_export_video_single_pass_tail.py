@@ -15,10 +15,10 @@ from pandrator.logic.dubbing.video_muxing import (
     build_video_transcode_command,
     build_web_optimized_remux_command,
 )
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database
-from pandrator.web.sessions import SessionService
-from pandrator.web.workflow_handlers import WorkflowHandlers
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -38,14 +38,14 @@ class TailFilterBuilderTests(unittest.TestCase):
     def test_transcode_backward_compat_and_tail(self):
         plain = build_video_transcode_command("in.mp4", "out.mp4")
         self.assertFalse(_tpad_in(plain))
-        extended = build_video_transcode_command(
-            "in.mp4", "out.mp4", tail_extension_seconds=0.56
-        )
+        extended = build_video_transcode_command("in.mp4", "out.mp4", tail_extension_seconds=0.56)
         self.assertIn("tpad=stop_mode=clone:stop_duration=0.560", " ".join(extended))
 
     def test_burned_tail_runs_before_subtitles(self):
         command = build_add_subtitles_command(
-            "in.mp4", "sub.srt", "out.mp4",
+            "in.mp4",
+            "sub.srt",
+            "out.mp4",
             tail_extension_seconds=0.44,
         )
         vf = _vf_value(command)
@@ -55,13 +55,19 @@ class TailFilterBuilderTests(unittest.TestCase):
 
     def test_soft_transcode_extends_but_remux_never_does(self):
         extended = build_multi_soft_subtitle_command(
-            "in.mp4", [{"path": "a.srt", "language": "en", "title": "English"}],
-            "out.mp4", transcode_video=True, tail_extension_seconds=0.5,
+            "in.mp4",
+            [{"path": "a.srt", "language": "en", "title": "English"}],
+            "out.mp4",
+            transcode_video=True,
+            tail_extension_seconds=0.5,
         )
         self.assertTrue(_tpad_in(extended))
         remux = build_multi_soft_subtitle_command(
-            "in.mp4", [{"path": "a.srt", "language": "en", "title": "English"}],
-            "out.mp4", transcode_video=False, tail_extension_seconds=0.5,
+            "in.mp4",
+            [{"path": "a.srt", "language": "en", "title": "English"}],
+            "out.mp4",
+            transcode_video=False,
+            tail_extension_seconds=0.5,
         )
         self.assertFalse(_tpad_in(remux))
         self.assertEqual("copy", remux[remux.index("-c:v") + 1])
@@ -107,25 +113,44 @@ class SinglePassTailExportTests(unittest.TestCase):
         self.command_outputs: list[Path] = []
         self.video_dur = 1.0
         self.speech_dur = 2.0
-        self.enterContext(mock.patch.dict("os.environ", {
-            "PANDRATOR_FFMPEG_EXE": "ffmpeg",
-            "PANDRATOR_FFPROBE_EXE": "ffprobe",
-        }))
-        self.enterContext(mock.patch(
-            "pandrator.logic.dubbing.audio_sync.media_has_audio_stream", return_value=True
-        ))
-        self.enterContext(mock.patch(
-            "pandrator.web.capabilities.ffmpeg_video_encoder_ids", return_value={"libx264"}
-        ))
-        self.enterContext(mock.patch(
-            "pandrator.web.soundtrack_export.probe_soundtrack_media", side_effect=self.probe
-        ))
-        self.enterContext(mock.patch(
-            "pandrator.web.export_video_commands.run_cancellable", side_effect=self.run_media_command
-        ))
-        self.fast_mock = self.enterContext(mock.patch(
-            "pandrator.web.export_video._attempt_fast_video_tail", side_effect=self.fake_fast
-        ))
+        self.enterContext(
+            mock.patch.dict(
+                "os.environ",
+                {
+                    "PANDRATOR_FFMPEG_EXE": "ffmpeg",
+                    "PANDRATOR_FFPROBE_EXE": "ffprobe",
+                },
+            )
+        )
+        self.enterContext(
+            mock.patch(
+                "pandrator.logic.dubbing.audio_sync.media_has_audio_stream", return_value=True
+            )
+        )
+        self.enterContext(
+            mock.patch(
+                "pandrator.web.providers.capabilities.ffmpeg_video_encoder_ids",
+                return_value={"libx264"},
+            )
+        )
+        self.enterContext(
+            mock.patch(
+                "pandrator.web.exports.soundtrack_export.probe_soundtrack_media",
+                side_effect=self.probe,
+            )
+        )
+        self.enterContext(
+            mock.patch(
+                "pandrator.web.exports.export_video_commands.run_cancellable",
+                side_effect=self.run_media_command,
+            )
+        )
+        self.fast_mock = self.enterContext(
+            mock.patch(
+                "pandrator.web.exports.export_video._attempt_fast_video_tail",
+                side_effect=self.fake_fast,
+            )
+        )
         self.fast_result: bool | BaseException = False
         self.fast_calls: list[dict] = []
 
@@ -166,7 +191,7 @@ class SinglePassTailExportTests(unittest.TestCase):
     def exported_metadata(self, result):
         _record, path = self.artifacts.resolve(result["artifact_ids"][0])
 
-        from pandrator.web.models import Artifact
+        from pandrator.web.db.models import Artifact
 
         with self.database.session() as session:
             artifact = session.get(Artifact, result["artifact_ids"][0])
@@ -259,9 +284,7 @@ class SinglePassTailExportTests(unittest.TestCase):
             "1\n00:00:00,000 --> 00:00:02,000\nA line past the freeze.\n",
             encoding="utf-8",
         )
-        self.artifacts.register(
-            path, kind="srt", role="correction", session_id=self.session.id
-        )
+        self.artifacts.register(path, kind="srt", role="correction", session_id=self.session.id)
         settings = dict(self.base_settings, subtitle_mode="burned")
         with mock.patch(
             "pandrator.logic.ffmpeg_subtitles.resolve_ffmpeg_for_burned_subtitles",
@@ -286,16 +309,21 @@ class SinglePassTailExportTests(unittest.TestCase):
     def test_burned_command_order_with_real_builder(self):
         # Burned single-pass order is enforced at the builder level (tpad
         # BEFORE subtitles) so captions during the extended tail render.
-        with mock.patch(
-            "pandrator.logic.ffmpeg_subtitles.resolve_ffmpeg_for_burned_subtitles",
-            return_value="ffmpeg",
-        ), mock.patch(
-            "pandrator.web.capabilities.ffmpeg_video_encoder_ids", return_value={"libx264"}
-        ), mock.patch(
-            "pandrator.web.export_video_commands.run_cancellable",
-            side_effect=lambda cmd, **_: self.commands.append(list(cmd)),
+        with (
+            mock.patch(
+                "pandrator.logic.ffmpeg_subtitles.resolve_ffmpeg_for_burned_subtitles",
+                return_value="ffmpeg",
+            ),
+            mock.patch(
+                "pandrator.web.providers.capabilities.ffmpeg_video_encoder_ids",
+                return_value={"libx264"},
+            ),
+            mock.patch(
+                "pandrator.web.exports.export_video_commands.run_cancellable",
+                side_effect=lambda cmd, **_: self.commands.append(list(cmd)),
+            ),
         ):
-            from pandrator.web.export_video_commands import (
+            from pandrator.web.exports.export_video_commands import (
                 VideoEncodingOptions,
                 render_burned_subtitle_video,
             )
@@ -304,16 +332,21 @@ class SinglePassTailExportTests(unittest.TestCase):
                 "ffmpeg", "libx264", 18, "balanced", "source", "copy", "192k"
             )
             render_burned_subtitle_video(
-                Path("in.mp4"), Path("sub.srt"), Path("out.mp4"), options,
-                language="en", tail_extension_seconds=0.5,
-                progress=lambda *_: None, cancel_event=threading.Event(),
+                Path("in.mp4"),
+                Path("sub.srt"),
+                Path("out.mp4"),
+                options,
+                language="en",
+                tail_extension_seconds=0.5,
+                progress=lambda *_: None,
+                cancel_event=threading.Event(),
             )
         vf = _vf_value(self.commands[-1])
         self.assertIn("tpad=", vf)
         self.assertLess(vf.index("tpad="), vf.index("subtitles="))
 
     def test_soft_transcode_extends_in_single_pass(self):
-        from pandrator.web.export_video_commands import (
+        from pandrator.web.exports.export_video_commands import (
             VideoEncodingOptions,
             render_soft_subtitle_video,
         )
@@ -321,31 +354,36 @@ class SinglePassTailExportTests(unittest.TestCase):
         options = VideoEncodingOptions(
             "ffmpeg", "libx264", 18, "balanced", "source", "copy", "192k"
         )
-        with mock.patch(
-            "pandrator.web.capabilities.ffmpeg_video_encoder_ids", return_value={"libx264"}
-        ), mock.patch(
-            "pandrator.web.export_video_commands.run_cancellable",
-            side_effect=lambda cmd, **_: self.commands.append(list(cmd)),
+        with (
+            mock.patch(
+                "pandrator.web.providers.capabilities.ffmpeg_video_encoder_ids",
+                return_value={"libx264"},
+            ),
+            mock.patch(
+                "pandrator.web.exports.export_video_commands.run_cancellable",
+                side_effect=lambda cmd, **_: self.commands.append(list(cmd)),
+            ),
         ):
             render_soft_subtitle_video(
                 Path("in.mp4"),
                 [{"path": "a.srt", "language": "en", "title": "English", "default": True}],
-                Path("out.mp4"), options, transcode_video=True,
+                Path("out.mp4"),
+                options,
+                transcode_video=True,
                 tail_extension_seconds=0.6,
-                progress=lambda *_: None, cancel_event=threading.Event(),
+                progress=lambda *_: None,
+                cancel_event=threading.Event(),
             )
         self.assertTrue(_tpad_in(self.commands[-1]))
 
     def test_fallback_remux_transcode_does_not_double_extend(self):
-        from pandrator.web.export_video_commands import (
+        from pandrator.web.exports.export_video_commands import (
             VideoEncodingOptions,
             render_soft_subtitle_video,
             render_web_video,
         )
 
-        options = VideoEncodingOptions(
-            "ffmpeg", "libx264", 18, "balanced", "720p", "copy", "192k"
-        )
+        options = VideoEncodingOptions("ffmpeg", "libx264", 18, "balanced", "720p", "copy", "192k")
         calls: list[list[str]] = []
 
         def fail_once_then_ok(command, **_kwargs):
@@ -354,22 +392,33 @@ class SinglePassTailExportTests(unittest.TestCase):
                 raise subprocess.CalledProcessError(1, command, stderr="incompatible")
             return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
-        with mock.patch(
-            "pandrator.web.capabilities.ffmpeg_video_encoder_ids", return_value={"libx264"}
-        ), mock.patch(
-            "pandrator.web.export_video_commands.run_cancellable", side_effect=fail_once_then_ok
+        with (
+            mock.patch(
+                "pandrator.web.providers.capabilities.ffmpeg_video_encoder_ids",
+                return_value={"libx264"},
+            ),
+            mock.patch(
+                "pandrator.web.exports.export_video_commands.run_cancellable",
+                side_effect=fail_once_then_ok,
+            ),
         ):
             render_web_video(
-                Path("already-extended.mp4"), Path("out.mp4"), options,
+                Path("already-extended.mp4"),
+                Path("out.mp4"),
+                options,
                 tail_extension_ms=1040,
-                progress=lambda *_: None, cancel_event=threading.Event(),
+                progress=lambda *_: None,
+                cancel_event=threading.Event(),
             )
             calls.clear()
             render_soft_subtitle_video(
                 Path("already-extended.mp4"),
                 [{"path": "a.srt", "language": "en", "title": "English", "default": True}],
-                Path("out2.mp4"), options, transcode_video=False,
-                progress=lambda *_: None, cancel_event=threading.Event(),
+                Path("out2.mp4"),
+                options,
+                transcode_video=False,
+                progress=lambda *_: None,
+                cancel_event=threading.Event(),
             )
         # Both fallbacks transcode for compatibility but must not add tpad:
         # the source was already extended in preparation.

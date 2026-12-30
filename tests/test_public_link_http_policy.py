@@ -12,16 +12,16 @@ import pytest
 from sqlalchemy import select
 
 from pandrator.web.access.contracts import AccessContext
+from pandrator.web.accounts.audit import AuditService
+from pandrator.web.accounts.auth import AuthService
 from pandrator.web.accounts.auth_contracts import ALL_SCOPES
 from pandrator.web.accounts.auth_models import UserCredential
 from pandrator.web.accounts.execution_actor import UserActor
 from pandrator.web.accounts.models import User, Workspace, WorkspaceMembership
-from pandrator.web.audit import AuditService
-from pandrator.web.auth import AuthService
-from pandrator.web.credentials import SecretRedactor
-from pandrator.web.database import Database
-from pandrator.web.model_base import Base, new_id
-from pandrator.web.models import (
+from pandrator.web.credentials.credentials import SecretRedactor
+from pandrator.web.db.database import Database
+from pandrator.web.db.model_base import Base, new_id
+from pandrator.web.db.models import (
     Artifact,
     Document,
     DocumentRevision,
@@ -29,8 +29,8 @@ from pandrator.web.models import (
     SessionStageSelection,
 )
 from pandrator.web.projects.models import Project
-from pandrator.web.public_link_http import request_allowed
 from pandrator.web.public_links.contracts import PublicLinkError
+from pandrator.web.public_links.public_link_http import request_allowed
 from pandrator.web.public_links.service import PublicLinkService, digest
 
 VERIFY_ROOT = (
@@ -205,7 +205,7 @@ def denied(case, manager, rule, method="GET", **kwargs):
 def test_selectors_cookie_names_and_csrf(case: Case, manager) -> None:
     from werkzeug.datastructures import Headers, MultiDict
 
-    from pandrator.web.public_link_http import cookie_name, csrf_valid, selector
+    from pandrator.web.public_links.public_link_http import cookie_name, csrf_valid, selector
 
     request = request_double(manager, "/api/v1/auth/status")
     assert selector(request) == manager.link["id"]
@@ -290,7 +290,7 @@ def test_project_read_edit_run_and_export_routes(case: Case, manager) -> None:
 def test_the_project_itself_stays_but_a_language_version_can_go_and_come_back(
     case: Case, manager
 ) -> None:
-    from pandrator.web.model_base import utcnow
+    from pandrator.web.db.model_base import utcnow
 
     rule = "/api/v1/sessions/<session_id>"
     with case.database.session() as session:
@@ -393,7 +393,7 @@ def test_global_and_future_operations_fail_closed(case: Case, manager) -> None:
 
 
 def test_foreign_session_artifact_job_and_secondary_ids(case: Case, manager) -> None:
-    from pandrator.web.models import Job
+    from pandrator.web.db.models import Job
 
     with case.database.immediate_session() as session:
         foreign = session.scalar(
@@ -558,7 +558,7 @@ def test_registered_future_route_and_changed_method_stay_denied(case: Case, mana
 
 
 def test_published_attached_dependency_allows_bytes_without_metadata(case: Case, manager) -> None:
-    from pandrator.web.models import SessionSource, SourceAsset
+    from pandrator.web.db.models import SessionSource, SourceAsset
 
     with case.database.immediate_session() as session:
         foreign = session.scalar(
@@ -611,7 +611,7 @@ def test_published_attached_dependency_allows_bytes_without_metadata(case: Case,
 
 
 def test_generation_and_batch_parent_proofs_and_narrow_lease_exception(case: Case, manager) -> None:
-    from pandrator.web import models as m
+    from pandrator.web.db import models as m
 
     items = []
     with case.database.immediate_session() as session:
@@ -706,7 +706,7 @@ def test_generation_and_batch_parent_proofs_and_narrow_lease_exception(case: Cas
 
 def test_what_a_first_recording_needs_is_open_for_this_project_alone(case: Case, manager) -> None:
     """The generation dialog, the preview and the edits of a passage carry identifiers."""
-    from pandrator.web import models as m
+    from pandrator.web.db import models as m
 
     items = []
     with case.database.immediate_session() as session:
@@ -714,7 +714,8 @@ def test_what_a_first_recording_needs_is_open_for_this_project_alone(case: Case,
             select(SessionRecord.id).where(SessionRecord.project_id == case.other_project_id)
         )
         for project_id, source in [
-            (case.project_id, case.source_id), (case.other_project_id, foreign),
+            (case.project_id, case.source_id),
+            (case.other_project_id, foreign),
         ]:
             plan = m.GenerationPlan(session_id=source)
             session.add(plan)
@@ -728,8 +729,12 @@ def test_what_a_first_recording_needs_is_open_for_this_project_alone(case: Case,
             run = m.GenerationRun(session_id=source, plan_revision_id=revision.id)
             agent_run = m.AgentRun(session_id=source, kind="clean_source")
             text = Artifact(
-                workspace_id=case.workspace_id, project_id=project_id, session_id=source,
-                kind="text", role="source", relative_path=f"{source}.txt",
+                workspace_id=case.workspace_id,
+                project_id=project_id,
+                session_id=source,
+                kind="text",
+                role="source",
+                relative_path=f"{source}.txt",
             )
             session.add_all([segment, run, agent_run, text])
             session.flush()
@@ -737,8 +742,10 @@ def test_what_a_first_recording_needs_is_open_for_this_project_alone(case: Case,
     good, bad = items
     words = {"revision_id": 0, "segment_id": 1}
     requests = [
-        ("/audiobook-generation-preparation",
-         {"speech_plan_revision_id": 0, "settings_source_run_id": 2}),
+        (
+            "/audiobook-generation-preparation",
+            {"speech_plan_revision_id": 0, "settings_source_run_id": 2},
+        ),
         ("/speech-plan/preview", words | {"generation_run_id": 2}),
         ("/speech-plan/selection", words),
         ("/speech-plan/selection-preview", words),
@@ -789,15 +796,12 @@ _REFUSED_TO_GUESTS = {
     ("/sources/start-new-session", "POST"),
     # The owner's computer would fetch an address a stranger chose.
     ("/sources/url", "POST"),
-    # The raw store of glossary, cast and pronunciations; the pages use their own routes.
-    ("/knowledge/<kind>", "GET"),
-    ("/knowledge/<kind>", "POST"),
 }
 
 
 def test_every_project_route_is_open_to_a_guest_or_refused_on_purpose(tmp_path) -> None:
     from pandrator.web.api import create_app
-    from pandrator.web.public_link_http import _SESSION_PREFIX, _SESSION_RULES
+    from pandrator.web.public_links.public_link_http import _SESSION_PREFIX, _SESSION_RULES
 
     app = create_app(data_root=tmp_path, testing=True)
     served = {
@@ -817,7 +821,7 @@ def test_static_allowlist_matches_current_backend_registration_templates() -> No
     import ast
 
     from pandrator.web.access.route_resources import ITEM_RULES
-    from pandrator.web.public_link_http import _SESSION_PREFIX, _SESSION_RULES
+    from pandrator.web.public_links.public_link_http import _SESSION_PREFIX, _SESSION_RULES
 
     def literal(node, names):
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -839,7 +843,7 @@ def test_static_allowlist_matches_current_backend_registration_templates() -> No
 
     registered = set()
     root = Path(__file__).resolve().parents[1] / "pandrator/web"
-    for path in root.glob("*routes.py"):
+    for path in root.rglob("*routes.py"):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         names = {}
         for node in ast.walk(tree):
@@ -877,9 +881,9 @@ def test_static_allowlist_matches_current_backend_registration_templates() -> No
 def _language_aggregate(case, actor, source_id):
     from pandrator.runtime import DataPaths
     from pandrator.web.accounts.execution_actor import execution_actor_scope
-    from pandrator.web.artifacts import ArtifactService
-    from pandrator.web.session_forks import SessionForkService
-    from pandrator.web.translation_projects import create_project_in_session
+    from pandrator.web.artifacts.artifacts import ArtifactService
+    from pandrator.web.languages.translation_projects import create_project_in_session
+    from pandrator.web.sessions.session_forks import SessionForkService
     from tests.web_test_support import SubtitleReviewService
 
     paths = DataPaths(case.database.path.parent)
@@ -921,7 +925,7 @@ def test_guest_language_branches_reuse_existing_project_and_workspace(case: Case
     from pandrator.web.access.contracts import ProjectAction
     from pandrator.web.access.session_policy import require_session_access
     from pandrator.web.accounts.execution_actor import execution_actor_scope
-    from pandrator.web.translation_projects import create_branches_in_session
+    from pandrator.web.languages.translation_projects import create_branches_in_session
 
     with case.database.snapshot_session() as session:
         before_projects = session.scalar(select(func.count()).select_from(Project))
@@ -985,8 +989,8 @@ def test_guest_language_branches_reuse_existing_project_and_workspace(case: Case
 def test_language_aggregate_and_operation_routes_prove_root(case: Case, manager) -> None:
     from datetime import timedelta
 
-    from pandrator.web.model_base import utcnow
-    from pandrator.web.models import TranslationProjectOperation
+    from pandrator.web.db.model_base import utcnow
+    from pandrator.web.db.models import TranslationProjectOperation
 
     own, _paths, _forks = _language_aggregate(case, manager.actor, case.source_id)
     with case.database.snapshot_session() as session:
@@ -1110,12 +1114,12 @@ def test_language_handlers_reject_foreign_source_bindings(case: Case, manager) -
     from pydantic import ValidationError
 
     from pandrator.web.accounts.execution_actor import execution_actor_scope
-    from pandrator.web.translation_project_routes import (
+    from pandrator.web.languages.translation_project_routes import (
         TranslationBranchesCreateRequest,
         TranslationProjectCreateRequest,
         TranslationProjectSourceUpdateRequest,
     )
-    from pandrator.web.translation_projects import update_project_source_in_session
+    from pandrator.web.languages.translation_projects import update_project_source_in_session
 
     own, paths, _forks = _language_aggregate(case, manager.actor, case.source_id)
     with case.database.snapshot_session() as session:
@@ -1173,8 +1177,8 @@ def test_project_chunked_upload_gate_accepts_bound_protocol_and_peer_records(
 
     from sqlalchemy import event
 
-    from pandrator.web.model_base import utcnow
-    from pandrator.web.models import UploadSessionRecord
+    from pandrator.web.db.model_base import utcnow
+    from pandrator.web.db.models import UploadSessionRecord
 
     with case.database.immediate_session() as session:
         upload = UploadSessionRecord(
@@ -1239,8 +1243,8 @@ def test_chunked_upload_gate_denies_unbound_foreign_missing_and_tampered_roots(
 ) -> None:
     from datetime import timedelta
 
-    from pandrator.web.model_base import utcnow
-    from pandrator.web.models import UploadSessionRecord
+    from pandrator.web.db.model_base import utcnow
+    from pandrator.web.db.models import UploadSessionRecord
 
     with case.database.immediate_session() as session:
         foreign = session.scalar(

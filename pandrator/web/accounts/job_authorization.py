@@ -7,9 +7,9 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..job_execution import current_job_lease
-from ..model_base import utcnow
-from ..models import Job, JobActorRecord
+from ..db.job_execution import current_job_lease
+from ..db.model_base import utcnow
+from ..db.models import Job, JobActorRecord
 from .actor_authorization import (
     _client_is_current,
     _deny,
@@ -72,9 +72,8 @@ def _prove_active_job_actor(
         ).one_or_none()
         if (
             job is None
-            or job.status not in (
-                {"running", "cancel_requested"} if allow_cancel_requested else {"running"}
-            )
+            or job.status
+            not in ({"running", "cancel_requested"} if allow_cancel_requested else {"running"})
             or job.lease_owner != owner_id
             or type(job.lease_generation) is not int
             or job.lease_generation != generation

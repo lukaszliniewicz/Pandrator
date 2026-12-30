@@ -54,10 +54,7 @@ def probe_health(spec: ManagedProcessSpec) -> HealthResult:
             payload = json.loads(response.read().decode("utf-8"))
         if not isinstance(payload, dict):
             raise ValueError("Health payload must be a JSON object.")
-        if (
-            probe.expected_service
-            and payload.get("service") != probe.expected_service
-        ):
+        if probe.expected_service and payload.get("service") != probe.expected_service:
             raise ValueError("Health payload identifies another service.")
         protocol = payload.get("protocol_version") or payload.get("api_version")
         if probe.expected_protocol and protocol != probe.expected_protocol:

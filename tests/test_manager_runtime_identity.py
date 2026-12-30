@@ -111,16 +111,12 @@ class RuntimeIdentityAdmissionTests(unittest.TestCase):
         services = [managed_service("tts.a"), managed_service("tts.b")]
         with (
             mock.patch.object(self.supervisor, "snapshot", return_value=services),
-            mock.patch.object(
-                self.supervisor, "stop", return_value=services[0]
-            ) as stop,
+            mock.patch.object(self.supervisor, "stop", return_value=services[0]) as stop,
         ):
             response = self.post_action("stop", ["fixture", "tts.a"])
 
         self.assertEqual(200, response.status_code)
-        self.assertEqual(
-            {"tts.a", "tts.b"}, {call.args[0] for call in stop.call_args_list}
-        )
+        self.assertEqual({"tts.a", "tts.b"}, {call.args[0] for call in stop.call_args_list})
         self.assertEqual(2, stop.call_count)
 
     def test_mixed_known_and_unknown_ids_dispatch_nothing_for_every_action(self):
@@ -151,9 +147,7 @@ class RuntimeIdentityAdmissionTests(unittest.TestCase):
                     self.assertEqual(404, response.status_code)
                     self.assertEqual(
                         ["missing.service"],
-                        response.get_json()["error"]["details"][
-                            "unknown_service_ids"
-                        ],
+                        response.get_json()["error"]["details"]["unknown_service_ids"],
                     )
 
         for action in ("start", "stop", "restart"):
@@ -228,9 +222,9 @@ class RuntimeIdentityAdmissionTests(unittest.TestCase):
             ) as actions,
         ):
             for action in ("start", "stop", "restart"):
-                actions[action].side_effect = (
-                    lambda service_id, **_options: services_by_id[service_id]
-                )
+                actions[action].side_effect = lambda service_id, **_options: services_by_id[
+                    service_id
+                ]
                 with self.subTest(action=action):
                     response = self.post_action(action, [])
                     self.assertEqual(200, response.status_code)

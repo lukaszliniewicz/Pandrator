@@ -12,26 +12,26 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import event
 
-from pandrator.web import generation_cast_runtime as runtime
-from pandrator.web import (
+from pandrator.web.access.contracts import AccessDenied, WorkspaceNotFound
+from pandrator.web.cast import generation_cast_runtime as runtime
+from pandrator.web.cast import (
     generation_voice_references,
     plan_blocks,
     project_speech_references,
     speech_inputs,
 )
-from pandrator.web import models as m
-from pandrator.web.access.contracts import AccessDenied, WorkspaceNotFound
-from pandrator.web.generation_control_schemas import VoiceBinding
-from pandrator.web.generation_rendering import _voice_key
-from pandrator.web.project_speech_references import put_project_speech_reference
-from pandrator.web.projects.identity import session_project
-from pandrator.web.speech_input_contracts import (
+from pandrator.web.cast.generation_control_schemas import VoiceBinding
+from pandrator.web.cast.generation_rendering import _voice_key
+from pandrator.web.cast.project_speech_references import put_project_speech_reference
+from pandrator.web.cast.speech_input_contracts import (
     PROJECT_SPEECH_BINDING_KEY,
     PROJECT_SPEECH_INPUT_KEY,
     PROJECT_SPEECH_SELECTOR_KEY,
     SpeechInputError,
     canonical_json,
 )
+from pandrator.web.db import models as m
+from pandrator.web.projects.identity import session_project
 from tests.test_performance_plans import case as case
 
 MODEL = "qwen3_tts_1_7b_base_q8_0"
@@ -185,9 +185,7 @@ def test_v1_v2_resolution_keys_are_exact_and_copies_are_defensive() -> None:
     frozen = {
         "schema_version": 2,
         "resolved_bindings": {cast_key: nested, v1_key: {"voice": "legacy"}},
-        "segments": {
-            "one": {"resolved_bindings": {cast_key: {"voice": "entry"}}}
-        },
+        "segments": {"one": {"resolved_bindings": {cast_key: {"voice": "entry"}}}},
     }
     selected = runtime.lookup_cast_resolution(frozen, binding, cast_slot)
     assert selected is not None
@@ -228,12 +226,8 @@ def test_apply_retained_cast_clears_narrator_identity_and_keeps_pin_identity() -
         "audio_cpp_reference_text": "old text",
     }
 
-    applied = runtime.apply_resolved_binding(
-        binding, settings, {key: first}
-    )
-    same_content = runtime.apply_resolved_binding(
-        binding, settings, {key: second}
-    )
+    applied = runtime.apply_resolved_binding(binding, settings, {key: first})
+    same_content = runtime.apply_resolved_binding(binding, settings, {key: second})
     assert applied["voice"] == applied["speaker"] == "Saved native voice"
     assert applied["_cast_voice_id"] == binding["voice_id"]
     assert applied["model"] == applied["xtts_model"] == MODEL
@@ -337,16 +331,19 @@ def test_freeze_v2_looks_up_each_segment_slot_without_source_library(case, monke
     assert not any(re.search(r"\b(?:voices|voice_samples)\b", sql) for sql in statements)
     frozen = snapshot["generation_control_snapshot"]
     parts = [
-        runtime.segment_render_parts(
-            snapshot["tts"], snapshot, segment_id, text
-        )[0]
-        for segment_id, text in zip(ids, ("First. Second.", "Yet this defeat would be temporary.", "Membership doubled soon afterwards."), strict=True)
+        runtime.segment_render_parts(snapshot["tts"], snapshot, segment_id, text)[0]
+        for segment_id, text in zip(
+            ids,
+            (
+                "First. Second.",
+                "Yet this defeat would be temporary.",
+                "Membership doubled soon afterwards.",
+            ),
+            strict=True,
+        )
     ]
     assert [part["settings"][PROJECT_SPEECH_INPUT_KEY] for part in parts] == pins
-    keys = [
-        _voice_key(part["settings"], binding)
-        for part in parts
-    ]
+    keys = [_voice_key(part["settings"], binding) for part in parts]
     assert keys[0] != keys[1]
     assert keys[0] == keys[2]
     assert len(frozen["resolved_bindings"]) == 3
@@ -401,9 +398,9 @@ def test_saved_cast_resolver_skips_absent_slot_and_noncloning_modes(monkeypatch)
         "get_project_speech_reference",
         lambda *_args, **_kwargs: pytest.fail("inapplicable choices must skip the store"),
     )
-    assert runtime.resolve_project_cast_binding(
-        None, "session", _binding(), _settings(), None
-    ) is None
+    assert (
+        runtime.resolve_project_cast_binding(None, "session", _binding(), _settings(), None) is None
+    )
 
 
 @pytest.mark.parametrize("denial", [AccessDenied, WorkspaceNotFound])
@@ -439,43 +436,44 @@ def test_live_reference_index_denial_only_omits_pure_alias_fingerprint(
     database = case["services"]["database"]
     if managed:
         with database.session() as session, pytest.raises(denial):
-            runtime.freeze_cast_snapshot(
-                session, case["revision_id"], snapshot, snapshot["tts"]
-            )
+            runtime.freeze_cast_snapshot(session, case["revision_id"], snapshot, snapshot["tts"])
         return
 
     with database.session() as session:
-        runtime.freeze_cast_snapshot(
-            session, case["revision_id"], snapshot, snapshot["tts"]
-        )
-    key = runtime.cast_resolution_key(
-        binding, f"segment:{segment_id}", schema_version=2
+        runtime.freeze_cast_snapshot(session, case["revision_id"], snapshot, snapshot["tts"])
+    key = runtime.cast_resolution_key(binding, f"segment:{segment_id}", schema_version=2)
+    assert (
+        "_recast_reference_fingerprint"
+        not in snapshot["generation_control_snapshot"]["resolved_bindings"][key]
     )
-    assert "_recast_reference_fingerprint" not in snapshot[
-        "generation_control_snapshot"
-    ]["resolved_bindings"][key]
 
     monkeypatch.setattr(
         runtime,
         "resolve_capabilities",
         lambda *_args, **_kwargs: {"model": MODEL, "voice_mode": "prebuilt"},
     )
-    assert runtime.resolve_project_cast_binding(
-        None, "session", _binding(), _settings(), f"segment:{uuid4()}"
-    ) is None
+    assert (
+        runtime.resolve_project_cast_binding(
+            None, "session", _binding(), _settings(), f"segment:{uuid4()}"
+        )
+        is None
+    )
 
     monkeypatch.setattr(
         runtime,
         "resolve_capabilities",
         lambda *_args, **_kwargs: {"model": MODEL, "voice_mode": "cloning"},
     )
-    assert runtime.resolve_project_cast_binding(
-        None,
-        "session",
-        {"voice": "Native", "service": "gemini"},
-        _settings(),
-        f"segment:{uuid4()}",
-    ) is None
+    assert (
+        runtime.resolve_project_cast_binding(
+            None,
+            "session",
+            {"voice": "Native", "service": "gemini"},
+            _settings(),
+            f"segment:{uuid4()}",
+        )
+        is None
+    )
 
 
 def test_scoped_retained_cast_versions_keep_entry_maps_and_drop_private_carry(case, monkeypatch):
@@ -574,7 +572,9 @@ def test_current_saved_cast_slot_and_graph_are_reused_across_segments(case, monk
     monkeypatch.setattr(
         generation_voice_references,
         "voice_reference_index",
-        lambda *_args, **_kwargs: pytest.fail("saved cast selection must not index the source library"),
+        lambda *_args, **_kwargs: pytest.fail(
+            "saved cast selection must not index the source library"
+        ),
     )
     snapshot = {"tts": _settings()}
     with database.session() as session:
@@ -601,7 +601,9 @@ def test_current_saved_cast_slot_and_graph_are_reused_across_segments(case, monk
         assert graph_check.call_count == 1
     frozen = snapshot["generation_control_snapshot"]
     assert len(frozen["resolved_bindings"]) == 1
-    assert all("resolved_bindings" not in frozen["segments"][segment_id] for segment_id in segment_ids)
+    assert all(
+        "resolved_bindings" not in frozen["segments"][segment_id] for segment_id in segment_ids
+    )
 
 
 def test_retained_validator_rejects_noncloning_or_changed_public_identity(monkeypatch):

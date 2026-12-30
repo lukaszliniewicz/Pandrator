@@ -5,7 +5,7 @@ from pathlib import Path
 from sqlalchemy import delete
 
 from pandrator.web.accounts.models import User, WorkspaceMembership
-from pandrator.web.models import Artifact, new_id
+from pandrator.web.db.models import Artifact, new_id
 from tests.test_job_access_routes import SCOPES, credential
 from tests.test_job_access_routes import case as case
 from tests.test_job_access_routes import no_network as no_network
@@ -218,9 +218,7 @@ def test_unknown_and_wrong_session_deletes_have_the_same_404(case):
         project_id=case.a.project_id,
         workspace_id=case.team,
     )
-    sibling_artifact, sibling_path = create_output(
-        case, sibling, name="exports/sibling.mp4"
-    )
+    sibling_artifact, sibling_path = create_output(case, sibling, name="exports/sibling.mp4")
 
     unknown = member.client.delete(
         f"/api/v1/sessions/{new_id()}/outputs/{artifact_id}",
@@ -236,7 +234,6 @@ def test_unknown_and_wrong_session_deletes_have_the_same_404(case):
         "wrong_session": wrong_session.get_json(),
     }
     # The first names no session of the caller's, the second no output of the session.
-    assert api_error(unknown) == {
-        **api_error(wrong_session), "message": "Project not found."}
+    assert api_error(unknown) == {**api_error(wrong_session), "message": "Project not found."}
     assert path.exists()
     assert sibling_path.exists()

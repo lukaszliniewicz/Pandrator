@@ -245,8 +245,21 @@ def _word(
     if not span or not text:
         return None
     excluded = {
-        "text", "word", "start", "end", "start_ms", "end_ms", "offsets",
-        "t0", "t1", "speaker", "speaker_id", "confidence", "probability", "score", "p",
+        "text",
+        "word",
+        "start",
+        "end",
+        "start_ms",
+        "end_ms",
+        "offsets",
+        "t0",
+        "t1",
+        "speaker",
+        "speaker_id",
+        "confidence",
+        "probability",
+        "score",
+        "p",
         "metadata",
     }
     metadata = dict(item.get("metadata") or {}) if isinstance(item.get("metadata"), dict) else {}
@@ -279,12 +292,14 @@ def _segment(
                 parsed
                 for value in word_values
                 if isinstance(value, dict)
-                and (parsed := _word(
-                    value,
-                    span_parser=word_span_parser,
-                    fallback_speaker=speaker,
-                    text_transform=text_transform,
-                ))
+                and (
+                    parsed := _word(
+                        value,
+                        span_parser=word_span_parser,
+                        fallback_speaker=speaker,
+                        text_transform=text_transform,
+                    )
+                )
             ),
             key=lambda value: (value.start_ms, value.end_ms),
         )
@@ -300,8 +315,20 @@ def _segment(
     if not span or not text:
         return None
     excluded = {
-        "id", "segment_id", "text", "start", "end", "start_ms", "end_ms",
-        "offsets", "timestamps", "t0", "t1", "speaker", "speaker_id", "words",
+        "id",
+        "segment_id",
+        "text",
+        "start",
+        "end",
+        "start_ms",
+        "end_ms",
+        "offsets",
+        "timestamps",
+        "t0",
+        "t1",
+        "speaker",
+        "speaker_id",
+        "words",
         "metadata",
     }
     metadata = dict(item.get("metadata") or {}) if isinstance(item.get("metadata"), dict) else {}
@@ -333,12 +360,14 @@ def _parse_canonical(payload: dict[str, Any]) -> NormalizedTranscript:
         parsed
         for item in payload.get("segments") or []
         if isinstance(item, dict)
-        and (parsed := _segment(
-            item,
-            span_parser=_offset_span,
-            word_span_parser=partial(_offset_span, allow_zero=qwen_words),
-            language=language,
-        ))
+        and (
+            parsed := _segment(
+                item,
+                span_parser=_offset_span,
+                word_span_parser=partial(_offset_span, allow_zero=qwen_words),
+                language=language,
+            )
+        )
     )
     return NormalizedTranscript(
         segments=_sorted_segments(segments),
@@ -363,27 +392,33 @@ def _parse_crispasr(payload: dict[str, Any]) -> NormalizedTranscript:
     qwen_words = backend in {"qwen3", "qwen3-1.7b"}
     # Only the CrispASR token streams that glue numbers to the preceding word
     # are repaired here; backends with their own word spacing stay verbatim.
-    text_transform = (
-        split_glued_digits if backend in _GLUED_DIGIT_CRISPASR_BACKENDS else None
-    )
+    text_transform = split_glued_digits if backend in _GLUED_DIGIT_CRISPASR_BACKENDS else None
     segments = (
         parsed
         for item in groups
         if isinstance(item, dict)
-        and (parsed := _segment(
-            item,
-            span_parser=_crisp_span,
-            word_span_parser=partial(_crisp_span, allow_zero=qwen_words),
-            text_transform=text_transform,
-            language=language,
-        ))
+        and (
+            parsed := _segment(
+                item,
+                span_parser=_crisp_span,
+                word_span_parser=partial(_crisp_span, allow_zero=qwen_words),
+                text_transform=text_transform,
+                language=language,
+            )
+        )
     )
     diarization = (
         "foxnose"
         if header.get("diarization_method") == "foxnose"
-        else "native" if backend == "moss-diarize" else "external-or-channel"
+        else "native"
+        if backend == "moss-diarize"
+        else "external-or-channel"
     )
-    metadata: dict[str, Any] = {"engine": backend, "diarization": diarization, "header": dict(header or {})}
+    metadata: dict[str, Any] = {
+        "engine": backend,
+        "diarization": diarization,
+        "header": dict(header or {}),
+    }
     supplied_metadata = payload.get("metadata")
     if isinstance(supplied_metadata, dict):
         for key in ("stt_routing", "vocal_isolation", "requested_language", "diarization_method"):
@@ -408,19 +443,22 @@ def _parse_whisperx(payload: dict[str, Any]) -> NormalizedTranscript:
         parsed
         for item in raw_segments
         if isinstance(item, dict)
-        and (parsed := _segment(
-            item,
-            span_parser=_seconds_span,
-            word_span_parser=_seconds_span,
-            language=language,
-        ))
+        and (
+            parsed := _segment(
+                item,
+                span_parser=_seconds_span,
+                word_span_parser=_seconds_span,
+                language=language,
+            )
+        )
     ]
-    if not any(segment.words for segment in segments) and isinstance(payload.get("word_segments"), list):
+    if not any(segment.words for segment in segments) and isinstance(
+        payload.get("word_segments"), list
+    ):
         top_words = [
             parsed
             for item in payload["word_segments"]
-            if isinstance(item, dict)
-            and (parsed := _word(item, span_parser=_seconds_span))
+            if isinstance(item, dict) and (parsed := _word(item, span_parser=_seconds_span))
         ]
         rebuilt: list[TimedSegment] = []
         for segment in segments:
@@ -441,7 +479,9 @@ def _parse_whisperx(payload: dict[str, Any]) -> NormalizedTranscript:
                 )
             )
         segments = rebuilt
-    has_speakers = any(segment.speaker or any(word.speaker for word in segment.words) for segment in segments)
+    has_speakers = any(
+        segment.speaker or any(word.speaker for word in segment.words) for segment in segments
+    )
     return NormalizedTranscript(
         segments=_sorted_segments(segments),
         source_format="whisperx",
@@ -451,11 +491,15 @@ def _parse_whisperx(payload: dict[str, Any]) -> NormalizedTranscript:
 
 
 def _accepts_moss_ctc(payload: Any) -> bool:
-    return isinstance(payload, list) and bool(payload) and all(
-        isinstance(item, dict)
-        and ("moss_segment_id" in item or "segment_id" in item)
-        and ("start" in item or "start_ms" in item)
-        for item in payload
+    return (
+        isinstance(payload, list)
+        and bool(payload)
+        and all(
+            isinstance(item, dict)
+            and ("moss_segment_id" in item or "segment_id" in item)
+            and ("start" in item or "start_ms" in item)
+            for item in payload
+        )
     )
 
 
@@ -469,7 +513,9 @@ def _parse_moss_ctc(payload: list[dict[str, Any]]) -> NormalizedTranscript:
         raw_key = item.get("moss_segment_id")
         if raw_key is None or not str(raw_key).strip():
             raw_key = item.get("segment_id")
-        key = str(raw_key if raw_key is not None and str(raw_key).strip() else f"word-{len(groups)}")
+        key = str(
+            raw_key if raw_key is not None and str(raw_key).strip() else f"word-{len(groups)}"
+        )
         if key not in positions:
             positions[key] = len(groups)
             groups.append((key, []))
@@ -498,13 +544,16 @@ def _parse_moss_ctc(payload: list[dict[str, Any]]) -> NormalizedTranscript:
 
 
 def _accepts_moss_segments(payload: Any) -> bool:
-    return isinstance(payload, list) and (not payload or all(
-        isinstance(item, dict)
-        and "text" in item
-        and ("start" in item or "start_ms" in item)
-        and ("end" in item or "end_ms" in item)
-        for item in payload
-    ))
+    return isinstance(payload, list) and (
+        not payload
+        or all(
+            isinstance(item, dict)
+            and "text" in item
+            and ("start" in item or "start_ms" in item)
+            and ("end" in item or "end_ms" in item)
+            for item in payload
+        )
+    )
 
 
 def _parse_moss_segments(payload: list[dict[str, Any]]) -> NormalizedTranscript:
@@ -542,7 +591,9 @@ def normalize_transcript(payload: Any, *, format_hint: str = "") -> NormalizedTr
         if adapter.accepts(payload):
             result = adapter.parse(payload)
             if not isinstance(result, NormalizedTranscript):
-                raise TranscriptFormatError(f"Transcript adapter {adapter.name} returned an invalid result.")
+                raise TranscriptFormatError(
+                    f"Transcript adapter {adapter.name} returned an invalid result."
+                )
             return result
     raise TranscriptFormatError("Unsupported timed transcript JSON format.")
 

@@ -13,15 +13,20 @@ from pathlib import Path
 from sqlalchemy.exc import IntegrityError
 
 from pandrator.runtime import DataPaths
-from pandrator.web import models as m
 from pandrator.web.accounts.commands import (
     AccountCommandError,
 )
 from pandrator.web.accounts.commands import (
     AccountCommands as _BaseAccountCommands,
 )
-from pandrator.web.database import upgrade_database
-from pandrator.web.subtitle_review import SubtitleReviewService as _BaseSubtitleReviewService
+from pandrator.web.db import models as m
+from pandrator.web.db.database import upgrade_database
+from pandrator.web.exports.output_assembly import OutputAssemblyService
+from pandrator.web.generation.generation_service import GenerationService
+from pandrator.web.repair.repair_admission import TimingRepairService
+from pandrator.web.subtitles.subtitle_review import (
+    SubtitleReviewService as _BaseSubtitleReviewService,
+)
 
 _TEMPLATE_DIRECTORY = tempfile.TemporaryDirectory(prefix="pandrator-web-test-schema-")
 atexit.register(_TEMPLATE_DIRECTORY.cleanup)
@@ -81,7 +86,7 @@ def place_test_sounds(
     mixes it; without one the bell has no file.
     """
     from pandrator.web.projects.identity import initial_personal_workspace
-    from pandrator.web.sound_project_commands import new_cue, write_version
+    from pandrator.web.sounds.sound_project_commands import new_cue, write_version
 
     with database.immediate_session() as session:
         artifact = session.get(m.Artifact, artifact_id) if artifact_id else None
@@ -105,8 +110,7 @@ def place_test_sounds(
         session.add(variant)
         session.flush()
         cues = [
-            new_cue(variant.id, anchor, {"mode": "overlay"}, True, "ready")
-            for anchor in anchors
+            new_cue(variant.id, anchor, {"mode": "overlay"}, True, "ready") for anchor in anchors
         ]
         write_version(session, session_id, None, revision_id, cues)
         return [cue["logical_id"] for cue in cues]
@@ -114,8 +118,8 @@ def place_test_sounds(
 
 def placed_test_sounds(database, session_id: str, cue_ids) -> list[tuple[str, str | None]]:
     """Each cue's status and block, after checking that the plans agree."""
-    from pandrator.web.sound_project_commands import latest_cues
-    from pandrator.web.sound_project_queries import current_header
+    from pandrator.web.sounds.sound_project_commands import latest_cues
+    from pandrator.web.sounds.sound_project_queries import current_header
 
     with database.snapshot_session() as session:
         _record, sounds, active = current_header(session, session_id)
@@ -126,6 +130,7 @@ def placed_test_sounds(database, session_id: str, cue_ids) -> list[tuple[str, st
             (cues[key]["placement_status"], cues[key]["anchor_json"].get("segment_id"))
             for key in cue_ids
         ]
+
 
 def append_job_log(queue, job_id, message, *, level="INFO", logger="", trace=""):
     with queue.database.session() as session:
@@ -180,15 +185,22 @@ def save_review(
     _prepared_composition_settings=None,
     _prepared_composition_hash=None,
 ):
-    from pandrator.web.subtitle_review import (
+    from pandrator.web.subtitles.subtitle_review import (
         _SessionContext,
         cleanup_review_publications,
     )
 
     prepared = service.prepare_review(
-        session_id, stage, expected_revision, values, dry_run=dry_run,
-        source_artifact_id=source_artifact_id, expected_source_hash=expected_source_hash,
-        db_session=db_session, attribution=attribution, reviewed_override=reviewed_override,
+        session_id,
+        stage,
+        expected_revision,
+        values,
+        dry_run=dry_run,
+        source_artifact_id=source_artifact_id,
+        expected_source_hash=expected_source_hash,
+        db_session=db_session,
+        attribution=attribution,
+        reviewed_override=reviewed_override,
         _prepared_canonical=_prepared_canonical,
         _prepared_composition_settings=_prepared_composition_settings,
         _prepared_composition_hash=_prepared_composition_hash,
@@ -227,14 +239,19 @@ def save_passage_review(
     attribution=None,
     reviewed_override=None,
 ):
-    from pandrator.web.subtitle_review import cleanup_review_publications
+    from pandrator.web.subtitles.subtitle_review import cleanup_review_publications
 
     prepared = service.prepare_passage_review(
-        session_id, stage, expected_revision, values, dry_run=dry_run,
+        session_id,
+        stage,
+        expected_revision,
+        values,
+        dry_run=dry_run,
         source_artifact_id=source_artifact_id,
         expected_source_hash=expected_source_hash,
         expected_composition_hash=expected_composition_hash,
-        attribution=attribution, reviewed_override=reviewed_override,
+        attribution=attribution,
+        reviewed_override=reviewed_override,
     )
     if isinstance(prepared, dict):
         return prepared
@@ -251,17 +268,35 @@ def save_passage_review(
 
 class SubtitleReviewService(_BaseSubtitleReviewService):
     def save_review(
-        self, session_id, stage, expected_revision, values, *, dry_run=False,
-        source_artifact_id=None, expected_source_hash=None, db_session=None,
-        published_paths=None, attribution=None, reviewed_override=None,
-        _prepared_canonical=None, _prepared_composition_settings=None,
+        self,
+        session_id,
+        stage,
+        expected_revision,
+        values,
+        *,
+        dry_run=False,
+        source_artifact_id=None,
+        expected_source_hash=None,
+        db_session=None,
+        published_paths=None,
+        attribution=None,
+        reviewed_override=None,
+        _prepared_canonical=None,
+        _prepared_composition_settings=None,
         _prepared_composition_hash=None,
     ):
         return save_review(
-            self, session_id, stage, expected_revision, values, dry_run=dry_run,
+            self,
+            session_id,
+            stage,
+            expected_revision,
+            values,
+            dry_run=dry_run,
             source_artifact_id=source_artifact_id,
-            expected_source_hash=expected_source_hash, db_session=db_session,
-            published_paths=published_paths, attribution=attribution,
+            expected_source_hash=expected_source_hash,
+            db_session=db_session,
+            published_paths=published_paths,
+            attribution=attribution,
             reviewed_override=reviewed_override,
             _prepared_canonical=_prepared_canonical,
             _prepared_composition_settings=_prepared_composition_settings,
@@ -269,16 +304,31 @@ class SubtitleReviewService(_BaseSubtitleReviewService):
         )
 
     def save_passage_review(
-        self, session_id, stage, expected_revision, values, *, dry_run=False,
-        source_artifact_id, expected_source_hash, expected_composition_hash,
-        attribution=None, reviewed_override=None,
+        self,
+        session_id,
+        stage,
+        expected_revision,
+        values,
+        *,
+        dry_run=False,
+        source_artifact_id,
+        expected_source_hash,
+        expected_composition_hash,
+        attribution=None,
+        reviewed_override=None,
     ):
         return save_passage_review(
-            self, session_id, stage, expected_revision, values, dry_run=dry_run,
+            self,
+            session_id,
+            stage,
+            expected_revision,
+            values,
+            dry_run=dry_run,
             source_artifact_id=source_artifact_id,
             expected_source_hash=expected_source_hash,
             expected_composition_hash=expected_composition_hash,
-            attribution=attribution, reviewed_override=reviewed_override,
+            attribution=attribution,
+            reviewed_override=reviewed_override,
         )
 
 
@@ -335,8 +385,9 @@ class AccountCommands(_BaseAccountCommands):
                 ttl_seconds=ttl_seconds,
             )
 
+
 def import_sound(services_or_domain, path, display_name, *, workspace_id=None):
-    from pandrator.web import sound_imports
+    from pandrator.web.sounds import sound_imports
 
     owner = services_or_domain.sounds
     prepared = sound_imports.prepare_import(owner.paths, owner.artifacts, path, display_name)
@@ -374,3 +425,87 @@ def kept_speech_plan(messages):
             "prosody": [],
         }
     )
+
+
+def assemblies_of(generation: GenerationService) -> OutputAssemblyService:
+    """The orders for finished audio beside a generation service made by hand."""
+    return OutputAssemblyService(
+        generation.database, generation.jobs, generation.settings, generation.artifacts
+    )
+
+
+def timing_repairs_of(generation: GenerationService) -> TimingRepairService:
+    """The orders for timing repairs beside a generation service made by hand."""
+    return TimingRepairService(
+        generation.database, generation.jobs, generation.settings, generation.artifacts
+    )
+
+
+def usage_summary(events) -> dict:
+    """Plain Python reference sum of usage events, for comparing with SQL."""
+
+    from collections import defaultdict
+
+    unique = {event.id: event for event in events}.values()
+    total = 0.0
+    priced_count = 0
+    commercial = False
+    unpriced_commercial = False
+    estimated = False
+    input_tokens = 0
+    cached_input_tokens = 0
+    output_tokens = 0
+    model_ids: set[str] = set()
+    stages: dict[str, dict] = defaultdict(
+        lambda: {
+            "cost_usd": 0.0,
+            "event_count": 0,
+            "priced_event_count": 0,
+            "input_tokens": 0,
+            "cached_input_tokens": 0,
+            "output_tokens": 0,
+        }
+    )
+    event_count = 0
+    for event in unique:
+        event_count += 1
+        raw = event.raw_usage_json if isinstance(event.raw_usage_json, dict) else {}
+        event_is_commercial = bool(raw.get("commercial"))
+        commercial = commercial or event_is_commercial
+        unpriced_commercial = unpriced_commercial or (
+            event_is_commercial and event.cost_usd is None
+        )
+        estimated = estimated or bool(raw.get("estimated"))
+        stage = str(event.stage or "other")
+        event_input = int(event.input_tokens or 0)
+        event_cached = int(event.cached_input_tokens or 0)
+        event_output = int(event.output_tokens or 0)
+        input_tokens += event_input
+        cached_input_tokens += event_cached
+        output_tokens += event_output
+        if str(event.model_id or "").strip():
+            model_ids.add(str(event.model_id))
+        stages[stage]["event_count"] += 1
+        stages[stage]["input_tokens"] += event_input
+        stages[stage]["cached_input_tokens"] += event_cached
+        stages[stage]["output_tokens"] += event_output
+        if event.cost_usd is not None:
+            cost = float(event.cost_usd)
+            total += cost
+            priced_count += 1
+            stages[stage]["cost_usd"] += cost
+            stages[stage]["priced_event_count"] += 1
+    return {
+        "total_cost_usd": total if priced_count else None,
+        "event_count": event_count,
+        "priced_event_count": priced_count,
+        "has_unpriced_usage": unpriced_commercial,
+        "commercial": commercial,
+        "estimated": estimated,
+        "input_tokens": input_tokens,
+        "cached_input_tokens": cached_input_tokens,
+        "output_tokens": output_tokens,
+        "total_tokens": input_tokens + output_tokens,
+        "model_ids": sorted(model_ids),
+        "stages": [{"stage": stage, **values} for stage, values in sorted(stages.items())],
+    }

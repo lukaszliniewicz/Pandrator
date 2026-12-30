@@ -44,7 +44,8 @@ _APOSTROPHE_WORD_LANGUAGES = frozenset({"nl", "dutch", "af", "afrikaans", "fy"})
 
 
 def contains_cjk(text: str) -> bool:
-    return bool(_CJK.search(str(text or "")))
+    value = str(text or "")
+    return not value.isascii() and bool(_CJK.search(value))
 
 
 def infer_cjk_language(text: str) -> str:
@@ -74,9 +75,9 @@ def fragment_separator(left: str, right: str) -> str:
         return ""
     a, b = left[-1], right[0]
     # ASCII double quotes are symmetric: an odd count in the accumulated
-    # fragment means the next quote closes, and the last quote opens.
-    ascii_quote_open = left.count('"') % 2 == 1
-    if (a == '"' and ascii_quote_open) or (b == '"' and ascii_quote_open):
+    # fragment means the next quote closes, and the last quote opens. Counted
+    # only at a quote: the fragment can be a whole film's text.
+    if '"' in (a, b) and left.count('"') % 2 == 1:
         return ""
     if a in {"„", "‘"}:
         return ""
@@ -93,8 +94,7 @@ def fragment_separator(left: str, right: str) -> str:
     if b in _NO_SPACE_BEFORE or b in _APOSTROPHES:
         return ""
     if not (_HANGUL.search(a) or _HANGUL.search(b)) and (
-        _UNSPACED.search(a) or _UNSPACED.search(b)
-        or a in _CJK_PUNCTUATION or b in _CJK_PUNCTUATION
+        _UNSPACED.search(a) or _UNSPACED.search(b) or a in _CJK_PUNCTUATION or b in _CJK_PUNCTUATION
     ):
         return ""
     return " "
@@ -207,9 +207,14 @@ def subtitle_units(text: str, *, split_hangul: bool = False) -> list[str]:
             continue
         if b.isspace() or a in {"\u00a0", "\u202f"} or b in {"\u00a0", "\u202f"}:
             continue
-        if a.isspace() or _UNSPACED.search(a) or _UNSPACED.search(b) or (
-            split_hangul and (_HANGUL.search(a) or _HANGUL.search(b))
-        ) or a[-1] in _CJK_PUNCTUATION or b[0] in _CJK_PUNCTUATION:
+        if (
+            a.isspace()
+            or _UNSPACED.search(a)
+            or _UNSPACED.search(b)
+            or (split_hangul and (_HANGUL.search(a) or _HANGUL.search(b)))
+            or a[-1] in _CJK_PUNCTUATION
+            or b[0] in _CJK_PUNCTUATION
+        ):
             cuts.append(left.end())
     cuts.append(len(value))
     return [value[start:end] for start, end in zip(cuts, cuts[1:], strict=False)]
@@ -231,15 +236,23 @@ def pronunciation_pattern(value: str, *, flexible_whitespace: bool = False) -> s
         prefix = rf"(?:(?<!\w)|(?<={unspaced}))" if not _UNSPACED.match(value[0]) else r"(?<!\w)"
     if value[-1].isalnum() and not (multi and _UNSPACED.match(value[-1])):
         suffix = rf"(?:(?!\w)|(?={unspaced}))" if not _UNSPACED.match(value[-1]) else r"(?!\w)"
-    body = r"\s+".join(regex.escape(part) for part in value.split()) if flexible_whitespace else regex.escape(value)
+    body = (
+        r"\s+".join(regex.escape(part) for part in value.split())
+        if flexible_whitespace
+        else regex.escape(value)
+    )
     return prefix + body + suffix
 
 
 def strip_latin_diacritics(text: str) -> str:
     """Remove Latin accents only, never dakuten, Hangul, Han or other scripts."""
+
     def convert(match: regex.Match) -> str:
         cluster = match.group()
         if not regex.match(r"\p{Latin}", cluster):
             return cluster
-        return "".join(c for c in unicodedata.normalize("NFD", cluster) if not unicodedata.combining(c))
+        return "".join(
+            c for c in unicodedata.normalize("NFD", cluster) if not unicodedata.combining(c)
+        )
+
     return _GRAPHEMES.sub(convert, str(text or ""))

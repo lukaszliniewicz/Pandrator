@@ -256,6 +256,220 @@ test('event cursor and batched invalidation avoid progress fan-out', async ({
   );
 });
 
+test('progress alone reads neither the speech plan, the sources nor the languages again', async ({
+  page
+}) => {
+  await installControllableEventSource(page);
+  await signIn(page);
+  const csrf = (await (await page.request.get('/api/v1/auth/status')).json())
+    .csrf_token;
+  const created = await page.request.post('/api/v1/sessions', {
+    headers: { 'X-CSRF-Token': csrf },
+    data: {
+      name: `Quiet progress ${crypto.randomUUID()}`,
+      workflow_kind: 'voiceover'
+    }
+  });
+  expect(created.ok()).toBeTruthy();
+  const { id, name } = await created.json();
+  const requests: Request[] = [];
+  page.on('request', (request) => requests.push(request));
+  const read = () =>
+    countRequests(requests, (url) =>
+      [
+        `/api/v1/sessions/${id}/generation-plan/status`,
+        `/api/v1/sessions/${id}/sources/status`,
+        `/api/v1/sessions/${id}/translation-project`
+      ].includes(url.pathname)
+    );
+  const emit = (type: string) =>
+    page.evaluate(
+      ([type, session_id]) =>
+        window.__emitPandratorEvent?.(type, {
+          job_id: 'quiet-progress',
+          job_kind: 'generation.run',
+          session_id,
+          status: type === 'job.progress' ? 'running' : 'succeeded',
+          progress: 0.5,
+          changed_entities:
+            type === 'job.progress'
+              ? ['jobs', 'generation']
+              : ['jobs', 'workflow', 'generation']
+        }),
+      [type, id]
+    );
+
+  for (const tab of ['', '/languages']) {
+    await page.goto(`/sessions/${id}${tab}`);
+    await expect(page.getByRole('heading', { name })).toBeVisible();
+    await expect.poll(read).toBeGreaterThan(0);
+    await page.waitForLoadState('networkidle');
+    requests.length = 0;
+    for (let index = 0; index < 3; index += 1) {
+      await emit('job.progress');
+      await page.waitForTimeout(250);
+    }
+    expect(read()).toBe(0);
+    await emit('job.succeeded');
+    await expect.poll(read).toBeGreaterThan(0);
+  }
+});
+
+test('directions can be read while a recording runs, and a draft outlives a change made elsewhere', async ({
+  page
+}) => {
+  await installControllableEventSource(page);
+  await signIn(page);
+  const csrf = (await (await page.request.get('/api/v1/auth/status')).json())
+    .csrf_token;
+  const created = await page.request.post('/api/v1/sessions', {
+    headers: { 'X-CSRF-Token': csrf },
+    data: {
+      interface_mode: 'advanced',
+      name: `Reading on ${crypto.randomUUID()}`,
+      workflow_kind: 'audiobook'
+    }
+  });
+  const { id } = await created.json();
+  const stored = await page.request.post(
+    `/api/v1/sessions/${id}/generation-plan`,
+    {
+      headers: { 'X-CSRF-Token': csrf },
+      data: { segments: [{ text: 'First words.' }, { text: 'Second words.' }] }
+    }
+  );
+  expect(stored.ok()).toBeTruthy();
+  let reads = 0;
+  let version = 1;
+  let running = true;
+  let texts = ['First words.', 'Second words.'];
+  const plan = { id: 'directions', status: 'draft', settings: {}, total: 2 };
+  await page.route(
+    `**/api/v1/sessions/${id}/performance-plans**`,
+    async (route) => {
+      const detail = new URL(route.request().url()).pathname.endsWith(
+        '/directions'
+      );
+      if (detail) reads += 1;
+      await route.fulfill({
+        json: detail
+          ? {
+              ...plan,
+              version,
+              items: texts.map((text, ordinal) => ({
+                id: `block-${ordinal}`,
+                ordinal,
+                text,
+                spoken_text: text,
+                annotation: null
+              }))
+            }
+          : {
+              items: [{ ...plan, version }],
+              capabilities: { model: 'stand-in', status: 'documented' }
+            }
+      });
+    }
+  );
+  await page.route('**/api/v1/jobs?*', (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          {
+            id: 'recording',
+            kind: 'generation.run',
+            session_id: id,
+            status: 'running',
+            progress: 0.2
+          }
+        ].slice(running ? 0 : 1)
+      }
+    })
+  );
+  const emit = (type: string) =>
+    page.evaluate(
+      ([type, session_id]) =>
+        window.__emitPandratorEvent?.(type, {
+          job_id: 'recording',
+          job_kind: 'generation.run',
+          session_id,
+          status: 'running',
+          progress: 0.5,
+          changed_entities: ['jobs', 'generation']
+        }),
+      [type, id]
+    );
+  await page.goto(`/sessions/${id}/speech`);
+  const panel = page.getByRole('region', { name: 'Annotation workspace' });
+  const blocks = panel.getByRole('navigation', { name: 'Speech blocks' });
+  await expect(blocks.getByRole('button')).toHaveCount(2);
+  await emit('job.progress');
+  await expect(
+    panel.getByRole('button', { name: 'Create manual draft' })
+  ).toBeDisabled();
+  await blocks.getByRole('button').nth(1).click();
+  await expect(blocks.getByRole('button').nth(1)).toHaveAttribute(
+    'aria-current',
+    'true'
+  );
+  await page.waitForLoadState('networkidle');
+  reads = 0;
+  await emit('job.progress');
+  await page.waitForTimeout(400);
+  expect(reads).toBe(0);
+  version = 2;
+  running = false;
+  await emit('job.succeeded');
+  await expect.poll(() => reads).toBeGreaterThan(0);
+  await expect(blocks.getByRole('button').nth(1)).toHaveAttribute(
+    'aria-current',
+    'true'
+  );
+
+  // What somebody is writing stays, whatever changes around it.
+  const direction = panel.getByLabel('Block delivery direction');
+  await direction.fill('Slowly.');
+  version = 3;
+  await emit('job.succeeded');
+  await expect(panel.getByText('Your editor draft is preserved')).toBeVisible();
+  await expect(direction).toHaveValue('Slowly.');
+  version = 4;
+  texts = ['Only words.'];
+  await emit('job.succeeded');
+  await expect(panel.getByText('no longer in this list')).toBeVisible();
+  await expect(direction).toHaveValue('Slowly.');
+  await panel.getByRole('button', { name: 'Discard block changes' }).click();
+  await expect(blocks.getByRole('button')).toHaveCount(1);
+  await expect(blocks.getByRole('button')).toContainText('Only words.');
+});
+
+test('opening a project asks once for the settings its tabs depend on', async ({
+  page
+}) => {
+  await signIn(page);
+  const csrf = (await (await page.request.get('/api/v1/auth/status')).json())
+    .csrf_token;
+  const created = await page.request.post('/api/v1/sessions', {
+    headers: { 'X-CSRF-Token': csrf },
+    data: {
+      name: `One question ${crypto.randomUUID()}`,
+      workflow_kind: 'audiobook'
+    }
+  });
+  const { id, name } = await created.json();
+  const requests: Request[] = [];
+  page.on('request', (request) => requests.push(request));
+  await page.goto(`/sessions/${id}/activity`);
+  await expect(page.getByRole('heading', { name })).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  expect(
+    countRequests(
+      requests,
+      (url) => url.pathname === `/api/v1/sessions/${id}/settings/output`
+    )
+  ).toBe(1);
+});
+
 test('four live event-stream tabs leave request capacity available', async ({
   page,
   context,

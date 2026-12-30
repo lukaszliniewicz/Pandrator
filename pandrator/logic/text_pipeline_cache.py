@@ -35,9 +35,7 @@ _DEFAULT_MAX_ENTRIES = 200_000
 _USED_BATCH = 500
 _T = TypeVar("_T")
 
-_ACTIVE: ContextVar[TextPipelineCache | None] = ContextVar(
-    "text_pipeline_cache", default=None
-)
+_ACTIVE: ContextVar[TextPipelineCache | None] = ContextVar("text_pipeline_cache", default=None)
 
 
 def identity_digest(stage: str, identity: Mapping[str, Any]) -> str:
@@ -96,9 +94,7 @@ class TextPipelineCache:
                 "key TEXT PRIMARY KEY, stage TEXT NOT NULL, "
                 "value TEXT NOT NULL, used_at REAL NOT NULL) WITHOUT ROWID"
             )
-            connection.execute(
-                "CREATE INDEX IF NOT EXISTS entries_used_at ON entries (used_at)"
-            )
+            connection.execute("CREATE INDEX IF NOT EXISTS entries_used_at ON entries (used_at)")
             connection.commit()
         except (OSError, sqlite3.Error):
             self._connection = None
@@ -119,9 +115,7 @@ class TextPipelineCache:
         if connection is None:
             return False
         try:
-            row = connection.execute(
-                "SELECT 1 FROM entries WHERE key = ?", (key,)
-            ).fetchone()
+            row = connection.execute("SELECT 1 FROM entries WHERE key = ?", (key,)).fetchone()
         except sqlite3.Error:
             self._disable("be read")
             return False
@@ -173,10 +167,7 @@ class TextPipelineCache:
                 connection.executemany(
                     "INSERT OR REPLACE INTO entries (key, stage, value, used_at) "
                     "VALUES (?, ?, ?, ?)",
-                    [
-                        (key, stage, value, now)
-                        for key, (stage, value) in self._pending.items()
-                    ],
+                    [(key, stage, value, now) for key, (stage, value) in self._pending.items()],
                 )
                 used = list(self._used)
                 for start in range(0, len(used), _USED_BATCH):

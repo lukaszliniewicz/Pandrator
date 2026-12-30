@@ -273,9 +273,7 @@ def test_custom_payload_and_bounded_xtts_instruction_overrides(
 def test_saved_local_service_key_is_sent_when_configured(
     monkeypatch: pytest.MonkeyPatch, _xtts_transport_model_acquisition: None, provider: str
 ) -> None:
-    settings: dict[str, object] = {
-        "provider_configs": [{"id": provider, "api_key": "saved-key"}]
-    }
+    settings: dict[str, object] = {"provider_configs": [{"id": provider, "api_key": "saved-key"}]}
     result = response(200)
     calls: list[tuple[str, dict[str, object]]] = []
 
@@ -320,9 +318,7 @@ def test_silero_sends_a_saved_key_and_no_header_without_one(
         )
         return captured[0]
 
-    with_key = run(
-        {"provider_configs": [{"id": "silero", "api_key": "saved-key"}]}
-    )
+    with_key = run({"provider_configs": [{"id": "silero", "api_key": "saved-key"}]})
     assert with_key["headers"] == {"Authorization": "Bearer saved-key"}
     without_key = run({})
     assert "headers" not in without_key

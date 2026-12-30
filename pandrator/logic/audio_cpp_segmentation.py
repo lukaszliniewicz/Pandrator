@@ -61,19 +61,60 @@ def xtts_reserved_limit(language: str) -> int | None:
         return None
     return math.floor(XTTS_CHARACTER_LIMITS[base] * XTTS_RESERVE_RATIO)
 
+
 # These families' text_chunk_size defaults are Unicode character budgets.
 # Confucius uses text tokens in its default mode; Pocket uses a separate
 # tokenizer budget unless an explicit character-size override is supplied.
-CHARACTER_CHUNK_FAMILIES = frozenset({
-    "audio8_tts", "breeze_tts", "chatterbox", "chatterbox_turbo", "cosyvoice3",
-    "dots_tts", "echo_tts", "fireredtts3", "fish_audio", "fish_drama3", "gradium_phonon", "higgs_audio_tts",
-    "inflect_v2", "kale_tts", "kitten_tts", "kitten_tts2", "kokoro_tts", "kugelaudio",
-    "lfm2_audio", "lfm3_audio", "longcat_audiodit2", "m5_tts", "magpie_tts", "maya1", "ming3_audio", "ming3_tts",
-    "moss_tts_local", "moss_tts_nano",
-    "moss_tts_v15", "moss_voicegen", "neutts", "outetts", "piper_tts",
-    "plapre", "qwen3_tts", "sanotts", "soprano_tts", "tiny_voca", "voxcpm1", "voxcpm2",
-    "voxmel_tts", "voxtral_tts", "xtts_v2", "zipvoice", "zonos2", "zonos3",
-})
+CHARACTER_CHUNK_FAMILIES = frozenset(
+    {
+        "audio8_tts",
+        "breeze_tts",
+        "chatterbox",
+        "chatterbox_turbo",
+        "cosyvoice3",
+        "dots_tts",
+        "echo_tts",
+        "fireredtts3",
+        "fish_audio",
+        "fish_drama3",
+        "gradium_phonon",
+        "higgs_audio_tts",
+        "inflect_v2",
+        "kale_tts",
+        "kitten_tts",
+        "kitten_tts2",
+        "kokoro_tts",
+        "kugelaudio",
+        "lfm2_audio",
+        "lfm3_audio",
+        "longcat_audiodit2",
+        "m5_tts",
+        "magpie_tts",
+        "maya1",
+        "ming3_audio",
+        "ming3_tts",
+        "moss_tts_local",
+        "moss_tts_nano",
+        "moss_tts_v15",
+        "moss_voicegen",
+        "neutts",
+        "outetts",
+        "piper_tts",
+        "plapre",
+        "qwen3_tts",
+        "sanotts",
+        "soprano_tts",
+        "tiny_voca",
+        "voxcpm1",
+        "voxcpm2",
+        "voxmel_tts",
+        "voxtral_tts",
+        "xtts_v2",
+        "zipvoice",
+        "zonos2",
+        "zonos3",
+    }
+)
 
 
 def _family(family: str) -> str:
@@ -167,8 +208,11 @@ def narration_character_policy(family: str, language: str = "en") -> tuple[int, 
         # Output frames are not text tokens. Short frame budgets need smaller
         # CJK segments because each written character represents more speech.
         cjk_limits = {
-            "voxcpm1": 500, "breeze_tts": 360,
-            "higgs_audio_tts": 300, "moss_tts_local": 500, "moss_tts_nano": 50,
+            "voxcpm1": 500,
+            "breeze_tts": 360,
+            "higgs_audio_tts": 300,
+            "moss_tts_local": 500,
+            "moss_tts_nano": 50,
             "fireredtts3": 80,
             "fish_drama3": 300,
             # Korean Chatterbox has 384 speech tokens at 25 Hz: about 15 s.
@@ -209,9 +253,7 @@ def validate_segment_text_window(model: str, text: str) -> None:
         )
 
 
-def single_segment_options(
-    family: str, text: str, options: Mapping[str, Any]
-) -> dict[str, Any]:
+def single_segment_options(family: str, text: str, options: Mapping[str, Any]) -> dict[str, Any]:
     """Keep a Pandrator speech segment whole where the native runtime allows it.
 
     This does not expand model context or output budgets. Model-specific hard
@@ -237,8 +279,7 @@ def single_segment_options(
             raise ValueError("DramaBox duration settings exceed the single-segment request range.")
         result["audio_chunk_threshold_sec"] = threshold
     native = {
-        item["name"]: item
-        for item in family_metadata(family).get("options", {}).get("request", [])
+        item["name"]: item for item in family_metadata(family).get("options", {}).get("request", [])
     }
     if "text_chunk_size" not in native:
         return result
@@ -257,12 +298,17 @@ def single_segment_options(
             "resegment it in Pandrator before generation."
         )
     result["text_chunk_size"] = size
-    mode = result.get("text_chunk_mode", next(
-        (item.get("default", "default") for item in native.values()
-         if item.get("name") == "text_chunk_mode"), "default"
-    ))
-    if "text_chunk_mode" in native and (
-        mode == "endline" or family == "confucius4_tts"
-    ):
+    mode = result.get(
+        "text_chunk_mode",
+        next(
+            (
+                item.get("default", "default")
+                for item in native.values()
+                if item.get("name") == "text_chunk_mode"
+            ),
+            "default",
+        ),
+    )
+    if "text_chunk_mode" in native and (mode == "endline" or family == "confucius4_tts"):
         result["text_chunk_mode"] = "tag_aware"
     return result

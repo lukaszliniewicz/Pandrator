@@ -8,11 +8,11 @@ import unittest
 import pytest
 
 from pandrator.logic.book_timing import AlignedBookText, BookWord
-from pandrator.web.artifacts import sha256_file
-from pandrator.web.models import Artifact
-from pandrator.web.sound_book_timing import rebase_book_words, take_base_bounds
-from pandrator.web.sound_mix_plan import map_base_frame, remap_audio_metadata
-from pandrator.web.workflow_book_export import _load
+from pandrator.web.artifacts.artifacts import sha256_file
+from pandrator.web.db.models import Artifact
+from pandrator.web.exports.workflow_book_export import _load
+from pandrator.web.sounds.sound_book_timing import rebase_book_words, take_base_bounds
+from pandrator.web.sounds.sound_mix_plan import map_base_frame, remap_audio_metadata
 from tests.test_workflow_book_export import FrozenBookExportTests
 
 
@@ -73,7 +73,9 @@ def _aligned() -> AlignedBookText:
 
 
 def test_passage_words_keep_local_durations_across_before_and_inside_insertions():
-    plan = _plan(insertions=[{"base_frame": 16, "added_frames": 8}, {"base_frame": 56, "added_frames": 16}])
+    plan = _plan(
+        insertions=[{"base_frame": 16, "added_frames": 8}, {"base_frame": 56, "added_frames": 16}]
+    )
     chapters = [{"start_ms": 2, "title": "Chapter"}]
     metadata = _metadata(plan, chapters=chapters)
     row = _row(plan, 32, 80)
@@ -89,7 +91,9 @@ def test_passage_words_keep_local_durations_across_before_and_inside_insertions(
 
 
 def test_segments_use_the_mapped_take_bounds_as_one_word():
-    plan = _plan(insertions=[{"base_frame": 16, "added_frames": 8}, {"base_frame": 56, "added_frames": 16}])
+    plan = _plan(
+        insertions=[{"base_frame": 16, "added_frames": 8}, {"base_frame": 56, "added_frames": 16}]
+    )
     row = _row(plan, 32, 80)
 
     words = rebase_book_words(_aligned(), row, _metadata(plan), cue_mode="segments")
@@ -165,7 +169,9 @@ def test_half_open_insertion_boundary_uses_after_for_start_and_before_for_end():
     ],
 )
 def test_invalid_base_or_mapped_take_bounds_are_rejected(row_changes: dict[str, int]):
-    plan = _plan(insertions=[{"base_frame": 16, "added_frames": 8}, {"base_frame": 56, "added_frames": 16}])
+    plan = _plan(
+        insertions=[{"base_frame": 16, "added_frames": 8}, {"base_frame": 56, "added_frames": 16}]
+    )
     metadata = _metadata(plan)
     row = {**_row(plan, 32, 80), **row_changes}
 

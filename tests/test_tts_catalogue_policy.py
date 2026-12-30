@@ -3,8 +3,8 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
 from pandrator_mcp.schemas import TtsCatalogInput
 from pandrator_mcp.tools.e2e import tts_catalog
 from tests.web_test_support import prepare_web_test_data_root
@@ -17,19 +17,16 @@ class _McpCatalogueApplication:
     def tts_catalog(
         self,
         *,
-        refresh,
         service_id=None,
         workspace_id=None,
         session_id=None,
         model=None,
         view="summary",
     ):
-        del refresh, workspace_id, session_id, model, view
+        del workspace_id, session_id, model, view
         if service_id is None:
             return self.payload
-        normalized_service_id = (
-            service_id.casefold().replace("-", "_").replace(" ", "_")
-        )
+        normalized_service_id = service_id.casefold().replace("-", "_").replace(" ", "_")
         return {
             **self.payload,
             "services": [
@@ -134,7 +131,7 @@ class TtsCataloguePolicyTests(unittest.TestCase):
         catalogue_service = self.app.extensions["pandrator"]["tts_catalogue"]
         with (
             mock.patch(
-                "pandrator.web.tts_providers.tts_handler.get_service_configs",
+                "pandrator.web.providers.tts_providers.tts_handler.get_service_configs",
                 return_value=service_definitions,
             ),
             mock.patch.object(
@@ -179,9 +176,7 @@ class TtsCataloguePolicyTests(unittest.TestCase):
         }
         for service_id, model_family in compatibility_replacements.items():
             self.assertEqual("compatibility", services[service_id]["catalogue_role"])
-            self.assertEqual(
-                "audio_cpp", services[service_id]["replacement_service_id"]
-            )
+            self.assertEqual("audio_cpp", services[service_id]["replacement_service_id"])
             self.assertEqual(
                 model_family,
                 services[service_id]["replacement_model_family"],

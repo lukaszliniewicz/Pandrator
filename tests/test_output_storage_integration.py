@@ -14,13 +14,12 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy import func, select
 
-from pandrator.web import audio_assembly, export_video, soundtrack_export, storage_admission
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database
-from pandrator.web.export_inputs import ExportInputs, MediaExportSelection
-from pandrator.web.job_execution import current_job_lease
-from pandrator.web.jobs import JobQueue, Worker
-from pandrator.web.models import (
+from pandrator.logic.media import audio_assembly
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db import storage_admission
+from pandrator.web.db.database import Database
+from pandrator.web.db.job_execution import current_job_lease
+from pandrator.web.db.models import (
     Artifact,
     AudioTake,
     GenerationSegment,
@@ -30,25 +29,28 @@ from pandrator.web.models import (
     StorageReservation,
     utcnow,
 )
-from pandrator.web.output_storage import (
-    estimated_pcm_bytes,
-    estimated_video_bytes,
-    reserve_output_space,
-    storage_effect_scope,
-)
-from pandrator.web.sessions import SessionService
-from pandrator.web.storage_admission import (
+from pandrator.web.db.storage_admission import (
     StorageAdmission,
     StorageJobLease,
     StoragePressure,
     StorageRequirement,
 )
-from pandrator.web.workflow_handlers import WorkflowHandlers
-from pandrator.web.workflow_output_context import OutputWorkflowContext
-from pandrator.web.workflows import WorkflowService
-from pandrator.web.workspace import GenerationService
-from pandrator.web.workspace_settings import WorkspaceSettingsService
-from tests.web_test_support import prepare_web_test_data_root
+from pandrator.web.exports import export_video, soundtrack_export
+from pandrator.web.exports.export_inputs import ExportInputs, MediaExportSelection
+from pandrator.web.generation.generation_service import GenerationService
+from pandrator.web.jobs.jobs import JobQueue, Worker
+from pandrator.web.jobs.output_storage import (
+    estimated_pcm_bytes,
+    estimated_video_bytes,
+    reserve_output_space,
+    storage_effect_scope,
+)
+from pandrator.web.jobs.workflow_output_context import OutputWorkflowContext
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
+from pandrator.web.workflow.workflows import WorkflowService
+from tests.web_test_support import assemblies_of, prepare_web_test_data_root
 
 
 @pytest.fixture
@@ -125,7 +127,9 @@ def test_assembly_storage_hold_preserves_takes_and_resumes_same_assembly(runtime
         session.add(take)
         session.flush()
         take_id = take.id
-    assembly = generation.create_assembly(record.id, run_override={"output": {"format": "wav"}})
+    assembly = assemblies_of(generation).create(
+        record.id, run_override={"output": {"format": "wav"}}
+    )
     worker = Worker(
         case.queue,
         "storage-assembly-worker",
@@ -276,7 +280,9 @@ def test_output_helper_validates_preserve_existing_even_for_zero_bytes(runtime, 
 
 @pytest.mark.parametrize("audio_mode", ["mixed", "dubbed"])
 def test_video_preparation_retains_envelope_through_uncached_soundtrack(
-    runtime, monkeypatch, audio_mode,
+    runtime,
+    monkeypatch,
+    audio_mode,
 ):
     case = runtime
     sessions = SessionService(case.database)
@@ -284,21 +290,49 @@ def test_video_preparation_retains_envelope_through_uncached_soundtrack(
     directory = case.paths.sessions / record.storage_key
     directory.mkdir()
     source, speech = directory / "source.mp4", directory / "speech.wav"
-    subprocess.run([
-        "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=1280x720:r=25:d=2",
-        "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2",
-        "-c:v", "libx264", "-preset", "ultrafast", "-crf", "0", "-c:a", "aac", str(source),
-    ], check=True, capture_output=True, timeout=45)
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=s=1280x720:r=25:d=2",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=2",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-crf",
+            "0",
+            "-c:a",
+            "aac",
+            str(source),
+        ],
+        check=True,
+        capture_output=True,
+        timeout=45,
+    )
     with wave.open(str(speech), "wb") as output:
         output.setnchannels(1)
         output.setsampwidth(2)
         output.setframerate(48000)
         output.writeframes(b"\x01\x00" * 96000)
     source_artifact = case.artifacts.register(
-        source, kind="source", role="upload", session_id=record.id,
+        source,
+        kind="source",
+        role="upload",
+        session_id=record.id,
     )
     speech_artifact = case.artifacts.register(
-        speech, kind="audio", role="assembled_audio", session_id=record.id,
+        speech,
+        kind="audio",
+        role="assembled_audio",
+        session_id=record.id,
     )
     leases = []
     for name in ("video", "competitor"):
@@ -321,16 +355,37 @@ def test_video_preparation_retains_envelope_through_uncached_soundtrack(
         pytest.fail("No sound cues should invoke the sound-mix renderer")
 
     context = OutputWorkflowContext(
-        case.database, case.paths, case.artifacts, case.artifacts.resolve,
-        lambda _session_id: directory, sessions.get, operation_dir,
+        case.database,
+        case.paths,
+        case.artifacts,
+        case.artifacts.resolve,
+        lambda _session_id: directory,
+        sessions.get,
+        operation_dir,
         _render_sound_mix=unexpected_mix,
     )
     inputs = ExportInputs(
-        record.id, {"audio_match_source_duration": True}, record, {}, None,
-        [source_artifact], {"upload": source_artifact}, speech_artifact, (), None, None,
+        record.id,
+        {"audio_match_source_duration": True},
+        record,
+        {},
+        None,
+        [source_artifact],
+        {"upload": source_artifact},
+        speech_artifact,
+        (),
+        None,
+        None,
     )
     selection = MediaExportSelection(
-        source_artifact, None, [], speech_artifact, "media", "srt", "none", audio_mode,
+        source_artifact,
+        None,
+        [],
+        speech_artifact,
+        "media",
+        "srt",
+        "none",
+        audio_mode,
     )
     events = []
 
@@ -340,7 +395,9 @@ def test_video_preparation_retains_envelope_through_uncached_soundtrack(
             assert len(rows) == 1
             row = rows[0]
             assert (row.job_id, row.lease_owner, row.lease_generation) == (
-                video_lease.job_id, video_lease.owner_id, video_lease.generation,
+                video_lease.job_id,
+                video_lease.owner_id,
+                video_lease.generation,
             )
             events.append((stage, row.reserved_bytes))
             return row.reserved_bytes
@@ -357,9 +414,16 @@ def test_video_preparation_retains_envelope_through_uncached_soundtrack(
     def ensure_uncached_master(*args, **kwargs):
         parent_bytes = reserved_bytes("before soundtrack")
         with case.database.snapshot_session() as unit:
-            assert unit.scalar(select(func.count()).select_from(Artifact).where(
-                Artifact.role == "soundtrack_master",
-            )) == 0
+            assert (
+                unit.scalar(
+                    select(func.count())
+                    .select_from(Artifact)
+                    .where(
+                        Artifact.role == "soundtrack_master",
+                    )
+                )
+                == 0
+            )
         # Simulate parent bytes already materialized. Only the new soundtrack
         # estimate plus metadata and headroom fits this free-space reading.
         leaf_bytes = estimated_pcm_bytes(2000) + 65536
@@ -384,9 +448,12 @@ def test_video_preparation_retains_envelope_through_uncached_soundtrack(
         other = Database(case.database.path)
         try:
             with pytest.raises(StoragePressure) as failure:
-                StorageAdmission(other).reserve(competitor, [
-                    StorageRequirement(directory, competitor_bytes),
-                ])
+                StorageAdmission(other).reserve(
+                    competitor,
+                    [
+                        StorageRequirement(directory, competitor_bytes),
+                    ],
+                )
             assert failure.value.reserved_bytes == parent_bytes
             assert reserved_bytes("after rejected competitor") == parent_bytes
         finally:
@@ -400,16 +467,26 @@ def test_video_preparation_retains_envelope_through_uncached_soundtrack(
     monkeypatch.setattr(export_video, "run_video_command", mux_video)
     scratch = directory / "scratch"
     scratch.mkdir()
-    token = current_job_lease.set({
-        "job_id": video_lease.job_id, "owner_id": video_lease.owner_id,
-        "lease_generation": video_lease.generation,
-    })
+    token = current_job_lease.set(
+        {
+            "job_id": video_lease.job_id,
+            "owner_id": video_lease.owner_id,
+            "lease_generation": video_lease.generation,
+        }
+    )
     try:
         with storage_effect_scope(case.database):
             prepared = export_video._prepare_video_audio(
-                context, inputs, selection, media_path=source, scratch_dir=scratch,
-                ffmpeg_executable="ffmpeg", video_encoder="libx264", video_audio_bitrate="192k",
-                progress=lambda *_args: None, cancel_event=threading.Event(),
+                context,
+                inputs,
+                selection,
+                media_path=source,
+                scratch_dir=scratch,
+                ffmpeg_executable="ffmpeg",
+                video_encoder="libx264",
+                video_audio_bitrate="192k",
+                progress=lambda *_args: None,
+                cancel_event=threading.Event(),
             )
             assert prepared.path.is_file()
             assert reserved_bytes("completed preparation") == events[0][1]
@@ -418,12 +495,19 @@ def test_video_preparation_retains_envelope_through_uncached_soundtrack(
     stages = [stage for stage, _bytes in events]
     if audio_mode == "mixed":
         assert stages == [
-            "parent reservation", "before soundtrack", "after soundtrack", "before mux",
-            "after rejected competitor", "completed preparation",
+            "parent reservation",
+            "before soundtrack",
+            "after soundtrack",
+            "before mux",
+            "after rejected competitor",
+            "completed preparation",
         ]
     else:
         assert stages == [
-            "parent reservation", "before mux", "after rejected competitor", "completed preparation",
+            "parent reservation",
+            "before mux",
+            "after rejected competitor",
+            "completed preparation",
         ]
     with case.database.snapshot_session() as unit:
         assert unit.scalar(select(func.count()).select_from(StorageReservation)) == 0

@@ -9,20 +9,21 @@ from pathlib import Path
 import pytest
 from sqlalchemy import delete, select, update
 
-from pandrator.web import media_process, video_previews, waveform
+from pandrator.logic.media import media_process
+from pandrator.logic.media.media_process import MediaProcessResult
 from pandrator.web.accounts.execution_actor import (
     UserActor,
     current_execution_actor,
     execution_actor_scope,
 )
 from pandrator.web.accounts.models import WorkspaceMembership
-from pandrator.web.job_execution import current_job_lease
-from pandrator.web.jobs import Worker
-from pandrator.web.media_process import MediaProcessResult
-from pandrator.web.models import ApiToken, Artifact, ArtifactEdge, Job, new_id, utcnow
+from pandrator.web.artifacts import video_previews, waveform_jobs
+from pandrator.web.artifacts.video_previews import PREVIEW_VERSION, VideoInfo
+from pandrator.web.artifacts.waveform import WaveformPeaks
+from pandrator.web.db.job_execution import current_job_lease
+from pandrator.web.db.models import ApiToken, Artifact, ArtifactEdge, Job, new_id, utcnow
+from pandrator.web.jobs.jobs import Worker
 from pandrator.web.projects.models import ProjectMembership
-from pandrator.web.video_previews import PREVIEW_VERSION, VideoInfo
-from pandrator.web.waveform import WaveformPeaks
 from tests.test_job_access_routes import case as case
 from tests.test_job_access_routes import credential, grant_workspace_content_access
 from tests.test_job_access_routes import no_network as no_network
@@ -113,7 +114,7 @@ def fake_media(case, monkeypatch, after_media=None):
     monkeypatch.setattr(media_process, "run_media_process", transcode)
     monkeypatch.setattr(video_previews, "run_media_process", transcode)
     monkeypatch.setattr(video_previews, "probe_video", lambda *_args, **_kwargs: info)
-    monkeypatch.setattr(waveform, "generate_waveform_peaks", peaks)
+    monkeypatch.setattr(waveform_jobs, "generate_waveform_peaks", peaks)
     return calls
 
 

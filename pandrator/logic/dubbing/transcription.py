@@ -97,6 +97,7 @@ def apply_vocal_isolation(
     if cancel_event is not None and cancel_event.is_set():
         raise ProcessCancelled("Transcription was canceled.")
     from ..audio_cpp_processing import isolate_vocals
+
     session_path = Path(session_dir)
     session_path.mkdir(parents=True, exist_ok=True)
     raw_output = session_path / f"{source_name}_vocals_raw.wav"
@@ -109,9 +110,7 @@ def apply_vocal_isolation(
             dict(settings),
             cancel_event=cancel_event,
             progress=_forward_isolation_progress(
-                (lambda v, d=None: progress(0.18 + 0.04 * v, d))
-                if progress is not None
-                else None
+                (lambda v, d=None: progress(0.18 + 0.04 * v, d)) if progress is not None else None
             ),
             run_func=run_func,
         )
@@ -121,8 +120,7 @@ def apply_vocal_isolation(
         raise
     except Exception as error:
         raise QwenASRError(
-            f"Vocal isolation ({choice}) failed: {error}. The unprocessed mix "
-            "was not substituted."
+            f"Vocal isolation ({choice}) failed: {error}. The unprocessed mix was not substituted."
         ) from error
     if not isinstance(provenance, dict) or provenance.get("status") != "isolated":
         raise QwenASRError(
@@ -153,9 +151,7 @@ def apply_vocal_isolation(
     ]
     try:
         if cancel_event is not None and run_func is subprocess.run:
-            run_cancellable(
-                command, cancel_event=cancel_event, check=True, capture_output=True
-            )
+            run_cancellable(command, cancel_event=cancel_event, check=True, capture_output=True)
         else:
             run_func(command, check=True, capture_output=True)
     except subprocess.CalledProcessError as error:
@@ -188,9 +184,7 @@ class ExternalToolError(RuntimeError):
 def safe_decode(output: bytes | str | None) -> str:
     if output is None:
         return ""
-    return (
-        output if isinstance(output, str) else output.decode("utf-8", errors="replace")
-    )
+    return output if isinstance(output, str) else output.decode("utf-8", errors="replace")
 
 
 def extract_audio(
@@ -243,9 +237,7 @@ def extract_audio(
             f"FFmpeg failed to extract audio: {without_ffmpeg_banner(safe_decode(error.stderr))}"
         ) from error
     if getattr(result, "stderr", None):
-        logger.debug(
-            "FFmpeg transcription normalization: %s", safe_decode(result.stderr)
-        )
+        logger.debug("FFmpeg transcription normalization: %s", safe_decode(result.stderr))
     return str(audio_path)
 
 
@@ -289,9 +281,8 @@ def extract_audio_excerpt(
         raise ValueError("Excerpt output name must be a simple file name.")
     output_directory = Path(session_dir)
     output_directory.mkdir(parents=True, exist_ok=True)
-    output_path = output_directory / (
-        name if name.lower().endswith(".wav") else f"{name}.wav"
-    )
+    output_path = output_directory / (name if name.lower().endswith(".wav") else f"{name}.wav")
+
     def seconds(value: int) -> str:
         return f"{value / 1000:.3f}".rstrip("0").rstrip(".")
 
@@ -322,9 +313,7 @@ def extract_audio_excerpt(
         timeline_audio_filter("loudnorm"),
         "-y",
         str(output_path),
-        *timeline_video_null_output(
-            source_path, limit_seconds=(lead + duration) / 1000
-        ),
+        *timeline_video_null_output(source_path, limit_seconds=(lead + duration) / 1000),
     ]
     try:
         if cancel_event is not None and run_func is subprocess.run:
@@ -350,9 +339,7 @@ def extract_audio_excerpt(
     return str(output_path)
 
 
-def _record_isolation_provenance(
-    words_path: str, provenance: dict, original_audio: str
-) -> None:
+def _record_isolation_provenance(words_path: str, provenance: dict, original_audio: str) -> None:
     """Attach vocal-isolation provenance to the word-timestamp JSON.
 
     Best-effort metadata only: a write failure is logged, never a silent
@@ -374,23 +361,29 @@ def _record_isolation_provenance(
         "original_audio_retained": str(original_audio),
     }
     for key in (
-        "model_id", "family", "cli_family", "revision", "sha256", "size_bytes",
-        "method", "status", "backend", "compute_backend", "requested_backend", "threads",
+        "model_id",
+        "family",
+        "cli_family",
+        "revision",
+        "sha256",
+        "size_bytes",
+        "method",
+        "status",
+        "backend",
+        "compute_backend",
+        "requested_backend",
+        "threads",
     ):
         if key in provenance:
             entry[key] = provenance[key]
     try:
-        if isinstance(payload, dict) and isinstance(
-            payload.get("metadata"), dict
-        ):
+        if isinstance(payload, dict) and isinstance(payload.get("metadata"), dict):
             payload["metadata"]["vocal_isolation"] = entry
         elif isinstance(payload, dict):
             payload["pandrator_vocal_isolation"] = entry
         else:
             return
-        path.write_text(
-            _json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
+        path.write_text(_json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     except Exception as error:
         logger.warning("Could not record vocal-isolation provenance: %s", error)
 
@@ -481,8 +474,11 @@ def _prepare_language_detector(
 
     try:
         return prepare_detector(
-            settings, run_func=run_func, crispasr_executable=crispasr_executable,
-            cancel_event=cancel_event, on_download=announce,
+            settings,
+            run_func=run_func,
+            crispasr_executable=crispasr_executable,
+            cancel_event=cancel_event,
+            on_download=announce,
         ), None
     except ProcessCancelled:
         raise
@@ -548,13 +544,12 @@ def _language_check_metadata(
     # Windows the time budget did not reach; recorded with any outcome.
     skipped = len(windows) - len(results)
     if skipped:
-        logger.info(
-            "Language check stopped after %d of %d windows", len(results), len(windows)
-        )
+        logger.info("Language check stopped after %d of %d windows", len(results), len(windows))
     if not results:
         logger.info("Language check unavailable: its time budget ran out before any window")
         block: dict[str, Any] = {
-            "status": "unavailable", "reason": "language_check_budget_exhausted",
+            "status": "unavailable",
+            "reason": "language_check_budget_exhausted",
         }
     elif all(item.language is None for item in results):
         logger.info("Language check unavailable: every window failed")
@@ -611,9 +606,7 @@ def transcribe_source_file_with_metadata(
         )
         qwen_asr.validate_transcription_settings(
             settings,
-            require_word_timestamps=(
-                require_word_timestamps and requested_language != "auto"
-            ),
+            require_word_timestamps=(require_word_timestamps and requested_language != "auto"),
         )
 
     session_path = Path(session_dir)
@@ -666,10 +659,13 @@ def transcribe_source_file_with_metadata(
             before_io()
         try:
             detected = (language_detector or detect_source_language)(
-                transcribe_path, settings=settings, cancel_event=cancel_event,
+                transcribe_path,
+                settings=settings,
+                cancel_event=cancel_event,
                 excerpt_func=extract_audio_excerpt,
                 ffmpeg_executable=ffmpeg_executable,
-                crispasr_executable=crispasr_executable, run_func=run_func,
+                crispasr_executable=crispasr_executable,
+                run_func=run_func,
             )
             language, confidence = detected.language, detected.confidence
             language_source = "detected"
@@ -686,14 +682,18 @@ def transcribe_source_file_with_metadata(
             before_io()
         active_statuses = detect_stt_backend_statuses(run_func=run_func)
     route = resolve_stt_route(
-        settings, resolved_language=language, language_source=language_source,
-        confidence=confidence, detection_reason=detection_reason,
+        settings,
+        resolved_language=language,
+        language_source=language_source,
+        confidence=confidence,
+        detection_reason=detection_reason,
         require_word_timestamps=require_word_timestamps,
         runtime_statuses=active_statuses,
     )
     configured_engine = route.engine
     resolved_settings = {
-        **settings, "stt_engine": route.engine,
+        **settings,
+        "stt_engine": route.engine,
         "stt_language": route.resolved_language,
         "whisper_language": route.resolved_language,
     }
@@ -718,8 +718,11 @@ def transcribe_source_file_with_metadata(
         if before_io is not None:
             before_io()
         detector, detector_unavailable = _prepare_language_detector(
-            settings, crispasr_executable=crispasr_executable, run_func=run_func,
-            cancel_event=cancel_event, progress_callback=progress_callback,
+            settings,
+            crispasr_executable=crispasr_executable,
+            run_func=run_func,
+            cancel_event=cancel_event,
+            progress_callback=progress_callback,
         )
     if progress_callback is not None:
         progress_callback(0.22, "Running speech recognition")
@@ -796,8 +799,10 @@ def transcribe_source_file_with_metadata(
     if effective_language == "auto":
         header = payload.get("crispasr") or {}
         effective_language = normalize_stt_language(
-            result.resolved_language or payload.get("language")
-            or header.get("language_detected") or header.get("language")
+            result.resolved_language
+            or payload.get("language")
+            or header.get("language_detected")
+            or header.get("language")
         )
         routing["resolved_language"] = effective_language
         if effective_language != "auto":
@@ -837,9 +842,7 @@ def transcribe_source_file_with_metadata(
     if isolation_provenance is not None:
         if before_io is not None:
             before_io()
-        _record_isolation_provenance(
-            result.word_timestamps_path, isolation_provenance, audio_path
-        )
+        _record_isolation_provenance(result.word_timestamps_path, isolation_provenance, audio_path)
     if cancel_event is not None and cancel_event.is_set():
         raise ProcessCancelled("Transcription was canceled.")
     overlaps_clamped = 0

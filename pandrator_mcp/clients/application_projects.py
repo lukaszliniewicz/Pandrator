@@ -235,9 +235,7 @@ class ApplicationProjectMethods(ApplicationRequests):
             return self._request_json(path)
         return self._request_json(path, parameters={"include": include})
 
-    def list_translation_branch_outputs(
-        self, branch_id: str, *, kind: str
-    ) -> dict[str, Any]:
+    def list_translation_branch_outputs(self, branch_id: str, *, kind: str) -> dict[str, Any]:
         return self._request_json(
             f"/api/v1/translation-branches/{quote(branch_id, safe='')}/outputs",
             parameters={"kind": kind},

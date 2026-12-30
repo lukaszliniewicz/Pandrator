@@ -15,29 +15,12 @@ from flask import Flask, jsonify
 from sqlalchemy import insert, select
 
 from pandrator.runtime import DataPaths
-from pandrator.web.artifacts import ArtifactService, sha256_file
-from pandrator.web.auth import Principal
-from pandrator.web.comparison_export_render import (
-    ComparisonExportContext,
-    render_comparison_export,
-)
-from pandrator.web.comparison_export_routes import register_comparison_export_routes
-from pandrator.web.comparison_exports import (
-    _guarded_origin,
-    prepare_comparison_export,
-)
-from pandrator.web.credentials import SecretRedactor
-from pandrator.web.database import Database
-from pandrator.web.generation_audio_versions import (
-    audio_version_take_ids,
-    initialize_audio_version,
-    record_audio_version_take,
-)
-from pandrator.web.idempotency import IdempotencyService
-from pandrator.web.job_execution import current_job_lease
-from pandrator.web.job_identity import job_creation_ownership
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import (
+from pandrator.web.accounts.auth import Principal
+from pandrator.web.artifacts.artifacts import ArtifactService, sha256_file
+from pandrator.web.credentials.credentials import SecretRedactor
+from pandrator.web.db.database import Database
+from pandrator.web.db.job_execution import current_job_lease
+from pandrator.web.db.models import (
     Artifact,
     AudioTake,
     GenerationPlan,
@@ -49,8 +32,25 @@ from pandrator.web.models import (
     generation_run_takes_table,
     utcnow,
 )
+from pandrator.web.exports.comparison_export_render import (
+    ComparisonExportContext,
+    render_comparison_export,
+)
+from pandrator.web.exports.comparison_export_routes import register_comparison_export_routes
+from pandrator.web.exports.comparison_exports import (
+    _guarded_origin,
+    prepare_comparison_export,
+)
+from pandrator.web.generation.generation_audio_versions import (
+    audio_version_take_ids,
+    initialize_audio_version,
+    record_audio_version_take,
+)
+from pandrator.web.http.idempotency import IdempotencyService
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.ownership.job_identity import job_creation_ownership
 from pandrator.web.projects.identity import create_session_project
-from pandrator.web.settings_policy import stable_hash
+from pandrator.web.settings.settings_policy import stable_hash
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -213,9 +213,7 @@ def test_regular_cutoff_selects_ordered_runs_and_preserves_pcm_gain(rig: Compari
             {"generation_run_id": selected_run, "segment_id": rig.segment_ids[1]},
         ]
     )
-    prepared = prepare_comparison_export(
-        rig.database, rig.paths, rig.session_id, request
-    )
+    prepared = prepare_comparison_export(rig.database, rig.paths, rig.session_id, request)
     assert [item["take_id"] for item in prepared.clips] == [current_take, second_take]
     assert old_take != current_take
     payload = prepared.job_payload()
@@ -377,9 +375,9 @@ def test_explicit_historical_take_and_recast_side_are_exact(rig: ComparisonRig) 
         recast.status = "partial"
         job.status = "succeeded"
     with rig.database.session() as session:
-        pinned_after = audio_version_take_ids(
-            session.get(GenerationRun, recast_id), "after"
-        )[rig.segment_ids[0]]
+        pinned_after = audio_version_take_ids(session.get(GenerationRun, recast_id), "after")[
+            rig.segment_ids[0]
+        ]
     assert pinned_after == after_take
     after = prepare_comparison_export(
         rig.database,
@@ -453,18 +451,14 @@ def test_unavailable_or_foreign_source_artifacts_reject_before_enqueue(
             rig.database,
             rig.paths,
             rig.session_id,
-            rig.request(
-                [{"generation_run_id": selected_run, "segment_id": rig.segment_ids[0]}]
-            ),
+            rig.request([{"generation_run_id": selected_run, "segment_id": rig.segment_ids[0]}]),
         )
 
 
 def test_same_idempotency_key_replays_one_job_and_small_receipt(rig: ComparisonRig) -> None:
     run_id = rig.add_run(1)
     rig.add_take(rig.segment_ids[0], run_id, [100, 100], active=True)
-    request_body = rig.request(
-        [{"generation_run_id": run_id, "segment_id": rig.segment_ids[0]}]
-    )
+    request_body = rig.request([{"generation_run_id": run_id, "segment_id": rig.segment_ids[0]}])
     redactor = SecretRedactor(rig.database, rig.paths)
     services = SimpleNamespace(
         database=rig.database,
@@ -512,11 +506,7 @@ def test_same_idempotency_key_replays_one_job_and_small_receipt(rig: ComparisonR
     assert first.get_json() == replay.get_json()
     assert replay.headers["Idempotency-Replayed"] == "true"
     with rig.database.session() as session:
-        jobs = list(
-            session.scalars(
-                select(Job).where(Job.kind == "export.comparison")
-            )
-        )
+        jobs = list(session.scalars(select(Job).where(Job.kind == "export.comparison")))
         assert len(jobs) == 1
         assert jobs[0].session_id == rig.session_id
         assert jobs[0].resource_keys_json == [f"session:{rig.session_id}"]
@@ -533,9 +523,7 @@ def test_worker_rejects_a_source_hash_changed_after_queue(rig: ComparisonRig) ->
         rig.database,
         rig.paths,
         rig.session_id,
-        rig.request(
-            [{"generation_run_id": run_id, "segment_id": rig.segment_ids[0]}]
-        ),
+        rig.request([{"generation_run_id": run_id, "segment_id": rig.segment_ids[0]}]),
     )
     _write_pcm(path, [101, 101, 101])
     with pytest.raises(ValueError, match="changed after it was selected"):
@@ -548,9 +536,7 @@ def test_worker_rejects_a_source_hash_changed_after_queue(rig: ComparisonRig) ->
 
 
 @pytest.mark.parametrize("lease_state", ["current", "expired", "stale_generation"])
-def test_queued_worker_fences_sqlite_loaded_lease(
-    rig: ComparisonRig, lease_state: str
-) -> None:
+def test_queued_worker_fences_sqlite_loaded_lease(rig: ComparisonRig, lease_state: str) -> None:
     run_id = rig.add_run(1)
     rig.add_take(rig.segment_ids[0], run_id, [100] * 8, active=True)
     prepared = prepare_comparison_export(
@@ -633,9 +619,7 @@ def test_a_listed_take_is_exported_with_the_run_that_lists_it_as_origin(
         rig.database,
         rig.paths,
         rig.session_id,
-        rig.request(
-            [{"generation_run_id": listing_run, "segment_id": rig.segment_ids[0]}]
-        ),
+        rig.request([{"generation_run_id": listing_run, "segment_id": rig.segment_ids[0]}]),
     )
 
     clip = prepared.clips[0]
@@ -755,9 +739,7 @@ def test_a_guarded_origin_is_the_maker_only_within_its_session_plan_and_cutoff(
         answering = session.get(GenerationRun, answering_run)
 
         def origin(take_id: str) -> str:
-            return _guarded_origin(
-                session, session.get(AudioTake, take_id), answering
-            ).id
+            return _guarded_origin(session, session.get(AudioTake, take_id), answering).id
 
         # A maker in the same session and plan, no later than the answering
         # run, is the origin; anything else is the run that holds the take.

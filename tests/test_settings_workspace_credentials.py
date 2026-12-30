@@ -14,11 +14,11 @@ from sqlalchemy import select, update
 
 from pandrator.logic import tts_service_catalogue
 from pandrator.runtime import DataPaths
-from pandrator.web import credentials
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.accounts.models import User, Workspace
-from pandrator.web.database import Database
-from pandrator.web.models import (
+from pandrator.web.credentials import credentials
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     AppSetting,
     SessionRecord,
     StoredCredential,
@@ -125,10 +125,7 @@ def test_saving_a_built_in_speech_service_stores_only_person_fields(
     settings_credential_case: SettingsCredentialCase,
 ) -> None:
     case = settings_credential_case
-    fresh = {
-        service["id"]: service
-        for service in tts_service_catalogue.get_service_configs({})
-    }
+    fresh = {service["id"]: service for service in tts_service_catalogue.get_service_configs({})}
     eleven = deepcopy(fresh["elevenlabs"])
     eleven.update(
         {
@@ -229,27 +226,20 @@ def test_saving_a_built_in_speech_service_stores_only_person_fields(
         }
     }
     assert "pricing" not in stored["audio_cpp"]
-    assert stored["my-custom-tts"]["model_catalog"] == [
-        {"id": "custom-model", "label": "Mine"}
-    ]
-    assert stored["my-custom-tts"]["voice_catalogues"] == {
-        "custom-model": ["v1"]
-    }
+    assert stored["my-custom-tts"]["model_catalog"] == [{"id": "custom-model", "label": "Mine"}]
+    assert stored["my-custom-tts"]["voice_catalogues"] == {"custom-model": ["v1"]}
     assert stored["my-custom-tts"]["pricing"] == {
         "custom-model": {"input_cost_per_million_tokens": 2.0}
     }
 
     read = {
-        service["id"]: service
-        for service in tts_service_catalogue.get_service_configs(prepared)
+        service["id"]: service for service in tts_service_catalogue.get_service_configs(prepared)
     }
     eleven_read = read["elevenlabs"]
     assert all(model in eleven_read["models"] for model in fresh["elevenlabs"]["models"])
     assert "eleven_hand_typed" in eleven_read["models"]
     assert eleven_read["default_model"] == "eleven_hand_typed"
-    assert eleven_read["pricing"]["eleven_v4"] == {
-        "input_cost_per_million_characters": 80.0
-    }
+    assert eleven_read["pricing"]["eleven_v4"] == {"input_cost_per_million_characters": 80.0}
     assert eleven_read["pricing"]["eleven_hand_typed"] == {
         "input_cost_per_million_characters": 5.0,
         "own_price": True,
@@ -268,10 +258,7 @@ def test_saving_a_built_in_speech_service_stores_only_person_fields(
     assert audio_read["default_model"] == "hand_typed_model"
     assert audio_read["model_catalog"] == fresh["audio_cpp"]["model_catalog"]
     custom_rows = read["my-custom-tts"]["model_catalog"]
-    assert any(
-        row["id"] == "custom-model" and row["label"] == "Mine"
-        for row in custom_rows
-    )
+    assert any(row["id"] == "custom-model" and row["label"] == "Mine" for row in custom_rows)
     with case.database.session() as session:
         resolved = credentials.resolve_secret_reference(
             case.database,
@@ -472,9 +459,7 @@ def test_a_later_invalid_record_leaves_no_keyring_value(
 
 
 @pytest.mark.parametrize("kind", ("tts", "stt"))
-@pytest.mark.parametrize(
-    "variable", ("PANDRATOR_TEST_UNSET_CREDENTIAL_6E1", "not a variable name")
-)
+@pytest.mark.parametrize("variable", ("PANDRATOR_TEST_UNSET_CREDENTIAL_6E1", "not a variable name"))
 def test_a_later_unusable_environment_record_leaves_no_keyring_value(
     settings_credential_case: SettingsCredentialCase,
     monkeypatch: pytest.MonkeyPatch,
@@ -800,7 +785,7 @@ def test_noninitial_managed_local_paths_are_gated_before_manager_io(
     def fail_manager_construction() -> Any:
         raise AssertionError("Manager bridge construction attempted")
 
-    from pandrator.web import manager_proxy
+    from pandrator.web.credentials import manager_proxy
 
     monkeypatch.setattr(manager_proxy, "LocalManagerProxy", fail_manager_construction)
     with pytest.raises(ValueError, match="host-approved binding"):

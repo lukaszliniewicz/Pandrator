@@ -28,9 +28,7 @@ from pandrator_manager.operations.handlers import FilesystemTaskHandler
 def _new_enough_glibc(monkeypatch):
     # Staging runs the host preflight, whose glibc check would otherwise read
     # the machine running the tests (2.35 on ubuntu-22.04 runners).
-    monkeypatch.setattr(
-        "pandrator_manager.components.host.host_glibc_version", lambda: (2, 43)
-    )
+    monkeypatch.setattr("pandrator_manager.components.host.host_glibc_version", lambda: (2, 43))
 
 
 def digest(path: Path) -> str:
@@ -54,14 +52,22 @@ def assets(tmp_path, monkeypatch):
             output.writestr("mecab_python3-1.0.12.dist-info/licenses/" + name, name)
         output.writestr("MeCab/python_binding.pyd", "not installed")
     dictionary_spec = ArtifactSpec(
-        "https://example.test/dictionary.zip", digest(dictionary),
-        dictionary.stat().st_size, dictionary.name,
+        "https://example.test/dictionary.zip",
+        digest(dictionary),
+        dictionary.stat().st_size,
+        dictionary.name,
     )
     wheel_spec = ArtifactSpec(
-        "https://example.test/mecab.whl", digest(wheel), wheel.stat().st_size, wheel.name,
+        "https://example.test/mecab.whl",
+        digest(wheel),
+        wheel.stat().st_size,
+        wheel.name,
     )
     native = japanese.MeCabAsset(
-        wheel_spec, "native/libmecab", hashlib.sha256(library_bytes).hexdigest(), "libmecab.so.2",
+        wheel_spec,
+        "native/libmecab",
+        hashlib.sha256(library_bytes).hexdigest(),
+        "libmecab.so.2",
     )
     monkeypatch.setattr(japanese, "UNIDIC", dictionary_spec)
     monkeypatch.setitem(japanese.MECAB_ASSETS, "linux", native)
@@ -71,13 +77,16 @@ def assets(tmp_path, monkeypatch):
     original.write_bytes(b"immutable original GGUF")
     package = replace(MODEL_PACKAGES["kokoro_82m_q8_0"], sha256=(digest(original),))
     downloader = mock.Mock()
+
     def acquire(spec, destination):
         source = dictionary if spec == dictionary_spec else wheel
         assert spec.sha256 == digest(source)
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, destination)
         return destination
+
     downloader.download.side_effect = acquire
+
     def embed(source, destination, resources, check_cancelled):
         # The binary-format helper has independent tests; this checks the
         # installer passes the original and the correct native resource set.
@@ -87,6 +96,7 @@ def assets(tmp_path, monkeypatch):
         assert not any("model.def" in name for name in resources)
         check_cancelled()
         destination.write_bytes(source.read_bytes() + resources["unidic/dicrc"].read_bytes())
+
     monkeypatch.setattr(japanese, "embed_gguf_files", embed)
     return slot, package, downloader, original, tmp_path / "cache"
 
@@ -94,45 +104,69 @@ def assets(tmp_path, monkeypatch):
 def prepare(assets, check_cancelled=lambda: None):
     slot, package, downloader, _, cache = assets
     result = japanese.prepare_kokoro_japanese(
-        slot, [package], system="Linux", cache_root=cache,
-        downloader=downloader, check_cancelled=check_cancelled,
+        slot,
+        [package],
+        system="Linux",
+        cache_root=cache,
+        downloader=downloader,
+        check_cancelled=check_cancelled,
     )
-    (slot / "server.json").write_text(json.dumps({
-        "models": [{"id": package.id, "path": result["models"][package.id]["path"]}],
-    }))
+    (slot / "server.json").write_text(
+        json.dumps(
+            {
+                "models": [{"id": package.id, "path": result["models"][package.id]["path"]}],
+            }
+        )
+    )
     return result
 
 
 def test_default_does_not_download_japanese_resources(tmp_path):
-    context = ManagerContext(layout=WorkspaceLayout.from_value(tmp_path), system="Linux", architecture="x86_64")
+    context = ManagerContext(
+        layout=WorkspaceLayout.from_value(tmp_path), system="Linux", architecture="x86_64"
+    )
     registry = builtin_registry()
     definition = registry.definition("audio_cpp")
     driver = registry.driver("audio_cpp")
     desired = DesiredComponentState(
-        present=True, compute=ComputeVariant.CPU,
+        present=True,
+        compute=ComputeVariant.CPU,
         options={"models": ["kokoro_82m_q8_0"]},
     )
     inspection = driver.inspect(context, definition, desired)
     default = driver.plan_install(context, definition, desired, inspection)[0]
-    enabled = desired.model_copy(update={"options": {**desired.options, "kokoro_japanese": "enabled"}})
+    enabled = desired.model_copy(
+        update={"options": {**desired.options, "kokoro_japanese": "enabled"}}
+    )
     selected = driver.plan_install(context, definition, enabled, inspection)[0]
     assert default.inputs["kokoro_japanese"] is False
     assert selected.inputs["kokoro_japanese"] is True
     assert selected.inputs["models"] == default.inputs["models"]
-    assert selected.estimated_download_bytes - default.estimated_download_bytes == japanese.kokoro_japanese_download_bytes("Linux")
+    assert (
+        selected.estimated_download_bytes - default.estimated_download_bytes
+        == japanese.kokoro_japanese_download_bytes("Linux")
+    )
     assert selected.estimated_disk_bytes - default.estimated_disk_bytes == 3 * 1024**3
-    option = next(option for option in definition.install_options if option.key == "kokoro_japanese")
+    option = next(
+        option for option in definition.install_options if option.key == "kokoro_japanese"
+    )
     assert option.default == "disabled"
     assert "MeCab" in option.description and "UniDic" in option.description
 
 
 def test_unrelated_models_never_acquire_resources(tmp_path):
     downloader = mock.Mock()
-    assert japanese.prepare_kokoro_japanese(
-        tmp_path, [MODEL_PACKAGES["qwen3_tts_1_7b_base_q8_0"]],
-        system="Linux", cache_root=tmp_path / "cache", downloader=downloader,
-        check_cancelled=lambda: None,
-    ) == {}
+    assert (
+        japanese.prepare_kokoro_japanese(
+            tmp_path,
+            [MODEL_PACKAGES["qwen3_tts_1_7b_base_q8_0"]],
+            system="Linux",
+            cache_root=tmp_path / "cache",
+            downloader=downloader,
+            check_cancelled=lambda: None,
+        )
+        == {}
+    )
     downloader.download.assert_not_called()
 
 
@@ -181,9 +215,13 @@ def test_preparation_rejects_changed_source_before_creating_model(assets):
 def test_retry_rejects_manifest_published_before_server_config(assets):
     slot, package, _, _, _ = assets
     prepare(assets)
-    (slot / "server.json").write_text(json.dumps({
-        "models": [{"id": package.id, "path": package.config_path}],
-    }))
+    (slot / "server.json").write_text(
+        json.dumps(
+            {
+                "models": [{"id": package.id, "path": package.config_path}],
+            }
+        )
+    )
     assert not japanese.kokoro_japanese_ready(slot, [package], "Linux")
 
 
@@ -191,11 +229,13 @@ def test_cancellation_does_not_publish_completed_marker_or_change_original(asset
     slot, _, _, original, _ = assets
     before = original.read_bytes()
     calls = 0
+
     def cancel():
         nonlocal calls
         calls += 1
         if calls == 3:
             raise RuntimeError("cancelled")
+
     with pytest.raises(RuntimeError, match="cancelled"):
         prepare(assets, cancel)
     assert original.read_bytes() == before
@@ -203,7 +243,9 @@ def test_cancellation_does_not_publish_completed_marker_or_change_original(asset
     assert not list(slot.rglob(".dictionary-*"))
 
 
-@pytest.mark.parametrize("system,filename", [("Linux", "libmecab.so.2"), ("Windows", "libmecab.dll")])
+@pytest.mark.parametrize(
+    "system,filename", [("Linux", "libmecab.so.2"), ("Windows", "libmecab.dll")]
+)
 def test_process_uses_only_private_native_library(tmp_path, system, filename):
     assert japanese.kokoro_japanese_environment(tmp_path, system) == {}
     library = tmp_path / japanese.RESOURCE_DIRECTORY / filename
@@ -240,22 +282,36 @@ def test_real_staging_wires_addon_config_and_retries(assets, tmp_path, monkeypat
     plan = app.plan(kind=OperationKind.INSTALL, desired={"audio_cpp": desired}, persist=False)
     stage = next(task for task in plan.tasks if task.kind == "stage_audio_cpp")
     archive = tmp_path / "runtime.zip"
-    server = "audiocpp_server.exe" if app.context.system.casefold() == "windows" else "audiocpp_server"
+    server = (
+        "audiocpp_server.exe" if app.context.system.casefold() == "windows" else "audiocpp_server"
+    )
     with zipfile.ZipFile(archive, "w") as output:
         output.writestr(server, "server")
         output.writestr("tools/model_manager_v2.py", "installer")
-        output.writestr("model_specs/kokoro_tts.json", json.dumps({
-            "packages": [{"id": package.id, "download": {}}],
-        }))
+        output.writestr(
+            "model_specs/kokoro_tts.json",
+            json.dumps(
+                {
+                    "packages": [{"id": package.id, "download": {}}],
+                }
+            ),
+        )
     execution = OperationTaskContext(
-        context=app.context, store=app.store, registry=app.registry, supervisor=None,
-        operation=SimpleNamespace(id="kokoro-addon-test"), plan=plan, prior_results={},
+        context=app.context,
+        store=app.store,
+        registry=app.registry,
+        supervisor=None,
+        operation=SimpleNamespace(id="kokoro-addon-test"),
+        plan=plan,
+        prior_results={},
         cancellation=CancellationToken(),
     )
+
     def acquire(spec, destination, **kwargs):
         if spec == japanese.UNIDIC or spec == japanese.MECAB_ASSETS["linux"].artifact:
             return resource_downloader.download(spec, destination)
         return archive
+
     def install_model(spec):
         argv = list(spec.argv)
         models = Path(argv[argv.index("--models-root") + 1])
@@ -263,10 +319,17 @@ def test_real_staging_wires_addon_config_and_retries(assets, tmp_path, monkeypat
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(original.read_bytes())
         return SimpleNamespace(returncode=0, stdout="", stderr="")
+
     handler = FilesystemTaskHandler()
     with (
-        mock.patch("pandrator_manager.operations.staging_tasks.ArtifactDownloader.download", side_effect=acquire),
-        mock.patch("pandrator_manager.operations.staging_tasks.CommandRunner.run", side_effect=install_model),
+        mock.patch(
+            "pandrator_manager.operations.staging_tasks.ArtifactDownloader.download",
+            side_effect=acquire,
+        ),
+        mock.patch(
+            "pandrator_manager.operations.staging_tasks.CommandRunner.run",
+            side_effect=install_model,
+        ),
         mock.patch("pandrator_manager.operations.staging_tasks.prepare_espeak", return_value={}),
         mock.patch("pandrator_manager.operations.staging_tasks.espeak_ready", return_value=True),
     ):
@@ -281,4 +344,6 @@ def test_real_staging_wires_addon_config_and_retries(assets, tmp_path, monkeypat
             config["models"][0]["path"] = package.config_path
             config_path.write_text(json.dumps(config))
             assert handler.execute(execution, stage)["reused"] is False
-            assert json.loads(config_path.read_text())["models"][0]["path"].endswith(".japanese.gguf")
+            assert json.loads(config_path.read_text())["models"][0]["path"].endswith(
+                ".japanese.gguf"
+            )

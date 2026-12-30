@@ -12,7 +12,7 @@ import requests
 from pydantic import ValidationError
 
 from pandrator_mcp.clients.application import ApplicationClient
-from pandrator_mcp.clients.application_sound_validation import workspace_parameters
+from pandrator_mcp.clients.application_requests import workspace_parameters
 from pandrator_mcp.clients.application_sounds import ApplicationSoundMethods
 from pandrator_mcp.credentials import CredentialResolver
 from pandrator_mcp.network_policy import NetworkPolicy, TargetMode
@@ -270,9 +270,7 @@ def test_unscoped_client_builders_keep_legacy_routes_bodies_headers_and_kwargs()
     client.get_sound("item/a")
     client.list_sound_candidates()
     client.get_sound_candidate("candidate/a")
-    client.save_sound(
-        candidate_id="candidate-1", name="Bell", idempotency_key="sound-save-001"
-    )
+    client.save_sound(candidate_id="candidate-1", name="Bell", idempotency_key="sound-save-001")
     client.update_sound(
         "item-1",
         expected_revision=2,
@@ -313,7 +311,6 @@ def test_unscoped_client_builders_keep_legacy_routes_bodies_headers_and_kwargs()
                 "method": "POST",
                 "body": {"candidate_id": "candidate-1", "name": "Bell"},
                 "idempotency_key": "sound-save-001",
-                "maximum_body_bytes": 16 * 1024,
             },
         ),
         (
@@ -322,7 +319,6 @@ def test_unscoped_client_builders_keep_legacy_routes_bodies_headers_and_kwargs()
                 "method": "PATCH",
                 "body": {"expected_revision": 2, "archived": True},
                 "idempotency_key": "sound-update-001",
-                "maximum_body_bytes": 16 * 1024,
             },
         ),
         (
@@ -394,23 +390,24 @@ def test_tool_handlers_forward_scope_only_when_present_for_generation_and_each_a
 
     for action in ("list", "get", "candidates", "candidate", "save", "update", "discard"):
         outcome = sound_library(runtime, _library_input(action, workspace_id=_SCOPE))
-        assert calls[-1][0] == {
-            "list": "list_sounds",
-            "get": "get_sound",
-            "candidates": "list_sound_candidates",
-            "candidate": "get_sound_candidate",
-            "save": "save_sound",
-            "update": "update_sound",
-            "discard": "discard_sound_candidate",
-        }[action]
+        assert (
+            calls[-1][0]
+            == {
+                "list": "list_sounds",
+                "get": "get_sound",
+                "candidates": "list_sound_candidates",
+                "candidate": "get_sound_candidate",
+                "save": "save_sound",
+                "update": "update_sound",
+                "discard": "discard_sound_candidate",
+            }[action]
+        )
         assert calls[-1][2]["workspace_id"] == _SCOPE
         assert "secret-sentinel" not in str(outcome)
 
     generate_sound(
         runtime,
-        GenerateSoundInput.model_validate(
-            {"prompt": "bell", "idempotency_key": "sound-gen-002"}
-        ),
+        GenerateSoundInput.model_validate({"prompt": "bell", "idempotency_key": "sound-gen-002"}),
     )
     assert "workspace_id" not in calls[-1][2]
     for action in ("list", "get", "candidates", "candidate", "save", "update", "discard"):
@@ -467,9 +464,7 @@ def test_binary_tool_forwards_scope_and_keeps_target_projection(monkeypatch, tar
     assert calls[0]["body"] == b"audio"
     assert source_reads == [("approved", "clip.wav")]
     if target == "sound":
-        assert outcome.result == {
-            "candidate": {"id": "candidate-1", "status": "queued"}
-        }
+        assert outcome.result == {"candidate": {"id": "candidate-1", "status": "queued"}}
     else:
         assert outcome.result == {
             "artifact_id": "artifact-1",

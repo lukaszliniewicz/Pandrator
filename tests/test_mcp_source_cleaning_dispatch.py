@@ -38,7 +38,6 @@ class _Application:
             "settings_json": {"private": True},
         }
 
-
     def get_source_cleaning_dispatch_run(self, run_id):
         self.calls.append(("get", {"run_id": run_id}))
         return {
@@ -77,9 +76,7 @@ class _Application:
             },
             "batch": {
                 "phase": "metadata",
-                "evidence": {
-                    "candidate_blocks": [{"block_id": "block-1", "text": "A Test Book"}]
-                },
+                "evidence": {"candidate_blocks": [{"block_id": "block-1", "text": "A Test Book"}]},
                 "proposals": [],
                 "valid_block_ids": ["block-1"],
                 "valid_metadata_keys": ["title"],
@@ -119,9 +116,7 @@ class _Application:
             "inspection_id": "inspection-1",
             "view": kwargs["view"],
             "action": kwargs["action"],
-            "observation": [
-                {"block_id": "block-9", "text": "A bro ken word."}
-            ],
+            "observation": [{"block_id": "block-9", "text": "A bro ken word."}],
             "promoted_block_ids": ["block-9"],
             "baseline_only_block_ids": [],
             "valid_block_id_count": 9,
@@ -161,12 +156,8 @@ class SourceCleaningDispatchHandlerTests(unittest.TestCase):
             idempotency_key="source:create-2",
         )
         self.assertEqual(2_000, configured.evidence_limit)
-        self.assertNotIn(
-            "max_tokens", CreateSourceCleaningDispatchRunInput.model_fields
-        )
-        self.assertNotIn(
-            "max_iterations", CreateSourceCleaningDispatchRunInput.model_fields
-        )
+        self.assertNotIn("max_tokens", CreateSourceCleaningDispatchRunInput.model_fields)
+        self.assertNotIn("max_iterations", CreateSourceCleaningDispatchRunInput.model_fields)
         self.assertEqual(
             8 * 1024 * 1024,
             McpSettings(target_name="local").maximum_response_bytes,
@@ -194,9 +185,7 @@ class SourceCleaningDispatchHandlerTests(unittest.TestCase):
             ),
         )
         self.assertEqual("rows", self.application.calls[0][1]["epub_table_mode"])
-        self.assertEqual(
-            "captions", self.application.calls[0][1]["epub_image_mode"]
-        )
+        self.assertEqual("captions", self.application.calls[0][1]["epub_image_mode"])
 
     def test_application_client_omits_unset_epub_modes_and_forwards_values(self):
         application = _DispatchClientRecorder()

@@ -18,6 +18,7 @@ from sqlalchemy import Connection, delete, event, select, update
 from sqlalchemy.orm import Session, object_session
 from werkzeug.test import TestResponse
 
+from pandrator.web.accounts.auth import AuthService, BootstrapTokenStore
 from pandrator.web.accounts.auth_models import UserCredential
 from pandrator.web.accounts.credential_resources import (
     CredentialResources,
@@ -27,10 +28,9 @@ from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.accounts.models import User, Workspace, WorkspaceMembership
 from pandrator.web.accounts.resource_grant_models import ApiTokenProjectGrant
 from pandrator.web.api import create_app
-from pandrator.web.auth import AuthService, BootstrapTokenStore
-from pandrator.web.database import Database
-from pandrator.web.model_base import new_id, utcnow
-from pandrator.web.models import (
+from pandrator.web.db.database import Database
+from pandrator.web.db.model_base import new_id, utcnow
+from pandrator.web.db.models import (
     ApiIdempotency,
     ApiToken,
     Artifact,

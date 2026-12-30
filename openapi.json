@@ -335,7 +335,7 @@
             "type": "string"
           },
           "application_version": {
-            "default": "0.22.4",
+            "default": "0.23.0",
             "title": "Application Version",
             "type": "string"
           },
@@ -5793,141 +5793,6 @@
           "kind"
         ],
         "title": "JobCreate",
-        "type": "object"
-      },
-      "KnowledgeLedgerResponse": {
-        "properties": {
-          "id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Id"
-          },
-          "kind": {
-            "enum": [
-              "research",
-              "glossary"
-            ],
-            "title": "Kind",
-            "type": "string"
-          },
-          "payload": {
-            "additionalProperties": true,
-            "title": "Payload",
-            "type": "object"
-          },
-          "revision": {
-            "minimum": 0,
-            "title": "Revision",
-            "type": "integer"
-          },
-          "session_id": {
-            "title": "Session Id",
-            "type": "string"
-          },
-          "source_language": {
-            "title": "Source Language",
-            "type": "string"
-          },
-          "target_language": {
-            "title": "Target Language",
-            "type": "string"
-          },
-          "updated_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Updated At"
-          }
-        },
-        "required": [
-          "id",
-          "session_id",
-          "kind",
-          "source_language",
-          "target_language",
-          "payload",
-          "revision",
-          "updated_at"
-        ],
-        "title": "KnowledgeLedgerResponse",
-        "type": "object"
-      },
-      "KnowledgeScope": {
-        "additionalProperties": false,
-        "properties": {
-          "source_language": {
-            "default": "auto",
-            "maxLength": 40,
-            "minLength": 1,
-            "title": "Source Language",
-            "type": "string"
-          },
-          "target_language": {
-            "default": "",
-            "maxLength": 40,
-            "title": "Target Language",
-            "type": "string"
-          }
-        },
-        "title": "KnowledgeScope",
-        "type": "object"
-      },
-      "KnowledgeUpdateRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "payload": {
-            "additionalProperties": true,
-            "title": "Payload",
-            "type": "object"
-          }
-        },
-        "required": [
-          "payload"
-        ],
-        "title": "KnowledgeUpdateRequest",
-        "type": "object"
-      },
-      "KnowledgeUpdateResponse": {
-        "properties": {
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "payload": {
-            "additionalProperties": true,
-            "title": "Payload",
-            "type": "object"
-          },
-          "revision": {
-            "minimum": 1,
-            "title": "Revision",
-            "type": "integer"
-          },
-          "updated_at": {
-            "format": "date-time",
-            "title": "Updated At",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "payload",
-          "revision",
-          "updated_at"
-        ],
-        "title": "KnowledgeUpdateResponse",
         "type": "object"
       },
       "LeftOutPutBackRequest": {
@@ -20282,7 +20147,10 @@
           }
         ],
         "x-required-role": "administrator",
-        "x-required-scope": "app.admin"
+        "x-required-scope": "app.admin",
+        "x-required-scopes": [
+          "app.admin"
+        ]
       },
       "post": {
         "description": "Create an account and its private personal workspace. The default role is User. Issue a password setup link separately.",
@@ -20353,7 +20221,10 @@
           }
         ],
         "x-required-role": "administrator",
-        "x-required-scope": "app.admin"
+        "x-required-scope": "app.admin",
+        "x-required-scopes": [
+          "app.admin"
+        ]
       }
     },
     "/api/v1/admin/users/{userId}": {
@@ -20434,7 +20305,10 @@
           }
         ],
         "x-required-role": "administrator",
-        "x-required-scope": "app.admin"
+        "x-required-scope": "app.admin",
+        "x-required-scopes": [
+          "app.admin"
+        ]
       }
     },
     "/api/v1/admin/users/{userId}/password-reset": {
@@ -20505,7 +20379,10 @@
           }
         ],
         "x-required-role": "administrator",
-        "x-required-scope": "app.admin"
+        "x-required-scope": "app.admin",
+        "x-required-scopes": [
+          "app.admin"
+        ]
       }
     },
     "/api/v1/admin/workspace-recovery": {
@@ -20785,7 +20662,7 @@
             }
           },
           {
-            "description": "Exact role filter applied before limit and offset.",
+            "description": "Exact role filter applied before limit and offset. Without it, the full and summary views leave out the single recordings of passages (role generation_take).",
             "in": "query",
             "name": "role",
             "schema": {
@@ -20842,11 +20719,20 @@
               "minimum": 0,
               "type": "integer"
             }
+          },
+          {
+            "description": "Deleted files too.",
+            "in": "query",
+            "name": "include_deleted",
+            "schema": {
+              "default": false,
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": "Artifacts"
+            "description": "Artifacts. With session_id, total counts the listed files and single_recordings those left out."
           }
         },
         "security": [
@@ -20861,6 +20747,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -21004,6 +20893,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -21037,6 +20929,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -21067,7 +20962,23 @@
           "201": {
             "description": "Reviewed speech optimization artifact"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.write"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.write"
+        ]
       }
     },
     "/api/v1/artifacts/{artifactId}/pdf": {
@@ -21100,7 +21011,23 @@
           "200": {
             "description": "PDF geometry"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.read"
+        ]
       }
     },
     "/api/v1/artifacts/{artifactId}/video-preview": {
@@ -21386,11 +21313,46 @@
     "/api/v1/audit/events": {
       "get": {
         "operationId": "listAuditEvents",
+        "parameters": [
+          {
+            "description": "Only what this person or program did.",
+            "in": "query",
+            "name": "principal_subject",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Bounded content-free audit events"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.admin"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.admin"
+        ]
       }
     },
     "/api/v1/auth/automation-clients": {
@@ -21413,6 +21375,9 @@
               "app.credentials.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.credentials.read"
         ]
       },
       "post": {
@@ -21441,9 +21406,14 @@
           },
           {
             "nativeOAuth": [
-              "app.admin"
+              "app.admin",
+              "app.credentials.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.admin",
+          "app.credentials.write"
         ]
       }
     },
@@ -21477,6 +21447,9 @@
               "app.credentials.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.credentials.write"
         ]
       }
     },
@@ -21484,6 +21457,92 @@
       "get": {
         "description": "Account consent with explicit workspace resources, exact redirect matching and mandatory S256 PKCE.",
         "operationId": "authorizeAutomationClient",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "response_type",
+            "required": true,
+            "schema": {
+              "enum": [
+                "code"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "client_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The name shown to the person who is asked.",
+            "in": "query",
+            "name": "client_name",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "redirect_uri",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The scopes asked for, with spaces between them.",
+            "in": "query",
+            "name": "scope",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Given back unchanged with the answer.",
+            "in": "query",
+            "name": "state",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "code_challenge",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "code_challenge_method",
+            "required": true,
+            "schema": {
+              "enum": [
+                "S256"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expires_in_days",
+            "schema": {
+              "default": 30,
+              "maximum": 90,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Consent page"
@@ -21551,7 +21610,23 @@
           "204": {
             "description": "Signed out"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.write"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.write"
+        ]
       }
     },
     "/api/v1/auth/manager-bootstrap": {
@@ -21704,6 +21779,9 @@
               "app.credentials.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.credentials.read"
         ]
       },
       "post": {
@@ -21735,6 +21813,9 @@
               "app.credentials.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.credentials.write"
         ]
       }
     },
@@ -21772,6 +21853,9 @@
               "app.credentials.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.credentials.write"
         ]
       }
     },
@@ -21795,6 +21879,9 @@
               "app.admin"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.admin"
         ]
       },
       "put": {
@@ -21817,12 +21904,25 @@
               "app.admin"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.admin"
         ]
       }
     },
     "/api/v1/capabilities": {
       "get": {
         "operationId": "getCapabilities",
+        "parameters": [
+          {
+            "description": "Look again instead of using the last answer.",
+            "in": "query",
+            "name": "refresh",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Runtime capabilities"
@@ -21840,6 +21940,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -21850,7 +21953,23 @@
           "200": {
             "description": "Credential storage capabilities and guidance"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.read"
+        ]
       }
     },
     "/api/v1/credentials": {
@@ -21883,12 +22002,12 @@
           },
           {
             "nativeOAuth": [
-              "app.read"
+              "app.credentials.read"
             ]
           }
         ],
         "x-required-scopes": [
-          "app.read"
+          "app.credentials.read"
         ]
       }
     },
@@ -22063,6 +22182,9 @@
               "app.run"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.run"
         ]
       }
     },
@@ -22117,6 +22239,9 @@
               "app.run"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.run"
         ]
       }
     },
@@ -22147,7 +22272,23 @@
           "200": {
             "description": "Bounded verified source-word split anchors; requires an active matching lease."
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.run"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.run"
+        ]
       }
     },
     "/api/v1/dispatch-batches/{batchId}/submit": {
@@ -22218,6 +22359,9 @@
               "app.run"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.run"
         ]
       }
     },
@@ -22251,6 +22395,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -22312,6 +22459,9 @@
               "app.run"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.run"
         ]
       }
     },
@@ -22381,6 +22531,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -22443,17 +22596,47 @@
               "app.run"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.run"
         ]
       }
     },
     "/api/v1/events": {
       "get": {
         "operationId": "streamEvents",
+        "parameters": [
+          {
+            "description": "Only events later than this one.",
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "SSE job events"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.read"
+        ]
       }
     },
     "/api/v1/events/snapshot": {
@@ -22479,7 +22662,23 @@
           "200": {
             "description": "Initial event-stream resource snapshot and cursor"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.read"
+        ]
       }
     },
     "/api/v1/generation-operations/{operationId}": {
@@ -22493,13 +22692,38 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "With the passages still missing.",
+            "in": "query",
+            "name": "include_coverage",
+            "schema": {
+              "default": true,
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
           "200": {
             "description": "Stable preparation/synthesis state with optional terminal audio coverage"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.read"
+        ]
       }
     },
     "/api/v1/generation-runs/{runId}": {
@@ -22519,7 +22743,23 @@
           "204": {
             "description": "Generation run deleted"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.run"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.run"
+        ]
       },
       "get": {
         "operationId": "getGenerationRun",
@@ -22562,6 +22802,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -22633,7 +22876,10 @@
             ]
           }
         ],
-        "summary": "undoGenerationRecast"
+        "summary": "undoGenerationRecast",
+        "x-required-scopes": [
+          "app.write"
+        ]
       }
     },
     "/api/v1/generation-runs/{runId}/audio-version/undo-preview": {
@@ -22684,7 +22930,10 @@
             ]
           }
         ],
-        "summary": "previewGenerationRecastUndo"
+        "summary": "previewGenerationRecastUndo",
+        "x-required-scopes": [
+          "app.read"
+        ]
       }
     },
     "/api/v1/generation-runs/{runId}/cancel": {
@@ -22704,7 +22953,23 @@
           "202": {
             "description": "Cancellation requested"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.cancel"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.cancel"
+        ]
       }
     },
     "/api/v1/generation-runs/{runId}/coverage": {
@@ -22718,13 +22983,41 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "audio_version_side",
+            "schema": {
+              "default": "after",
+              "enum": [
+                "before",
+                "after"
+              ],
+              "type": "string"
+            }
           }
         ],
         "responses": {
           "200": {
             "description": "Available selected audio and whole-plan readiness counts"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.read"
+        ]
       }
     },
     "/api/v1/generation-runs/{runId}/pause": {
@@ -22744,7 +23037,23 @@
           "202": {
             "description": "Safe pause requested"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.run"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.run"
+        ]
       }
     },
     "/api/v1/generation-runs/{runId}/repair-timing": {
@@ -22882,7 +23191,23 @@
           "202": {
             "description": "Generation resumed"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.run"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.run"
+        ]
       }
     },
     "/api/v1/generation-segments/{segmentId}": {
@@ -22917,6 +23242,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The current revision of the passage.",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -22933,7 +23267,23 @@
           "200": {
             "description": "Generation segment updated"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.write"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.write"
+        ]
       }
     },
     "/api/v1/generation-segments/{segmentId}/takes/{takeId}/select": {
@@ -22966,13 +23316,38 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The current revision of the passage.",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
           "200": {
             "description": "Active audio take selected"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.write"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.write"
+        ]
       }
     },
     "/api/v1/health": {
@@ -23034,7 +23409,23 @@
           "422": {
             "description": "Unknown view"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.read"
+        ]
       },
       "post": {
         "description": "Submit an approved command: noop accepts duration (0-30 seconds) and echo; session.bundle.export accepts session_id and include_sources. The envelope and payload session IDs must agree. Other worker kinds use their workflow, generation, voice, sound or model endpoints. Current resource authority is required in addition to Administrator scope.",
@@ -23081,6 +23472,20 @@
             "description": "Invalid command fields or job_operation_required; use the domain endpoint"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.admin",
+              "app.run"
+            ]
+          }
+        ],
         "x-required-scopes": [
           "app.admin",
           "app.run"
@@ -23104,7 +23509,23 @@
           "200": {
             "description": "Job"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.read"
+        ]
       }
     },
     "/api/v1/jobs/{jobId}/cancel": {
@@ -23124,7 +23545,23 @@
           "200": {
             "description": "Cancellation requested"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.cancel"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.cancel"
+        ]
       }
     },
     "/api/v1/jobs/{jobId}/logs": {
@@ -23138,13 +23575,38 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
           }
         ],
         "responses": {
           "200": {
             "description": "Durable job event and log timeline"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.read"
+        ]
       }
     },
     "/api/v1/jobs/{jobId}/video-tail-decision": {
@@ -23192,73 +23654,6 @@
           "409": {
             "description": "Warning already handled or export not awaiting a decision"
           }
-        }
-      }
-    },
-    "/api/v1/knowledge/{ledgerId}": {
-      "patch": {
-        "description": "Replace saved knowledge under current project editing authority and revision CAS.",
-        "operationId": "updateKnowledgeLedger",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "ledgerId",
-            "required": true,
-            "schema": {
-              "maxLength": 36,
-              "minLength": 1,
-              "type": "string"
-            }
-          },
-          {
-            "description": "Current ledger revision.",
-            "in": "header",
-            "name": "If-Match",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/KnowledgeUpdateRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/KnowledgeUpdateResponse"
-                }
-              }
-            },
-            "description": "Current ledger state"
-          },
-          "401": {
-            "description": "Authentication required"
-          },
-          "403": {
-            "description": "Current action authority required"
-          },
-          "404": {
-            "description": "Session or ledger unavailable"
-          },
-          "409": {
-            "description": "Current ledger revision changed"
-          },
-          "422": {
-            "description": "Invalid bounded request"
-          },
-          "428": {
-            "description": "Current revision required"
-          }
         },
         "security": [
           {
@@ -23269,14 +23664,12 @@
           },
           {
             "nativeOAuth": [
-              "app.read",
-              "app.write"
+              "app.run"
             ]
           }
         ],
         "x-required-scopes": [
-          "app.read",
-          "app.write"
+          "app.run"
         ]
       }
     },
@@ -23554,6 +23947,9 @@
               "manager.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "manager.read"
         ]
       }
     },
@@ -23577,17 +23973,55 @@
               "manager.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "manager.read"
         ]
       }
     },
     "/api/v1/manager/logs": {
       "get": {
         "operationId": "getManagerLogs",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "service_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "How much of the end of the log.",
+            "in": "query",
+            "name": "bytes",
+            "schema": {
+              "default": 65536,
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Bounded managed-service log tail"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "manager.read"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "manager.read"
+        ]
       }
     },
     "/api/v1/manager/operations": {
@@ -23597,7 +24031,23 @@
           "200": {
             "description": "Durable manager operations"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "manager.read"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "manager.read"
+        ]
       },
       "post": {
         "operationId": "submitManagerOperation",
@@ -23670,6 +24120,9 @@
               "manager.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "manager.read"
         ]
       }
     },
@@ -23745,6 +24198,9 @@
               "manager.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "manager.read"
         ]
       }
     },
@@ -23810,6 +24266,9 @@
               "manager.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "manager.read"
         ]
       }
     },
@@ -23927,6 +24386,9 @@
               "manager.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "manager.read"
         ]
       }
     },
@@ -23950,12 +24412,28 @@
               "manager.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "manager.read"
         ]
       }
     },
     "/api/v1/manager/updates": {
       "get": {
         "operationId": "getManagerUpdates",
+        "parameters": [
+          {
+            "description": "Ask GitHub again instead of using the last answer.",
+            "in": "query",
+            "name": "refresh",
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Whether something newer is available"
@@ -23973,6 +24451,9 @@
               "manager.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "manager.read"
         ]
       }
     },
@@ -24027,6 +24508,9 @@
               "app.run"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.run"
         ]
       }
     },
@@ -24081,6 +24565,9 @@
               "app.run"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.run"
         ]
       }
     },
@@ -24152,6 +24639,9 @@
               "app.run"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.run"
         ]
       }
     },
@@ -24185,6 +24675,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -24246,6 +24739,9 @@
               "app.run"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.run"
         ]
       }
     },
@@ -24308,6 +24804,9 @@
               "app.run"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.run"
         ]
       }
     },
@@ -24402,6 +24901,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -24508,6 +25010,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       },
       "post": {
@@ -24571,6 +25076,9 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.write"
         ]
       }
     },
@@ -24644,6 +25152,9 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.write"
         ]
       },
       "patch": {
@@ -24715,6 +25226,9 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.write"
         ]
       }
     },
@@ -24788,6 +25302,9 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.write"
         ]
       }
     },
@@ -25654,11 +26171,83 @@
     "/api/v1/pronunciations": {
       "get": {
         "operationId": "listPronunciations",
+        "parameters": [
+          {
+            "description": "The workspace to work in; without it, the person's own.",
+            "in": "query",
+            "name": "workspace_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Also the entries of this project.",
+            "in": "query",
+            "name": "session_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Words to look for.",
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "language",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "scope",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 500,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Reviewable pronunciation library"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.read"
+        ]
       },
       "post": {
         "operationId": "createPronunciation",
@@ -25676,7 +26265,23 @@
           "201": {
             "description": "Pronunciation created"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.write"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.write"
+        ]
       }
     },
     "/api/v1/pronunciations/{entryId}": {
@@ -25690,13 +26295,46 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The workspace to work in; without it, the person's own.",
+            "in": "query",
+            "name": "workspace_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The current revision of the pronunciation.",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
           "204": {
             "description": "Pronunciation deleted"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.write"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.write"
+        ]
       },
       "patch": {
         "operationId": "updatePronunciation",
@@ -25704,6 +26342,15 @@
           {
             "in": "path",
             "name": "entryId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The current revision of the pronunciation.",
+            "in": "header",
+            "name": "If-Match",
             "required": true,
             "schema": {
               "type": "string"
@@ -25724,7 +26371,23 @@
           "200": {
             "description": "Pronunciation updated"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.write"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.write"
+        ]
       }
     },
     "/api/v1/providers": {
@@ -25835,7 +26498,23 @@
           "200": {
             "description": "LiteLLM provider profiles"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.read"
+        ]
       }
     },
     "/api/v1/providers/{providerId}": {
@@ -25908,6 +26587,15 @@
           {
             "in": "path",
             "name": "providerId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The current revision of the provider.",
+            "in": "header",
+            "name": "If-Match",
             "required": true,
             "schema": {
               "type": "string"
@@ -26210,6 +26898,15 @@
           {
             "in": "path",
             "name": "modelId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The current revision of the model.",
+            "in": "header",
+            "name": "If-Match",
             "required": true,
             "schema": {
               "type": "string"
@@ -26950,7 +27647,10 @@
             ]
           }
         ],
-        "summary": "getPurgeInspection"
+        "summary": "getPurgeInspection",
+        "x-required-scopes": [
+          "app.read"
+        ]
       }
     },
     "/api/v1/readiness": {
@@ -27080,6 +27780,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -27321,6 +28024,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -27464,6 +28170,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -27518,6 +28227,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -27630,6 +28342,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -28269,6 +28984,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -28569,7 +29287,10 @@
             ]
           }
         ],
-        "summary": "Read automatic trash retention policy"
+        "summary": "Read automatic trash retention policy",
+        "x-required-scopes": [
+          "app.read"
+        ]
       },
       "patch": {
         "operationId": "updateSessionTrashPolicy",
@@ -28623,7 +29344,10 @@
             ]
           }
         ],
-        "summary": "Set retention for future trash events"
+        "summary": "Set retention for future trash events",
+        "x-required-scopes": [
+          "app.admin"
+        ]
       }
     },
     "/api/v1/sessions": {
@@ -28648,6 +29372,23 @@
               "default": false,
               "type": "boolean"
             }
+          },
+          {
+            "description": "Words of the title to look for.",
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "deprecated": true,
+            "description": "The earlier name of q.",
+            "in": "query",
+            "name": "query",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -28667,6 +29408,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       },
       "post": {
@@ -28711,6 +29455,9 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.write"
         ]
       }
     },
@@ -28756,6 +29503,9 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.write"
         ]
       },
       "get": {
@@ -28788,6 +29538,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       },
       "patch": {
@@ -28852,6 +29605,9 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.write"
         ]
       }
     },
@@ -28863,6 +29619,13 @@
             "in": "path",
             "name": "sessionId",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
             "schema": {
               "type": "string"
             }
@@ -29003,7 +29766,10 @@
             ]
           }
         ],
-        "summary": "Prepare automatic audiobook narration for current settings"
+        "summary": "Prepare automatic audiobook narration for current settings",
+        "x-required-scopes": [
+          "app.run"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/audiobook-segmentation-preview": {
@@ -29072,7 +29838,10 @@
             ]
           }
         ],
-        "summary": "Preview effective audiobook segmentation settings"
+        "summary": "Preview effective audiobook segmentation settings",
+        "x-required-scopes": [
+          "app.read"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/audiobook-setup": {
@@ -29131,7 +29900,10 @@
             ]
           }
         ],
-        "summary": "Inspect audiobook setup"
+        "summary": "Inspect audiobook setup",
+        "x-required-scopes": [
+          "app.read"
+        ]
       },
       "patch": {
         "description": "Atomically configure audiobook annotation/casting and document-optimization flags while preserving engine, references and delivery directions. The operation never starts synthesis.",
@@ -29211,7 +29983,10 @@
             ]
           }
         ],
-        "summary": "Configure audiobook voice mode"
+        "summary": "Configure audiobook voice mode",
+        "x-required-scopes": [
+          "app.write"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/bundle": {
@@ -29366,7 +30141,11 @@
             ]
           }
         ],
-        "summary": "Export a comparison of selected speech takes"
+        "summary": "Export a comparison of selected speech takes",
+        "x-required-scopes": [
+          "app.read",
+          "app.run"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/dispatch-runs": {
@@ -29379,6 +30158,15 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "minimum": 1,
+              "type": "integer"
             }
           }
         ],
@@ -29399,6 +30187,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       },
       "post": {
@@ -29451,6 +30242,9 @@
               "app.run"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.run"
         ]
       }
     },
@@ -29471,7 +30265,23 @@
           "200": {
             "description": "Document and subtitle revisions"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.read"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/export-audio": {
@@ -29736,7 +30546,10 @@
             ]
           }
         ],
-        "summary": "Audio version an export with no run chosen would use"
+        "summary": "Audio version an export with no run chosen would use",
+        "x-required-scopes": [
+          "app.read"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/forks": {
@@ -29793,6 +30606,9 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.write"
         ]
       }
     },
@@ -29857,6 +30673,9 @@
               "app.run"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.run"
         ]
       }
     },
@@ -29928,7 +30747,10 @@
             ]
           }
         ],
-        "summary": "Read character dictionary and cast"
+        "summary": "Read character dictionary and cast",
+        "x-required-scopes": [
+          "app.read"
+        ]
       },
       "put": {
         "description": "Session-scoped stable character identities and compatible voice bindings. Does not start analysis or synthesis. Writes require the current revision and explicit unlock IDs for protected identity changes.",
@@ -30007,7 +30829,10 @@
             ]
           }
         ],
-        "summary": "Save character dictionary and cast"
+        "summary": "Save character dictionary and cast",
+        "x-required-scopes": [
+          "app.write"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/generation-plan": {
@@ -30037,7 +30862,23 @@
           "201": {
             "description": "Generation plan created"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.write"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.write"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/generation-plan/history": {
@@ -30104,7 +30945,10 @@
             ]
           }
         ],
-        "summary": "List manual plan changes and one entry per automatic repair batch"
+        "summary": "List manual plan changes and one entry per automatic repair batch",
+        "x-required-scopes": [
+          "app.read"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/generation-plan/prepare": {
@@ -30174,6 +31018,9 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.write"
         ]
       }
     },
@@ -30249,7 +31096,10 @@
             ]
           }
         ],
-        "summary": "Inspect the individual checkpoints of an automatic repair batch"
+        "summary": "Inspect the individual checkpoints of an automatic repair batch",
+        "x-required-scopes": [
+          "app.read"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/generation-plan/repair-batches/{batchId}/undo": {
@@ -30322,7 +31172,10 @@
             ]
           }
         ],
-        "summary": "Restore the verified pre-repair state as one new plan revision without rewriting historical audio"
+        "summary": "Restore the verified pre-repair state as one new plan revision without rewriting historical audio",
+        "x-required-scopes": [
+          "app.write"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/generation-plan/review": {
@@ -30392,6 +31245,9 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.write"
         ]
       }
     },
@@ -30418,7 +31274,7 @@
             }
           },
           {
-            "description": "When true, skip audio-reuse inspection: reuse counts are null with audio_reuse_checked=false. Default full preserves the legacy payload.",
+            "description": "Accepted for older clients and ignored: the list is always short, with null reuse counts and audio_reuse_checked=false; use the single-revision detail for reuse counts.",
             "in": "query",
             "name": "summary",
             "schema": {
@@ -30462,6 +31318,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -30503,6 +31362,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -30573,6 +31435,9 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.write"
         ]
       }
     },
@@ -30632,6 +31497,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -30647,6 +31515,19 @@
               "maxLength": 200,
               "minLength": 8,
               "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "When full, return the whole lineage and segment ID maps; default returns changed entries only.",
+            "in": "query",
+            "name": "view",
+            "schema": {
+              "default": "summary",
+              "enum": [
+                "summary",
+                "full"
+              ],
               "type": "string"
             }
           },
@@ -30694,6 +31575,9 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.write"
         ]
       }
     },
@@ -30714,6 +31598,19 @@
             "name": "Idempotency-Key",
             "required": true,
             "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "When full, return the whole lineage and segment ID maps; default returns changed entries only.",
+            "in": "query",
+            "name": "view",
+            "schema": {
+              "default": "summary",
+              "enum": [
+                "summary",
+                "full"
+              ],
               "type": "string"
             }
           },
@@ -30753,6 +31650,9 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.write"
         ]
       }
     },
@@ -30824,7 +31724,10 @@
             ]
           }
         ],
-        "summary": "startGenerationRecast"
+        "summary": "startGenerationRecast",
+        "x-required-scopes": [
+          "app.write"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/generation-recast/preview": {
@@ -30885,7 +31788,10 @@
             ]
           }
         ],
-        "summary": "previewGenerationRecast"
+        "summary": "previewGenerationRecast",
+        "x-required-scopes": [
+          "app.read"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/generation-runs": {
@@ -30955,6 +31861,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       },
       "post": {
@@ -31006,7 +31915,23 @@
           "202": {
             "description": "Generation queued"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.run"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.run"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/generation-runs/preview": {
@@ -31036,7 +31961,23 @@
           "200": {
             "description": "Generation selection preview"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.run"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.run"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/generation-segments": {
@@ -31232,13 +32173,44 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Passages whose recording was checked with this result.",
+            "in": "query",
+            "name": "verification",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
           "200": {
             "description": "Cursor-paginated generation segments"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.read"
+        ]
       },
       "patch": {
         "operationId": "updateGenerationSegments",
@@ -31298,7 +32270,23 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.write"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.write"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/generation/summary": {
@@ -31348,190 +32336,9 @@
             ]
           }
         ],
-        "summary": "Compact active-plan counts and generation activity"
-      }
-    },
-    "/api/v1/sessions/{sessionId}/knowledge/{kind}": {
-      "get": {
-        "description": "Read saved knowledge under current project reading authority. An absent ledger returns empty content with null id and revision 0, without creating a row.",
-        "operationId": "getKnowledgeLedger",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "sessionId",
-            "required": true,
-            "schema": {
-              "maxLength": 36,
-              "minLength": 1,
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "kind",
-            "required": true,
-            "schema": {
-              "enum": [
-                "research",
-                "glossary"
-              ],
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "source_language",
-            "schema": {
-              "default": "auto",
-              "maxLength": 40,
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "target_language",
-            "schema": {
-              "default": "",
-              "maxLength": 40,
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/KnowledgeLedgerResponse"
-                }
-              }
-            },
-            "description": "Current ledger state"
-          },
-          "401": {
-            "description": "Authentication required"
-          },
-          "403": {
-            "description": "Current action authority required"
-          },
-          "404": {
-            "description": "Session or ledger unavailable"
-          },
-          "409": {
-            "description": "Current ledger revision changed"
-          },
-          "422": {
-            "description": "Invalid bounded request"
-          }
-        },
-        "security": [
-          {
-            "cookieAuth": []
-          },
-          {
-            "bearerToken": []
-          },
-          {
-            "nativeOAuth": [
-              "app.read"
-            ]
-          }
-        ],
+        "summary": "Compact active-plan counts and generation activity",
         "x-required-scopes": [
           "app.read"
-        ]
-      },
-      "post": {
-        "description": "Initialize an empty ledger once under current project editing authority. Repeating the same session/kind/language scope returns the existing row.",
-        "operationId": "initializeKnowledgeLedger",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "sessionId",
-            "required": true,
-            "schema": {
-              "maxLength": 36,
-              "minLength": 1,
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "kind",
-            "required": true,
-            "schema": {
-              "enum": [
-                "research",
-                "glossary"
-              ],
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/KnowledgeScope"
-              }
-            }
-          },
-          "required": false
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/KnowledgeLedgerResponse"
-                }
-              }
-            },
-            "description": "Current ledger state"
-          },
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/KnowledgeLedgerResponse"
-                }
-              }
-            },
-            "description": "Ledger initialized"
-          },
-          "401": {
-            "description": "Authentication required"
-          },
-          "403": {
-            "description": "Current action authority required"
-          },
-          "404": {
-            "description": "Session or ledger unavailable"
-          },
-          "409": {
-            "description": "Current ledger revision changed"
-          },
-          "422": {
-            "description": "Invalid bounded request"
-          }
-        },
-        "security": [
-          {
-            "cookieAuth": []
-          },
-          {
-            "bearerToken": []
-          },
-          {
-            "nativeOAuth": [
-              "app.read",
-              "app.write"
-            ]
-          }
-        ],
-        "x-required-scopes": [
-          "app.read",
-          "app.write"
         ]
       }
     },
@@ -31566,6 +32373,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       },
       "put": {
@@ -31633,6 +32443,9 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.write"
         ]
       }
     },
@@ -31646,6 +32459,15 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "minimum": 1,
+              "type": "integer"
             }
           }
         ],
@@ -31666,6 +32488,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       },
       "post": {
@@ -31718,6 +32543,9 @@
               "app.run"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.run"
         ]
       }
     },
@@ -31790,6 +32618,9 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.write"
         ]
       }
     },
@@ -31879,6 +32710,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -31937,6 +32771,9 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.write"
         ]
       }
     },
@@ -31992,6 +32829,9 @@
               "app.run"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.run"
         ]
       }
     },
@@ -32047,6 +32887,9 @@
               "app.run"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.run"
         ]
       }
     },
@@ -32067,7 +32910,23 @@
           "200": {
             "description": "Revisioned outcome plan"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.read"
+        ]
       },
       "put": {
         "operationId": "putOutcomePlan",
@@ -32075,6 +32934,15 @@
           {
             "in": "path",
             "name": "sessionId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The current revision of the outcome plan.",
+            "in": "header",
+            "name": "If-Match",
             "required": true,
             "schema": {
               "type": "string"
@@ -32095,7 +32963,23 @@
           "200": {
             "description": "Outcome plan saved"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.write"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.write"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/output-assemblies": {
@@ -32136,7 +33020,23 @@
           "202": {
             "description": "Output assembly queued"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.write"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.write"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/output-assemblies/latest": {
@@ -32156,7 +33056,23 @@
           "200": {
             "description": "Latest output assembly"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.read"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/output-mix-preview": {
@@ -32258,6 +33174,9 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.write"
         ]
       }
     },
@@ -32296,6 +33215,20 @@
             "description": "Session or source artifact not found"
           }
         },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read",
+              "app.run"
+            ]
+          }
+        ],
         "x-required-scopes": [
           "app.read",
           "app.run"
@@ -32409,7 +33342,10 @@
             ]
           }
         ],
-        "summary": "listPerformancePlans"
+        "summary": "listPerformancePlans",
+        "x-required-scopes": [
+          "app.read"
+        ]
       },
       "post": {
         "description": "Performance metadata never rewrites accepted speech text or creates audio. Adoption affects future synthesis only. Leased batches contain read-only semantic context.",
@@ -32509,7 +33445,10 @@
             ]
           }
         ],
-        "summary": "createPerformancePlan"
+        "summary": "createPerformancePlan",
+        "x-required-scopes": [
+          "app.run"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/performance-plans/{planId}": {
@@ -32646,7 +33585,10 @@
             ]
           }
         ],
-        "summary": "getPerformancePlan"
+        "summary": "getPerformancePlan",
+        "x-required-scopes": [
+          "app.read"
+        ]
       },
       "patch": {
         "description": "Performance metadata never rewrites accepted speech text or creates audio. Adoption affects future synthesis only. Leased batches contain read-only semantic context.",
@@ -32733,7 +33675,10 @@
             ]
           }
         ],
-        "summary": "editPerformancePlan"
+        "summary": "editPerformancePlan",
+        "x-required-scopes": [
+          "app.write"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/performance-plans/{planId}/adopt": {
@@ -32822,7 +33767,10 @@
             ]
           }
         ],
-        "summary": "adoptPerformancePlan"
+        "summary": "adoptPerformancePlan",
+        "x-required-scopes": [
+          "app.write"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/performance-plans/{planId}/analyse": {
@@ -32901,7 +33849,10 @@
             ]
           }
         ],
-        "summary": "analysePerformancePlan"
+        "summary": "analysePerformancePlan",
+        "x-required-scopes": [
+          "app.run"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/performance-plans/{planId}/batches/{batchId}/release": {
@@ -32998,7 +33949,10 @@
             ]
           }
         ],
-        "summary": "releasePerformanceBatch"
+        "summary": "releasePerformanceBatch",
+        "x-required-scopes": [
+          "app.run"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/performance-plans/{planId}/batches/{batchId}/renew": {
@@ -33095,7 +34049,10 @@
             ]
           }
         ],
-        "summary": "renewPerformanceBatch"
+        "summary": "renewPerformanceBatch",
+        "x-required-scopes": [
+          "app.run"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/performance-plans/{planId}/batches/{batchId}/submit": {
@@ -33192,7 +34149,10 @@
             ]
           }
         ],
-        "summary": "submitPerformanceBatch"
+        "summary": "submitPerformanceBatch",
+        "x-required-scopes": [
+          "app.run"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/performance-plans/{planId}/claim": {
@@ -33281,7 +34241,10 @@
             ]
           }
         ],
-        "summary": "claimPerformanceBatch"
+        "summary": "claimPerformanceBatch",
+        "x-required-scopes": [
+          "app.run"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/performance-plans/{planId}/preview": {
@@ -33360,7 +34323,10 @@
             ]
           }
         ],
-        "summary": "previewPerformancePlan"
+        "summary": "previewPerformancePlan",
+        "x-required-scopes": [
+          "app.read"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/project-folders": {
@@ -33433,6 +34399,9 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.write"
         ]
       }
     },
@@ -33500,7 +34469,10 @@
             ]
           }
         ],
-        "summary": "Permanently remove a trashed session"
+        "summary": "Permanently remove a trashed session",
+        "x-required-scopes": [
+          "app.write"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/purge-admissions": {
@@ -33576,7 +34548,10 @@
             ]
           }
         ],
-        "summary": "admitSessionPurge"
+        "summary": "admitSessionPurge",
+        "x-required-scopes": [
+          "app.write"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/purge-inspections": {
@@ -33652,7 +34627,10 @@
             ]
           }
         ],
-        "summary": "admitSessionPurgeInspection"
+        "summary": "admitSessionPurgeInspection",
+        "x-required-scopes": [
+          "app.read"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/purge-preview": {
@@ -33709,7 +34687,10 @@
             ]
           }
         ],
-        "summary": "Manager preview of removal of a trashed session"
+        "summary": "Manager preview of removal of a trashed session",
+        "x-required-scopes": [
+          "app.read"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/reindex": {
@@ -33729,7 +34710,23 @@
           "200": {
             "description": "Reconciliation report"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.write"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.write"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/restore": {
@@ -33770,6 +34767,9 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.write"
         ]
       }
     },
@@ -33790,7 +34790,23 @@
           "200": {
             "description": "Immutable effective settings snapshot"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.write"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.write"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/settings/{section}": {
@@ -33831,6 +34847,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       },
       "patch": {
@@ -33899,6 +34918,9 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.write"
         ]
       },
       "put": {
@@ -33967,6 +34989,9 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.write"
         ]
       }
     },
@@ -34052,6 +35077,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -34127,6 +35155,9 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.write"
         ]
       }
     },
@@ -34209,6 +35240,9 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.write"
         ]
       },
       "patch": {
@@ -34290,6 +35324,9 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.write"
         ]
       }
     },
@@ -34353,6 +35390,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -34428,6 +35468,9 @@
               "app.run"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.run"
         ]
       }
     },
@@ -34503,6 +35546,9 @@
               "app.run"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.run"
         ]
       }
     },
@@ -34578,6 +35624,9 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.write"
         ]
       }
     },
@@ -34591,6 +35640,15 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "minimum": 1,
+              "type": "integer"
             }
           }
         ],
@@ -34611,6 +35669,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       },
       "post": {
@@ -34663,6 +35724,9 @@
               "app.run"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.run"
         ]
       }
     },
@@ -34683,7 +35747,23 @@
           "200": {
             "description": "Session source attachments"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.read"
+        ]
       },
       "post": {
         "operationId": "attachSessionSource",
@@ -34743,6 +35823,9 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.write"
         ]
       }
     },
@@ -34823,6 +35906,9 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.write"
         ]
       }
     },
@@ -34868,6 +35954,11 @@
               "app.run"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read",
+          "app.write",
+          "app.run"
         ]
       }
     },
@@ -34938,6 +36029,9 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.write"
         ]
       }
     },
@@ -34998,6 +36092,9 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.write"
         ]
       }
     },
@@ -35068,6 +36165,9 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.write"
         ]
       }
     },
@@ -35113,6 +36213,11 @@
               "app.run"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read",
+          "app.write",
+          "app.run"
         ]
       }
     },
@@ -35183,6 +36288,9 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.write"
         ]
       }
     },
@@ -35233,6 +36341,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -35278,6 +36389,11 @@
               "app.run"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read",
+          "app.write",
+          "app.run"
         ]
       }
     },
@@ -35354,6 +36470,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -35424,6 +36543,9 @@
               "app.run"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.run"
         ]
       }
     },
@@ -35465,6 +36587,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -35516,6 +36641,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -35578,6 +36706,9 @@
               "app.run"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.run"
         ]
       }
     },
@@ -35600,13 +36731,38 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The current revision of the attachment.",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
           "204": {
             "description": "Source detached"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.write"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.write"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/speech-optimization-dispatch-runs": {
@@ -35619,6 +36775,15 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "minimum": 1,
+              "type": "integer"
             }
           }
         ],
@@ -35639,6 +36804,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       },
       "post": {
@@ -35691,6 +36859,9 @@
               "app.run"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.run"
         ]
       }
     },
@@ -35760,7 +36931,10 @@
             ]
           }
         ],
-        "summary": "Preview a speech-plan segment"
+        "summary": "Preview a speech-plan segment",
+        "x-required-scopes": [
+          "app.read"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/speech-plan/selection": {
@@ -35839,7 +37013,10 @@
             ]
           }
         ],
-        "summary": "Apply a reviewed direct speech-selection edit"
+        "summary": "Apply a reviewed direct speech-selection edit",
+        "x-required-scopes": [
+          "app.write"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/speech-plan/selection-batch": {
@@ -35918,7 +37095,10 @@
             ]
           }
         ],
-        "summary": "Apply an atomic speech selection batch"
+        "summary": "Apply an atomic speech selection batch",
+        "x-required-scopes": [
+          "app.write"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/speech-plan/selection-batch-preview": {
@@ -35987,7 +37167,10 @@
             ]
           }
         ],
-        "summary": "Preview an atomic speech selection batch"
+        "summary": "Preview an atomic speech selection batch",
+        "x-required-scopes": [
+          "app.read"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/speech-plan/selection-context": {
@@ -36031,6 +37214,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -36100,7 +37286,10 @@
             ]
           }
         ],
-        "summary": "Preview a direct speech-selection edit"
+        "summary": "Preview a direct speech-selection edit",
+        "x-required-scopes": [
+          "app.read"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/stages/{stageKey}/artifacts": {
@@ -36150,7 +37339,23 @@
           "200": {
             "description": "Stage artifact history page"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.read"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/stages/{stageKey}/artifacts/{artifactId}": {
@@ -36204,6 +37409,9 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.write"
         ]
       }
     },
@@ -36245,7 +37453,23 @@
           "200": {
             "description": "Rerun lineage impact"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.read"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/stages/{stageKey}/run": {
@@ -36284,7 +37508,23 @@
           "202": {
             "description": "Queued"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.run"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.run"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/stages/{stageKey}/selection": {
@@ -36350,6 +37590,9 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.write"
         ]
       }
     },
@@ -36378,7 +37621,23 @@
           "200": {
             "description": "Prerequisite settings changed since the stored artifacts were created"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.read"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/subtitle-evidence": {
@@ -36429,6 +37688,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       },
       "post": {
@@ -36608,7 +37870,23 @@
           "200": {
             "description": "Aligned subtitle revisions"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.read"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/subtitles/catalog": {
@@ -36628,7 +37906,23 @@
           "200": {
             "description": "Reviewable subtitle artifact catalog"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.read"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/subtitles/review": {
@@ -36666,7 +37960,23 @@
           "422": {
             "description": "Invalid artifact selection"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.read"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/subtitles/split-boundaries": {
@@ -36718,6 +38028,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -36786,6 +38099,9 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.write"
         ]
       }
     },
@@ -36838,7 +38154,23 @@
           "409": {
             "description": "Revision conflict"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.write"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.write"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/transcription-readiness": {
@@ -37140,6 +38472,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       },
       "post": {
@@ -37222,6 +38557,9 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.write"
         ]
       }
     },
@@ -37278,7 +38616,10 @@
             ]
           }
         ],
-        "summary": "Inspect session voice mode"
+        "summary": "Inspect session voice mode",
+        "x-required-scopes": [
+          "app.read"
+        ]
       },
       "patch": {
         "description": "Atomically select single-voice or multi-voice rendering for an audiobook or voiceover session. This changes only casting mode and the strict-rendering adoption marker; it does not change text preparation, speaker labels, or speech-performance settings. The operation never starts synthesis.",
@@ -37358,7 +38699,10 @@
             ]
           }
         ],
-        "summary": "Configure session voice mode"
+        "summary": "Configure session voice mode",
+        "x-required-scopes": [
+          "app.write"
+        ]
       }
     },
     "/api/v1/sessions/{sessionId}/workflow": {
@@ -37404,6 +38748,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -37446,6 +38793,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       },
       "put": {
@@ -37506,6 +38856,9 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.write"
         ]
       }
     },
@@ -37568,6 +38921,9 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.write"
         ]
       }
     },
@@ -37608,13 +38964,14 @@
           },
           {
             "nativeOAuth": [
-              "app.run"
+              "app.run",
+              "app.read"
             ]
           }
         ],
         "x-required-scopes": [
-          "app.read",
-          "app.run"
+          "app.run",
+          "app.read"
         ]
       }
     },
@@ -37684,6 +39041,15 @@
             "in": "path",
             "name": "settingKey",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The current revision of the setting.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -38107,6 +39473,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -38699,6 +40068,9 @@
               "app.run"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.run"
         ]
       }
     },
@@ -38753,6 +40125,9 @@
               "app.run"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.run"
         ]
       }
     },
@@ -38807,6 +40182,9 @@
               "app.run"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.run"
         ]
       }
     },
@@ -38878,6 +40256,9 @@
               "app.run"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.run"
         ]
       }
     },
@@ -38911,6 +40292,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -38972,6 +40356,9 @@
               "app.run"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.run"
         ]
       }
     },
@@ -39034,6 +40421,9 @@
               "app.run"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.run"
         ]
       }
     },
@@ -39090,6 +40480,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -39104,13 +40497,38 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The current revision of the source.",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
           "200": {
             "description": "Source asset moved to trash"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.write"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.write"
+        ]
       },
       "patch": {
         "operationId": "updateSourceAsset",
@@ -39118,6 +40536,15 @@
           {
             "in": "path",
             "name": "sourceAssetId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The current revision of the source.",
+            "in": "header",
+            "name": "If-Match",
             "required": true,
             "schema": {
               "type": "string"
@@ -39138,7 +40565,23 @@
           "200": {
             "description": "Source asset updated"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.write"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.write"
+        ]
       }
     },
     "/api/v1/sources/{sourceAssetId}/references": {
@@ -39190,6 +40633,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -39204,13 +40650,38 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The current revision of the source.",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
           "200": {
             "description": "Source asset restored"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.write"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.write"
+        ]
       }
     },
     "/api/v1/speech-optimization-dispatch-batches/{batchId}/release": {
@@ -39264,6 +40735,9 @@
               "app.run"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.run"
         ]
       }
     },
@@ -39318,6 +40792,9 @@
               "app.run"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.run"
         ]
       }
     },
@@ -39389,6 +40866,9 @@
               "app.run"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.run"
         ]
       }
     },
@@ -39422,6 +40902,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -39483,6 +40966,9 @@
               "app.run"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.run"
         ]
       }
     },
@@ -39545,6 +41031,9 @@
               "app.run"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.run"
         ]
       }
     },
@@ -39604,6 +41093,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -39640,6 +41132,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -39670,6 +41165,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -39864,6 +41362,13 @@
               "minLength": 8,
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "format",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -39954,6 +41459,9 @@
               "app.run"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.run"
         ]
       }
     },
@@ -40011,6 +41519,9 @@
               "app.run"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.run"
         ]
       },
       "get": {
@@ -40087,6 +41598,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -40143,6 +41657,9 @@
               "app.run"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.run"
         ]
       }
     },
@@ -40220,6 +41737,9 @@
               "app.run"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.run"
         ]
       }
     },
@@ -40315,6 +41835,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -40381,6 +41904,9 @@
               "app.run"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.run"
         ]
       }
     },
@@ -40443,6 +41969,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       },
       "post": {
@@ -40518,6 +42047,10 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read",
+          "app.write"
         ]
       }
     },
@@ -40603,6 +42136,10 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read",
+          "app.write"
         ]
       }
     },
@@ -40665,6 +42202,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -40746,6 +42286,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       },
       "post": {
@@ -40861,6 +42404,10 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read",
+          "app.write"
         ]
       }
     },
@@ -40931,6 +42478,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -40977,6 +42527,11 @@
           },
           {
             "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read"
+            ]
           }
         ],
         "x-required-scopes": [
@@ -41047,6 +42602,13 @@
           },
           {
             "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read",
+              "app.write",
+              "app.cancel"
+            ]
           }
         ],
         "x-required-scopes": [
@@ -41119,6 +42681,13 @@
           },
           {
             "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read",
+              "app.write",
+              "app.run"
+            ]
           }
         ],
         "x-required-scopes": [
@@ -41188,6 +42757,13 @@
           },
           {
             "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read",
+              "app.write",
+              "app.run"
+            ]
           }
         ],
         "x-required-scopes": [
@@ -41228,6 +42804,11 @@
           },
           {
             "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read"
+            ]
           }
         ],
         "x-required-scopes": [
@@ -41298,6 +42879,12 @@
           },
           {
             "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read",
+              "app.run"
+            ]
           }
         ],
         "x-required-scopes": [
@@ -41367,6 +42954,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       },
       "patch": {
@@ -41435,6 +43025,9 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.write"
         ]
       }
     },
@@ -41505,6 +43098,9 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.write"
         ]
       }
     },
@@ -41571,6 +43167,12 @@
           },
           {
             "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read",
+              "app.run"
+            ]
           }
         ],
         "x-required-scopes": [
@@ -41654,6 +43256,9 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.write"
         ]
       }
     },
@@ -41724,6 +43329,9 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.write"
         ]
       }
     },
@@ -41789,7 +43397,23 @@
           "201": {
             "description": "Uploaded"
           }
-        }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.write"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.write"
+        ]
       }
     },
     "/api/v1/uploads/init": {
@@ -41832,6 +43456,9 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.write"
         ]
       }
     },
@@ -41865,6 +43492,9 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.write"
         ]
       },
       "get": {
@@ -41896,6 +43526,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -41938,6 +43571,9 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.write"
         ]
       }
     },
@@ -41971,6 +43607,9 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.write"
         ]
       }
     },
@@ -42287,6 +43926,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -42371,6 +44013,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -42454,6 +44099,10 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read",
+          "app.write"
         ]
       }
     },
@@ -42524,6 +44173,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       },
       "post": {
@@ -42605,6 +44257,10 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read",
+          "app.write"
         ]
       }
     },
@@ -42696,6 +44352,10 @@
               "app.write"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read",
+          "app.write"
         ]
       }
     },
@@ -42750,6 +44410,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       },
       "post": {
@@ -43858,6 +45521,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The current revision of the voice.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -43898,6 +45570,41 @@
     "/api/v1/work": {
       "get": {
         "operationId": "listWork",
+        "parameters": [
+          {
+            "description": "Only the work of this project.",
+            "in": "query",
+            "name": "session_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only these kinds, with commas between them or repeated.",
+            "in": "query",
+            "name": "kind",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only these states, with commas between them or repeated.",
+            "in": "query",
+            "name": "state",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Payload-free durable work projections"
@@ -43915,6 +45622,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -43955,6 +45665,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -44005,6 +45718,9 @@
               "app.cancel"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.cancel"
         ]
       }
     },
@@ -44018,6 +45734,24 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "description": "Only events later than this one.",
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 200,
+              "minimum": 1,
+              "type": "integer"
             }
           }
         ],
@@ -44045,6 +45779,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -44078,6 +45815,9 @@
               "app.read"
             ]
           }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -44131,13 +45871,14 @@
           },
           {
             "nativeOAuth": [
-              "app.run"
+              "app.run",
+              "app.read"
             ]
           }
         ],
         "x-required-scopes": [
-          "app.read",
-          "app.run"
+          "app.run",
+          "app.read"
         ]
       }
     },

@@ -14,29 +14,32 @@ import numpy as np
 from pydub import AudioSegment
 from pydub.generators import Sine
 
-from pandrator.web import audio_assembly
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.audio_assembly import (
+from pandrator.logic.media import audio_assembly
+from pandrator.logic.media.audio_assembly import (
     STREAMING_BACKEND,
     AudioAssemblyCancelled,
     AudioAssemblyPart,
     assemble_audio_plan,
     build_audio_assembly_plan,
 )
-from pandrator.web.database import Database
-from pandrator.web.media_process import (
+from pandrator.logic.media.media_process import (
     MediaProcessCancelled,
     find_first_audible_seconds,
     run_media_process,
 )
-from pandrator.web.sessions import SessionService
-from pandrator.web.trailing_breath import apply_tail, detect_tail
-from pandrator.web.waveform import generate_waveform_peaks
-from pandrator.web.workflow_handlers import WorkflowHandlers
+from pandrator.logic.media.trailing_breath import apply_tail, detect_tail
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.artifacts.waveform import generate_waveform_peaks
+from pandrator.web.db.database import Database
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import prepare_web_test_data_root
 
 
-@unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg qualification requires ffmpeg and ffprobe")
+@unittest.skipUnless(
+    shutil.which("ffmpeg") and shutil.which("ffprobe"),
+    "FFmpeg qualification requires ffmpeg and ffprobe",
+)
 class StreamingAudioAssemblyTests(unittest.TestCase):
     def test_plan_contains_metadata_only_and_resolves_chapter_starts(self):
         plan = build_audio_assembly_plan(
@@ -52,7 +55,13 @@ class StreamingAudioAssemblyTests(unittest.TestCase):
 
         self.assertEqual(350, plan.expected_duration_ms)
         self.assertTrue(all(isinstance(part.path, Path) for part in plan.parts))
-        self.assertFalse(any(isinstance(value, AudioSegment) for part in plan.parts for value in vars(part).values()))
+        self.assertFalse(
+            any(
+                isinstance(value, AudioSegment)
+                for part in plan.parts
+                for value in vars(part).values()
+            )
+        )
 
     def test_mixed_codecs_rates_fades_chapters_and_long_paths_stream_correctly(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -61,7 +70,9 @@ class StreamingAudioAssemblyTests(unittest.TestCase):
             long_folder.mkdir()
             first = long_folder / "first take.wav"
             second = long_folder / "second take.mp3"
-            Sine(440, sample_rate=22050).to_audio_segment(duration=160).export(first, format="wav").close()
+            Sine(440, sample_rate=22050).to_audio_segment(duration=160).export(
+                first, format="wav"
+            ).close()
             (
                 Sine(660, sample_rate=44100)
                 .to_audio_segment(duration=200)
@@ -139,11 +150,16 @@ class StreamingAudioAssemblyTests(unittest.TestCase):
                     channels=channels,
                 )
                 audio_assembly._normalize_part(
-                    plan.parts[0], root / "ffmpeg.wav", plan.encoding,
-                    ffmpeg_executable="ffmpeg", cancel_event=None,
+                    plan.parts[0],
+                    root / "ffmpeg.wav",
+                    plan.encoding,
+                    ffmpeg_executable="ffmpeg",
+                    cancel_event=None,
                 )
                 with mock.patch.object(
-                    audio_assembly, "run_media_process", side_effect=AssertionError("FFmpeg started")
+                    audio_assembly,
+                    "run_media_process",
+                    side_effect=AssertionError("FFmpeg started"),
                 ):
                     assemble_audio_plan(plan, root / "out.wav")
                 with (
@@ -197,10 +213,14 @@ class StreamingAudioAssemblyTests(unittest.TestCase):
                     channels=1,
                 )
                 with mock.patch.object(
-                    audio_assembly, "run_media_process", side_effect=AssertionError("FFmpeg started")
+                    audio_assembly,
+                    "run_media_process",
+                    side_effect=AssertionError("FFmpeg started"),
                 ):
                     direct = assemble_audio_plan(plan, root / "direct.wav")
-                with mock.patch.object(audio_assembly, "_copy_direct_pcm_wav", side_effect=through_ffmpeg):
+                with mock.patch.object(
+                    audio_assembly, "_copy_direct_pcm_wav", side_effect=through_ffmpeg
+                ):
                     reference = assemble_audio_plan(plan, root / "ffmpeg.wav")
                 if found:
                     self.assertIsNotNone(direct.breath_ranges[0])
@@ -211,7 +231,8 @@ class StreamingAudioAssemblyTests(unittest.TestCase):
                 ):
                     self.assertEqual(expected.getnframes(), result.getnframes())
                     self.assertTrue(
-                        expected.readframes(expected.getnframes()) == result.readframes(result.getnframes())
+                        expected.readframes(expected.getnframes())
+                        == result.readframes(result.getnframes())
                     )
 
     def test_streaming_encoder_supports_every_output_container(self):
@@ -316,6 +337,7 @@ class StreamingAudioAssemblyTests(unittest.TestCase):
             self.assertFalse(destination.exists())
             self.assertEqual([], list(root.glob(".assembly-stream-*")))
 
+
 class MediaCancellationTests(unittest.TestCase):
     def test_cancellable_process_stops_promptly(self):
         canceled = threading.Event()
@@ -347,7 +369,10 @@ class MediaCancellationTests(unittest.TestCase):
         self.assertLess(start, 0.7)
 
 
-@unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg qualification requires ffmpeg and ffprobe")
+@unittest.skipUnless(
+    shutil.which("ffmpeg") and shutil.which("ffprobe"),
+    "FFmpeg qualification requires ffmpeg and ffprobe",
+)
 class BoundedWaveformTests(unittest.TestCase):
     def test_long_stereo_waveform_memory_tracks_resolution(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -412,7 +437,10 @@ class BoundedWaveformTests(unittest.TestCase):
             self.assertEqual([], list(root.glob(".waveform-*")))
 
 
-@unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg qualification requires ffmpeg and ffprobe")
+@unittest.skipUnless(
+    shutil.which("ffmpeg") and shutil.which("ffprobe"),
+    "FFmpeg qualification requires ffmpeg and ffprobe",
+)
 class WaveformHandlerTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -505,7 +533,9 @@ class TrailingBreathTests(unittest.TestCase):
             with wave.open(str(source), "wb") as writer:
                 writer.setparams((2, 2, rate, 0, "NONE", ""))
                 writer.writeframes(pcm)
-            with mock.patch.object(inspect_trailing_breaths, "detect_tail", return_value=(5000, 10000)):
+            with mock.patch.object(
+                inspect_trailing_breaths, "detect_tail", return_value=(5000, 10000)
+            ):
                 result = inspect_trailing_breaths.inspect_take(source, Path(folder), 1)
             with wave.open(result["comparison"], "rb") as reader:
                 reader.setpos(rate + rate // 2)
@@ -520,14 +550,18 @@ class TrailingBreathTests(unittest.TestCase):
                 noise = np.random.default_rng(73).normal(size=t.size)
                 bursts = np.convolve(noise, [75, 120, 75], mode="same") * np.sin(4 * np.pi * t) ** 2
                 take = np.concatenate([voice, pause, bursts, pause]).astype("<i2").tobytes()
-                for clean in (take[:100], take[: 2 * voice.size], take[: 2 * (voice.size + pause.size)]):
+                for clean in (
+                    take[:100],
+                    take[: 2 * voice.size],
+                    take[: 2 * (voice.size + pause.size)],
+                ):
                     self.assertIsNone(detect_tail(clean, rate, 1))
                 bounds = detect_tail(take, rate, 1)
                 assert bounds is not None
                 result = apply_tail(take, rate, 1, bounds)
                 self.assertEqual(len(result), len(take))
                 self.assertEqual(result[: 2 * voice.size], take[: 2 * voice.size])
-                self.assertFalse(any(result[round(1.6 * rate):]))
+                self.assertFalse(any(result[round(1.6 * rate) :]))
 
     def test_isolated_noise_and_protected_endings(self):
         rate = 24000
@@ -600,7 +634,7 @@ class TrailingBreathTests(unittest.TestCase):
         np.testing.assert_array_equal(actual[340:660], 0)
         np.testing.assert_array_equal(actual, actual[::-1])
         cut = apply_tail(frames.tobytes(), 24000, 2, (100, 1000), ends_at_eof=True)
-        self.assertFalse(any(cut[340 * 4:]))
+        self.assertFalse(any(cut[340 * 4 :]))
 
 
 if __name__ == "__main__":

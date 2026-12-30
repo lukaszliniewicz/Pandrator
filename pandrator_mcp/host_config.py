@@ -121,8 +121,7 @@ def _validated_name(value: str) -> str:
     name = str(value or "").strip()
     if not _SERVER_NAME.fullmatch(name):
         raise ValueError(
-            "Host server names must contain 1-120 letters, numbers, "
-            "dots, underscores, or hyphens."
+            "Host server names must contain 1-120 letters, numbers, dots, underscores, or hyphens."
         )
     return name
 
@@ -166,12 +165,8 @@ def render_host_config(
 
     program = _program(host)
     if "stdio" not in program.transports:
-        raise ValueError(
-            f"{program.name} does not support a program started over standard input."
-        )
-    selected_name = _validated_name(
-        server_name or f"pandrator-{target}"
-    )
+        raise ValueError(f"{program.name} does not support a program started over standard input.")
+    selected_name = _validated_name(server_name or f"pandrator-{target}")
     command, arguments = _stdio_command(
         target=target,
         configuration_path=configuration_path,
@@ -181,10 +176,7 @@ def render_host_config(
     if host == "codex":
         quoted_name = json.dumps(selected_name, ensure_ascii=False)
         quoted_command = json.dumps(command, ensure_ascii=False)
-        quoted_arguments = ", ".join(
-            json.dumps(item, ensure_ascii=False)
-            for item in arguments
-        )
+        quoted_arguments = ", ".join(json.dumps(item, ensure_ascii=False) for item in arguments)
         content = (
             f"[mcp_servers.{quoted_name}]\n"
             f"command = {quoted_command}\n"
@@ -255,8 +247,7 @@ def render_http_host_config(
     program = _program(host)
     if "http" not in program.transports:
         raise ValueError(
-            f"{program.name} does not support a remote server address in its "
-            "configuration file."
+            f"{program.name} does not support a remote server address in its configuration file."
         )
     selected_name = _validated_name(server_name)
     selected_endpoint = str(endpoint or "").strip().rstrip("/")
@@ -270,9 +261,7 @@ def render_http_host_config(
         or parsed.query
         or parsed.fragment
     ):
-        raise ValueError(
-            "Managed MCP host configuration requires the loopback HTTP /mcp endpoint."
-        )
+        raise ValueError("Managed MCP host configuration requires the loopback HTTP /mcp endpoint.")
     token = str(bearer_token or "").strip()
     if len(token) < 43 or len(token) > 4096 or any(character.isspace() for character in token):
         raise ValueError("The managed MCP bearer credential is invalid.")

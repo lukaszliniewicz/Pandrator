@@ -155,19 +155,14 @@ class OrchestrationToolTests(unittest.TestCase):
         self.assertNotIn("current_stages", compact.result)
         self.assertEqual(standard.next_actions, compact.next_actions)
         self.assertEqual(standard.result["next_action"], compact.result["next_action"])
-        for lean, full in zip(
-            compact.result["phases"], standard.result["phases"], strict=True
-        ):
+        for lean, full in zip(compact.result["phases"], standard.result["phases"], strict=True):
             if lean["mode"] == "passive":
                 self.assertEqual(full["create_arguments"], lean["create_arguments"])
                 self.assertEqual(full["create_tool"], lean["create_tool"])
-                self.assertEqual(
-                    {"packet_format": "compact"}, lean["loop"]["claim_arguments"]
-                )
+                self.assertEqual({"packet_format": "compact"}, lean["loop"]["claim_arguments"])
                 self.assertEqual(
                     full["loop"],
-                    {key: value for key, value in lean["loop"].items()
-                     if key != "claim_arguments"},
+                    {key: value for key, value in lean["loop"].items() if key != "claim_arguments"},
                 )
                 self.assertNotIn("arguments", lean)
                 self.assertNotIn("create", lean)
@@ -175,6 +170,7 @@ class OrchestrationToolTests(unittest.TestCase):
                 self.assertEqual(full["arguments"], lean["arguments"])
                 self.assertEqual(full["execute"], lean["execute"])
                 self.assertNotIn("plan_arguments", lean)
+
         def serialize(result):
             return json.dumps(result, ensure_ascii=False).encode("utf-8")
 
@@ -184,11 +180,17 @@ class OrchestrationToolTests(unittest.TestCase):
         application = _Application()
         runtime = SimpleNamespace(require_application=lambda: application)
         arguments = PlanOrchestratedWorkflowInput(
-            session_id="session-1", goal="Prepare speech", passive_stages=("speech_optimization",),
-            overrides={"text": {
-                "context_before": 0, "context_after": 0, "include_timing": False,
-                "char_limit": 30_000,
-            }},
+            session_id="session-1",
+            goal="Prepare speech",
+            passive_stages=("speech_optimization",),
+            overrides={
+                "text": {
+                    "context_before": 0,
+                    "context_after": 0,
+                    "include_timing": False,
+                    "char_limit": 30_000,
+                }
+            },
         )
         compact = plan_orchestrated_workflow(runtime, arguments)
         packet = compact.result["phases"][0]["create_arguments"]
@@ -246,9 +248,7 @@ class OrchestrationToolTests(unittest.TestCase):
             final["arguments"]["overrides"]["output"],
         )
         self.assertNotIn(("plan", "session-1"), application.calls)
-        self.assertIn(
-            "not an immutable execution snapshot", outcome.result["immutability"]
-        )
+        self.assertIn("not an immutable execution snapshot", outcome.result["immutability"])
 
     def test_an_export_of_new_speech_after_passive_stages_is_refused_up_front(self):
         def plan(application, **fields):
@@ -261,13 +261,25 @@ class OrchestrationToolTests(unittest.TestCase):
 
         refused = (
             ("voiceover", {"passive_stages": ("translation",), "audio_mode": "dubbing_only"}, None),
-            ("voiceover", {"passive_stages": ("correction",), "audio_mode": "mixed", "export_mode": "audio"}, None),
+            (
+                "voiceover",
+                {"passive_stages": ("correction",), "audio_mode": "mixed", "export_mode": "audio"},
+                None,
+            ),
             # No audio mode given: the project's saved one decides.
             ("voiceover", {"passive_stages": ("translation",)}, "dubbed"),
-            ("audiobook", {"passive_stages": ("speech_optimization",), "export_mode": "audio"}, None),
+            (
+                "audiobook",
+                {"passive_stages": ("speech_optimization",), "export_mode": "audio"},
+                None,
+            ),
             # Flat override keys win over the saved mode, the output section
             # and the typed arguments, as in the application's plan.
-            ("voiceover", {"passive_stages": ("translation",), "overrides": {"audio_mode": "mixed"}}, "preserve"),
+            (
+                "voiceover",
+                {"passive_stages": ("translation",), "overrides": {"audio_mode": "mixed"}},
+                "preserve",
+            ),
             (
                 "voiceover",
                 {
@@ -296,25 +308,47 @@ class OrchestrationToolTests(unittest.TestCase):
                 with self.assertRaises(PandratorMcpError) as captured:
                     plan(application, **fields)
                 self.assertEqual("validation_error", captured.exception.code)
-                self.assertEqual(
-                    "export_excludes_generation", captured.exception.details["reason"]
-                )
+                self.assertEqual("export_excludes_generation", captured.exception.details["reason"])
                 self.assertIn("generation_run_id", str(captured.exception))
                 # Refused before any passive stage's packet was resolved.
                 self.assertFalse(
-                    [call for call in application.calls if call[0] == "settings" and call[2] != "output"]
+                    [
+                        call
+                        for call in application.calls
+                        if call[0] == "settings" and call[2] != "output"
+                    ]
                 )
 
         allowed = (
             ("voiceover", {"passive_stages": ("translation",), "audio_mode": "preserve"}, None),
             ("voiceover", {"passive_stages": ("translation",)}, "source"),
             ("voiceover", {"passive_stages": ("translation",)}, None),
-            ("voiceover", {"passive_stages": ("translation",), "audio_mode": "dubbing_only", "final_stage": "generate_audio"}, None),
+            (
+                "voiceover",
+                {
+                    "passive_stages": ("translation",),
+                    "audio_mode": "dubbing_only",
+                    "final_stage": "generate_audio",
+                },
+                None,
+            ),
             # Without passive stages the final plan is the first step, so the
             # application's own refusal costs nothing.
             ("voiceover", {"audio_mode": "dubbing_only"}, None),
-            ("voiceover", {"passive_stages": ("translation",), "audio_mode": "dubbing_only", "export_mode": "subtitles"}, None),
-            ("voiceover", {"passive_stages": ("translation",), "overrides": {"audio_mode": "preserve"}}, "mixed"),
+            (
+                "voiceover",
+                {
+                    "passive_stages": ("translation",),
+                    "audio_mode": "dubbing_only",
+                    "export_mode": "subtitles",
+                },
+                None,
+            ),
+            (
+                "voiceover",
+                {"passive_stages": ("translation",), "overrides": {"audio_mode": "preserve"}},
+                "mixed",
+            ),
             (
                 "voiceover",
                 {
@@ -335,7 +369,11 @@ class OrchestrationToolTests(unittest.TestCase):
             ),
             # An explicit blank mode is the application's to refuse, not a
             # reason to read the saved one.
-            ("voiceover", {"passive_stages": ("translation",), "overrides": {"output": {"audio_mode": ""}}}, "mixed"),
+            (
+                "voiceover",
+                {"passive_stages": ("translation",), "overrides": {"output": {"audio_mode": ""}}},
+                "mixed",
+            ),
         )
         for workflow_kind, fields, saved_audio_mode in allowed:
             with self.subTest(workflow_kind=workflow_kind, fields=fields, saved=saved_audio_mode):
@@ -350,7 +388,7 @@ class OrchestrationToolTests(unittest.TestCase):
     def test_the_export_rule_matches_the_application(self):
         from itertools import product
 
-        from pandrator.web.export_contract import export_uses_generated_audio
+        from pandrator.web.subtitles.export_contract import export_uses_generated_audio
         from pandrator_mcp.tools.workflow import _export_uses_generated_audio
 
         for workflow_kind, export_mode, audio_mode, run_id in product(
@@ -360,7 +398,9 @@ class OrchestrationToolTests(unittest.TestCase):
             (None, "run-1"),
         ):
             settings = {
-                "export_mode": export_mode, "audio_mode": audio_mode, "generation_run_id": run_id,
+                "export_mode": export_mode,
+                "audio_mode": audio_mode,
+                "generation_run_id": run_id,
             }
             with self.subTest(**settings, workflow_kind=workflow_kind):
                 try:
@@ -378,31 +418,37 @@ class OrchestrationToolTests(unittest.TestCase):
         omitted = plan_orchestrated_workflow(
             runtime,
             PlanOrchestratedWorkflowInput(
-                session_id="session-1", goal="Export existing media",
+                session_id="session-1",
+                goal="Export existing media",
             ),
         ).result["phases"][0]["arguments"]["overrides"]["output"]
         self.assertNotIn("audio_mode", omitted)
         supplied = plan_orchestrated_workflow(
             runtime,
             PlanOrchestratedWorkflowInput(
-                session_id="session-1", goal="Export existing media",
+                session_id="session-1",
+                goal="Export existing media",
                 audio_mode="mixed",
             ),
         ).result["phases"][0]["arguments"]["overrides"]["output"]
         self.assertEqual("mixed", supplied["audio_mode"])
         self.assertIsNone(
             PlanOrchestratedWorkflowInput(
-                session_id="session-1", goal="Export existing media",
+                session_id="session-1",
+                goal="Export existing media",
             ).audio_mode
         )
 
     def test_omitted_typed_selector_preserves_override_and_explicit_auto_wins(self):
         runtime = SimpleNamespace(require_application=lambda: _Application())
         arguments = PlanOrchestratedWorkflowInput(
-            session_id="session-1", goal="Export existing media",
+            session_id="session-1",
+            goal="Export existing media",
             overrides={"output": {"subtitle_selection": "source"}},
         )
-        output = plan_orchestrated_workflow(runtime, arguments).result["phases"][0]["arguments"]["overrides"]["output"]
+        output = plan_orchestrated_workflow(runtime, arguments).result["phases"][0]["arguments"][
+            "overrides"
+        ]["output"]
         self.assertEqual("source", output["subtitle_selection"])
         output = plan_orchestrated_workflow(
             runtime, arguments.model_copy(update={"subtitle_selection": "auto"})
@@ -435,9 +481,7 @@ class OrchestrationToolTests(unittest.TestCase):
                 materialize=True,
             ),
         )
-        self.assertNotIn(
-            "filename", no_filename.result["phases"][1]["download_arguments"]
-        )
+        self.assertNotIn("filename", no_filename.result["phases"][1]["download_arguments"])
 
     def test_passive_packets_inherit_effective_settings_and_explicit_overrides(self):
         application = _Application()
@@ -508,9 +552,7 @@ class OrchestrationToolTests(unittest.TestCase):
         self.assertIsNone(speech["language"])
         self.assertNotIn("ignored", speech)
         self.assertTrue(set(correction) <= set(CreateDispatchRunInput.model_fields))
-        self.assertTrue(
-            set(speech) <= set(CreateSpeechOptimizationDispatchRunInput.model_fields)
-        )
+        self.assertTrue(set(speech) <= set(CreateSpeechOptimizationDispatchRunInput.model_fields))
 
     def test_parallel_delegation_and_shared_capsule_flow_into_every_passive_stage(self):
         application = _Application()
@@ -535,9 +577,7 @@ class OrchestrationToolTests(unittest.TestCase):
             arguments = phase["create_arguments"]
             self.assertEqual("parallel", arguments["execution_mode"])
             self.assertEqual(3, arguments["max_parallel_batches"])
-            self.assertEqual(
-                "narrator", arguments["context_capsule"]["entities"]["Alice"]
-            )
+            self.assertEqual("narrator", arguments["context_capsule"]["entities"]["Alice"])
 
     def test_planner_rejects_workflow_incompatible_passive_and_final_stages(self):
         application = _Application()
@@ -597,13 +637,9 @@ class OrchestrationToolTests(unittest.TestCase):
                     overrides={"translation": {"glossary": value}},
                 ),
             )
-            self.assertEqual(
-                expected, outcome.result["phases"][0]["create_arguments"]["glossary"]
-            )
+            self.assertEqual(expected, outcome.result["phases"][0]["create_arguments"]["glossary"])
         application.settings["translation"]["effective"]["glossary_enabled"] = True
-        application.settings["translation"]["effective"]["glossary"] = {
-            "Persisted": "Yes"
-        }
+        application.settings["translation"]["effective"]["glossary"] = {"Persisted": "Yes"}
         outcome = plan_orchestrated_workflow(
             runtime,
             PlanOrchestratedWorkflowInput(
@@ -762,8 +798,7 @@ class WaitForWorkTests(unittest.TestCase):
                 runtime,
                 GetWorkInput(work_id="job-1", wait_seconds=5),
             )
-        self.assertEqual(0, outcome.result["wait"]["poll_count"])
-        self.assertFalse(outcome.result["wait"]["timed_out"])
+        self.assertFalse(outcome.result["timed_out"])
         self.assertFalse(outcome.next_actions)
 
     def test_transition_timeout_clamping_and_events(self):
@@ -786,33 +821,26 @@ class WaitForWorkTests(unittest.TestCase):
         application = _Application(["running", "succeeded"])
         runtime = SimpleNamespace(require_application=lambda: application)
         with (
-            patch(
-                "pandrator_mcp.tools.work.time.monotonic", side_effect=clock.monotonic
-            ),
+            patch("pandrator_mcp.tools.work.time.monotonic", side_effect=clock.monotonic),
             patch("pandrator_mcp.tools.work.time.sleep", side_effect=clock.sleep),
         ):
             completed = get_work(
                 runtime,
                 GetWorkInput(work_id="job-1", wait_seconds=5, include_events=True),
             )
-        self.assertEqual(1, completed.result["wait"]["poll_count"])
-        self.assertFalse(completed.result["wait"]["timed_out"])
+        self.assertFalse(completed.result["timed_out"])
         self.assertEqual([2.0], clock.sleeps)
-        self.assertEqual(
-            1, len([call for call in application.calls if call[0] == "events"])
-        )
+        self.assertEqual(1, len([call for call in application.calls if call[0] == "events"]))
 
         clock = Clock()
         application = _Application(["running", "running", "running"])
         runtime = SimpleNamespace(require_application=lambda: application)
         with (
-            patch(
-                "pandrator_mcp.tools.work.time.monotonic", side_effect=clock.monotonic
-            ),
+            patch("pandrator_mcp.tools.work.time.monotonic", side_effect=clock.monotonic),
             patch("pandrator_mcp.tools.work.time.sleep", side_effect=clock.sleep),
         ):
             timed_out = get_work(runtime, GetWorkInput(work_id="job-2", wait_seconds=1))
-        self.assertTrue(timed_out.result["wait"]["timed_out"])
+        self.assertTrue(timed_out.result["timed_out"])
         self.assertTrue(all(0.25 <= value <= 1.0 for value in clock.sleeps))
         self.assertEqual("pandrator_get_work", timed_out.next_actions[0].tool)
 
@@ -830,9 +858,7 @@ class WaitForWorkTests(unittest.TestCase):
         manager = _Manager(["running", "succeeded"])
         runtime = SimpleNamespace(manager=manager)
         with (
-            patch(
-                "pandrator_mcp.tools.work.time.monotonic", side_effect=clock.monotonic
-            ),
+            patch("pandrator_mcp.tools.work.time.monotonic", side_effect=clock.monotonic),
             patch("pandrator_mcp.tools.work.time.sleep", side_effect=clock.sleep),
         ):
             outcome = get_work(

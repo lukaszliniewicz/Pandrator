@@ -40,29 +40,83 @@ _QUOTE_PAIRS: dict[str, tuple[tuple[str, str], ...]] = {
 
 _REPORTING_VERBS: dict[str, tuple[str, ...]] = {
     "en": (
-        "said", "asked", "replied", "answered", "called", "cried",
-        "whispered", "murmured", "exclaimed", "continued", "added",
-        "remarked", "observed", "returned", "retorted", "rejoined",
-        "insisted", "declared", "resumed",
+        "said",
+        "asked",
+        "replied",
+        "answered",
+        "called",
+        "cried",
+        "whispered",
+        "murmured",
+        "exclaimed",
+        "continued",
+        "added",
+        "remarked",
+        "observed",
+        "returned",
+        "retorted",
+        "rejoined",
+        "insisted",
+        "declared",
+        "resumed",
     ),
     "de": (
-        "sagte", "fragte", "antwortete", "erwiderte", "rief",
-        "flüsterte", "murmelte", "meinte", "entgegnete", "fügte hinzu",
+        "sagte",
+        "fragte",
+        "antwortete",
+        "erwiderte",
+        "rief",
+        "flüsterte",
+        "murmelte",
+        "meinte",
+        "entgegnete",
+        "fügte hinzu",
     ),
     "pl": (
-        "powiedział", "powiedziała", "powiedzieli", "powiedziałem",
-        "powiedziałam", "spytał", "spytała", "zapytał", "zapytała",
-        "odpowiedział", "odpowiedziała", "odparł", "odparła", "zawołał",
-        "zawołała", "krzyknął", "krzyknęła", "wyszeptał", "wyszeptała",
-        "szepnął", "szepnęła", "mruknął", "mruknęła",
+        "powiedział",
+        "powiedziała",
+        "powiedzieli",
+        "powiedziałem",
+        "powiedziałam",
+        "spytał",
+        "spytała",
+        "zapytał",
+        "zapytała",
+        "odpowiedział",
+        "odpowiedziała",
+        "odparł",
+        "odparła",
+        "zawołał",
+        "zawołała",
+        "krzyknął",
+        "krzyknęła",
+        "wyszeptał",
+        "wyszeptała",
+        "szepnął",
+        "szepnęła",
+        "mruknął",
+        "mruknęła",
     ),
     "fr": (
-        "dit", "demanda", "répondit", "répliqua", "cria", "murmura",
-        "chuchota", "souffla", "s'exclama",
+        "dit",
+        "demanda",
+        "répondit",
+        "répliqua",
+        "cria",
+        "murmura",
+        "chuchota",
+        "souffla",
+        "s'exclama",
     ),
     "nl": (
-        "zei", "vroeg", "antwoordde", "reageerde", "riep", "fluisterde",
-        "mompelde", "merkte op",
+        "zei",
+        "vroeg",
+        "antwoordde",
+        "reageerde",
+        "riep",
+        "fluisterde",
+        "mompelde",
+        "merkte op",
     ),
 }
 
@@ -89,7 +143,7 @@ _MAX_FRENCH_OPENING_DASH_REPLIES = 64
 _SPEAKER_WORD = r"[\p{L}\p{M}][\p{L}\p{M}'’\-]*"
 _CAPITALIZED_NAME = r"\p{Lu}[\p{L}\p{M}\-]*"
 _ENGLISH_REPLY = re.compile(
-    r'''^[“‘"']\s*(?:yes|no|hello|hi|thanks|thank you|sorry|okay|ok|agreed|certainly|indeed|well)\s*[,!?.…“”‘’"']''',
+    r"""^[“‘"']\s*(?:yes|no|hello|hi|thanks|thank you|sorry|okay|ok|agreed|certainly|indeed|well)\s*[,!?.…“”‘’"']""",
     re.I,
 )
 
@@ -101,16 +155,10 @@ def _rule_language(language: object) -> str:
 
 
 def _is_internal_apostrophe(text: str, index: int) -> bool:
-    return (
-        0 < index < len(text) - 1
-        and text[index - 1].isalnum()
-        and text[index + 1].isalnum()
-    )
+    return 0 < index < len(text) - 1 and text[index - 1].isalnum() and text[index + 1].isalnum()
 
 
-def _find_balanced_quote_end(
-    text: str, pairs: tuple[tuple[str, str], ...]
-) -> int | None:
+def _find_balanced_quote_end(text: str, pairs: tuple[tuple[str, str], ...]) -> int | None:
     if not text:
         return None
     opening_to_closing: dict[str, list[str]] = {}
@@ -155,15 +203,11 @@ def _speaker_tag_pattern(language: str) -> regex.Pattern | None:
         return None
     pronouns = _REPORTING_PRONOUNS.get(language, ())
     articles = _REPORTING_ARTICLES.get(language, ())
-    verb_pattern = "(?i:" + "|".join(
-        regex.escape(verb) for verb in sorted(verbs, key=len, reverse=True)
-    ) + ")"
-    pronoun_pattern = "(?i:" + "|".join(
-        regex.escape(word) for word in pronouns
-    ) + ")"
-    article_pattern = "(?i:" + "|".join(
-        regex.escape(word) for word in articles
-    ) + ")"
+    verb_pattern = (
+        "(?i:" + "|".join(regex.escape(verb) for verb in sorted(verbs, key=len, reverse=True)) + ")"
+    )
+    pronoun_pattern = "(?i:" + "|".join(regex.escape(word) for word in pronouns) + ")"
+    article_pattern = "(?i:" + "|".join(regex.escape(word) for word in articles) + ")"
     named_speaker = (
         rf"(?:{_CAPITALIZED_NAME}(?:\s+{_CAPITALIZED_NAME}){{0,2}}|"
         rf"{_CAPITALIZED_NAME}['’]s\s+{_SPEAKER_WORD})"
@@ -219,13 +263,11 @@ def _quoted_dialogue_coverage(paragraph: str, language: str) -> float | None:
         outside_chunks.append(paragraph[absolute_end:next_start])
         cursor = next_start
 
-    if not spans or not all(
-        _is_allowed_attribution(chunk, language) for chunk in outside_chunks
-    ):
+    if not spans or not all(_is_allowed_attribution(chunk, language) for chunk in outside_chunks):
         return None
     quoted_characters = 0
     for start, end in spans:
-        content = paragraph[start + 1:end - 1]
+        content = paragraph[start + 1 : end - 1]
         if not content.strip():
             return None
         quoted_characters += len(content)
@@ -314,18 +356,13 @@ def _find_french_opening_quote_end(
     ):
         return None
 
-    last_reply_index = min(
-        len(paragraphs), opener_index + _MAX_FRENCH_OPENING_DASH_REPLIES + 1
-    )
+    last_reply_index = min(len(paragraphs), opener_index + _MAX_FRENCH_OPENING_DASH_REPLIES + 1)
     for reply_index in range(opener_index + 1, last_reply_index):
         if candidates[reply_index] != "dash":
             return None
 
         reply = paragraphs[reply_index].strip()
-        if (
-            len(reply) > _MAX_DIALOGUE_PARAGRAPH_CHARS
-            or "«" in reply
-        ):
+        if len(reply) > _MAX_DIALOGUE_PARAGRAPH_CHARS or "«" in reply:
             return None
 
         closing_count = reply.count("»")
@@ -338,9 +375,7 @@ def _find_french_opening_quote_end(
     return None
 
 
-def classify_dialogue_paragraphs(
-    paragraphs: Sequence[str], language: object
-) -> list[dict | None]:
+def classify_dialogue_paragraphs(paragraphs: Sequence[str], language: object) -> list[dict | None]:
     """Return optional boundary metadata for each source paragraph.
 
     Supported language profiles may recognize short speaker tags and French
@@ -362,9 +397,7 @@ def classify_dialogue_paragraphs(
         for paragraph_index, candidate in enumerate(candidates):
             if candidate is not None:
                 continue
-            closing_index = _find_french_opening_quote_end(
-                paragraphs, candidates, paragraph_index
-            )
+            closing_index = _find_french_opening_quote_end(paragraphs, candidates, paragraph_index)
             if closing_index is not None:
                 candidates[paragraph_index] = "quoted"
                 hard_run_ends.add(closing_index + 1)
@@ -383,7 +416,8 @@ def classify_dialogue_paragraphs(
 
         run_length = end - index
         if (
-            rule_language == "en" and run_length >= 2
+            rule_language == "en"
+            and run_length >= 2
             and not _english_exchange_evidence(paragraphs[index:end])
         ):
             index = end

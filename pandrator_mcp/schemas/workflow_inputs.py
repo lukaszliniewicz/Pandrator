@@ -32,7 +32,9 @@ class SelectWorkflowInputInput(ToolInput):
     def validate_consumer_role(self) -> "SelectWorkflowInputInput":
         if self.role in {"prepared_text", "tts_optimized"}:
             if self.consumer != "generation" or self.expected_text_settings_revision is None:
-                raise ValueError("Audiobook text selection requires generation and its text settings revision.")
+                raise ValueError(
+                    "Audiobook text selection requires generation and its text settings revision."
+                )
         elif self.expected_text_settings_revision is not None:
             raise ValueError("Text settings revision is only valid for audiobook text selection.")
         if self.consumer == "translation" and self.role == "translation":

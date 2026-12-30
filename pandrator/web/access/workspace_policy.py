@@ -14,7 +14,7 @@ from ..accounts.actor_authorization import require_actor_in_session
 from ..accounts.credential_resources import credential_workspace_clause
 from ..accounts.execution_actor import ExecutionActor, UserActor
 from ..accounts.models import Workspace, WorkspaceMembership
-from ..model_base import as_utc
+from ..db.model_base import as_utc
 from .contracts import AccessContext, AccessDenied, ProjectAction, WorkspaceNotFound
 from .project_permissions import workspace_roles_for_action
 

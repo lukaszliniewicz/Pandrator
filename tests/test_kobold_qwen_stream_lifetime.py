@@ -182,7 +182,6 @@ def readers(monkeypatch):
     return created
 
 
-
 @pytest.fixture
 def native_interruptions(monkeypatch):
     """Retain socket retirement details when a native lifetime assertion fails."""
@@ -436,7 +435,9 @@ def test_cancel_while_waiting_retires_stalled_native_reader(
     try:
         assert stalled_server[4].wait(30)
         cancel.set()
-        assert finished.wait(30), f"Canceled consumer remained blocked on body: {native_interruptions}"
+        assert finished.wait(30), (
+            f"Canceled consumer remained blocked on body: {native_interruptions}"
+        )
         assert outcome == [None]
         assert readers and not any(reader.is_alive() for reader in readers)
     finally:

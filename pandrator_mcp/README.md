@@ -129,7 +129,7 @@ should lower the ceiling, as described in
 [Process settings](#process-settings). Waits poll
 according to the application's `poll_after_ms` hint, clamped to a safe
 250 ms–10 s interval, and return `wait_requested_seconds`,
-`wait_effective_seconds`, `elapsed_seconds`, `poll_count` and `timed_out`.
+`wait_effective_seconds` and `timed_out`.
 Poll again while `timed_out` is true; a true timeout never means the work
 finished. Clients should preserve the returned work handle and follow the
 generated `next_action` when necessary.
@@ -268,7 +268,7 @@ changes. Finish this stage before starting speech generation.
 
 ### MCP protocol compatibility
 
-The current sidecar pins the official Python SDK 2.2.0 and supports the final
+The current sidecar pins the official Python SDK 2.4.1 and supports the final
 [MCP 2026-07-28 specification](https://modelcontextprotocol.io/specification/2026-07-28).
 Modern hosts connect through `server/discover` and attach the negotiated
 protocol metadata to requests; maintained older hosts can still use the legacy

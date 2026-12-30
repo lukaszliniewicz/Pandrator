@@ -13,13 +13,13 @@ from alembic.config import Config
 from alembic.script import ScriptDirectory
 from pydantic import ValidationError
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.database import sqlite_url, upgrade_database
-from pandrator.web.models import SessionRecord
+from pandrator.web.db.database import sqlite_url, upgrade_database
+from pandrator.web.db.models import SessionRecord
+from pandrator.web.http.schemas import SessionCreate, SessionForkRequest, SessionUpdate
 from pandrator.web.projects.identity import create_session_project
 from pandrator.web.projects.models import Project
-from pandrator.web.schemas import SessionCreate, SessionForkRequest, SessionUpdate
 from pandrator_mcp.clients.application_sessions import ApplicationSessionMethods
 from pandrator_mcp.schemas.sessions import CreateSessionInput
 from pandrator_mcp.tools.sessions import _session_projection, create_session
@@ -39,9 +39,7 @@ def web_application(tmp_path: Path):
     )
     services = app.extensions["pandrator"]["services"]
     client = app.test_client()
-    authenticated = client.post(
-        "/api/v1/auth/bootstrap", json={"token": bootstrap.issue()}
-    )
+    authenticated = client.post("/api/v1/auth/bootstrap", json={"token": bootstrap.issue()})
     assert authenticated.status_code == 200
     headers = {"X-CSRF-Token": authenticated.get_json()["csrf_token"]}
     try:
@@ -81,9 +79,10 @@ def test_old_database_rows_migrate_to_advanced_and_keep_their_ids(tmp_path: Path
     upgrade_database(database_path)
     upgrade_database(database_path)
     with engine.begin() as connection:
-        assert connection.execute(
-            sa.text("SELECT version_num FROM alembic_version")
-        ).scalar_one() == ScriptDirectory.from_config(config).get_current_head()
+        assert (
+            connection.execute(sa.text("SELECT version_num FROM alembic_version")).scalar_one()
+            == ScriptDirectory.from_config(config).get_current_head()
+        )
         sessions = sa.Table("sessions", sa.MetaData(), autoload_with=connection)
         workspace_id = connection.execute(
             sa.select(Project.workspace_id).where(Project.source_session_id == legacy["id"])
@@ -105,13 +104,12 @@ def test_old_database_rows_migrate_to_advanced_and_keep_their_ids(tmp_path: Path
             )
         )
         connection.execute(
-            sa.update(Project).where(Project.id == project_id)
+            sa.update(Project)
+            .where(Project.id == project_id)
             .values(source_session_id="database-default-session")
         )
         rows = connection.execute(
-            sa.text(
-                "SELECT id, name, interface_mode, revision FROM sessions ORDER BY id"
-            )
+            sa.text("SELECT id, name, interface_mode, revision FROM sessions ORDER BY id")
         ).all()
     assert [tuple(row) for row in rows] == [
         ("database-default-session", "Database default session", "advanced", 7),
@@ -158,16 +156,17 @@ def test_creation_defaults_and_enum_validation(web_application):
     assert (persisted.interface_mode, persisted.revision) == ("simple", 1)
 
     assert SessionCreate(name="Schema default").interface_mode == "simple"
-    assert SessionCreate(name="Schema advanced", interface_mode="advanced").interface_mode == "advanced"
+    assert (
+        SessionCreate(name="Schema advanced", interface_mode="advanced").interface_mode
+        == "advanced"
+    )
     with pytest.raises(ValidationError):
         SessionCreate(name="Null mode", interface_mode=None)
     with pytest.raises(ValidationError):
         SessionCreate(name="Unknown mode", interface_mode="compact")
     assert SessionUpdate().model_fields_set == set()
     mode_schema = SessionUpdate.model_json_schema()["properties"]["interface_mode"]
-    assert mode_schema["anyOf"] == [
-        {"type": "string", "enum": ["simple", "advanced"]}
-    ]
+    assert mode_schema["anyOf"] == [{"type": "string", "enum": ["simple", "advanced"]}]
     with pytest.raises(ValidationError):
         SessionUpdate.model_validate({"interface_mode": None})
     with pytest.raises(ValidationError):
@@ -192,13 +191,15 @@ def test_api_payloads_and_revision_safe_mode_update(web_application):
     assert created.status_code == 201
     default_payload = created.get_json()
     assert default_payload["interface_mode"] == "simple"
-    assert client.get(f"/api/v1/sessions/{default_payload['id']}").get_json()[
-        "interface_mode"
-    ] == "simple"
+    assert (
+        client.get(f"/api/v1/sessions/{default_payload['id']}").get_json()["interface_mode"]
+        == "simple"
+    )
     listed = client.get("/api/v1/sessions").get_json()["items"]
-    assert next(item for item in listed if item["id"] == default_payload["id"])[
-        "interface_mode"
-    ] == "simple"
+    assert (
+        next(item for item in listed if item["id"] == default_payload["id"])["interface_mode"]
+        == "simple"
+    )
 
     advanced = client.post(
         "/api/v1/sessions",
@@ -263,9 +264,7 @@ def test_api_payloads_and_revision_safe_mode_update(web_application):
 
 
 def test_mcp_accepts_forwards_and_projects_interface_mode():
-    default_input = CreateSessionInput(
-        name="MCP default", idempotency_key="session:create:default"
-    )
+    default_input = CreateSessionInput(name="MCP default", idempotency_key="session:create:default")
     assert default_input.interface_mode == "simple"
 
     class Application:

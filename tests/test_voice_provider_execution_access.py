@@ -11,25 +11,25 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm.attributes import flag_modified
 
-from pandrator.web import models as m
 from pandrator.web.access.contracts import AccessDenied
+from pandrator.web.accounts.auth import Principal
 from pandrator.web.accounts.execution_actor import (
     HostActor,
     actor_from_principal,
     execution_actor_scope,
 )
-from pandrator.web.auth import Principal
-from pandrator.web.voice_provider_effects import (
+from pandrator.web.db import models as m
+from pandrator.web.providers.voice_provider_settings import (
+    capture_voice_provider_settings,
+    check_voice_provider_settings,
+)
+from pandrator.web.voices.voice_provider_effects import (
     VoiceProviderEffect,
     VoiceProviderEffectError,
     binding_fingerprint,
     voice_provider_effect_summary,
 )
-from pandrator.web.voice_provider_settings import (
-    capture_voice_provider_settings,
-    check_voice_provider_settings,
-)
-from pandrator.web.workflow_voice import _provider_endpoint_fingerprint
+from pandrator.web.voices.workflow_voice import _provider_endpoint_fingerprint
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_voice_sample_execution_access import (
     claimed,

@@ -17,11 +17,13 @@ def windows(monkeypatch):
     monkeypatch.delenv("PANDRATOR_FFMPEG_EXE", raising=False)
     monkeypatch.setattr(ffmpeg_subtitles.shutil, "which", lambda name: "/env/ffmpeg")
     monkeypatch.setattr(
-        ffmpeg_subtitles.subprocess, "run",
+        ffmpeg_subtitles.subprocess,
+        "run",
         lambda *_args, **_options: SimpleNamespace(returncode=0, stdout="/path/ffmpeg\n"),
     )
     monkeypatch.setattr(
-        ffmpeg_subtitles, "_ffmpeg_supports_subtitles_filter",
+        ffmpeg_subtitles,
+        "_ffmpeg_supports_subtitles_filter",
         lambda executable: executable != "/env/ffmpeg",
     )
 

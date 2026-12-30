@@ -82,6 +82,7 @@ class ReleasePlanRequest(StrictModel):
     manifest: dict[str, Any]
     expected_revision: int | None = Field(default=None, ge=0)
     offline: bool = False
+    # Accepted for clients one version older; it no longer changes anything.
     start_after_activation: bool = True
 
 

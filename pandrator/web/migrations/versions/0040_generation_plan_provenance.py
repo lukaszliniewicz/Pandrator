@@ -20,10 +20,7 @@ def _columns(connection: sa.Connection, table_name: str) -> set[str]:
 def _indexes(connection: sa.Connection, table_name: str) -> set[str]:
     if table_name not in sa.inspect(connection).get_table_names():
         return set()
-    return {
-        str(index.get("name"))
-        for index in sa.inspect(connection).get_indexes(table_name)
-    }
+    return {str(index.get("name")) for index in sa.inspect(connection).get_indexes(table_name)}
 
 
 def upgrade() -> None:
@@ -74,9 +71,7 @@ def upgrade() -> None:
             )
             if any(
                 column["name"] == "operation_json" and column["nullable"]
-                for column in sa.inspect(connection).get_columns(
-                    "generation_plan_revisions"
-                )
+                for column in sa.inspect(connection).get_columns("generation_plan_revisions")
             ):
                 with op.batch_alter_table("generation_plan_revisions") as batch:
                     batch.alter_column(
@@ -156,9 +151,7 @@ def upgrade() -> None:
             )
             if any(
                 column["name"] == name and column["nullable"]
-                for column in sa.inspect(connection).get_columns(
-                    "generation_segment_revisions"
-                )
+                for column in sa.inspect(connection).get_columns("generation_segment_revisions")
             ):
                 with op.batch_alter_table("generation_segment_revisions") as batch:
                     batch.alter_column(

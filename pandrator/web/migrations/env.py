@@ -6,7 +6,7 @@ import time
 from alembic import context
 from sqlalchemy import engine_from_config, pool
 
-from pandrator.web.models import Base
+from pandrator.web.db.models import Base
 
 config = context.config
 target_metadata = Base.metadata
@@ -36,8 +36,7 @@ def run_migrations_online() -> None:
             connection.commit()
             if connection.exec_driver_sql("PRAGMA foreign_keys").scalar_one():
                 raise RuntimeError(
-                    "SQLite foreign-key enforcement could not be suspended "
-                    "for batch migrations."
+                    "SQLite foreign-key enforcement could not be suspended for batch migrations."
                 )
             connection.commit()
 
@@ -47,9 +46,7 @@ def run_migrations_online() -> None:
             # before any migration reads/DDL so rollback also removes new tables.
             with connection.begin():
                 if is_sqlite:
-                    connection.exec_driver_sql(
-                        f"PRAGMA busy_timeout = {MIGRATION_LOCK_WAIT_MS}"
-                    )
+                    connection.exec_driver_sql(f"PRAGMA busy_timeout = {MIGRATION_LOCK_WAIT_MS}")
                     connection.exec_driver_sql("BEGIN IMMEDIATE")
                 context.configure(
                     connection=connection,
@@ -64,9 +61,9 @@ def run_migrations_online() -> None:
                     # shows that step for minutes on a large library.
                     _log.info("Checking every reference in the upgraded database.")
                     checking = time.monotonic()
-                    violations = connection.exec_driver_sql(
-                        "PRAGMA foreign_key_check"
-                    ).fetchmany(10)
+                    violations = connection.exec_driver_sql("PRAGMA foreign_key_check").fetchmany(
+                        10
+                    )
                     # The commit that follows can write gigabytes back from
                     # the write-ahead log, so this line stands for it too.
                     _log.info(
@@ -75,19 +72,15 @@ def run_migrations_online() -> None:
                     )
                     if violations:
                         raise RuntimeError(
-                            "SQLite foreign-key validation failed after "
-                            f"migration: {violations!r}"
+                            f"SQLite foreign-key validation failed after migration: {violations!r}"
                         )
         finally:
             if is_sqlite:
                 connection.exec_driver_sql("PRAGMA foreign_keys = ON")
                 connection.commit()
-                if not connection.exec_driver_sql(
-                    "PRAGMA foreign_keys"
-                ).scalar_one():
+                if not connection.exec_driver_sql("PRAGMA foreign_keys").scalar_one():
                     raise RuntimeError(
-                        "SQLite foreign-key enforcement could not be restored "
-                        "after migrations."
+                        "SQLite foreign-key enforcement could not be restored after migrations."
                     )
 
 

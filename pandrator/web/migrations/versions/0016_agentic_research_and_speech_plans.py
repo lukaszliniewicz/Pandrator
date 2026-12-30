@@ -12,9 +12,7 @@ depends_on = None
 def upgrade() -> None:
     connection = op.get_bind()
 
-    agent_columns = {
-        column["name"] for column in sa.inspect(connection).get_columns("agent_runs")
-    }
+    agent_columns = {column["name"] for column in sa.inspect(connection).get_columns("agent_runs")}
     if "kind" not in agent_columns:
         with op.batch_alter_table("agent_runs") as batch:
             batch.add_column(
@@ -28,9 +26,7 @@ def upgrade() -> None:
             batch.create_index("ix_agent_runs_kind", ["kind"], unique=False)
 
     for table in ("generation_segments", "generation_segment_revisions"):
-        columns = {
-            column["name"] for column in sa.inspect(connection).get_columns(table)
-        }
+        columns = {column["name"] for column in sa.inspect(connection).get_columns(table)}
         if "speech_plan_json" not in columns:
             with op.batch_alter_table(table) as batch:
                 batch.add_column(
@@ -133,16 +129,12 @@ def downgrade() -> None:
         op.drop_table("research_cache_entries")
 
     for table in ("generation_segment_revisions", "generation_segments"):
-        columns = {
-            column["name"] for column in sa.inspect(connection).get_columns(table)
-        }
+        columns = {column["name"] for column in sa.inspect(connection).get_columns(table)}
         if "speech_plan_json" in columns:
             with op.batch_alter_table(table) as batch:
                 batch.drop_column("speech_plan_json")
 
-    agent_columns = {
-        column["name"] for column in sa.inspect(connection).get_columns("agent_runs")
-    }
+    agent_columns = {column["name"] for column in sa.inspect(connection).get_columns("agent_runs")}
     if "kind" in agent_columns:
         with op.batch_alter_table("agent_runs") as batch:
             batch.drop_index("ix_agent_runs_kind")

@@ -14,14 +14,12 @@ from pandrator.logic.source_cleaning.deterministic import (
     EpubExtractionResult,
     EpubSourceProbe,
 )
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.database import Database
-from pandrator.web.job_identity import job_creation_ownership
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     Artifact,
     GenerationPlan,
     GenerationPlanRevision,
@@ -33,13 +31,15 @@ from pandrator.web.models import (
     UsageEvent,
     utcnow,
 )
-from pandrator.web.outcome_plans import OutcomePlanService
-from pandrator.web.provider_settings import build_llm_settings
-from pandrator.web.sessions import SessionService
-from pandrator.web.usage_identity import usage_creation_ownership
-from pandrator.web.workflow_handlers import WorkflowHandlers
-from pandrator.web.workflow_stages import _job_run_metrics
-from pandrator.web.workflows import WorkflowService
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.ownership.job_identity import job_creation_ownership
+from pandrator.web.ownership.usage_identity import usage_creation_ownership
+from pandrator.web.providers.provider_settings import build_llm_settings
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.settings.outcome_plans import OutcomePlanService
+from pandrator.web.settings.workflow_stages import _job_run_metrics
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
+from pandrator.web.workflow.workflows import WorkflowService
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -51,11 +51,24 @@ class ProviderSettingsTests(unittest.TestCase):
             os.environ["PANDRATOR_TEST_KEY"] = "secret-value"
             try:
                 with database.session() as session:
-                    provider = Provider(workspace_id=initial_personal_workspace(session).id,
-                                        provider_key="openai", label="OpenAI", secret_ref="env:PANDRATOR_TEST_KEY", options_json={"request_options": {"organization": "pandrator"}})
+                    provider = Provider(
+                        workspace_id=initial_personal_workspace(session).id,
+                        provider_key="openai",
+                        label="OpenAI",
+                        secret_ref="env:PANDRATOR_TEST_KEY",
+                        options_json={"request_options": {"organization": "pandrator"}},
+                    )
                     session.add(provider)
                     session.flush()
-                    session.add(ProviderModel(provider_id=provider.id, model_id="gpt-test", is_default=True, default_temperature=0.0, default_reasoning_effort="custom-fast"))
+                    session.add(
+                        ProviderModel(
+                            provider_id=provider.id,
+                            model_id="gpt-test",
+                            is_default=True,
+                            default_temperature=0.0,
+                            default_reasoning_effort="custom-fast",
+                        )
+                    )
                 settings, model = build_llm_settings(database, paths, request_timeout_seconds=777)
                 self.assertEqual(model, "openai/gpt-test")
                 record = settings.provider_configs[0]["models"][0]
@@ -63,7 +76,9 @@ class ProviderSettingsTests(unittest.TestCase):
                 self.assertEqual(record["default_reasoning_effort"], "custom-fast")
                 self.assertEqual(settings.provider_configs[0]["api_key_env"], "PANDRATOR_TEST_KEY")
                 self.assertNotIn("secret-value", str(settings.provider_configs))
-                self.assertEqual(settings.provider_configs[0]["request_options"], {"organization": "pandrator"})
+                self.assertEqual(
+                    settings.provider_configs[0]["request_options"], {"organization": "pandrator"}
+                )
                 self.assertEqual(settings.request_timeout_seconds, 777)
             finally:
                 os.environ.pop("PANDRATOR_TEST_KEY", None)
@@ -76,9 +91,13 @@ class AdvancedApiTests(unittest.TestCase):
         prepare_web_test_data_root(self.temporary.name)
         bootstrap = BootstrapTokenStore()
         token = bootstrap.issue()
-        self.app = create_app(data_root=self.temporary.name, testing=True, bootstrap_tokens=bootstrap)
+        self.app = create_app(
+            data_root=self.temporary.name, testing=True, bootstrap_tokens=bootstrap
+        )
         self.client = self.app.test_client()
-        self.csrf = self.client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()["csrf_token"]
+        self.csrf = self.client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
+            "csrf_token"
+        ]
 
     def tearDown(self):
         self.app.extensions["pandrator"]["database"].dispose()
@@ -98,7 +117,11 @@ class AdvancedApiTests(unittest.TestCase):
         source_id = self.upload("training.wav")
         created = self.client.post(
             "/api/v1/training",
-            json={"model_name": "narrator", "source_artifact_id": source_id, "settings": {"epochs": 2}},
+            json={
+                "model_name": "narrator",
+                "source_artifact_id": source_id,
+                "settings": {"epochs": 2},
+            },
             headers={"X-CSRF-Token": self.csrf},
         )
         self.assertEqual(created.status_code, 405)
@@ -116,18 +139,26 @@ class AdvancedApiTests(unittest.TestCase):
         session_dir = paths.sessions / record.storage_key
         session_dir.mkdir(parents=True, exist_ok=True)
         source_path = session_dir / "optimized.json"
-        source_path.write_text(json.dumps([{"source_text": "Room 101", "text": "Room one zero one"}]), encoding="utf-8")
-        source = ArtifactService(database, paths).register(source_path, kind="json", role="tts_optimized", session_id=record.id)
+        source_path.write_text(
+            json.dumps([{"source_text": "Room 101", "text": "Room one zero one"}]), encoding="utf-8"
+        )
+        source = ArtifactService(database, paths).register(
+            source_path, kind="json", role="tts_optimized", session_id=record.id
+        )
         response = self.client.post(
             f"/api/v1/artifacts/{source.id}/optimization-review",
             json={"items": [{"index": 0, "text": "Room one oh one"}]},
             headers={"X-CSRF-Token": self.csrf},
         )
         self.assertEqual(201, response.status_code)
-        reviewed, reviewed_path = ArtifactService(database, paths).resolve(response.get_json()["id"])
+        reviewed, reviewed_path = ArtifactService(database, paths).resolve(
+            response.get_json()["id"]
+        )
         self.assertNotEqual(source.id, reviewed.id)
         self.assertTrue(reviewed.metadata_json["reviewed"])
-        self.assertEqual("Room one oh one", json.loads(reviewed_path.read_text(encoding="utf-8"))[0]["text"])
+        self.assertEqual(
+            "Room one oh one", json.loads(reviewed_path.read_text(encoding="utf-8"))[0]["text"]
+        )
 
     def test_training_retry_and_cancel_routes_are_gone(self):
         for suffix in ("/synthetic/retry", "/synthetic/cancel"):
@@ -195,7 +226,12 @@ class AgenticCleaningTests(unittest.TestCase):
                     threading.Event(),
                 )
                 report = json.loads(
-                    (paths.sessions / session_record.storage_key / "source_ingestion" / "ingestion_report.json").read_text(encoding="utf-8")
+                    (
+                        paths.sessions
+                        / session_record.storage_key
+                        / "source_ingestion"
+                        / "ingestion_report.json"
+                    ).read_text(encoding="utf-8")
                 )
                 self.assertEqual(
                     {"ocr_mode": "off", "ocr_language": "pl", "ocr_dpi": 333, "use_cache": True},
@@ -213,25 +249,50 @@ class AgenticCleaningTests(unittest.TestCase):
                 (paths.sessions / session_record.storage_key).mkdir()
                 source_path = paths.uploads / "book.txt"
                 source_path.write_text("Chapter One\n\nA beginning.", encoding="utf-8")
-                source = ArtifactService(database, paths).register(source_path, kind="source", role="upload", session_id=session_record.id)
+                source = ArtifactService(database, paths).register(
+                    source_path, kind="source", role="upload", session_id=session_record.id
+                )
                 with database.session() as session:
-                    provider = Provider(workspace_id=initial_personal_workspace(session).id,
-                                        provider_key="openai", label="Local", base_url="http://127.0.0.1:1234/v1")
+                    provider = Provider(
+                        workspace_id=initial_personal_workspace(session).id,
+                        provider_key="openai",
+                        label="Local",
+                        base_url="http://127.0.0.1:1234/v1",
+                    )
                     session.add(provider)
                     session.flush()
-                    session.add(ProviderModel(provider_id=provider.id, model_id="test", is_default=True))
+                    session.add(
+                        ProviderModel(provider_id=provider.id, model_id="test", is_default=True)
+                    )
                 from pandrator.logic.source_cleaning.models import PipelineResult
 
-                pipeline = PipelineResult(llm_usage={"prompt_tokens": 10, "completion_tokens": 4, "token_details": {"cached_tokens": 3}, "models": ["openai/test"], "cost_usd": 0.01, "cost_sources": ["custom_rates"]})
-                with mock.patch("pandrator.logic.source_cleaning.run_cleaning_pipeline", return_value=pipeline):
+                pipeline = PipelineResult(
+                    llm_usage={
+                        "prompt_tokens": 10,
+                        "completion_tokens": 4,
+                        "token_details": {"cached_tokens": 3},
+                        "models": ["openai/test"],
+                        "cost_usd": 0.01,
+                        "cost_sources": ["custom_rates"],
+                    }
+                )
+                with mock.patch(
+                    "pandrator.logic.source_cleaning.run_cleaning_pipeline", return_value=pipeline
+                ):
                     result = WorkflowHandlers(database, paths).clean_source(
-                        {"session_id": session_record.id, "source_artifact_id": source.id, "settings": {"agentic": True, "phase_names": ["metadata"]}},
+                        {
+                            "session_id": session_record.id,
+                            "source_artifact_id": source.id,
+                            "settings": {"agentic": True, "phase_names": ["metadata"]},
+                        },
                         lambda *_args: None,
                         threading.Event(),
                     )
                 self.assertEqual(result["report"]["pipeline"]["llm_usage"]["prompt_tokens"], 10)
                 with database.session() as session:
-                    usage = session.scalar(select(UsageEvent).where(UsageEvent.stage == "source_cleaning"))
+                    usage = session.scalar(
+                        select(UsageEvent).where(UsageEvent.stage == "source_cleaning")
+                    )
                     assert usage is not None
                     self.assertEqual(
                         (source.workspace_id, session_record.project_id),
@@ -286,9 +347,7 @@ class AgenticCleaningTests(unittest.TestCase):
                 )
                 agent_document.source_type = "epub_cleaned_text"
                 agent_document.blocks[0].text = "Chapter One"
-                agent_document.blocks[0].role_candidates.append(
-                    "deterministic_chapter"
-                )
+                agent_document.blocks[0].role_candidates.append("deterministic_chapter")
                 chapter_operation = {
                     "op": "mark_chapter",
                     "block_id": agent_document.blocks[0].block_id,
@@ -478,9 +537,7 @@ class AgenticCleaningTests(unittest.TestCase):
                             is_default=True,
                         )
                     )
-                deterministic = [
-                    {"op": "mark_chapter", "start_line": 1, "title": "Chapter One"}
-                ]
+                deterministic = [{"op": "mark_chapter", "start_line": 1, "title": "Chapter One"}]
                 with (
                     mock.patch(
                         "pandrator.logic.source_cleaning.propose_deterministic_operations",
@@ -520,7 +577,7 @@ class SourceAwareWorkflowTests(unittest.TestCase):
             started_at=datetime(2026, 9, 4, 10, 0),  # noqa: DTZ001
         )
         with mock.patch(
-            "pandrator.web.workflow_stages.utcnow",
+            "pandrator.web.settings.workflow_stages.utcnow",
             return_value=datetime(2026, 9, 4, 10, 2, 30, tzinfo=UTC),
         ):
             metrics = _job_run_metrics(job)
@@ -582,15 +639,9 @@ class SourceAwareWorkflowTests(unittest.TestCase):
                         )
                     )
 
-                stages = WorkflowService(database, JobQueue(database)).snapshot(
-                    record.id
-                )["stages"]
-                optimization = next(
-                    item for item in stages if item["key"] == "optimize_tts"
-                )
-                generation = next(
-                    item for item in stages if item["key"] == "generate_audio"
-                )
+                stages = WorkflowService(database, JobQueue(database)).snapshot(record.id)["stages"]
+                optimization = next(item for item in stages if item["key"] == "optimize_tts")
+                generation = next(item for item in stages if item["key"] == "generate_audio")
                 self.assertFalse(optimization["enabled"])
                 self.assertIsNone(optimization["run_metrics"])
                 self.assertIsNotNone(generation["run_metrics"])
@@ -604,12 +655,24 @@ class SourceAwareWorkflowTests(unittest.TestCase):
             try:
                 record = SessionService(database).create("SRT", workflow_kind="subtitles")
                 source_path = paths.uploads / "captions.srt"
-                source_path.write_text("1\n00:00:00,000 --> 00:00:01,000\nHello\n", encoding="utf-8")
-                ArtifactService(database, paths).register(source_path, kind="source", role="upload", session_id=record.id, metadata={"original_filename":"captions.srt"})
+                source_path.write_text(
+                    "1\n00:00:00,000 --> 00:00:01,000\nHello\n", encoding="utf-8"
+                )
+                ArtifactService(database, paths).register(
+                    source_path,
+                    kind="source",
+                    role="upload",
+                    session_id=record.id,
+                    metadata={"original_filename": "captions.srt"},
+                )
                 stages = WorkflowService(database, JobQueue(database)).snapshot(record.id)["stages"]
                 self.assertEqual(stages[0]["key"], "correct")
-                self.assertEqual([item["number"] for item in stages], list(range(1, len(stages)+1)))
-                self.assertEqual(["correct", "translate", "preview", "export"], [item["key"] for item in stages])
+                self.assertEqual(
+                    [item["number"] for item in stages], list(range(1, len(stages) + 1))
+                )
+                self.assertEqual(
+                    ["correct", "translate", "preview", "export"], [item["key"] for item in stages]
+                )
                 self.assertNotIn("generate_audio", {item["key"] for item in stages})
             finally:
                 database.dispose()
@@ -621,12 +684,21 @@ class SourceAwareWorkflowTests(unittest.TestCase):
             try:
                 record = SessionService(database).create("Review first", workflow_kind="voiceover")
                 source_path = paths.uploads / "captions.srt"
-                source_path.write_text("1\n00:00:00,000 --> 00:00:01,000\nHello\n", encoding="utf-8")
-                upload = ArtifactService(database, paths).register(source_path, kind="srt", role="upload", session_id=record.id, metadata={"original_filename":"captions.srt"})
+                source_path.write_text(
+                    "1\n00:00:00,000 --> 00:00:01,000\nHello\n", encoding="utf-8"
+                )
+                upload = ArtifactService(database, paths).register(
+                    source_path,
+                    kind="srt",
+                    role="upload",
+                    session_id=record.id,
+                    metadata={"original_filename": "captions.srt"},
+                )
                 # Subtitle-first sessions register the immutable timed source before work.
-                from pandrator.web.subtitle_sources import (
+                from pandrator.web.subtitles.subtitle_sources import (
                     adopt_subtitle_source_in_session,
                 )
+
                 with database.session() as session:
                     adopt_subtitle_source_in_session(
                         session, ArtifactService(database, paths), record.id, upload.id
@@ -663,12 +735,28 @@ class SourceAwareWorkflowTests(unittest.TestCase):
                 self.assertEqual("document", optimization["optimization_timing"])
                 self.assertEqual(13, optimization["usage"]["total_tokens"])
                 self.assertEqual(0.0, optimization["usage"]["cost_usd"])
-                self.assertEqual("unavailable", next(item for item in stages if item["key"] == "generate_audio")["status"])
+                self.assertEqual(
+                    "unavailable",
+                    next(item for item in stages if item["key"] == "generate_audio")["status"],
+                )
                 optimized_path = paths.sessions / record.storage_key / "optimized.srt"
                 optimized_path.parent.mkdir(parents=True, exist_ok=True)
                 optimized_path.write_text(source_path.read_text(encoding="utf-8"), encoding="utf-8")
-                ArtifactService(database, paths).register(optimized_path, kind="srt", role="tts_optimized", session_id=record.id, parent_ids=[upload.id])
-                self.assertEqual("ready", next(item for item in service.snapshot(record.id)["stages"] if item["key"] == "generate_audio")["status"])
+                ArtifactService(database, paths).register(
+                    optimized_path,
+                    kind="srt",
+                    role="tts_optimized",
+                    session_id=record.id,
+                    parent_ids=[upload.id],
+                )
+                self.assertEqual(
+                    "ready",
+                    next(
+                        item
+                        for item in service.snapshot(record.id)["stages"]
+                        if item["key"] == "generate_audio"
+                    )["status"],
+                )
             finally:
                 database.dispose()
 
@@ -754,9 +842,9 @@ class SourceAwareWorkflowTests(unittest.TestCase):
 
                 correction_stage = next(
                     item
-                    for item in WorkflowService(database, JobQueue(database)).snapshot(
-                        record.id
-                    )["stages"]
+                    for item in WorkflowService(database, JobQueue(database)).snapshot(record.id)[
+                        "stages"
+                    ]
                     if item["key"] == "correct"
                 )
 
@@ -772,7 +860,9 @@ class SourceAwareWorkflowTests(unittest.TestCase):
             paths = prepare_web_test_data_root(directory)
             database = Database(paths.database)
             try:
-                record = SessionService(database).create("Ready to export", workflow_kind="audiobook")
+                record = SessionService(database).create(
+                    "Ready to export", workflow_kind="audiobook"
+                )
                 with database.session() as session:
                     plan = GenerationPlan(session_id=record.id)
                     session.add(plan)
@@ -864,9 +954,17 @@ class SourceAwareWorkflowTests(unittest.TestCase):
                 (paths.sessions / second.storage_key).mkdir()
                 source_path = paths.uploads / "book.txt"
                 source_path.write_text("Text", encoding="utf-8")
-                source = ArtifactService(database, paths).register(source_path, kind="source", role="upload", session_id=first.id)
-                result = WorkflowHandlers(database, paths).reuse_source({"session_id":second.id,"artifact_id":source.id}, lambda *_:None, threading.Event())
-                copied, copied_path = ArtifactService(database, paths).resolve(result["artifact_id"])
+                source = ArtifactService(database, paths).register(
+                    source_path, kind="source", role="upload", session_id=first.id
+                )
+                result = WorkflowHandlers(database, paths).reuse_source(
+                    {"session_id": second.id, "artifact_id": source.id},
+                    lambda *_: None,
+                    threading.Event(),
+                )
+                copied, copied_path = ArtifactService(database, paths).resolve(
+                    result["artifact_id"]
+                )
                 self.assertEqual(copied.session_id, second.id)
                 self.assertEqual(copied_path.read_text(encoding="utf-8"), "Text")
             finally:

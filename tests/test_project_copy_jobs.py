@@ -17,7 +17,6 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy import event, func, select
 
-from pandrator.web import models as m
 from pandrator.web.access.contracts import AccessDenied, ProjectNotFound, WorkspaceNotFound
 from pandrator.web.access.job_policy import JobNotFound
 from pandrator.web.access.session_policy import (
@@ -38,14 +37,15 @@ from pandrator.web.accounts.resource_grant_models import (
     ApiTokenWorkspaceGrant,
     AutomationClientWorkspaceGrant,
 )
-from pandrator.web.jobs import Worker
-from pandrator.web.model_base import new_id
-from pandrator.web.projects import copy_jobs as domain
+from pandrator.web.db import models as m
+from pandrator.web.db.model_base import new_id
+from pandrator.web.db.storage_admission import StoragePressure
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.project_copy import copy_jobs as domain
+from pandrator.web.project_copy.copy_jobs import ProjectCopyService, ProjectCopyWorker
+from pandrator.web.project_copy.copy_publication import copy_identity
 from pandrator.web.projects.copy_contracts import PROJECT_COPY_JOB_KIND, ProjectCopyError
-from pandrator.web.projects.copy_jobs import ProjectCopyService, ProjectCopyWorker
-from pandrator.web.projects.copy_publication import copy_identity
-from pandrator.web.pronunciations import PronunciationLibrary
-from pandrator.web.storage_admission import StoragePressure
+from pandrator.web.voices.pronunciations import PronunciationLibrary
 from tests.project_copy_test_support import (
     cached_destination_connections,
     capture_with_connections,
@@ -942,8 +942,11 @@ def test_reviewed_pronunciations_travel_and_suggestions_stay_behind(job_case):
         workspace_id=case.source_workspace,
     )
     library.propose(
-        session_id=case.source.id, source_form="Siobhan", phonetic="shi-vawn",
-        language="en", workspace_id=case.source_workspace,
+        session_id=case.source.id,
+        source_form="Siobhan",
+        phonetic="shi-vawn",
+        language="en",
+        workspace_id=case.source_workspace,
     )
     # One that was switched off is no suggestion that waits for a review.
     library.create(
@@ -968,9 +971,7 @@ def test_reviewed_pronunciations_travel_and_suggestions_stay_behind(job_case):
         assert entry.id == copy_identity(admitted["id"], "pronunciation_entries", reviewed["id"])
         assert (entry.source_form, entry.phonetic, entry.status) == ("Nguyen", "win", "reviewed")
         assert entry.session_id == copy_identity(admitted["id"], "sessions", case.source.id)
-        assert entry.project_id == copy_identity(
-            admitted["id"], "projects", case.source.project_id
-        )
+        assert entry.project_id == copy_identity(admitted["id"], "projects", case.source.project_id)
 
 
 def test_a_copy_waits_for_space_before_its_first_file(job_case, monkeypatch):

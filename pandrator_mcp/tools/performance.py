@@ -11,7 +11,6 @@ from ..compact_packets import compact_manifest_packet
 from ..context import McpRuntime
 from ..errors import NextAction
 from ..native_enums import native_nullable_enum
-from ..native_text import NativeNullableString
 from ..next_steps import follow_work
 from ..performance_actions import PERFORMANCE_ACTIONS
 from ..results import ToolOutcome
@@ -41,14 +40,17 @@ def performance_action(runtime: McpRuntime, action: str, arguments) -> ToolOutco
     if (action == "create" and arguments.mode == "passive") or action == "submit":
         claim_identity = json.dumps(
             [arguments.session_id, plan_id, arguments.idempotency_key],
-            ensure_ascii=False, separators=(",", ":"),
+            ensure_ascii=False,
+            separators=(",", ":"),
         ).encode("utf-8")
         next_actions.append(
             NextAction(
                 tool="pandrator_claim_performance_batch",
                 arguments={
-                    "session_id": arguments.session_id, "plan_id": plan_id,
-                    "idempotency_key": "performance-claim:" + hashlib.sha256(claim_identity).hexdigest(),
+                    "session_id": arguments.session_id,
+                    "plan_id": plan_id,
+                    "idempotency_key": "performance-claim:"
+                    + hashlib.sha256(claim_identity).hexdigest(),
                 },
                 reason="Claim a bounded batch. The target supplies the selected XML or pSSML contract, read-only context and immutable actionable text.",
             )
@@ -110,8 +112,6 @@ def register_performance_tools(
             field_annotation = field.annotation
             if model is schemas.PreviewPerformancePlanInput and field_name == "context_mode":
                 field_annotation = native_nullable_enum(field_annotation)
-            elif field_name == "known_manifest_hash":
-                field_annotation = NativeNullableString
             annotation = Annotated[field_annotation, field]
             annotations[field_name] = annotation
             parameters.append(

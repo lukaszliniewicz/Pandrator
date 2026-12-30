@@ -21,27 +21,28 @@ import pytest
 from sqlalchemy import select
 
 from pandrator.logic import tts_service_catalogue
-from pandrator.web import generation_controls, generation_recast, plan_blocks, speech_inputs
-from pandrator.web import models as m
-from pandrator.web.abandoned_requests import (
-    RequestAbandoned,
-    bind_disconnect_probe,
-    reset_disconnect_probe,
-)
 from pandrator.web.access import current_session_policy
 from pandrator.web.access.contracts import AccessDenied
 from pandrator.web.accounts.execution_actor import execution_actor_scope
-from pandrator.web.generation_audio_identity import plan_audio_identities
-from pandrator.web.generation_cast_runtime import cast_resolution_key
-from pandrator.web.projects.identity import session_project
-from pandrator.web.speech_input_contracts import (
+from pandrator.web.cast import generation_controls, plan_blocks, speech_inputs
+from pandrator.web.cast.generation_cast_runtime import cast_resolution_key
+from pandrator.web.cast.speech_input_contracts import (
     PROJECT_SPEECH_BINDING_KEY,
     PROJECT_SPEECH_INPUT_KEY,
     PROJECT_SPEECH_SELECTOR_KEY,
     PROJECT_SPEECH_SOURCE_KEY,
     canonical_json,
 )
-from pandrator.web.speech_plan_workspace import freeze_speech_snapshot
+from pandrator.web.db import models as m
+from pandrator.web.generation import generation_recast
+from pandrator.web.http.abandoned_requests import (
+    RequestAbandoned,
+    bind_disconnect_probe,
+    reset_disconnect_probe,
+)
+from pandrator.web.plans.generation_audio_identity import plan_audio_identities
+from pandrator.web.plans.speech_plan_workspace import freeze_speech_snapshot
+from pandrator.web.projects.identity import session_project
 from tests.test_abandoned_reads import TurnsTrueAfter
 from tests.test_audio_identity_cost import (  # noqa: F401
     ForgetfulCatalogueMemo,
@@ -106,20 +107,30 @@ def _dropping(function, *names: str):
 def old_effective() -> Iterator[None]:
     """The preview as it was: no catalogue cache and no proof memo per call."""
     with ExitStack() as stack:
-        stack.enter_context(mock.patch.object(
-            generation_recast, "apply_resolved_binding",
-            _dropping(generation_recast.apply_resolved_binding, "_service_config_cache"),
-        ))
+        stack.enter_context(
+            mock.patch.object(
+                generation_recast,
+                "apply_resolved_binding",
+                _dropping(generation_recast.apply_resolved_binding, "_service_config_cache"),
+            )
+        )
         for name in ("resolve_project_cast_binding", "validate_retained_cast_resolution"):
-            stack.enter_context(mock.patch.object(
-                generation_recast, name,
-                _dropping(getattr(generation_recast, name), "_proofs", "_registry"),
-            ))
+            stack.enter_context(
+                mock.patch.object(
+                    generation_recast,
+                    name,
+                    _dropping(getattr(generation_recast, name), "_proofs", "_registry"),
+                )
+            )
         # The old preview had no process-wide catalogue memo either, so every
         # lookup built the catalogue again.
-        stack.enter_context(mock.patch.object(
-            tts_service_catalogue, "_service_catalogue_memo", ForgetfulCatalogueMemo(),
-        ))
+        stack.enter_context(
+            mock.patch.object(
+                tts_service_catalogue,
+                "_service_catalogue_memo",
+                ForgetfulCatalogueMemo(),
+            )
+        )
         yield
 
 
@@ -127,16 +138,22 @@ def _preview(plan: Plan, actor) -> dict[str, Any]:
     services = plan.c.r.f.services
     with execution_actor_scope(actor):
         return generation_recast.prepare_recast(
-            plan.c.r.f.case.database, services.workspace_settings, plan.c.p.source["id"],
+            plan.c.r.f.case.database,
+            services.workspace_settings,
+            plan.c.p.source["id"],
         )["preview"]
 
 
 def _cast_segments(plan: Plan) -> int:
     with plan.c.r.f.case.database.session() as session:
-        return len(session.scalars(select(m.GenerationSegment.id).where(
-            m.GenerationSegment.plan_revision_id == plan.revision_id,
-            m.GenerationSegment.removed.is_(False),
-        )).all())
+        return len(
+            session.scalars(
+                select(m.GenerationSegment.id).where(
+                    m.GenerationSegment.plan_revision_id == plan.revision_id,
+                    m.GenerationSegment.removed.is_(False),
+                )
+            ).all()
+        )
 
 
 def test_preview_matches_the_old_preview_with_bounded_work(varied_plan):  # noqa: F811
@@ -209,10 +226,13 @@ def unmemoized() -> Iterator[None]:
     """The preview as it was before a pass remembered its cast work."""
     with ExitStack() as stack:
         stack.enter_context(mock.patch.object(generation_recast, "_PassMemo", _Forgetful))
-        stack.enter_context(mock.patch.object(
-            generation_recast, "resolve_cast_voice",
-            _dropping(generation_recast.resolve_cast_voice, "_validated"),
-        ))
+        stack.enter_context(
+            mock.patch.object(
+                generation_recast,
+                "resolve_cast_voice",
+                _dropping(generation_recast.resolve_cast_voice, "_validated"),
+            )
+        )
         yield
 
 
@@ -246,18 +266,29 @@ def _record(
         identities = plan_audio_identities(session, plan.revision_id, snapshot)
         snapshot["generation_audio_identities"] = identities
         run = m.GenerationRun(
-            session_id=session_id, plan_revision_id=plan.revision_id, status="completed",
-            sequence_number=len(session.scalars(select(m.GenerationRun.id).where(
-                m.GenerationRun.session_id == session_id,
-            )).all()) + 1,
+            session_id=session_id,
+            plan_revision_id=plan.revision_id,
+            status="completed",
+            sequence_number=len(
+                session.scalars(
+                    select(m.GenerationRun.id).where(
+                        m.GenerationRun.session_id == session_id,
+                    )
+                ).all()
+            )
+            + 1,
             settings_snapshot_json=deepcopy(snapshot),
         )
         session.add(run)
         session.flush()
         for segment_id in segment_ids:
             artifact = m.Artifact(
-                workspace_id=owner.workspace_id, project_id=owner.id, session_id=session_id,
-                kind="audio", relative_path=f"{segment_id}.wav", content_hash="waveform",
+                workspace_id=owner.workspace_id,
+                project_id=owner.id,
+                session_id=session_id,
+                kind="audio",
+                relative_path=f"{segment_id}.wav",
+                content_hash="waveform",
                 metadata_json={
                     "generation_audio_identity": identities[segment_id],
                     "generation_task_run_id": run.id,
@@ -265,10 +296,15 @@ def _record(
             )
             session.add(artifact)
             session.flush()
-            session.add(m.AudioTake(
-                generation_segment_id=segment_id, generation_run_id=run.id,
-                artifact_id=artifact.id, is_active=True, status="completed",
-            ))
+            session.add(
+                m.AudioTake(
+                    generation_segment_id=segment_id,
+                    generation_run_id=run.id,
+                    artifact_id=artifact.id,
+                    is_active=True,
+                    status="completed",
+                )
+            )
             plan_blocks.block_by_id(session, segment_id).status = "completed"
         return run.id
 
@@ -333,7 +369,13 @@ def test_a_failing_assignment_fails_every_segment_that_shares_it(recorded_plan, 
                 raise AccessDenied()
             raise ValueError("The recorded cast reference is no longer owned.")
         return real_effective(
-            session, context, binding, base, frozen=frozen, slot_key=slot_key, **kwargs,
+            session,
+            context,
+            binding,
+            base,
+            frozen=frozen,
+            slot_key=slot_key,
+            **kwargs,
         )
 
     with mock.patch.object(generation_recast, "_effective", effective):
@@ -381,7 +423,8 @@ def _earlier_narrator(frozen: dict[str, Any], segment_id: str) -> None:
     # A recast freezes every base voice key; this recording's narrator had a
     # plain voice of its own and no retained reference.
     _own_entry(frozen, segment_id)["controls"]["_base_voice_settings"] = {
-        **dict.fromkeys(generation_recast._BASE_KEYS), "voice": "earlier-narrator",
+        **dict.fromkeys(generation_recast._BASE_KEYS),
+        "voice": "earlier-narrator",
     }
 
 
@@ -399,7 +442,8 @@ def _unpinned_fred(frozen: dict[str, Any], segment_id: str) -> dict[str, Any]:
     binding = entry["controls"]["cast"]["characters"]["fred"]
     key = cast_resolution_key(binding, FRED_SLOT, schema_version=2)
     entry["resolved_bindings"][key] = {
-        name: value for name, value in entry["resolved_bindings"][key].items()
+        name: value
+        for name, value in entry["resolved_bindings"][key].items()
         if name not in RETAINED_MARKERS
     }
     return entry
@@ -427,14 +471,19 @@ def _described_fred(frozen: dict[str, Any], segment_id: str) -> None:
     ids=["base-voice", "resolution", "unpinned-binding"],
 )
 def test_recordings_of_one_run_keep_their_own_recorded_cast(
-    varied_plan, edit, unedited, selector,  # noqa: F811
+    varied_plan,  # noqa: F811
+    edit,
+    unedited,
+    selector,
 ):
     """A run may freeze different controls or resolutions for its segments, so
     segments of one run that share a speaker can still differ in what they recorded."""
     plan, actor = varied_plan
     edited = plan.ids[::2]
     _record(
-        plan, actor, plan.ids,
+        plan,
+        actor,
+        plan.ids,
         edit=lambda frozen, segment_id: (
             edit(frozen, segment_id) if segment_id in edited else unedited(frozen, segment_id)
         ),
@@ -456,7 +505,9 @@ def probed(probe) -> Iterator[mock.MagicMock]:
     token = bind_disconnect_probe(probe)
     try:
         with mock.patch.object(
-            generation_recast, "_scopes", wraps=generation_recast._scopes,
+            generation_recast,
+            "_scopes",
+            wraps=generation_recast._scopes,
         ) as scoped:
             yield scoped
     finally:
@@ -524,14 +575,18 @@ def test_an_abandoned_preview_post_answers_499(varied_plan):  # noqa: F811
     url = f"/api/v1/sessions/{plan.c.p.source['id']}/generation-recast/preview"
     connected = mock.Mock(return_value=False)
     kept = users.alice.post(
-        url, json={}, headers=users.ah,
+        url,
+        json={},
+        headers=users.ah,
         environ_overrides={"waitress.client_disconnected": connected},
     )
     assert kept.status_code == 200, kept.get_json()
     assert connected.call_count >= 1
     gone = mock.Mock(return_value=True)
     response = users.alice.post(
-        url, json={}, headers=users.ah,
+        url,
+        json={},
+        headers=users.ah,
         environ_overrides={"waitress.client_disconnected": gone},
     )
     assert response.status_code == 499, response.get_json()

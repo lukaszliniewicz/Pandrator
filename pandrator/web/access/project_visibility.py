@@ -6,7 +6,7 @@ from sqlalchemy import Select, and_, exists, false, or_, select
 from sqlalchemy.sql.elements import ColumnElement
 
 from ..accounts.models import Workspace, WorkspaceMembership
-from ..models import SessionRecord
+from ..db.models import SessionRecord
 from ..projects.models import Project, ProjectMembership
 from .contracts import ProjectAction
 from .project_permissions import (
@@ -24,11 +24,13 @@ WORKSPACE_ROLES = _WORKSPACE_ROLES
 def shared_project_source_clause() -> ColumnElement[bool]:
     """Project-only viewing stops while the retained source is in the trash."""
     return exists(
-        select(SessionRecord.id).where(
+        select(SessionRecord.id)
+        .where(
             SessionRecord.id == Project.source_session_id,
             SessionRecord.project_id == Project.id,
             SessionRecord.trashed_at.is_(None),
-        ).correlate(Project)
+        )
+        .correlate(Project)
     )
 
 

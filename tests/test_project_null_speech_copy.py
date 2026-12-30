@@ -9,13 +9,13 @@ from dataclasses import replace
 import pytest
 from sqlalchemy import func, select
 
-from pandrator.web import models as m
 from pandrator.web.access.contracts import AccessContext
 from pandrator.web.accounts.execution_actor import actor_from_principal, execution_actor_scope
-from pandrator.web.generation_cast_runtime import resolve_project_cast_binding
-from pandrator.web.jobs import Worker
-from pandrator.web.project_tts_settings import bind_project_tts_reference
-from pandrator.web.projects import copy_snapshot as capture
+from pandrator.web.cast.generation_cast_runtime import resolve_project_cast_binding
+from pandrator.web.cast.project_tts_settings import bind_project_tts_reference
+from pandrator.web.db import models as m
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.project_copy import copy_snapshot as capture
 from pandrator.web.projects.copy_contracts import COPY_STATE_VERSION
 from tests.project_copy_test_support import capture_with_connections, seed_copy_model
 from tests.test_account_authentication_integration import current_browser_principal
@@ -133,9 +133,9 @@ def test_registered_null_selection_copy_remains_owned_after_creator_departure(
         raise AssertionError("Copy or retained resolution must not recapture the source library")
 
     monkeypatch.setattr(
-        "pandrator.web.project_speech_reference_capture.capture_speech_input", no_library
+        "pandrator.web.cast.project_speech_reference_capture.capture_speech_input", no_library
     )
-    monkeypatch.setattr("pandrator.web.speech_inputs.capture_speech_input", no_library)
+    monkeypatch.setattr("pandrator.web.cast.speech_inputs.capture_speech_input", no_library)
     queued = body(
         users.alice.post(
             f"/api/v1/projects/{source['project_id']}/copy",
@@ -182,7 +182,9 @@ def test_registered_null_selection_copy_remains_owned_after_creator_departure(
                 row.selector_json == original["selector_json"]
                 and row.binding_json == original["binding_json"]
             )
-        settings = f.services.workspace_settings.get_in_session(session, copied_sid, "tts")["effective"]
+        settings = f.services.workspace_settings.get_in_session(session, copied_sid, "tts")[
+            "effective"
+        ]
         frozen = {"tts": deepcopy(settings)}
         bind_project_tts_reference(session, copied_sid, frozen)
         assert (
@@ -242,4 +244,3 @@ def test_a_copy_queued_by_0_16_is_refused_and_leaves_nothing(design, monkeypatch
     assert "Refresh the copy preview" in json.dumps(result)
     with f.case.database.snapshot_session() as session:
         assert session.scalar(select(func.count()).select_from(m.Project)) == before
-

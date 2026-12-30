@@ -30,103 +30,489 @@ class _LanguageConfig(TypedDict):
 LANGUAGE_REGISTRY: dict[str, _LanguageConfig] = {
     "en": {
         "citation_indicators": r"ibid|op\.\s*cit|loc\.\s*cit|see\s+also|see|cf\.?",
-        "exclude_words": {"ibid", "op.cit", "loc.cit", "see", "cf", "p", "pp", "page", "pages", "vol", "vols", "ch", "chap", "trans", "ed", "eds", "press", "univ", "journal", "sec", "section"},
+        "exclude_words": {
+            "ibid",
+            "op.cit",
+            "loc.cit",
+            "see",
+            "cf",
+            "p",
+            "pp",
+            "page",
+            "pages",
+            "vol",
+            "vols",
+            "ch",
+            "chap",
+            "trans",
+            "ed",
+            "eds",
+            "press",
+            "univ",
+            "journal",
+            "sec",
+            "section",
+        },
         "chapter_patterns": r"chapter|ch|part|section|book|prologue|epilogue|volume|vol",
         "footnote_anchors": r"fn|footnote|note|ref",
-        "verbs": {"is", "are", "was", "were", "be", "been", "have", "has", "had", "do", "does", "did", "can", "could", "will", "would", "should"},
-        "connectors": {"because", "although", "since", "however", "therefore", "but", "which", "that", "who", "whom", "whose"},
+        "verbs": {
+            "is",
+            "are",
+            "was",
+            "were",
+            "be",
+            "been",
+            "have",
+            "has",
+            "had",
+            "do",
+            "does",
+            "did",
+            "can",
+            "could",
+            "will",
+            "would",
+            "should",
+        },
+        "connectors": {
+            "because",
+            "although",
+            "since",
+            "however",
+            "therefore",
+            "but",
+            "which",
+            "that",
+            "who",
+            "whom",
+            "whose",
+        },
         "max_true_lower_ratio": 0.35,
-        "is_cased": True
+        "is_cased": True,
     },
     "pl": {
         "citation_indicators": r"tamże|tamze|tam\.?|zob\.?|por\.?|patrz\.?|vide|vid",
-        "exclude_words": {"tamże", "tamze", "tam", "zob", "por", "patrz", "vide", "vid", "s", "ss", "str", "t", "tom", "wyd", "przekł", "przekl", "red"},
+        "exclude_words": {
+            "tamże",
+            "tamze",
+            "tam",
+            "zob",
+            "por",
+            "patrz",
+            "vide",
+            "vid",
+            "s",
+            "ss",
+            "str",
+            "t",
+            "tom",
+            "wyd",
+            "przekł",
+            "przekl",
+            "red",
+        },
         "chapter_patterns": r"rozdział|rozdz|część|cz|księga|księgi|wstęp|posłowie|tom|t",
         "footnote_anchors": r"przypis|przyp|prz|przypisy",
-        "verbs": {"jest", "są", "był", "była", "było", "byli", "być", "ma", "mają", "miał", "miała", "mieć"},
-        "connectors": {"ponieważ", "chociaż", "jednak", "dlatego", "ale", "który", "która", "które", "że", "bo"},
+        "verbs": {
+            "jest",
+            "są",
+            "był",
+            "była",
+            "było",
+            "byli",
+            "być",
+            "ma",
+            "mają",
+            "miał",
+            "miała",
+            "mieć",
+        },
+        "connectors": {
+            "ponieważ",
+            "chociaż",
+            "jednak",
+            "dlatego",
+            "ale",
+            "który",
+            "która",
+            "które",
+            "że",
+            "bo",
+        },
         "max_true_lower_ratio": 0.50,
-        "is_cased": True
+        "is_cased": True,
     },
     "de": {
         "citation_indicators": r"ebd\.?|vgl\.?|siehe|s\.a\.?|ibid",
-        "exclude_words": {"ebd", "vgl", "siehe", "ibid", "s", "seite", "seiten", "bd", "bde", "band", "kap", "kapitel"},
+        "exclude_words": {
+            "ebd",
+            "vgl",
+            "siehe",
+            "ibid",
+            "s",
+            "seite",
+            "seiten",
+            "bd",
+            "bde",
+            "band",
+            "kap",
+            "kapitel",
+        },
         "chapter_patterns": r"kapitel|kap|teil|abschnitt|buch|band|bd|prolog|epilog|vorwort|nachwort",
         "footnote_anchors": r"anm|anmerkung|fussnote|fußnote",
-        "verbs": {"ist", "sind", "war", "waren", "sein", "haben", "hat", "hatte", "hatten", "wird", "werden", "wurde"},
-        "connectors": {"weil", "obwohl", "da", "jedoch", "deshalb", "aber", "der", "die", "das", "dass"},
+        "verbs": {
+            "ist",
+            "sind",
+            "war",
+            "waren",
+            "sein",
+            "haben",
+            "hat",
+            "hatte",
+            "hatten",
+            "wird",
+            "werden",
+            "wurde",
+        },
+        "connectors": {
+            "weil",
+            "obwohl",
+            "da",
+            "jedoch",
+            "deshalb",
+            "aber",
+            "der",
+            "die",
+            "das",
+            "dass",
+        },
         "max_true_lower_ratio": 0.40,
-        "is_cased": True
+        "is_cased": True,
     },
     "nl": {
         "citation_indicators": r"ibidem|ibid\.?|zie|zie\s+ook|vgl\.?|cf\.?",
-        "exclude_words": {"ibidem", "ibid", "zie", "vgl", "cf", "p", "pp", "pag", "deel", "vol", "uitg", "vert"},
+        "exclude_words": {
+            "ibidem",
+            "ibid",
+            "zie",
+            "vgl",
+            "cf",
+            "p",
+            "pp",
+            "pag",
+            "deel",
+            "vol",
+            "uitg",
+            "vert",
+        },
         "chapter_patterns": r"hoofdstuk|hst|deel|boek|inleiding|nawoord|proloog|epiloog",
         "footnote_anchors": r"voetnoot|note|ref",
-        "verbs": {"is", "zijn", "was", "waren", "hebben", "heeft", "had", "hadden", "worden", "wordt", "werd"},
-        "connectors": {"omdat", "hoewel", "aangezien", "echter", "daarom", "maar", "die", "dat", "wie", "wat"},
+        "verbs": {
+            "is",
+            "zijn",
+            "was",
+            "waren",
+            "hebben",
+            "heeft",
+            "had",
+            "hadden",
+            "worden",
+            "wordt",
+            "werd",
+        },
+        "connectors": {
+            "omdat",
+            "hoewel",
+            "aangezien",
+            "echter",
+            "daarom",
+            "maar",
+            "die",
+            "dat",
+            "wie",
+            "wat",
+        },
         "max_true_lower_ratio": 0.50,
-        "is_cased": True
+        "is_cased": True,
     },
     "es": {
         "citation_indicators": r"ibíd|ibídem|ibid\.?|op\.\s*cit|véase|vease|cf\.?|cfr\.?",
-        "exclude_words": {"ibíd", "ibídem", "ibid", "op.cit", "véase", "vease", "cf", "cfr", "p", "pp", "pág", "pag", "págs", "pags", "vol", "tomo", "t", "cap", "ed", "trad"},
+        "exclude_words": {
+            "ibíd",
+            "ibídem",
+            "ibid",
+            "op.cit",
+            "véase",
+            "vease",
+            "cf",
+            "cfr",
+            "p",
+            "pp",
+            "pág",
+            "pag",
+            "págs",
+            "pags",
+            "vol",
+            "tomo",
+            "t",
+            "cap",
+            "ed",
+            "trad",
+        },
         "chapter_patterns": r"capítulo|cap|sección|seccion|parte|libro|prólogo|epílogo|introducción|tomo|t",
         "footnote_anchors": r"nota|ref",
-        "verbs": {"es", "son", "era", "eran", "ser", "sido", "haber", "ha", "han", "había", "habían", "hacer", "hace"},
-        "connectors": {"porque", "aunque", "ya\\s+que", "sin\\s+embargo", "por\\s+lo\\s+tanto", "pero", "que", "quien", "el\\s+cual"},
+        "verbs": {
+            "es",
+            "son",
+            "era",
+            "eran",
+            "ser",
+            "sido",
+            "haber",
+            "ha",
+            "han",
+            "había",
+            "habían",
+            "hacer",
+            "hace",
+        },
+        "connectors": {
+            "porque",
+            "aunque",
+            "ya\\s+que",
+            "sin\\s+embargo",
+            "por\\s+lo\\s+tanto",
+            "pero",
+            "que",
+            "quien",
+            "el\\s+cual",
+        },
         "max_true_lower_ratio": 0.50,
-        "is_cased": True
+        "is_cased": True,
     },
     "it": {
         "citation_indicators": r"ibid\.?|op\.\s*cit|loc\.\s*cit|vedi|cfr\.?",
-        "exclude_words": {"ibid", "op.cit", "loc.cit", "vedi", "cfr", "p", "pp", "pag", "pagg", "vol", "tomo", "t", "cap", "ed", "trad"},
+        "exclude_words": {
+            "ibid",
+            "op.cit",
+            "loc.cit",
+            "vedi",
+            "cfr",
+            "p",
+            "pp",
+            "pag",
+            "pagg",
+            "vol",
+            "tomo",
+            "t",
+            "cap",
+            "ed",
+            "trad",
+        },
         "chapter_patterns": r"capitolo|cap|sezione|parte|libro|prologo|epilogo|introduzione|tomo|t",
         "footnote_anchors": r"nota|ref",
-        "verbs": {"è", "sono", "era", "erano", "essere", "stato", "avere", "ha", "hanno", "aveva", "avevano", "fare"},
-        "connectors": {"perché", "anche\\s+se", "poiché", "tuttavia", "quindi", "ma", "che", "cui", "il\\s+quale"},
+        "verbs": {
+            "è",
+            "sono",
+            "era",
+            "erano",
+            "essere",
+            "stato",
+            "avere",
+            "ha",
+            "hanno",
+            "aveva",
+            "avevano",
+            "fare",
+        },
+        "connectors": {
+            "perché",
+            "anche\\s+se",
+            "poiché",
+            "tuttavia",
+            "quindi",
+            "ma",
+            "che",
+            "cui",
+            "il\\s+quale",
+        },
         "max_true_lower_ratio": 0.50,
-        "is_cased": True
+        "is_cased": True,
     },
     "fr": {
         "citation_indicators": r"ibid\.?|op\.\s*cit|loc\.\s*cit|voir|voir\s+aussi|cf\.?|sq\.?",
-        "exclude_words": {"ibid", "op.cit", "loc.cit", "voir", "cf", "sq", "p", "pp", "page", "pages", "t", "tome", "vol", "ch", "chap", "éd", "ed", "trad"},
+        "exclude_words": {
+            "ibid",
+            "op.cit",
+            "loc.cit",
+            "voir",
+            "cf",
+            "sq",
+            "p",
+            "pp",
+            "page",
+            "pages",
+            "t",
+            "tome",
+            "vol",
+            "ch",
+            "chap",
+            "éd",
+            "ed",
+            "trad",
+        },
         "chapter_patterns": r"chapitre|chap|partie|livre|tome|t|volume|vol|prologue|épilogue|préface|avant-propos",
         "footnote_anchors": r"note|ref",
-        "verbs": {"est", "sont", "était", "étaient", "être", "été", "avoir", "a", "ont", "avait", "avaient", "faire"},
-        "connectors": {"parce\\s+que", "bien\\s+que", "puisque", "pourtant", "donc", "mais", "qui", "que", "dont", "lequel"},
+        "verbs": {
+            "est",
+            "sont",
+            "était",
+            "étaient",
+            "être",
+            "été",
+            "avoir",
+            "a",
+            "ont",
+            "avait",
+            "avaient",
+            "faire",
+        },
+        "connectors": {
+            "parce\\s+que",
+            "bien\\s+que",
+            "puisque",
+            "pourtant",
+            "donc",
+            "mais",
+            "qui",
+            "que",
+            "dont",
+            "lequel",
+        },
         "max_true_lower_ratio": 0.50,
-        "is_cased": True
+        "is_cased": True,
     },
     "pt": {
         "citation_indicators": r"ibíd|ibídem|ibid\.?|op\.\s*cit|vide|cf\.?|cfr\.?",
-        "exclude_words": {"ibíd", "ibídem", "ibid", "op.cit", "vide", "cf", "cfr", "p", "pp", "pág", "pag", "págs", "pags", "vol", "tomo", "t", "cap", "ed", "trad"},
+        "exclude_words": {
+            "ibíd",
+            "ibídem",
+            "ibid",
+            "op.cit",
+            "vide",
+            "cf",
+            "cfr",
+            "p",
+            "pp",
+            "pág",
+            "pag",
+            "págs",
+            "pags",
+            "vol",
+            "tomo",
+            "t",
+            "cap",
+            "ed",
+            "trad",
+        },
         "chapter_patterns": r"capítulo|cap|secção|seção|parte|libro|livro|prólogo|epílogo|introdução|tomo|t",
         "footnote_anchors": r"nota|ref",
-        "verbs": {"é", "são", "era", "eram", "ser", "sido", "haber", "há", "hão", "havia", "haviam", "ter", "tem"},
-        "connectors": {"porque", "embora", "já\\s+que", "no\\s+entanto", "portanto", "mas", "que", "quem", "o\\s+qual"},
+        "verbs": {
+            "é",
+            "são",
+            "era",
+            "eram",
+            "ser",
+            "sido",
+            "haber",
+            "há",
+            "hão",
+            "havia",
+            "haviam",
+            "ter",
+            "tem",
+        },
+        "connectors": {
+            "porque",
+            "embora",
+            "já\\s+que",
+            "no\\s+entanto",
+            "portanto",
+            "mas",
+            "que",
+            "quem",
+            "o\\s+qual",
+        },
         "max_true_lower_ratio": 0.50,
-        "is_cased": True
+        "is_cased": True,
     },
     "hu": {
         "citation_indicators": r"uon\.?|uo\.?|ibidem|lásd|vö\.?|cf\.?",
-        "exclude_words": {"uon", "uo", "ibidem", "lásd", "vö", "cf", "o", "old", "oldal", "köt", "kötet", "fej"},
+        "exclude_words": {
+            "uon",
+            "uo",
+            "ibidem",
+            "lásd",
+            "vö",
+            "cf",
+            "o",
+            "old",
+            "oldal",
+            "köt",
+            "kötet",
+            "fej",
+        },
         "chapter_patterns": r"fejezet|fej|rész|szakasz|kötet|köt|könyv|bevezetés|előszó|utószó",
         "footnote_anchors": r"jegyzet|jegy",
         "verbs": {"van", "volt", "voltak", "lesz", "lesznek", "lenni", "szól", "tartalmaz"},
-        "connectors": {"mert", "bár", "mivel", "azonban", "ezért", "de", "amely", "amelyik", "hogy"},
+        "connectors": {
+            "mert",
+            "bár",
+            "mivel",
+            "azonban",
+            "ezért",
+            "de",
+            "amely",
+            "amelyik",
+            "hogy",
+        },
         "max_true_lower_ratio": 0.50,
-        "is_cased": True
+        "is_cased": True,
     },
     "ru": {
         "citation_indicators": r"там\s+же|тамже|см\.?|ср\.?|указ\.\s*соч",
-        "exclude_words": {"тамже", "см", "ср", "указ", "соч", "с", "стр", "т", "том", "вып", "изд", "ред", "пер"},
+        "exclude_words": {
+            "тамже",
+            "см",
+            "ср",
+            "указ",
+            "соч",
+            "с",
+            "стр",
+            "т",
+            "том",
+            "вып",
+            "изд",
+            "ред",
+            "пер",
+        },
         "chapter_patterns": r"глава|гл|часть|ч|книга|кн|том|т|пролог|эпилог|введение|предисловие",
         "footnote_anchors": r"prim|primech|primechanie|сноска|прим",
         "verbs": {"является", "являются", "был", "была", "было", "были", "есть", "имеет", "имеют"},
-        "connectors": {"потому\\s+что", "хотя", "так\\s+как", "однако", "поэтому", "но", "который", "которая", "которое", "что"},
+        "connectors": {
+            "потому\\s+что",
+            "хотя",
+            "так\\s+как",
+            "однако",
+            "поэтому",
+            "но",
+            "который",
+            "которая",
+            "которое",
+            "что",
+        },
         "max_true_lower_ratio": 0.50,
-        "is_cased": True
+        "is_cased": True,
     },
     "hi": {
         "citation_indicators": r"यथैव|पूर्ववत्|देखें|तुलना",
@@ -136,7 +522,7 @@ LANGUAGE_REGISTRY: dict[str, _LanguageConfig] = {
         "verbs": {"है", "हैं", "था", "थी", "थे", "होना", "होता", "होते"},
         "connectors": {"क्योंकि", "यद्यपि", "इसलिए", "लेकिन", "जो", "कि"},
         "max_true_lower_ratio": 0.0,
-        "is_cased": False
+        "is_cased": False,
     },
     "zh": {
         "citation_indicators": r"同上|见|參見|参见",
@@ -146,7 +532,7 @@ LANGUAGE_REGISTRY: dict[str, _LanguageConfig] = {
         "verbs": set(),
         "connectors": set(),
         "max_true_lower_ratio": 0.0,
-        "is_cased": False
+        "is_cased": False,
     },
     "ja": {
         "citation_indicators": r"同上|書参照|参照",
@@ -156,30 +542,48 @@ LANGUAGE_REGISTRY: dict[str, _LanguageConfig] = {
         "verbs": set(),
         "connectors": set(),
         "max_true_lower_ratio": 0.0,
-        "is_cased": False
-    }
+        "is_cased": False,
+    },
 }
+
 
 def detect_book_language(metadata: dict, parsed_documents: dict) -> str:
     """Detects the language of the book from metadata with a robust stopword fallback."""
     lang = (metadata.get("language") or "").strip().lower()
-    
+
     # 1. Normalize metadata language code
     if lang:
         lang_map = {
-            "en": "en", "eng": "en",
-            "de": "de", "deu": "de", "ger": "de",
-            "nl": "nl", "nld": "nl", "dut": "nl",
-            "pl": "pl", "pol": "pl",
-            "es": "es", "spa": "es",
-            "it": "it", "ita": "it",
-            "pt": "pt", "por": "pt",
-            "fr": "fr", "fra": "fr", "fre": "fr",
-            "zh": "zh", "zho": "zh", "chi": "zh",
-            "ja": "ja", "jpn": "ja",
-            "hu": "hu", "hun": "hu",
-            "ru": "ru", "rus": "ru",
-            "hi": "hi", "hin": "hi"
+            "en": "en",
+            "eng": "en",
+            "de": "de",
+            "deu": "de",
+            "ger": "de",
+            "nl": "nl",
+            "nld": "nl",
+            "dut": "nl",
+            "pl": "pl",
+            "pol": "pl",
+            "es": "es",
+            "spa": "es",
+            "it": "it",
+            "ita": "it",
+            "pt": "pt",
+            "por": "pt",
+            "fr": "fr",
+            "fra": "fr",
+            "fre": "fr",
+            "zh": "zh",
+            "zho": "zh",
+            "chi": "zh",
+            "ja": "ja",
+            "jpn": "ja",
+            "hu": "hu",
+            "hun": "hu",
+            "ru": "ru",
+            "rus": "ru",
+            "hi": "hi",
+            "hin": "hi",
         }
         for k, v in lang_map.items():
             if lang.startswith(k):
@@ -196,37 +600,38 @@ def detect_book_language(metadata: dict, parsed_documents: dict) -> str:
                     break
         if len(raw_sample) > 5000:
             break
-            
+
     if not raw_sample.strip():
-        return "en" # Fallback default
-        
+        return "en"  # Fallback default
+
     # Check CJK / non-Latin scripts
-    if re.search(r'[\u3040-\u309F\u30A0-\u30FF]', raw_sample):
+    if re.search(r"[\u3040-\u309F\u30A0-\u30FF]", raw_sample):
         return "ja"
-    if re.search(r'[\u4E00-\u9FFF]', raw_sample):
+    if re.search(r"[\u4E00-\u9FFF]", raw_sample):
         return "zh"
-    if re.search(r'[\u0400-\u04FF]', raw_sample):
+    if re.search(r"[\u0400-\u04FF]", raw_sample):
         return "ru"
-    if re.search(r'[\u0900-\u097F]', raw_sample):
+    if re.search(r"[\u0900-\u097F]", raw_sample):
         return "hi"
 
     # Count stop words
-    words = re.findall(r'\b\w+\b', raw_sample.lower())
+    words = re.findall(r"\b\w+\b", raw_sample.lower())
     word_counts = collections.Counter(words)
-    
+
     scores: dict[str, int] = {}
     for lang_code, config in LANGUAGE_REGISTRY.items():
         words_set = config["verbs"] | config["connectors"]
         if words_set:
             score = sum(word_counts[w] for w in words_set)
             scores[lang_code] = score
-            
+
     if scores:
         best_lang = max(scores, key=scores.__getitem__)
         if scores[best_lang] > 10:
             return best_lang
-            
+
     return "en"
+
 
 # The text of a link that only points to a note: 12, [12], (3), *, [A], a, 注3.
 _NOTE_MARKER_RE = re.compile(
@@ -236,9 +641,7 @@ _NOTE_MARKER_RE = re.compile(
     r"[(\[（［〔]\s*(?:[A-Za-z]|[ivxlc]{1,6})\s*[)\]）］〕]"
 )
 # An anchor at a page of the printed book, as in "see page 12".
-_PAGE_TARGET_RE = re.compile(
-    r"^(?:pages?|pag|pg|p|seite|strona|str|s)[-_.]?\d+$", re.IGNORECASE
-)
+_PAGE_TARGET_RE = re.compile(r"^(?:pages?|pag|pg|p|seite|strona|str|s)[-_.]?\d+$", re.IGNORECASE)
 
 
 # Names of files that hold notes: footnotes.xhtml, fn.html, przypisy.html.
@@ -330,28 +733,29 @@ def is_footnote_ref(anchor: dict, lang: str = "en") -> bool:
         keywords_pattern = f"{en_pattern}|{lang_pattern}"
     else:
         keywords_pattern = en_pattern
-    
+
     # 1. Target file name check (e.g. przypisy.html, note.html)
     if re.search(NOTES_FILE_PATTERN, target_file) and re.search(r"\d+", frag):
         return True
-        
+
     # 2. Fragment or ID patterns
     if re.search(r"(?:^|_|-)(?:" + keywords_pattern + r")[-_a-zA-Z]*?\d+", frag):
         return True
     if re.search(r"(?:^|_|-)(?:" + keywords_pattern + r")[-_a-zA-Z]*?\d+", id_val):
         return True
-        
+
     # Universal fallback
     if "footnote" in frag or "footnote" in id_val:
         return True
-        
+
     # 3. Class/ID keyword matching
     if re.search(r"\b(?:" + keywords_pattern + r")\b", cls):
         return True
     if re.search(r"\b(?:" + keywords_pattern + r")\b", id_val):
         return True
-        
+
     return False
+
 
 def clean_footnote_text(text: str, marker: str = "") -> str:
     """
@@ -365,8 +769,9 @@ def clean_footnote_text(text: str, marker: str = "") -> str:
     if unlabelled != cleaned:
         return unlabelled.strip()
     # Four digits that are not the marker are a year: "1914. The war had begun."
-    cleaned = re.sub(r'^(?:\[(?:fn)?\d{1,3}\]|\d{1,3}[\.)]|[*†‡])\s*', '', cleaned)
+    cleaned = re.sub(r"^(?:\[(?:fn)?\d{1,3}\]|\d{1,3}[\.)]|[*†‡])\s*", "", cleaned)
     return cleaned.strip()
+
 
 def strip_note_label(note_text: str, marker: str) -> str:
     """Drop the number a note repeats in front of its text, as in "12 See ..."."""
@@ -384,34 +789,55 @@ def split_sentences_regex(text: str) -> list[str]:
     Fast sentence splitter that handles common abbreviations without look-behind errors.
     """
     pattern = re.compile(
-        r'([.!?…])[\"\'”’“»«)\]]*\s+'
-        r'(?=[\"\'“‘„«»¿¡(\[—–-]*\s?[A-ZÀ-ÖØ-Þ\u0100-\u017f\u0400-\u04ff\u4e00-\u9fff])'
-        r'|([。！？｡])(?=[^」』”’）)\]\s])|(?<=[。！？｡])([」』”’）)\]])(?=[「『])'
+        r"([.!?…])[\"\'”’“»«)\]]*\s+"
+        r"(?=[\"\'“‘„«»¿¡(\[—–-]*\s?[A-ZÀ-ÖØ-Þ\u0100-\u017f\u0400-\u04ff\u4e00-\u9fff])"
+        r"|([。！？｡])(?=[^」』”’）)\]\s])|(?<=[。！？｡])([」』”’）)\]])(?=[「『])"
     )
     abbreviations = {
-        "mr", "st", "dr", "mrs", "ms", "jr", "sr", "prof", "gen", "capt", "col", "lt", 
-        "m", "mlle", "mme", "vs", "ca", "eg", "ie", "etc", "rozdzia", "rozdz"
+        "mr",
+        "st",
+        "dr",
+        "mrs",
+        "ms",
+        "jr",
+        "sr",
+        "prof",
+        "gen",
+        "capt",
+        "col",
+        "lt",
+        "m",
+        "mlle",
+        "mme",
+        "vs",
+        "ca",
+        "eg",
+        "ie",
+        "etc",
+        "rozdzia",
+        "rozdz",
     }
-    
+
     sentences = []
     last_idx = 0
-    
+
     for match in pattern.finditer(text):
         split_idx = match.start() + 1
-        prev_text = text[max(0, split_idx-15):split_idx-1]
-        words = re.findall(r'\b\w+\b$', prev_text)
+        prev_text = text[max(0, split_idx - 15) : split_idx - 1]
+        words = re.findall(r"\b\w+\b$", prev_text)
         if words:
             prev_word = words[0].lower()
             if prev_word in abbreviations:
                 continue
-                
-        sentences.append(text[last_idx:match.end()].strip())
+
+        sentences.append(text[last_idx : match.end()].strip())
         last_idx = match.end()
-        
+
     if last_idx < len(text):
         sentences.append(text[last_idx:].strip())
-        
+
     return [s for s in sentences if s]
+
 
 def _resolve_target_document(
     referencing_href: str,
@@ -428,11 +854,7 @@ def _resolve_fragment_index(target_doc: dict, fragment: str) -> int | None:
     decoded = unquote(str(fragment or ""))
     ids = dict(target_doc.get("ids") or {})
     casefolded = decoded.casefold()
-    candidates = {
-        int(value)
-        for key, value in ids.items()
-        if str(key).casefold() == casefolded
-    }
+    candidates = {int(value) for key, value in ids.items() if str(key).casefold() == casefolded}
     blocks = target_doc.get("blocks") or []
     for block in blocks:
         block_ids = [block.get("id", ""), *(block.get("nested_ids") or [])]
@@ -483,7 +905,7 @@ def build_backlink_map(
                     if "#" in href:
                         target_file, target_frag = href.split("#", 1)
                         target_frag_lower = target_frag.lower()
-                        
+
                         num_match = re.search(r"\d+", target_frag_lower)
                         if num_match:
                             num = num_match.group(0)
@@ -492,11 +914,20 @@ def build_backlink_map(
                             text = str(block.get("text") or "")
                             position = _anchor_position_in_block(block, part)
                             content = str(part.get("content") or "").strip()
-                            at_edge = position is None or _opens_block(block, part) or (
-                                not is_note_marker(content)
-                                and not text[position:].strip().removeprefix(content).strip(" .)]")
+                            at_edge = (
+                                position is None
+                                or _opens_block(block, part)
+                                or (
+                                    not is_note_marker(content)
+                                    and not text[position:]
+                                    .strip()
+                                    .removeprefix(content)
+                                    .strip(" .)]")
+                                )
                             )
-                            if at_edge and any(kw in target_frag_lower for kw in ["ref", "anchor", "back"]):
+                            if at_edge and any(
+                                kw in target_frag_lower for kw in ["ref", "anchor", "back"]
+                            ):
                                 target_doc = _resolve_target_document(
                                     doc_href,
                                     target_file,
@@ -510,7 +941,10 @@ def build_backlink_map(
                                     )
     return backlink_map
 
-def find_gutenberg_fallback_footnote(referencing_href: str, frag_id: str, backlink_map: dict) -> dict | None:
+
+def find_gutenberg_fallback_footnote(
+    referencing_href: str, frag_id: str, backlink_map: dict
+) -> dict | None:
     """
     O(1) fallback lookup using the pre-built backlink map.
     """
@@ -586,8 +1020,13 @@ def has_citation_sign(text: str) -> bool:
     return any(
         pattern.search(text)
         for pattern in (
-            _PAGE_REFERENCE_RE, _VOLUME_REFERENCE_RE, _LOCUS_RE, _IBIDEM_RE,
-            _PUBLISHER_RE, _COMPARE_RE, _COMPARE_ABBREVIATION_RE,
+            _PAGE_REFERENCE_RE,
+            _VOLUME_REFERENCE_RE,
+            _LOCUS_RE,
+            _IBIDEM_RE,
+            _PUBLISHER_RE,
+            _COMPARE_RE,
+            _COMPARE_ABBREVIATION_RE,
         )
     ) or _names_place_and_year(text)
 
@@ -600,9 +1039,9 @@ def classify_footnote_improved(text: str, lang: str) -> dict:
     if word_count == 0:
         return {"class": "reference", "reason": "empty"}
     lower_text = text_clean.lower()
-    
+
     config = LANGUAGE_REGISTRY.get(lang, LANGUAGE_REGISTRY["en"])
-    
+
     # 1. Quoted Text Override (Quotes containing 3+ words are considered narrative quotes)
     quote_matches = re.findall(r'["“«„]([^"”»“„]{10,})["”»“„]', text_clean)
     for qm in quote_matches:
@@ -611,19 +1050,37 @@ def classify_footnote_improved(text: str, lang: str) -> dict:
             return {"class": "narrative", "reason": "quoted_text_override"}
 
     # CJK Script check
-    has_cjk = bool(re.search(r'[\u4e00-\u9fff\u3040-\u309F\u30A0-\u30FF]', text_clean))
-    
+    has_cjk = bool(re.search(r"[\u4e00-\u9fff\u3040-\u309F\u30A0-\u30FF]", text_clean))
+
     # Translation / Explanation keyword markers
     explanation_keywords = [
-        r'\bmeans\b', r'\bliterally\b', r'\btranslates\s+to\b', r'\btranslates\s+as\b', 
-        r'\bstands\s+for\b', r'\bsignifies\b', r'\bdenotes\b', r'\bliteral\s+meaning\b',
-        r'\brefers\s+to\s+the\b', r'\bmeaning\b', r'\brepresent\b', r'\brepresents\b',
-        r'\btranslation\b', r'\bfrom\s+\w+\s+meaning\b',
-        r'\boznacza\b', r'\bznaczy\b', r'\bdosłownie\b', r'\bprzekład\b', r'\btłumaczenie\b', r'\bczyli\b',
-        r'\bbedeutet\b', r'\bwörtlich\b', r'\bheißt\b', r'\bübersetzt\b'
+        r"\bmeans\b",
+        r"\bliterally\b",
+        r"\btranslates\s+to\b",
+        r"\btranslates\s+as\b",
+        r"\bstands\s+for\b",
+        r"\bsignifies\b",
+        r"\bdenotes\b",
+        r"\bliteral\s+meaning\b",
+        r"\brefers\s+to\s+the\b",
+        r"\bmeaning\b",
+        r"\brepresent\b",
+        r"\brepresents\b",
+        r"\btranslation\b",
+        r"\bfrom\s+\w+\s+meaning\b",
+        r"\boznacza\b",
+        r"\bznaczy\b",
+        r"\bdosłownie\b",
+        r"\bprzekład\b",
+        r"\btłumaczenie\b",
+        r"\bczyli\b",
+        r"\bbedeutet\b",
+        r"\bwörtlich\b",
+        r"\bheißt\b",
+        r"\bübersetzt\b",
     ]
     has_explanation = any(re.search(pat, lower_text) for pat in explanation_keywords)
-    
+
     if has_cjk or has_explanation:
         return {"class": "narrative", "reason": "explanation_override"}
 
@@ -631,14 +1088,14 @@ def classify_footnote_improved(text: str, lang: str) -> dict:
     # their short, capitalized form resembles a bibliography entry.
     if EDITORIAL_APPARATUS_RE.match(text_clean):
         return {"class": "narrative", "reason": "editorial_apparatus_override"}
-        
+
     # Check for strong citation indicators
     strong_cite_pat = config["citation_indicators"]
     latin_cite_pat = r"ibid|ibidem|op\.\s*cit|loc\.\s*cit|cf|cfr|sq|sqq|vide|vid"
     combined_cite_pat = f"(?:{strong_cite_pat})|(?:{latin_cite_pat})"
-    
-    has_strong_cite = bool(re.search(r'\b(?:' + combined_cite_pat + r')\b', lower_text))
-    
+
+    has_strong_cite = bool(re.search(r"\b(?:" + combined_cite_pat + r")\b", lower_text))
+
     # If it has no digits and no strong citation indicators, it is narrative
     has_digits = any(c.isdigit() for c in text_clean)
     if not has_digits and not has_strong_cite:
@@ -648,23 +1105,27 @@ def classify_footnote_improved(text: str, lang: str) -> dict:
         return {"class": "narrative", "reason": "no_citation_sign"}
 
     # Calculate True Lowercase Word Ratio
-    clean_words = [re.sub(r'^\W+|\W+$', '', w) for w in words]
+    clean_words = [re.sub(r"^\W+|\W+$", "", w) for w in words]
     clean_words = [w for w in clean_words if w and not w.isdigit()]
-    
+
     exclude_words = config.get("exclude_words", set())
-    
+
     true_lower_words = []
     for w in clean_words:
         if w[0].islower() and w.lower() not in exclude_words:
             true_lower_words.append(w)
-            
+
     true_lower_ratio = len(true_lower_words) / len(clean_words) if clean_words else 0.0
-    
+
     # Verbs and connectors checks
-    verb_hits = sum(1 for v in config.get("verbs", set()) if re.search(r'\b' + v + r'\b', lower_text))
-    connector_hits = sum(1 for c in config.get("connectors", set()) if re.search(r'\b' + c + r'\b', lower_text))
+    verb_hits = sum(
+        1 for v in config.get("verbs", set()) if re.search(r"\b" + v + r"\b", lower_text)
+    )
+    connector_hits = sum(
+        1 for c in config.get("connectors", set()) if re.search(r"\b" + c + r"\b", lower_text)
+    )
     narrative_score = verb_hits + connector_hits
-    
+
     # Grammar clause override
     if verb_hits >= 1 and connector_hits >= 1:
         return {"class": "narrative", "reason": "grammar_check_override"}
@@ -673,10 +1134,10 @@ def classify_footnote_improved(text: str, lang: str) -> dict:
         max_ratio = config.get("max_true_lower_ratio", 0.35)
         if true_lower_ratio >= max_ratio:
             return {"class": "narrative", "reason": "true_lowercase_ratio"}
-            
+
         cap_words = [w for w in clean_words if w[0].isupper()]
         cap_word_ratio = len(cap_words) / len(clean_words) if clean_words else 0.0
-        
+
         if cap_word_ratio >= 0.45 and narrative_score <= 1 and word_count <= 22:
             return {"class": "reference", "reason": "high_cap_low_narr"}
 
@@ -685,33 +1146,37 @@ def classify_footnote_improved(text: str, lang: str) -> dict:
         return {"class": "narrative", "reason": "too_long"}
     if has_strong_cite and word_count <= 8:
         return {"class": "reference", "reason": "short_strong_cite"}
-        
-    page_regex = r'\b(?:p\.|pp\.|page|pages|s\.|ss\.)\s*\d+'
+
+    page_regex = r"\b(?:p\.|pp\.|page|pages|s\.|ss\.)\s*\d+"
     has_page_ref = bool(re.search(page_regex, lower_text))
-    years = re.findall(r'\b(1[789]\d{2}|20\d{2})\b', text_clean)
+    years = re.findall(r"\b(1[789]\d{2}|20\d{2})\b", text_clean)
     has_year = len(years) > 0
-    
+
     if (has_page_ref or has_year) and narrative_score == 0 and word_count <= 22:
         return {"class": "reference", "reason": "no_narrative_cite"}
-        
+
     digit_chars = sum(c.isdigit() for c in text_clean)
     if word_count <= 12 and digit_chars > 0 and narrative_score == 0:
         return {"class": "reference", "reason": "short_digits_no_narr"}
-        
+
     return {"class": "narrative", "reason": "default_narrative"}
+
 
 def is_backlink_fragment(frag: str) -> bool:
     frag = frag.lower()
     if any(k in frag for k in ["backlink", "back", "fnanchor", "refanchor", "fnref"]):
         return True
     if frag.endswith("-ref") or frag.endswith("_ref") or frag.endswith("ref"):
-        if re.search(r'\w+-ref\d*$', frag) or re.search(r'\w+_ref\d*$', frag):
+        if re.search(r"\w+-ref\d*$", frag) or re.search(r"\w+_ref\d*$", frag):
             return True
         if frag.endswith("-ref") or frag.endswith("_ref"):
             return True
-    if re.match(r'^r(?:fn|note|ref|appfn|memfn|pgfn|pgixfn|pgvi|bmfn|chfn|ch_fn|intfn|prefacefn)\d*', frag):
+    if re.match(
+        r"^r(?:fn|note|ref|appfn|memfn|pgfn|pgixfn|pgvi|bmfn|chfn|ch_fn|intfn|prefacefn)\d*", frag
+    ):
         return True
     return False
+
 
 def _anchor_position_in_block(block: dict, anchor: dict) -> int | None:
     """Locate the actual anchor part, rather than an earlier matching digit.
@@ -744,11 +1209,13 @@ def _cut_markers(text: str, spans: list[tuple[int, int]]) -> tuple[str, list[int
     the commas between neighbouring markers. A digit that belongs to a word,
     as in H2O, is not a link and stays.
     """
+
     def without_brackets(start: int, end: int) -> tuple[int, int]:
         before = text[:start].rstrip()
         after = len(text) - len(text[end:].lstrip())
         if (
-            before and after < len(text)
+            before
+            and after < len(text)
             and before[-1] in _MARKER_OPENING
             and text[after] in _MARKER_CLOSING
             and _MARKER_OPENING.index(before[-1]) == _MARKER_CLOSING.index(text[after])
@@ -761,7 +1228,7 @@ def _cut_markers(text: str, spans: list[tuple[int, int]]) -> tuple[str, list[int
     for span in spans:
         start, end = without_brackets(*span)
         count = 1
-        if groups and re.fullmatch(r"[\s,;–-]*", text[groups[-1][1]:start]):
+        if groups and re.fullmatch(r"[\s,;–-]*", text[groups[-1][1] : start]):
             start, _end, count = groups.pop()
             count += 1
         groups.append((start, end, count))
@@ -810,7 +1277,9 @@ def _opens_chapter(block: dict, lang: str) -> bool:
     if text and "note" not in classes and re.search(r"chap|heading|title", classes):
         return True
     return bool(
-        re.fullmatch(rf"(?:{_chapter_words(lang)})(?:[\s.]*(?:\d+|[ivxlc]+))?[.:]?", text, re.IGNORECASE)
+        re.fullmatch(
+            rf"(?:{_chapter_words(lang)})(?:[\s.]*(?:\d+|[ivxlc]+))?[.:]?", text, re.IGNORECASE
+        )
     )
 
 
@@ -820,11 +1289,13 @@ def _is_running_text_number(block: dict, anchor: dict, lang: str) -> bool:
     number = str(anchor.get("content") or "").strip()
     if position is None or not (number.isalnum() and is_note_marker(number)):
         return False
-    return bool(re.search(
-        rf"(?<!\w)(?:{_chapter_words(lang)}|chapters|sections|parts|pages?|figures?|fig|tables?|notes?)\.?\s+$",
-        str(block.get("text") or "")[:position],
-        re.IGNORECASE,
-    ))
+    return bool(
+        re.search(
+            rf"(?<!\w)(?:{_chapter_words(lang)}|chapters|sections|parts|pages?|figures?|fig|tables?|notes?)\.?\s+$",
+            str(block.get("text") or "")[:position],
+            re.IGNORECASE,
+        )
+    )
 
 
 def _opens_block(block: dict, anchor: dict) -> bool:
@@ -861,10 +1332,10 @@ def _links_back(doc_href: str, block: dict, anchor: dict, target: list[dict]) ->
     for other in target:
         for part in other.get("parts", []):
             target_file, _, fragment = str(part.get("href") or "").partition("#")
-            if (
-                unquote(fragment) in own_ids
-                and os.path.basename(target_file).lower() in {"", own_file}
-            ):
+            if unquote(fragment) in own_ids and os.path.basename(target_file).lower() in {
+                "",
+                own_file,
+            }:
                 # In the text the number follows a word. A note opens with it, or
                 # ends with an arrow or "Back".
                 return (
@@ -900,9 +1371,11 @@ def _note_entries(
             for block in unlisted
             if block["text"].strip()
         )
-        return [
-            LeftOut(text, "note", marker_file, file=marker_file, block_index=marker_block)
-        ] if text else []
+        return (
+            [LeftOut(text, "note", marker_file, file=marker_file, block_index=marker_block)]
+            if text
+            else []
+        )
     entries = [
         LeftOut(block["text"], "note", note_file, file=note_file, block_index=block["block_index"])
         for block in headings
@@ -926,8 +1399,11 @@ def _note_entries(
     return entries
 
 
-def _emptied_note_headings(doc_href: str, blocks: list[dict], consumed: set[tuple[str, int]]) -> set[int]:
+def _emptied_note_headings(
+    doc_href: str, blocks: list[dict], consumed: set[tuple[str, int]]
+) -> set[int]:
     """Find "Notes" headings, with their subheadings, when every note has moved."""
+
     def level(block: dict) -> int:
         tag = str(block.get("tag") or "").lower()
         return int(tag[1]) if tag in HEADING_TAGS else 7
@@ -987,7 +1463,7 @@ def reposition_footnotes_in_document(
 
         line_of_block[position] = line_of_index[block_idx] = len(cleaned_lines)
         parts = block.get("parts", [])
-        
+
         # Filter anchors to reject backlinks and cross-references (xref)
         anchors = []
         for p in parts:
@@ -1003,30 +1479,30 @@ def reposition_footnotes_in_document(
                 ):
                     continue
                 anchors.append(p)
-        
+
         if not anchors:
             cleaned_lines.append(block["text"])
             continue
-            
+
         plain_text = block["text"]
-        
+
         # Resolve target footnote blocks
         resolved_footnotes: list[tuple[dict, str | None]] = []
         for anchor in anchors:
             href = anchor.get("href", "")
             target_file_rel, frag_id = href.split("#", 1) if "#" in href else (href, "")
-            
+
             matched_doc_key = _resolve_target_document(
                 doc_href,
                 target_file_rel,
                 parsed_documents,
                 document_index=index,
             )
-                    
+
             target_block = None
             consumed_idxs = []
             target_doc_key_resolved = ""
-            
+
             if matched_doc_key:
                 target_doc = parsed_documents[matched_doc_key]
                 block_idx_target = (
@@ -1043,7 +1519,7 @@ def reposition_footnotes_in_document(
                     target_block = {
                         "text": target_block_text,
                         "href": matched_doc_key,
-                        "block_index": block_idx_target
+                        "block_index": block_idx_target,
                     }
                     target_doc_key_resolved = matched_doc_key
                 else:
@@ -1057,14 +1533,16 @@ def reposition_footnotes_in_document(
                         target_block = fallback
                         consumed_idxs = [fallback["block_index"]]
                         target_doc_key_resolved = fallback["href"]
-                        
+
             if target_block is None:
                 continue
             note_blocks = [
-                parsed_documents[target_doc_key_resolved]["blocks"][c_idx] for c_idx in consumed_idxs
+                parsed_documents[target_doc_key_resolved]["blocks"][c_idx]
+                for c_idx in consumed_idxs
             ]
             lines_read = [
-                line_of_index[c_idx] for c_idx in consumed_idxs
+                line_of_index[c_idx]
+                for c_idx in consumed_idxs
                 if target_doc_key_resolved == doc_href and c_idx in line_of_index
             ]
             if (
@@ -1087,9 +1565,11 @@ def reposition_footnotes_in_document(
             headings = []
             for note_block in note_blocks:
                 heading = str(note_block.get("text") or "").strip()
-                if str(note_block.get("tag") or "").lower() in HEADING_TAGS and (
-                    _NOTES_GROUP_RE.fullmatch(heading)
-                ) and note_text.startswith(heading):
+                if (
+                    str(note_block.get("tag") or "").lower() in HEADING_TAGS
+                    and (_NOTES_GROUP_RE.fullmatch(heading))
+                    and note_text.startswith(heading)
+                ):
                     note_text = note_text.removeprefix(heading).lstrip()
                     headings.append(note_block)
             fn_text: str | None = clean_footnote_text(note_text, marker)
@@ -1129,7 +1609,7 @@ def reposition_footnotes_in_document(
                 # The note goes, and its marker with it.
                 fn_text = None
             resolved_footnotes.append((anchor, fn_text))
-                    
+
         if not resolved_footnotes:
             cleaned_lines.append(plain_text)
             continue
@@ -1149,8 +1629,10 @@ def reposition_footnotes_in_document(
                 notes_with_place.append((len(spans) - 1, fn_text))
                 search_start = spans[-1][1]
                 continue
-            found = part_position if part_position is not None else (
-                plain_text.find(anchor_content, search_start) if anchor_content else -1
+            found = (
+                part_position
+                if part_position is not None
+                else (plain_text.find(anchor_content, search_start) if anchor_content else -1)
             )
             if fn_text is not None:
                 unplaced.append((anchor_content if found >= 0 else "", found, fn_text))
@@ -1225,6 +1707,7 @@ def reposition_footnotes_in_document(
                         )
                     )
     return cleaned_lines
+
 
 def _looks_like_dedicated_note_document(parsed_doc: dict | None) -> bool:
     """Require local note evidence before trusting a generic ``notes`` name."""
@@ -1308,9 +1791,7 @@ def navigation_note_section_hrefs(
         if title:
             if _NAVIGATION_NOTE_SECTION_RE.fullmatch(title):
                 inside_note_section = True
-            elif inside_note_section and not _NAVIGATION_NOTE_SUBHEADING_RE.fullmatch(
-                title
-            ):
+            elif inside_note_section and not _NAVIGATION_NOTE_SUBHEADING_RE.fullmatch(title):
                 inside_note_section = False
         if inside_note_section:
             note_hrefs.add(href)

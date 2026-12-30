@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..accounts.identity import active_workspace as _active_workspace
-from ..models import Artifact, SourceAsset
+from ..db.models import Artifact, SourceAsset
 from .identity import initial_personal_workspace, session_project
 from .models import Project
 
@@ -77,12 +77,8 @@ def _requested_ownership(
     workspace_id: str | None,
     reads: OwnershipReads | None = None,
 ) -> ArtifactOwnership:
-    by_session = (
-        _session_ownership(session, session_id, reads) if session_id is not None else None
-    )
-    by_project = (
-        _project_ownership(session, project_id, reads) if project_id is not None else None
-    )
+    by_session = _session_ownership(session, session_id, reads) if session_id is not None else None
+    by_project = _project_ownership(session, project_id, reads) if project_id is not None else None
 
     if (
         by_session is not None

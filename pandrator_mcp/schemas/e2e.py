@@ -49,7 +49,9 @@ class BrowseLocalSourcesInput(ToolInput):
 class ImportLocalSourceInput(ToolInput):
     session_id: str = Field(min_length=1, max_length=80)
     workspace_id: str | None = Field(
-        default=None, min_length=1, max_length=80,
+        default=None,
+        min_length=1,
+        max_length=80,
         description="Source library workspace, matching the target project. Omit for a personal project.",
     )
     root_name: str = Field(
@@ -68,13 +70,17 @@ class ImportLocalSourceInput(ToolInput):
         ge=1,
         description="Current session revision used to prevent attaching to stale state.",
     )
-    idempotency_key: IdempotencyKey = Field(description="Stable retry identity for this exact import and attachment.")
+    idempotency_key: IdempotencyKey = Field(
+        description="Stable retry identity for this exact import and attachment."
+    )
 
 
 class CreateTextSourceInput(ToolInput):
     session_id: str = Field(min_length=1, max_length=80)
     workspace_id: str | None = Field(
-        default=None, min_length=1, max_length=80,
+        default=None,
+        min_length=1,
+        max_length=80,
         description="Source library workspace, matching the target project. Omit for a personal project.",
     )
     text: str = Field(
@@ -93,7 +99,9 @@ class CreateTextSourceInput(ToolInput):
         ge=1,
         description="Current session revision used to prevent attaching to stale state.",
     )
-    idempotency_key: IdempotencyKey = Field(description="Stable retry identity for this exact source creation and attachment.")
+    idempotency_key: IdempotencyKey = Field(
+        description="Stable retry identity for this exact source creation and attachment."
+    )
 
 
 class TtsCatalogInput(ToolInput):
@@ -125,13 +133,6 @@ class TtsCatalogInput(ToolInput):
     include_managed_voices: bool = Field(
         default=True,
         description="Include managed voice registrations alongside service choices.",
-    )
-    refresh: bool = Field(
-        default=False,
-        description=(
-            "Compatibility flag; true is rejected by this passive read. Use "
-            "pandrator_refresh_tts_catalog to refresh TTS connections."
-        ),
     )
 
     @field_validator("workspace_id", "session_id", mode="before")

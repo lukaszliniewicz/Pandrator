@@ -16,7 +16,6 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import event, func, select, text
 
-from pandrator.web import models as m
 from pandrator.web.access.artifact_visibility import resource_visibility_clause
 from pandrator.web.access.contracts import AccessDenied
 from pandrator.web.access.session_policy import SessionNotFound
@@ -29,11 +28,12 @@ from pandrator.web.accounts.execution_actor import (
     execution_actor_scope,
 )
 from pandrator.web.accounts.models import User, WorkspaceMembership
-from pandrator.web.job_execution import current_job_lease
-from pandrator.web.models import new_id
+from pandrator.web.db import models as m
+from pandrator.web.db.job_execution import current_job_lease
+from pandrator.web.db.models import new_id
 from pandrator.web.projects.models import ProjectMembership
-from pandrator.web.source_library import SourceLibraryService
-from pandrator.web.workflow_source import (
+from pandrator.web.sources.source_library import SourceLibraryService
+from pandrator.web.workflow.workflow_source import (
     SourceWorkflowContext,
     _load_reusable_source,
     download_source_url,
@@ -180,11 +180,15 @@ def _install_fake_ytdlp(
 
         def extract_info(self, _url, *, download, **_kwargs):
             if not download:
-                return preview if preview is not None else {
-                    "id": video_id,
-                    "title": title,
-                    "ext": suffix,
-                }
+                return (
+                    preview
+                    if preview is not None
+                    else {
+                        "id": video_id,
+                        "title": title,
+                        "ext": suffix,
+                    }
+                )
             output_path = Path(self.options["outtmpl"]).parent / filename
             output_path.parent.mkdir(parents=True, exist_ok=True)
             if download_error is not None:
@@ -429,7 +433,7 @@ def test_project_only_dependency_detached_by_progress_callback_denies_before_cop
 
     with execution_actor_scope(actor), pytest.raises(KeyError) as denied:
         with pytest.MonkeyPatch.context() as patcher:
-            patcher.setattr("pandrator.web.workflow_source.shutil.copy2", copied)
+            patcher.setattr("pandrator.web.workflow.workflow_source.shutil.copy2", copied)
             reuse_source(
                 context,
                 {"session_id": target["id"], "artifact_id": source.id},
@@ -523,7 +527,7 @@ def test_progress_callback_revocation_prevents_native_copy(library):
 
     with execution_actor_scope(actor), pytest.raises(SessionNotFound):
         with pytest.MonkeyPatch.context() as patcher:
-            patcher.setattr("pandrator.web.workflow_source.shutil.copy2", copied)
+            patcher.setattr("pandrator.web.workflow.workflow_source.shutil.copy2", copied)
             reuse_source(
                 context,
                 {"session_id": target["id"], "artifact_id": source.id},
@@ -614,7 +618,9 @@ def test_a_failed_download_leaves_nothing_when_the_database_does_not_answer(libr
 
     def lose_everything(*_args, **_kwargs):
         monkeypatch.setattr(
-            context.database, "snapshot_session", Mock(side_effect=RuntimeError("database is locked"))
+            context.database,
+            "snapshot_session",
+            Mock(side_effect=RuntimeError("database is locked")),
         )
         raise RuntimeError("the connection was lost")
 
@@ -806,7 +812,9 @@ def test_url_playlist_is_refused_before_any_download(library, monkeypatch):
     )
     before = _row_counts(f)
     with execution_actor_scope(actor), pytest.raises(ValueError, match="single"):
-        download_source_url(_workflow_context(f, target), _url_context(target), Mock(), threading.Event())
+        download_source_url(
+            _workflow_context(f, target), _url_context(target), Mock(), threading.Event()
+        )
     assert len(options_log) == 1
     assert outputs == []
     assert not list(_sources_dir(f, target).rglob("*"))
@@ -843,7 +851,9 @@ def test_url_network_error_and_cancel_leave_no_partial_files(library, monkeypatc
     utils = cast(Any, sys.modules["yt_dlp.utils"])
     download_error = cast(Any, utils.DownloadError)
     with execution_actor_scope(actor), pytest.raises(download_error):
-        download_source_url(_workflow_context(f, target), _url_context(target), Mock(), threading.Event())
+        download_source_url(
+            _workflow_context(f, target), _url_context(target), Mock(), threading.Event()
+        )
     assert not list(_sources_dir(f, target).rglob("*"))
 
     cancel = threading.Event()
@@ -861,7 +871,9 @@ def test_url_network_error_and_cancel_leave_no_partial_files(library, monkeypatc
     assert not list(_sources_dir(f, target).rglob("*"))
 
 
-def test_url_publication_succeeds_or_fails_without_the_cleanup_deleting_the_file(library, monkeypatch):
+def test_url_publication_succeeds_or_fails_without_the_cleanup_deleting_the_file(
+    library, monkeypatch
+):
     f, u = library, library.u
     target = project(u.alice, u.ah, u.workspace_id)
     _administrator_account(f, u.alice_id)
@@ -882,11 +894,14 @@ def test_url_publication_succeeds_or_fails_without_the_cleanup_deleting_the_file
 
     with execution_actor_scope(actor), pytest.raises(RuntimeError, match="right after publication"):
         download_source_url(
-            _workflow_context(f, target), _url_context(target), fail_after_publication, threading.Event()
+            _workflow_context(f, target),
+            _url_context(target),
+            fail_after_publication,
+            threading.Event(),
         )
     assert outputs[-1].is_file()
 
-    from pandrator.web import workflow_source
+    from pandrator.web.workflow import workflow_source
 
     real_publish = workflow_source._publish_ingressed_source
 

@@ -173,26 +173,24 @@ def _alignment_matches(
     method_value = str(metadata.get("alignment_method") or "").strip().lower()
     timing_source = str(metadata.get("timing_source") or "").strip().lower()
     if method == "ctc":
-        method_matches = (
-            method_value in {"ctc", "ctc_alignment", "ctc_cue_alignment", "qwen3_forced_alignment"}
-            or timing_source in {"ctc_alignment", "qwen3_alignment"}
-        )
+        method_matches = method_value in {
+            "ctc",
+            "ctc_alignment",
+            "ctc_cue_alignment",
+            "qwen3_forced_alignment",
+        } or timing_source in {"ctc_alignment", "qwen3_alignment"}
     elif method == "ctc_asr_fallback":
         # A fallback-enabled run keeps the ordinary CTC method when every
         # cue passes.  When ASR actually fills rejected cues, the backend
         # records the more specific final method below.
-        method_matches = (
-            method_value
-            in {
-                "ctc",
-                "ctc_alignment",
-                "ctc_cue_alignment",
-                "ctc_with_asr_fallback",
-                "qwen3_forced_alignment",
-                "qwen3_with_asr_fallback",
-            }
-            or timing_source in {"ctc_alignment", "qwen3_alignment"}
-        )
+        method_matches = method_value in {
+            "ctc",
+            "ctc_alignment",
+            "ctc_cue_alignment",
+            "ctc_with_asr_fallback",
+            "qwen3_forced_alignment",
+            "qwen3_with_asr_fallback",
+        } or timing_source in {"ctc_alignment", "qwen3_alignment"}
     else:
         return (
             method_value
@@ -375,10 +373,6 @@ def _accepted_instructions_differ(
     return bool(plan.get("reviewed")) and (
         str(plan.get("instructions") or "").strip() != instructions
     )
-
-
-def _artifact_items(payload: object) -> list[dict[str, Any]]:
-    return _run_items(payload)
 
 
 def plan_media_edit_workflow(
@@ -707,10 +701,7 @@ def plan_media_edit_workflow(
                         and completed_run is None
                         and (
                             (active_revision_id and result_revision_id == active_revision_id)
-                            or (
-                                result_revision_id
-                                and result_revision_id in ancestor_revision_ids
-                            )
+                            or (result_revision_id and result_revision_id in ancestor_revision_ids)
                             or (provenance_run_id and run_id == provenance_run_id)
                         )
                     ):
@@ -862,7 +853,7 @@ def plan_media_edit_workflow(
                         else:
                             phases[6]["status"] = "complete"
                             if arguments.materialize:
-                                artifacts = _artifact_items(
+                                artifacts = _run_items(
                                     application.list_artifacts(
                                         session_id=arguments.session_id,
                                         limit=100,

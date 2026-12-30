@@ -53,7 +53,9 @@ def _metadata(model, endpoint):
 def _payload(model, *, text="Hello there.", **settings):
     def compile_request(text, settings, endpoint):
         return SimpleNamespace(
-            input=text, instructions="", request_options={},
+            input=text,
+            instructions="",
+            request_options={},
             capabilities={"instruction_transport": "options.instruct"},
         )
 
@@ -160,7 +162,8 @@ def test_voxcpm2_sends_the_transcript_for_ultimate_cloning_only_when_it_can():
         audio_cpp_options={"ultimate_clone": True, "reference_text": TRANSCRIPT},
     )
     assert TRANSCRIPT in (
-        legacy.get("reference_text"), legacy.get("options", {}).get("reference_text")
+        legacy.get("reference_text"),
+        legacy.get("options", {}).get("reference_text"),
     )
 
     # A model-wide setting means nothing for a voice without a recording.
@@ -275,9 +278,7 @@ def test_every_offered_speech_model_names_its_licence():
 
 def _spec_option(family, name):
     return next(
-        option
-        for option in family_metadata(family)["options"]["request"]
-        if option["name"] == name
+        option for option in family_metadata(family)["options"]["request"] if option["name"] == name
     )
 
 
@@ -295,7 +296,11 @@ def test_magpie_sends_the_speaker_names_audio_cpp_knows():
     )
     assert payload["options"]["voice_id"] == "John"
     assert payload["language"] == "de"
-    for voice, sent in (("Magpie-Multilingual.EN-US.Aria.Happy", "Aria"), ("Leo", "Leo"), ("2", "2")):
+    for voice, sent in (
+        ("Magpie-Multilingual.EN-US.Aria.Happy", "Aria"),
+        ("Leo", "Leo"),
+        ("2", "2"),
+    ):
         assert _payload("magpie_tts_q8_0", speaker=voice)["options"]["voice_id"] == sent
 
 
@@ -326,7 +331,8 @@ def test_omnivoice_offers_each_option_once():
 def test_options_pandrator_cannot_serve_are_not_offered():
     # MioTTS best-of-N needs a Qwen3-ASR model the Manager does not install.
     assert not [
-        name for name in request_parameters_for_model("miotts", "miotts_1_7b_q8_0")
+        name
+        for name in request_parameters_for_model("miotts", "miotts_1_7b_q8_0")
         if name.startswith("best_of_n")
     ]
     # IndexTTS2.0 refuses text_normalization=false; 2.5 can turn it off.
@@ -345,7 +351,9 @@ def test_fireredtts3_defaults_that_depend_on_the_request_are_described():
         assert "80" in parameters["text_chunk_size"]["default_note"]
     magpie = request_parameters_for_model("magpie_tts", "magpie_tts_q8_0")["text_chunk_size"]
     assert "default" not in magpie and "100" in magpie["default_note"]
-    notes = " ".join(package_metadata("fireredtts3_instruct_q8_0")["pandrator_features"]["capability_notes"])
+    notes = " ".join(
+        package_metadata("fireredtts3_instruct_q8_0")["pandrator_features"]["capability_notes"]
+    )
     assert "instruction field as the reference transcript" not in notes
 
 
@@ -368,7 +376,9 @@ def test_the_catalogue_says_which_models_refuse_a_recording_without_its_transcri
         for row in AUDIO_CPP_MODEL_CATALOG
         if row["voice_mode"] in {"cloning", "optional_cloning", "hybrid"}
     ]
-    refused = {row["id"] for row in rows if requires_reference_transcript(row["family"], {}, row["id"])}
+    refused = {
+        row["id"] for row in rows if requires_reference_transcript(row["family"], {}, row["id"])
+    }
     labelled = {row["id"] for row in rows if row["reference_text"] == "required_with_reference"}
     assert labelled == refused
     assert {"breeze_tts_2_q8_0", "omnivoice_q8_0", "fish_drama3_q4_backbone"} <= labelled
@@ -480,16 +490,25 @@ def test_a_transcript_saved_as_an_option_still_satisfies_the_check(model):
 
 def test_controls_for_other_tasks_are_not_speech_tuning():
     lfm3 = request_parameters_for_model("lfm3_audio", "lfm3_audio_2b_q8_0")
-    for name in ("chat", "enable_thinking", "return_codes", "max_audio_tail_frames",
-                 "audio_chunk_mode", "text_temperature"):
+    for name in (
+        "chat",
+        "enable_thinking",
+        "return_codes",
+        "max_audio_tail_frames",
+        "audio_chunk_mode",
+        "text_temperature",
+    ):
         assert name not in lfm3, name
     assert {"temperature", "top_k", "max_tokens"} <= set(lfm3)
     with pytest.raises(ValueError, match="Unknown audio.cpp option 'chat'"):
         validate_model_options("lfm3_audio", {"chat": True}, model_id="lfm3_audio_2b_q8_0")
     assert "return_codes" not in request_parameters_for_model("lfm2_audio", "lfm2_audio_1_5b_q8_0")
     # Encoding a reference returns an .npy artifact, never speech.
-    for family, model in (("zonos2", "zonos2_q8_0"), ("zonos3", "zonos3_mini_ptq"),
-                          ("zonos3", "zonos3_mini_ptq_raw_reference")):
+    for family, model in (
+        ("zonos2", "zonos2_q8_0"),
+        ("zonos3", "zonos3_mini_ptq"),
+        ("zonos3", "zonos3_mini_ptq_raw_reference"),
+    ):
         assert "encode_reference_only" not in request_parameters_for_model(family, model)
 
 

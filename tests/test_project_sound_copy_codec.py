@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from pandrator.web.projects.copy_sound import (
+from pandrator.web.project_copy.copy_sound import (
     COPIED_SOUND_KEY,
     CUE_FIELDS,
     PLAN_FIELDS,

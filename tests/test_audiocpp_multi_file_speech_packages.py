@@ -66,14 +66,16 @@ def test_reviewed_layout_installs_and_points_the_server_at_its_backbone(tmp_path
     family, files = MULTI_FILE_SPEECH_LAYOUTS[package_id]
     # Listed backbone last: the start file is chosen by name, not by position.
     shuffled = [*files[1:], files[0]]
-    package, = load_audio_cpp_packages(_write(tmp_path, _row(package_id, shuffled)))
+    (package,) = load_audio_cpp_packages(_write(tmp_path, _row(package_id, shuffled)))
 
     assert package.family == family
     assert set(package.files) == set(files)
     assert package.config_path == f"models/{family}-dir/{files[0]}"
 
 
-@pytest.mark.parametrize("mutation", ["missing_sibling", "extra_gguf", "unknown_id", "wrong_family"])
+@pytest.mark.parametrize(
+    "mutation", ["missing_sibling", "extra_gguf", "unknown_id", "wrong_family"]
+)
 @pytest.mark.parametrize("package_id", ["zonos2_q8_0", "zonos3_mini_ptq", "lfm3_audio_2b_q4_0"])
 def test_only_the_exact_reviewed_file_set_is_installable(tmp_path, package_id, mutation):
     files = list(MULTI_FILE_SPEECH_LAYOUTS[package_id][1])

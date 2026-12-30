@@ -6,9 +6,9 @@ from sqlalchemy import delete, event, func, select
 
 from pandrator.web.accounts.models import WorkspaceMembership
 from pandrator.web.accounts.resource_grant_models import ApiTokenWorkspaceGrant
-from pandrator.web.models import ApiIdempotency, Job, JobActorRecord, ProjectFolder
-from pandrator.web.project_folders import create_project_folder
+from pandrator.web.db.models import ApiIdempotency, Job, JobActorRecord, ProjectFolder
 from pandrator.web.projects.models import ProjectMembership
+from pandrator.web.projects.project_folders import create_project_folder
 from tests.test_job_access_routes import case as case  # noqa: F401
 from tests.test_job_access_routes import credential, job
 from tests.test_job_access_routes import no_network as no_network

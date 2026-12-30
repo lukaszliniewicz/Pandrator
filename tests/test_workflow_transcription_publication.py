@@ -1,22 +1,21 @@
 """Disposable regression witnesses for transcription publication boundaries."""
 
-import inspect as signature_inspect
 import json
 import threading
 import wave
 from copy import deepcopy
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import pytest
 from sqlalchemy import inspect, select
 
 from pandrator.logic.cancellable_process import ProcessCancelled
 from pandrator.logic.dubbing.transcript_normalization import normalize_transcript
-from pandrator.web.artifact_selection import selected_artifacts
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifact_selection import selected_artifacts
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     Artifact,
     ArtifactEdge,
     Document,
@@ -27,8 +26,8 @@ from pandrator.web.models import (
     SourceAsset,
     TimedWord,
 )
-from pandrator.web.sessions import SessionService
-from pandrator.web.workflow_handlers import WorkflowHandlers
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -56,7 +55,10 @@ def _attach(case, artifact, role, kind):
     with case.database.session() as session:
         asset = SourceAsset(
             workspace_id=session.get_one(Artifact, artifact.id).workspace_id,
-            artifact_id=artifact.id, display_name=artifact.relative_path, kind=kind, state="current"
+            artifact_id=artifact.id,
+            display_name=artifact.relative_path,
+            kind=kind,
+            state="current",
         )
         session.add(asset)
         session.flush()
@@ -133,7 +135,7 @@ def case(tmp_path, request):
             "transcription",
             parents=[value.source.id],
         )
-        document_id, revision_id = value.handlers._store_srt_document(
+        document_id, revision_id = value.handlers.subtitles.store_srt_document(
             record.id, value.previous, "transcription", language="en"
         )
         previous_words_path = paths.root / "previous-words.json"
@@ -153,7 +155,7 @@ def case(tmp_path, request):
             ),
             encoding="utf-8",
         )
-        value.handlers._store_timed_words(revision_id, previous_words_path)
+        value.handlers.subtitles.store_timed_words(revision_id, previous_words_path)
         value.child, child_path = _artifact(
             value,
             "corrected.srt",
@@ -161,7 +163,7 @@ def case(tmp_path, request):
             "correction",
             parents=[value.previous.id],
         )
-        child_document_id, child_revision_id = value.handlers._store_srt_document(
+        child_document_id, child_revision_id = value.handlers.subtitles.store_srt_document(
             record.id, value.child, "correction", language="en", parent_artifact=value.previous
         )
         value.prior_rows = [
@@ -317,54 +319,6 @@ def test_caption_asr_success_retains_native_revision_receipt(case):
     _assert_receipt(case, result, speaker_count=1, surfaces=["Hello,", "world!"])
 
 
-def test_caption_asr_facade_recaptures_ports_and_forwards_identity(case):
-    from pandrator.web.workflow_caption_alignment import transcribe_media_edit_with_caption
-
-    arguments = {
-        "session_id": case.session.id,
-        "source_artifact": case.source,
-        "caption_artifact": case.caption,
-        "transcription_result": case.result,
-        "submitted_settings": {"stt_language": "en"},
-        "progress": lambda *_: None,
-    }
-    contexts = []
-    for cancel_event in (None, threading.Event()):
-        token_counter = Mock(return_value=2)
-        with (
-            patch(
-                "pandrator.web.workflow_handlers._transcribe_media_edit_with_caption_impl",
-                autospec=True,
-                return_value={"fixture": True},
-            ) as owner,
-            patch.object(case.handlers, "_operation_dir") as operation_dir,
-            patch.object(case.handlers, "_store_srt_document") as store_document,
-            patch.object(case.handlers, "_store_timed_words") as store_words,
-            patch("pandrator.web.workflow_handlers._media_edit_token_count", token_counter),
-        ):
-            supplied = dict(arguments)
-            if cancel_event is not None:
-                supplied["cancel_event"] = cancel_event
-            result = case.handlers._transcribe_media_edit_with_caption(**supplied)
-            forwarded = (
-                signature_inspect.signature(transcribe_media_edit_with_caption)
-                .bind(*owner.call_args.args, **owner.call_args.kwargs)
-                .arguments
-            )
-            context = forwarded.pop("context")
-            contexts.append(context)
-            assert context.artifacts is case.handlers.artifacts
-            assert context._operation_dir is operation_dir
-            assert context._store_srt_document is store_document
-            assert context._store_timed_words is store_words
-            assert context._media_edit_token_count is token_counter
-            assert forwarded.keys() == {**arguments, "cancel_event": cancel_event}.keys()
-            for name, value in {**arguments, "cancel_event": cancel_event}.items():
-                assert forwarded[name] is value
-            assert result is owner.return_value
-    assert contexts[0] is not contexts[1]
-
-
 @pytest.mark.parametrize("case", ["caption-asr", "plain-asr"], indirect=True)
 def test_cancel_when_asr_returns_preserves_previous_output(case):
     event = threading.Event()
@@ -398,7 +352,7 @@ def test_cancel_at_publication_preparation_preserves_previous_output(case):
 @pytest.mark.parametrize("case", ["caption-asr", "plain-asr", "ctc"], indirect=True)
 def test_cancel_after_native_word_storage_preserves_previous_output(case):
     event = threading.Event()
-    store = case.handlers._store_timed_words
+    store = case.handlers.subtitles.store_timed_words
     stored = []
 
     def store_then_cancel(*args, **kwargs):
@@ -407,7 +361,7 @@ def test_cancel_after_native_word_storage_preserves_previous_output(case):
         event.set()
         return count
 
-    with patch.object(case.handlers, "_store_timed_words", side_effect=store_then_cancel):
+    with patch.object(case.handlers.subtitles, "store_timed_words", side_effect=store_then_cancel):
         with pytest.raises(ProcessCancelled):
             _run(case, event=event)
     assert len(stored) == 1 and stored[0][1] == 2
@@ -419,7 +373,7 @@ def test_cancel_after_native_word_storage_preserves_previous_output(case):
 @pytest.mark.parametrize("case", ["caption-asr", "plain-asr"], indirect=True)
 def test_native_word_storage_failure_preserves_previous_output(case):
     error = RuntimeError("sentinel word storage failure")
-    with patch.object(case.handlers, "_store_timed_words", side_effect=error):
+    with patch.object(case.handlers.subtitles, "store_timed_words", side_effect=error):
         with pytest.raises(RuntimeError) as caught:
             _run(case)
     assert caught.value is error

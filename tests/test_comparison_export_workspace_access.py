@@ -14,26 +14,29 @@ from unittest.mock import Mock
 import pytest
 from sqlalchemy import delete, func, select, text
 
-from pandrator.web import comparison_export_render as render_module
-from pandrator.web import models as m
+from pandrator.logic.media.media_process import MediaProcessCancelled
 from pandrator.web.access.comparison_export_policy import require_comparison_export_access
 from pandrator.web.access.contracts import AccessContext, AccessDenied
+from pandrator.web.accounts.auth import AuthService
 from pandrator.web.accounts.commands import AccountActor
 from pandrator.web.accounts.credential_resources import CredentialResources
 from pandrator.web.accounts.execution_actor import UserActor, execution_actor_scope
 from pandrator.web.accounts.models import Workspace, WorkspaceMembership
 from pandrator.web.accounts.resource_grant_models import ApiTokenProjectGrant
 from pandrator.web.accounts.workspace_commands import WorkspaceCommands
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.auth import AuthService
-from pandrator.web.comparison_export_render import ComparisonExportContext, render_comparison_export
-from pandrator.web.comparison_exports import prepare_comparison_export
-from pandrator.web.database import Database
-from pandrator.web.job_execution import JobLease, current_job_lease
-from pandrator.web.jobs import JobQueue
-from pandrator.web.media_process import MediaProcessCancelled
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db import models as m
+from pandrator.web.db.database import Database
+from pandrator.web.db.job_execution import JobLease, current_job_lease
+from pandrator.web.exports import comparison_export_render as render_module
+from pandrator.web.exports.comparison_export_render import (
+    ComparisonExportContext,
+    render_comparison_export,
+)
+from pandrator.web.exports.comparison_exports import prepare_comparison_export
+from pandrator.web.jobs.jobs import JobQueue
 from pandrator.web.projects.models import ProjectMembership
-from pandrator.web.sessions import SessionService
+from pandrator.web.sessions.sessions import SessionService
 from tests.web_test_support import AccountCommands, prepare_web_test_data_root
 
 SCOPES = frozenset({"app.read", "app.run", "app.write", "app.workspaces.enroll"})

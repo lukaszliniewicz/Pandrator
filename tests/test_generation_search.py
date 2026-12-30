@@ -7,10 +7,10 @@ import unittest
 
 from sqlalchemy import select
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.generation_search import literal_matches
-from pandrator.web.models import GenerationSegment
+from pandrator.web.db.models import GenerationSegment
+from pandrator.web.generation.generation_search import literal_matches
 
 
 class GenerationSearchTests(unittest.TestCase):
@@ -57,9 +57,7 @@ class GenerationSearchTests(unittest.TestCase):
         )
 
     def test_literal_search_pages_matches_beyond_default_page(self):
-        self.create_plan(
-            [{"text": f"Row {index}: marker"} for index in range(300)]
-        )
+        self.create_plan([{"text": f"Row {index}: marker"} for index in range(300)])
 
         first = self.list_segments(q="marker", limit=100).get_json()
         self.assertEqual(300, first["total"])
@@ -173,6 +171,19 @@ class GenerationSearchTests(unittest.TestCase):
         self.assertEqual([{"start": 1, "end": 2}], literal_matches("sß", "ss"))
         self.assertEqual([{"start": 2, "end": 3}], literal_matches("😀ß", "ss"))
 
+    def test_ascii_and_non_matching_queries_skip_the_fold_tables(self):
+        from unittest.mock import patch
+
+        import pandrator.web.generation.generation_search as search
+
+        with patch.object(search, "_utf16_offsets", side_effect=AssertionError("tables built")):
+            self.assertEqual(
+                [{"start": 0, "end": 6}, {"start": 7, "end": 13}],
+                literal_matches("Garden garden", "GARDEN", whole_word=True),
+            )
+            self.assertEqual([], literal_matches("Garden garden", "absent"))
+            self.assertEqual([], literal_matches("Straße", "absent"))
+
     def test_spoken_search_uses_optimized_text_with_fallback(self):
         self.create_plan(
             [
@@ -191,33 +202,29 @@ class GenerationSearchTests(unittest.TestCase):
                 {
                     "text": f"Flagged {index}",
                     "speech_block_provenance": {
-                        "risk_flags": [{"kind": "boundary"}]
-                        if index < 17
-                        else None
+                        "risk_flags": [{"kind": "boundary"}] if index < 17 else None
                     },
                 }
                 for index in range(20)
             ]
         )
-        flagged = self.list_segments(
-            q="flagged", boundary_flags="true", limit=5
-        ).get_json()
+        flagged = self.list_segments(q="flagged", boundary_flags="true", limit=5).get_json()
         self.assertEqual(17, flagged["boundary_flag_count"])
         self.assertEqual(17, flagged["total"])
         self.assertEqual(list(range(5)), [item["ordinal"] for item in flagged["items"]])
 
-        unflagged = self.list_segments(
-            q="flagged", boundary_flags="false"
-        ).get_json()
+        unflagged = self.list_segments(q="flagged", boundary_flags="false").get_json()
         self.assertEqual(17, unflagged["boundary_flag_count"])
         self.assertEqual(3, unflagged["total"])
         self.assertEqual([17, 18, 19], [item["ordinal"] for item in unflagged["items"]])
 
     def test_boundary_flag_filters_exclude_removed_blocks_in_both_directions(self):
-        self.create_plan([
-            {"text": "Flagged", "speech_block_provenance": {"risk_flags": ["gap"]}},
-            {"text": "Unflagged"},
-        ])
+        self.create_plan(
+            [
+                {"text": "Flagged", "speech_block_provenance": {"risk_flags": ["gap"]}},
+                {"text": "Unflagged"},
+            ]
+        )
         with self.database.session() as db:
             for row in db.scalars(select(GenerationSegment)):
                 row.removed = True
@@ -256,9 +263,7 @@ class GenerationSearchTests(unittest.TestCase):
             q="strasse",
             fields="id,ordinal,revision,text,optimized_text,search_matches",
         ).get_json()
-        self.assertEqual(
-            [{"start": 3, "end": 9}], payload["items"][0]["search_matches"]
-        )
+        self.assertEqual([{"start": 3, "end": 9}], payload["items"][0]["search_matches"])
 
 
 if __name__ == "__main__":

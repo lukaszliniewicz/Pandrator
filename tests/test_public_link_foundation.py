@@ -20,6 +20,8 @@ from sqlalchemy import create_engine, event, inspect, select, text
 from pandrator.web.access.contracts import AccessContext, ProjectAction
 from pandrator.web.access.project_policy import require_project_access
 from pandrator.web.accounts.actor_authorization import require_actor_in_session
+from pandrator.web.accounts.audit import AuditService
+from pandrator.web.accounts.auth import AuthService
 from pandrator.web.accounts.auth_contracts import ALL_SCOPES
 from pandrator.web.accounts.auth_models import BrowserAuthSession, UserCredential
 from pandrator.web.accounts.execution_actor import UserActor
@@ -28,12 +30,10 @@ from pandrator.web.accounts.resource_grant_models import (
     BrowserAuthProjectGrant,
     BrowserAuthWorkspaceGrant,
 )
-from pandrator.web.audit import AuditService
-from pandrator.web.auth import AuthService
-from pandrator.web.credentials import SecretRedactor
-from pandrator.web.database import Database
-from pandrator.web.model_base import Base, utcnow
-from pandrator.web.models import (
+from pandrator.web.credentials.credentials import SecretRedactor
+from pandrator.web.db.database import Database
+from pandrator.web.db.model_base import Base, utcnow
+from pandrator.web.db.models import (
     Artifact,
     Document,
     DocumentRevision,
@@ -62,7 +62,9 @@ class Case:
 
 @pytest.fixture(scope="session")
 def schema_template(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
-    with tempfile.TemporaryDirectory(dir=tmp_path_factory.mktemp("project-link-schema")) as directory:
+    with tempfile.TemporaryDirectory(
+        dir=tmp_path_factory.mktemp("project-link-schema")
+    ) as directory:
         path = Path(directory) / "schema.sqlite3"
         database = Database(path)
         Base.metadata.create_all(database.engine)
@@ -425,8 +427,11 @@ def test_the_list_says_which_links_still_work(case: Case, change: str | None, en
     translation = change == "translation"
     created = create(
         case,
-        **({"mode": "review_translation", "target_artifact_id": case.translation_id}
-           if translation else {}),
+        **(
+            {"mode": "review_translation", "target_artifact_id": case.translation_id}
+            if translation
+            else {}
+        ),
     )
     link_id, issuer = created["link"]["id"], case.admin.actor.user_id
     viewer = case.admin
@@ -440,9 +445,11 @@ def test_the_list_says_which_links_still_work(case: Case, change: str | None, en
         elif change in {"password", "left"}:
             # Somebody else who manages the project looks at the list.
             viewer = case.outsider
-            session.add(WorkspaceMembership(
-                workspace_id=case.workspace_id, user_id=viewer.actor.user_id, role="owner"
-            ))
+            session.add(
+                WorkspaceMembership(
+                    workspace_id=case.workspace_id, user_id=viewer.actor.user_id, role="owner"
+                )
+            )
             if change == "password":
                 session.get(UserCredential, issuer).auth_revision += 1
             else:
@@ -606,9 +613,7 @@ def test_0096_migration_rewrites_duplicate_keys_and_is_restartable() -> None:
             "CONSTRAINT uq_project_link_submissions_request UNIQUE "
             "(link_id, browser_session_id, request_key))"
         )
-        connection.exec_driver_sql(
-            "INSERT INTO project_links (id) VALUES ('link-one')"
-        )
+        connection.exec_driver_sql("INSERT INTO project_links (id) VALUES ('link-one')")
         for row_id, browser, created in (
             ("row-a", "session-one", "2026-01-01 00:00:00"),
             ("row-b", "session-two", "2026-01-02 00:00:00"),
@@ -624,39 +629,34 @@ def test_0096_migration_rewrites_duplicate_keys_and_is_restartable() -> None:
         with Operations.context(MigrationContext.configure(connection)):
             module.upgrade()
             module.upgrade()
-        columns = {column["name"] for column in inspect(connection).get_columns(
-            "project_link_submissions"
-        )}
+        columns = {
+            column["name"] for column in inspect(connection).get_columns("project_link_submissions")
+        }
         assert "rejection_note" in columns
         unique = [
             tuple(item["column_names"])
-            for item in inspect(connection).get_unique_constraints(
-                "project_link_submissions"
-            )
+            for item in inspect(connection).get_unique_constraints("project_link_submissions")
         ]
         assert unique == [("link_id", "request_key")]
         rows = connection.execute(
-            text(
-                "SELECT id, request_key FROM project_link_submissions ORDER BY id"
-            )
+            text("SELECT id, request_key FROM project_link_submissions ORDER BY id")
         ).all()
         assert rows == [("row-a", "same-key"), ("row-b", "same-key:row-b")]
         with Operations.context(MigrationContext.configure(connection)):
             module.downgrade()
-        columns = {column["name"] for column in inspect(connection).get_columns(
-            "project_link_submissions"
-        )}
+        columns = {
+            column["name"] for column in inspect(connection).get_columns("project_link_submissions")
+        }
         assert "rejection_note" not in columns
         unique = [
             tuple(item["column_names"])
-            for item in inspect(connection).get_unique_constraints(
-                "project_link_submissions"
-            )
+            for item in inspect(connection).get_unique_constraints("project_link_submissions")
         ]
         assert unique == [("link_id", "browser_session_id", "request_key")]
-        assert connection.execute(
-            text("SELECT COUNT(*) FROM project_link_submissions")
-        ).scalar_one() == 2
+        assert (
+            connection.execute(text("SELECT COUNT(*) FROM project_link_submissions")).scalar_one()
+            == 2
+        )
 
 
 def test_unbound_credential_and_tampered_grants_fail_closed(case: Case) -> None:
@@ -758,7 +758,7 @@ def test_stale_revoke_and_scoped_manager_create_ceiling(case: Case) -> None:
 def test_real_subtitle_publication_pins_file_hash_and_immutable_revision(case: Case) -> None:
     from pandrator.runtime import DataPaths
     from pandrator.web.accounts.execution_actor import execution_actor_scope
-    from pandrator.web.artifacts import ArtifactService
+    from pandrator.web.artifacts.artifacts import ArtifactService
     from tests.web_test_support import SubtitleReviewService
 
     paths = DataPaths(case.database.path.parent)

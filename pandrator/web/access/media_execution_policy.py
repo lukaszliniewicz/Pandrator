@@ -18,9 +18,9 @@ from ..accounts.execution_actor import (
     current_execution_actor,
 )
 from ..accounts.job_authorization import require_execution_actor_in_session
-from ..job_execution import current_job_lease
-from ..job_inputs import artifact_job_ownership
-from ..models import Artifact, Job
+from ..db.job_execution import current_job_lease
+from ..db.models import Artifact, Job
+from ..jobs.job_inputs import artifact_job_ownership
 from .artifact_visibility import artifact_roots_clause, resource_visibility_clause
 from .contracts import AccessDenied, ProjectAction
 
@@ -123,9 +123,8 @@ def _active_legacy_job(
     header = _read_job_header(session, job_id)
     if (
         header is None
-        or header.status not in (
-            {"running", "cancel_requested"} if allow_cancel_requested else {"running"}
-        )
+        or header.status
+        not in ({"running", "cancel_requested"} if allow_cancel_requested else {"running"})
         or header.lease_owner != owner_id
         or type(header.lease_generation) is not int
         or header.lease_generation != generation

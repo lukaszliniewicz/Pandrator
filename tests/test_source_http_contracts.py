@@ -7,9 +7,9 @@ from unittest.mock import patch
 
 from sqlalchemy import func, select
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.models import Document, DocumentRevision, Job, TimedWord
+from pandrator.web.db.models import Document, DocumentRevision, Job, TimedWord
 from tests.web_test_support import prepare_web_test_data_root
 
 

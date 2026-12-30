@@ -132,6 +132,7 @@
   let devices = $state<MediaDeviceInfo[]>([]);
   let deviceId = $state('');
   let microphoneReady = $state(false);
+  let recordingError = $state('');
   let checkingMicrophone = $state(false);
   let recorder = $state<MediaRecorder | null>(null);
   let activeStream: MediaStream | null = null;
@@ -732,9 +733,7 @@
   }
 
   async function refreshMicrophones(requestAccess = false) {
-    // Nobody asked for the microphone yet, so its absence is no error.
-    if (!requestAccess && !navigator.mediaDevices?.enumerateDevices) return;
-    error = '';
+    recordingError = '';
     checkingMicrophone = true;
     try {
       if (!navigator.mediaDevices?.enumerateDevices || !window.MediaRecorder) {
@@ -762,7 +761,7 @@
         notice = `${devices.length} microphone${devices.length === 1 ? '' : 's'} available.`;
     } catch (caught) {
       microphoneReady = false;
-      report(caught, 'Microphone unavailable: ');
+      recordingError = `The microphone cannot be used. ${errorMessage(caught)}`;
     } finally {
       checkingMicrophone = false;
     }
@@ -782,7 +781,7 @@
   async function startRecording() {
     if (!canRecord || starting || recording || stopping || savingRecording)
       return;
-    error = '';
+    recordingError = '';
     notice = '';
     starting = true;
     stopPlayback();
@@ -804,11 +803,10 @@
       next.ondataavailable = (event) => {
         if (event.data.size) chunks.push(event.data);
       };
-      next.onerror = (event) =>
-        report(
-          (event as Event & { error?: DOMException }).error ??
-            new Error('The browser recorder failed.')
-        );
+      next.onerror = (event) => {
+        const cause = (event as Event & { error?: DOMException }).error;
+        recordingError = `The recording failed.${cause ? ` ${errorMessage(cause)}` : ''}`;
+      };
       next.onstop = () => {
         if (timer) window.clearInterval(timer);
         timer = undefined;
@@ -816,11 +814,8 @@
         const type = next.mimeType || chunks[0]?.type || 'audio/webm';
         const blob = new Blob(chunks, { type });
         if (!blob.size) {
-          report(
-            new Error(
-              'The browser returned an empty recording. Please try another microphone.'
-            )
-          );
+          recordingError =
+            'The browser returned an empty recording. Please try another microphone.';
         } else {
           recordingBlob = blob;
           recordingUrl = URL.createObjectURL(blob);
@@ -840,7 +835,7 @@
       closeMicrophone();
       recording = false;
       stopping = false;
-      report(caught, 'Could not start recording: ');
+      recordingError = `The recording could not start. ${errorMessage(caught)}`;
     } finally {
       if (!dropped()) starting = false;
     }
@@ -1417,7 +1412,6 @@
 
       const requestedVoice = voices.find((voice) => voice.id === initialVoice);
       if (requestedVoice) await choose(requestedVoice);
-      await refreshMicrophones(false);
     } catch (caught) {
       report(caught);
     }
@@ -2167,6 +2161,12 @@
                   >{/if}
               {/if}
             </div>
+            {#if recordingError}<p
+                role="alert"
+                class="mt-3 text-sm text-[var(--danger)]"
+              >
+                {recordingError}
+              </p>{/if}
             {#if recordingUrl}<div class="mt-3 max-w-xl">
                 <label
                   class="flex cursor-pointer items-start gap-2 rounded-xl border border-[var(--line)] px-3 py-2 text-xs font-semibold"

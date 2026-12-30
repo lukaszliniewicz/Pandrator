@@ -267,13 +267,9 @@ def support_record(
         canonical_languages = []
 
     raw_aliases = (
-        request_aliases
-        if request_aliases is not None
-        else resolved_source.get("request_aliases")
+        request_aliases if request_aliases is not None else resolved_source.get("request_aliases")
     )
-    aliases = _canonical_mapping_keys(
-        raw_aliases, field="request_aliases", preserve_values=True
-    )
+    aliases = _canonical_mapping_keys(raw_aliases, field="request_aliases", preserve_values=True)
 
     # These are provider-native tokens, not language-tag keys. Preserve their
     # exact spelling and representation (for example, Silero's "ukr").

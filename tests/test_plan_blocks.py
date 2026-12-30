@@ -5,12 +5,12 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import event
 
-from pandrator.web import plan_blocks
-from pandrator.web.database import Database
-from pandrator.web.models import GenerationPlan, GenerationPlanRevision
-from pandrator.web.projects.copy_speech_plan import SEGMENT_FIELDS
-from pandrator.web.repair_batches import repair_state_hash
-from pandrator.web.sessions import SessionService
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import GenerationPlan, GenerationPlanRevision
+from pandrator.web.project_copy.copy_speech_plan import SEGMENT_FIELDS
+from pandrator.web.repair.repair_batches import repair_state_hash
+from pandrator.web.sessions.sessions import SessionService
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -201,4 +201,3 @@ def test_repair_guard_hash_does_not_follow_the_table_layout(tmp_path):
             assert repair_state_hash(session, FIXED_REVISION) == GUARD_DIGEST
     finally:
         database.dispose()
-

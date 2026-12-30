@@ -12,10 +12,10 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import func, select
 
-from pandrator.web import models as m
 from pandrator.web.accounts.models import WorkspaceMembership
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.jobs import Worker
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db import models as m
+from pandrator.web.jobs.jobs import Worker
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_evidence_access_routes import body, headers, team
 from tests.test_provider_workspace_access import no_network as no_network  # noqa: F401

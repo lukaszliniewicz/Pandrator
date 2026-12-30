@@ -81,9 +81,7 @@ async def _register_with_watcher(bus: MessageBus, service_name: str) -> None:
         _WATCHER_PATH,
         introspection,
     ).get_interface(_WATCHER_INTERFACE)
-    await cast(_StatusNotifierWatcher, watcher).call_register_status_notifier_item(
-        service_name
-    )
+    await cast(_StatusNotifierWatcher, watcher).call_register_status_notifier_item(service_name)
 
 
 async def _watch_status_notifier_watcher(
@@ -108,8 +106,7 @@ async def _watch_status_notifier_watcher(
                 message = str(error)
                 if message != last_error:
                     logging.warning(
-                        "Could not register the tray icon with the desktop "
-                        "tray host: %s",
+                        "Could not register the tray icon with the desktop tray host: %s",
                         message,
                     )
                 last_error = message
@@ -173,10 +170,7 @@ class _ActionDispatcher:
         if action == "quit":
             self.quit_event.set()
             return
-        if (
-            isinstance(action, tuple)
-            and self.engine_action is not None
-        ) or action in self.actions:
+        if (isinstance(action, tuple) and self.engine_action is not None) or action in self.actions:
             task = asyncio.create_task(self._invoke(action))
             self._tasks.add(task)
             task.add_done_callback(self._tasks.discard)
@@ -187,9 +181,7 @@ class StatusNotifierItem(ServiceInterface):
         super().__init__("org.kde.StatusNotifierItem")
         self.dispatcher = dispatcher
         self.pixmaps = _icon_pixmaps()
-        self.tooltip_description = (
-            "Open Pandrator or installation and recovery."
-        )
+        self.tooltip_description = "Open Pandrator or installation and recovery."
 
     def update_engine_snapshot(
         self,
@@ -354,8 +346,7 @@ class DBusMenu(ServiceInterface):
 
     def _rebuild(self) -> None:
         self._items = {
-            item_id: dict(properties)
-            for item_id, properties in self._BASE_ITEMS.items()
+            item_id: dict(properties) for item_id, properties in self._BASE_ITEMS.items()
         }
         self._actions = dict(self._BASE_ACTIONS)
         self._children = {
@@ -376,10 +367,7 @@ class DBusMenu(ServiceInterface):
 
         if not self._snapshot.available:
             self._items[100] = {
-                "label": (
-                    self._snapshot.message
-                    or "Engine status unavailable"
-                ),
+                "label": (self._snapshot.message or "Engine status unavailable"),
                 "enabled": False,
             }
             self._children[8].append(100)
@@ -446,15 +434,7 @@ class DBusMenu(ServiceInterface):
 
     def _properties(self, item_id: int, names: list[str]):
         raw = self._items.get(item_id, {})
-        selected = (
-            raw
-            if not names
-            else {
-                key: value
-                for key, value in raw.items()
-                if key in names
-            }
-        )
+        selected = raw if not names else {key: value for key, value in raw.items() if key in names}
         properties = {}
         for key, value in selected.items():
             signature = "b" if isinstance(value, bool) else "s"
@@ -568,9 +548,7 @@ async def _poll_engine_status(
         except Exception as error:
             message = str(error)
             if message != last_error:
-                logging.warning(
-                    "Could not refresh native tray engine status: %s", error
-                )
+                logging.warning("Could not refresh native tray engine status: %s", error)
             last_error = message
             snapshot = unavailable_engine_snapshot()
         else:
@@ -581,9 +559,7 @@ async def _poll_engine_status(
         except Exception as error:
             message = str(error)
             if message != last_error:
-                logging.warning(
-                    "Could not update the native tray icon: %s", error
-                )
+                logging.warning("Could not update the native tray icon: %s", error)
             last_error = message
         try:
             await asyncio.wait_for(quit_event.wait(), timeout=2.5)
@@ -632,9 +608,7 @@ async def _serve(
             RequestNameReply.PRIMARY_OWNER,
             RequestNameReply.ALREADY_OWNER,
         }:
-            raise StatusNotifierUnavailable(
-                "The desktop tray service name is already in use."
-            )
+            raise StatusNotifierUnavailable("The desktop tray service name is already in use.")
 
         def watcher_name_changed(message) -> bool:
             if (

@@ -25,14 +25,14 @@ from pandrator.web.accounts.resource_grant_models import (
     AutomationClientProjectGrant,
     AutomationClientWorkspaceGrant,
 )
-from pandrator.web.job_commands import (
+from pandrator.web.db.models import AutomationClient, Job, JobEvent, new_id
+from pandrator.web.jobs.job_commands import (
     BundleExportJobPayload,
     DiagnosticJobPayload,
     enqueue_bundle_export_in_session,
     enqueue_diagnostic_in_session,
     parse_diagnostic_payload,
 )
-from pandrator.web.models import AutomationClient, Job, JobEvent, new_id
 from pandrator.web.projects.models import ProjectMembership
 from tests.test_job_access_routes import SCOPES as ROUTE_SCOPES
 from tests.test_job_access_routes import case as case
@@ -226,9 +226,7 @@ def test_project_diagnostics_and_bundle_exports_follow_current_run_roles(case):
         # roles remain viewing grants, including their old "manager" label.
         session.add_all(
             [
-                WorkspaceMembership(
-                    workspace_id=case.team, user_id=case.users[name], role="member"
-                )
+                WorkspaceMembership(workspace_id=case.team, user_id=case.users[name], role="member")
                 for name in ("viewer", "editor")
             ]
         )
@@ -425,9 +423,7 @@ def test_caller_rollback_and_actor_scope_restoration_on_queue_failure(case):
     caller = credential(case, "editor")
     with case.database.immediate_session() as session:
         session.add(
-            WorkspaceMembership(
-                workspace_id=case.team, user_id=case.users["editor"], role="member"
-            )
+            WorkspaceMembership(workspace_id=case.team, user_id=case.users["editor"], role="member")
         )
     host = HostActor("pandrator-cli")
     identifier = None

@@ -7,10 +7,10 @@ from sqlalchemy import event, insert, select
 
 from pandrator.logic.language_capabilities import canonical_language_tag
 from pandrator.logic.model_catalogue import catalogue_page
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     Artifact,
     AudioTake,
     GenerationPlan,
@@ -261,7 +261,8 @@ def test_artifact_compact_audio_pages_take_labels_and_legacy_full(browse_case):
         )
     url = "/api/v1/artifacts?session_id=a"
     full = client.get(url).get_json()
-    assert set(full) == {"items"}
+    assert set(full) == {"items", "total", "single_recordings"}
+    assert full["total"] == len(full["items"])
     assert {"metadata_json", "relative_path", "content_hash"} <= set(full["items"][0])
     # Where a file lies on the computer is told for finished outputs only.
     assert "path" not in full["items"][0]

@@ -16,15 +16,16 @@ from typing import Any
 
 from sqlalchemy import event, select
 
-from pandrator.web import plan_blocks, workspace
-from pandrator.web.models import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db.models import (
     Artifact,
     AudioTake,
     GenerationRun,
     Job,
     generation_run_takes_table,
 )
-from pandrator.web.settings_policy import RevisionConflict
+from pandrator.web.generation import generation_service
+from pandrator.web.settings.settings_policy import RevisionConflict
 from tests import test_generation_missing_only as missing_tests
 
 
@@ -34,16 +35,17 @@ class Statements:
 
     def audio_writes(self) -> int:
         return sum(
-            1 for text in self.items
+            1
+            for text in self.items
             if text.lstrip().upper().split()[0] in {"INSERT", "UPDATE", "DELETE"}
             and "audio_takes" in text.split("(")[0]
         )
 
     def list_inserts(self) -> int:
         return sum(
-            1 for text in self.items
-            if text.lstrip().upper().startswith("INSERT")
-            and "generation_run_takes" in text
+            1
+            for text in self.items
+            if text.lstrip().upper().startswith("INSERT") and "generation_run_takes" in text
         )
 
 
@@ -144,9 +146,7 @@ class PreservedTakeListTests(unittest.TestCase):
         run = self._start(session_id, missing_only=True)
         with self.database.session() as session:
             own = list(
-                session.scalars(
-                    select(AudioTake).where(AudioTake.generation_run_id == run["id"])
-                )
+                session.scalars(select(AudioTake).where(AudioTake.generation_run_id == run["id"]))
             )
         self.assertEqual([], own)
         self.assertEqual(3, len(sources))
@@ -178,22 +178,29 @@ class PreservedTakeListTests(unittest.TestCase):
 
     def test_a_take_missing_from_the_rechecked_state_conflicts(self):
         with self.database.session() as session, self.assertRaises(RevisionConflict):
-            workspace._list_preserved_takes(
-                session, run_id="run", plan_revision_id="revision",
+            generation_service._list_preserved_takes(
+                session,
+                run_id="run",
+                plan_revision_id="revision",
                 preserved_items={"segment": "take"},
                 row_state={"segments": {}, "actives": {}, "artifacts": {}},
-                missing_only=True, judged={},
+                missing_only=True,
+                judged={},
             )
         with self.database.session() as session, self.assertRaises(RevisionConflict):
-            workspace._list_preserved_takes(
-                session, run_id="run", plan_revision_id="revision",
+            generation_service._list_preserved_takes(
+                session,
+                run_id="run",
+                plan_revision_id="revision",
                 preserved_items={"segment": "take"},
-                row_state=None, missing_only=True, judged={},
+                row_state=None,
+                missing_only=True,
+                judged={},
             )
 
     def _rechecked_state(self, preserved: int = 2):
         """A started-like transaction's inputs: the row state and preserved takes."""
-        from pandrator.web.generation_selection import collect_row_state
+        from pandrator.web.generation.generation_selection import collect_row_state
 
         session_id, ids = self._case(preserved=preserved, missing=1)[:2]
         with self.database.session() as session:
@@ -205,8 +212,15 @@ class PreservedTakeListTests(unittest.TestCase):
         return session_id, revision_id, state, preserved_items
 
     def _list_for(
-        self, session_id, revision_id, state, preserved_items, *,
-        plan_revision_id=None, missing_only=True, judged=None,
+        self,
+        session_id,
+        revision_id,
+        state,
+        preserved_items,
+        *,
+        plan_revision_id=None,
+        missing_only=True,
+        judged=None,
     ):
         with self.database.session() as session:
             run = GenerationRun(
@@ -217,10 +231,14 @@ class PreservedTakeListTests(unittest.TestCase):
             )
             session.add(run)
             session.flush()
-            workspace._list_preserved_takes(
-                session, run_id=run.id, plan_revision_id=plan_revision_id or revision_id,
-                preserved_items=preserved_items, row_state=state,
-                missing_only=missing_only, judged=judged or {},
+            generation_service._list_preserved_takes(
+                session,
+                run_id=run.id,
+                plan_revision_id=plan_revision_id or revision_id,
+                preserved_items=preserved_items,
+                row_state=state,
+                missing_only=missing_only,
+                judged=judged or {},
             )
             session.rollback()
 
@@ -247,13 +265,16 @@ class PreservedTakeListTests(unittest.TestCase):
         session_id, revision_id, state, preserved_items = self._rechecked_state()
         with self.assertRaises(RevisionConflict):
             self._list_for(
-                session_id, revision_id, state, preserved_items,
+                session_id,
+                revision_id,
+                state,
+                preserved_items,
                 plan_revision_id="another-revision",
             )
 
     def _judged_fingerprints(self, preserved_items: dict[str, str]) -> dict[str, str]:
         """The fingerprints the stale selection hands over for these takes."""
-        from pandrator.web.generation_selection import stored_identity_fingerprint
+        from pandrator.web.generation.generation_selection import stored_identity_fingerprint
 
         with self.database.session() as session:
             return {
@@ -272,7 +293,7 @@ class PreservedTakeListTests(unittest.TestCase):
         identity covers settings, voice and performance, not the text. The
         marker sits beside those fields, so nothing about reuse changes.
         """
-        from pandrator.web.generation_audio_identity import IDENTITY_KEY
+        from pandrator.web.plans.generation_audio_identity import IDENTITY_KEY
 
         with self.database.immediate_session() as session:
             for index, take_id in enumerate(preserved_items.values()):
@@ -295,8 +316,12 @@ class PreservedTakeListTests(unittest.TestCase):
         # Distinct stored identities, so the equality is not an accident.
         self.assertEqual(len(preserved_items), len(set(judged.values())))
         self._list_for(
-            session_id, revision_id, state, preserved_items,
-            missing_only=False, judged=judged,
+            session_id,
+            revision_id,
+            state,
+            preserved_items,
+            missing_only=False,
+            judged=judged,
         )
 
     def test_one_wrong_fingerprint_conflicts(self):
@@ -305,8 +330,12 @@ class PreservedTakeListTests(unittest.TestCase):
         judged[next(iter(judged))] = "a" * 64
         with self.assertRaisesRegex(RevisionConflict, "A reusable take changed"):
             self._list_for(
-                session_id, revision_id, state, preserved_items,
-                missing_only=False, judged=judged,
+                session_id,
+                revision_id,
+                state,
+                preserved_items,
+                missing_only=False,
+                judged=judged,
             )
 
     def test_a_block_missing_from_the_judged_fingerprints_conflicts(self):
@@ -315,17 +344,19 @@ class PreservedTakeListTests(unittest.TestCase):
         judged.pop(next(iter(judged)))
         with self.assertRaisesRegex(RevisionConflict, "A reusable take changed"):
             self._list_for(
-                session_id, revision_id, state, preserved_items,
-                missing_only=False, judged=judged,
+                session_id,
+                revision_id,
+                state,
+                preserved_items,
+                missing_only=False,
+                judged=judged,
             )
 
     def _rewrite_stored_identity(self, take_id: str) -> None:
-        from pandrator.web.generation_audio_identity import IDENTITY_KEY
+        from pandrator.web.plans.generation_audio_identity import IDENTITY_KEY
 
         with self.database.immediate_session() as session:
-            artifact = session.get_one(
-                Artifact, session.get_one(AudioTake, take_id).artifact_id
-            )
+            artifact = session.get_one(Artifact, session.get_one(AudioTake, take_id).artifact_id)
             metadata = dict(artifact.metadata_json or {})
             artifact.metadata_json = {
                 **metadata,
@@ -334,9 +365,13 @@ class PreservedTakeListTests(unittest.TestCase):
 
     def _runs(self, session_id: str) -> int:
         with self.database.session() as session:
-            return len(list(session.scalars(
-                select(GenerationRun.id).where(GenerationRun.session_id == session_id)
-            )))
+            return len(
+                list(
+                    session.scalars(
+                        select(GenerationRun.id).where(GenerationRun.session_id == session_id)
+                    )
+                )
+            )
 
     def test_a_kept_take_whose_stored_identity_changes_between_the_steps_does_not_start(self):
         session_id, ids = self._case(preserved=2, missing=1)[:2]
@@ -346,8 +381,10 @@ class PreservedTakeListTests(unittest.TestCase):
         try:
             self.assertEqual([ids[2]], prepared["requested_segment_ids"])
             self._rewrite_stored_identity(prepared["reusable_take_ids"][ids[1]])
-            with self.assertRaisesRegex(RevisionConflict, "A reusable take changed"), \
-                    self.database.immediate_session() as session:
+            with (
+                self.assertRaisesRegex(RevisionConflict, "A reusable take changed"),
+                self.database.immediate_session() as session,
+            ):
                 self.generation.start_in_session(session, session_id, prepared=prepared)
             self.assertEqual(0, self._runs(session_id))
         finally:
@@ -359,9 +396,7 @@ class PreservedTakeListTests(unittest.TestCase):
         )
         try:
             with self.database.immediate_session() as session:
-                started = self.generation.start_in_session(
-                    session, session_id, prepared=prepared
-                )
+                started = self.generation.start_in_session(session, session_id, prepared=prepared)
         finally:
             self.generation.cleanup_prepared_start(prepared)
         self.assertEqual(1, self._runs(session_id))

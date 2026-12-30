@@ -54,23 +54,15 @@ def _model_refresh_confirmations(
     """Ask before downloading retained models not verified against the pins."""
 
     labels = {model.id: model.label for model in definition.models}
-    sizes = {
-        model.id: int(model.estimated_download_bytes or 0)
-        for model in definition.models
-    }
+    sizes = {model.id: int(model.estimated_download_bytes or 0) for model in definition.models}
     requirements: list[ConfirmationRequirement] = []
     for task in tasks:
         refreshes = task.inputs.get("model_refreshes")
         if not isinstance(refreshes, list) or not refreshes:
             continue
         count = len(refreshes)
-        names = ", ".join(
-            labels.get(str(model_id), str(model_id))
-            for model_id in refreshes
-        )
-        size = _approximate_size(
-            sum(sizes.get(str(model_id), 0) for model_id in refreshes)
-        )
+        names = ", ".join(labels.get(str(model_id), str(model_id)) for model_id in refreshes)
+        size = _approximate_size(sum(sizes.get(str(model_id), 0) for model_id in refreshes))
         requirements.append(
             ConfirmationRequirement(
                 kind="download",
@@ -120,13 +112,9 @@ class Planner:
             try:
                 self.registry.definition(component_id)
             except KeyError:
-                raise PlannerValidationError(
-                    self._unknown_component(component_id)
-                ) from None
+                raise PlannerValidationError(self._unknown_component(component_id)) from None
         requested_present = [
-            component_id
-            for component_id, state in normalized.items()
-            if state.present
+            component_id for component_id, state in normalized.items() if state.present
         ]
         for component_id in self.registry.resolve_dependencies(requested_present):
             normalized.setdefault(component_id, DesiredComponentState())
@@ -171,22 +159,17 @@ class Planner:
             item
             for item in value
             if not isinstance(item, str)
-            or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,119}", item)
-            is None
+            or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,119}", item) is None
         ]
         if invalid_format:
             raise PlannerValidationError(
                 f"audio.cpp model package IDs are invalid: {invalid_format!r}."
             )
         if len(value) != len(set(value)):
-            raise PlannerValidationError(
-                "audio.cpp model package IDs must be unique."
-            )
+            raise PlannerValidationError("audio.cpp model package IDs must be unique.")
         unsupported = [item for item in value if item not in supported]
         if unsupported:
-            raise PlannerValidationError(
-                unknown_models_message(unsupported, supported)
-            )
+            raise PlannerValidationError(unknown_models_message(unsupported, supported))
         return list(value)
 
     @staticmethod
@@ -199,9 +182,7 @@ class Planner:
     ) -> list[str]:
         if value is None:
             return []
-        if not isinstance(value, (list, tuple)) or (
-            not value and not allow_empty
-        ):
+        if not isinstance(value, (list, tuple)) or (not value and not allow_empty):
             raise PlannerValidationError(
                 f"audio.cpp {source} model IDs must be a nonempty list of supported IDs."
             )
@@ -209,8 +190,7 @@ class Planner:
             item
             for item in value
             if not isinstance(item, str)
-            or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,119}", item)
-            is None
+            or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,119}", item) is None
             or item not in supported
         ]
         if invalid:
@@ -218,9 +198,7 @@ class Planner:
                 f"audio.cpp {source} contains unsupported model package IDs: {invalid!r}."
             )
         if len(value) != len(set(value)):
-            raise PlannerValidationError(
-                f"audio.cpp {source} model package IDs must be unique."
-            )
+            raise PlannerValidationError(f"audio.cpp {source} model package IDs must be unique.")
         return list(value)
 
     @staticmethod
@@ -241,9 +219,7 @@ class Planner:
             return normalized
         models: list[str] = []
         for model_id in chosen:
-            models.extend(
-                still_offered([model_id]) if model_id in withdrawn else [model_id]
-            )
+            models.extend(still_offered([model_id]) if model_id in withdrawn else [model_id])
         options = {**state.options, "models": list(dict.fromkeys(models))}
         return {**normalized, "audio_cpp": state.model_copy(update={"options": options})}
 
@@ -254,7 +230,8 @@ class Planner:
         persisted_desired: Mapping[
             str,
             DesiredComponentState | None,
-        ] | None = None,
+        ]
+        | None = None,
     ) -> dict[str, DesiredComponentState]:
         """Resolve additive model requests before any component inspection.
 
@@ -279,9 +256,7 @@ class Planner:
                     "Manager model selections are supported only for audio_cpp."
                 )
             if model_keys == {"models", "add_models"}:
-                raise PlannerValidationError(
-                    "Specify either models or add_models, not both."
-                )
+                raise PlannerValidationError("Specify either models or add_models, not both.")
             self._validated_model_ids(
                 options[next(iter(model_keys))],
                 option=next(iter(model_keys)),
@@ -292,9 +267,7 @@ class Planner:
         if state is None or "add_models" not in state.options:
             return normalized
         if not state.present:
-            raise PlannerValidationError(
-                "audio.cpp add_models requires present=true."
-            )
+            raise PlannerValidationError("audio.cpp add_models requires present=true.")
 
         requested = self._validated_model_ids(
             state.options["add_models"],
@@ -326,9 +299,7 @@ class Planner:
             {
                 key: value
                 for key, value in (
-                    persisted_state.options.items()
-                    if persisted_state is not None
-                    else ()
+                    persisted_state.options.items() if persisted_state is not None else ()
                 )
                 if key not in {"models", "add_models"}
             }
@@ -347,9 +318,7 @@ class Planner:
         return normalized
 
     @staticmethod
-    def _other_models(
-        desired: DesiredComponentState, inspection: ComponentInspection
-    ) -> bool:
+    def _other_models(desired: DesiredComponentState, inspection: ComponentInspection) -> bool:
         """Whether an install names other models than those that are there."""
 
         wanted = desired.options.get("models")
@@ -366,7 +335,8 @@ class Planner:
         persisted_desired: Mapping[
             str,
             DesiredComponentState | None,
-        ] | None = None,
+        ]
+        | None = None,
         interface_language: str | None = None,
     ) -> OperationPlan:
         if expected_revision != actual_revision:
@@ -384,26 +354,18 @@ class Planner:
                 raise
             except ValueError as error:
                 # A driver's resolver refusal names the component it refused.
-                raise PlannerValidationError(
-                    f"{component_id}: {error}"
-                ) from error
+                raise PlannerValidationError(f"{component_id}: {error}") from error
         # Pandrator comes first: an engine may need its Python to be installed.
         ordered_components = list(
             self.registry.resolve_dependencies(
                 sorted(
-                    (
-                        component_id
-                        for component_id, state in normalized.items()
-                        if state.present
-                    ),
+                    (component_id for component_id, state in normalized.items() if state.present),
                     key=lambda component_id: component_id != "pandrator",
                 )
             )
         )
         ordered_components.extend(
-            component_id
-            for component_id in normalized
-            if component_id not in ordered_components
+            component_id for component_id in normalized if component_id not in ordered_components
         )
         task_groups: dict[str, tuple[TaskSpec, ...]] = {}
         confirmations: list[ConfirmationRequirement] = []
@@ -453,9 +415,7 @@ class Planner:
                     )
                 else:
                     tasks = ()
-                confirmations.extend(
-                    _model_refresh_confirmations(definition, tasks)
-                )
+                confirmations.extend(_model_refresh_confirmations(definition, tasks))
             elif inspection.state in {
                 ComponentState.PRESENT,
                 ComponentState.DEGRADED,
@@ -499,7 +459,8 @@ class Planner:
             for task in task_groups.get("pandrator", ())
         )
         if (
-            kind in {
+            kind
+            in {
                 OperationKind.INSTALL,
                 OperationKind.UPDATE,
                 OperationKind.REPAIR,
@@ -514,40 +475,26 @@ class Planner:
                     "bytes": SENTENCE_MODEL_DOWNLOAD_BYTES,
                 }
             )
-        additional_disk = sum(
-            int(item.get("bytes") or 0) for item in additional_downloads
-        )
+        additional_disk = sum(int(item.get("bytes") or 0) for item in additional_downloads)
         preflight = self.preflight.evaluate(
             desired=normalized,
             tasks=tasks,
             additional_disk_bytes=additional_disk,
         )
         self.preflight.require_success(preflight)
-        warnings.extend(
-            check.message
-            for check in preflight
-            if check.status == "warning"
-        )
+        warnings.extend(check.message for check in preflight if check.status == "warning")
         if tasks:
             preflight_task = TaskSpec(
                 id="operation:preflight",
                 kind="preflight_operation",
                 label="Recheck host prerequisites",
                 resource_locks=("host:preflight",),
-                inputs={
-                    "planned_checks": [
-                        check.model_dump(mode="json")
-                        for check in preflight
-                    ]
-                },
+                inputs={"planned_checks": [check.model_dump(mode="json") for check in preflight]},
             )
             needs_pixi = any(
                 task.kind == "stage_component"
                 and task.component_id is not None
-                and "pixi"
-                in self.registry.definition(
-                    task.component_id
-                ).required_runtime_tools
+                and "pixi" in self.registry.definition(task.component_id).required_runtime_tools
                 for task in tasks
             )
             pixi_asset = None
@@ -570,8 +517,7 @@ class Planner:
                         pixi_asset.size_bytes if pixi_asset is not None else 0
                     ),
                     estimated_disk_bytes=(
-                        pixi_asset.size_bytes
-                        + unpacked_archive_bytes(pixi_asset.size_bytes)
+                        pixi_asset.size_bytes + unpacked_archive_bytes(pixi_asset.size_bytes)
                         if pixi_asset is not None
                         else 0
                     ),
@@ -589,17 +535,12 @@ class Planner:
                     pixi_task is not None
                     and task.kind == "stage_component"
                     and task.component_id is not None
-                    and "pixi"
-                    in self.registry.definition(
-                        task.component_id
-                    ).required_runtime_tools
+                    and "pixi" in self.registry.definition(task.component_id).required_runtime_tools
                 ):
                     dependencies.append(pixi_task.id)
                 unique_dependencies = tuple(dict.fromkeys(dependencies))
                 adjusted_tasks.append(
-                    task.model_copy(
-                        update={"dependencies": unique_dependencies}
-                    )
+                    task.model_copy(update={"dependencies": unique_dependencies})
                     if unique_dependencies != task.dependencies
                     else task
                 )
@@ -616,11 +557,10 @@ class Planner:
         )
         if start_requested:
             pandrator_inspection = inspections["pandrator"]
-            first_installation = (
-                kind == OperationKind.INSTALL
-                and pandrator_inspection.state
-                in {ComponentState.ABSENT, ComponentState.UNKNOWN}
-            )
+            first_installation = kind == OperationKind.INSTALL and pandrator_inspection.state in {
+                ComponentState.ABSENT,
+                ComponentState.UNKNOWN,
+            }
             tasks = (
                 *tasks,
                 TaskSpec(
@@ -632,16 +572,12 @@ class Planner:
                     resource_locks=("service:pandrator",),
                     inputs={
                         "failure_policy": (
-                            "report_without_rollback"
-                            if first_installation
-                            else "rollback"
+                            "report_without_rollback" if first_installation else "rollback"
                         )
                     },
                 ),
             )
-        if additional_downloads and any(
-            task.id == "pandrator:start" for task in tasks
-        ):
+        if additional_downloads and any(task.id == "pandrator:start" for task in tasks):
             tasks = (
                 *tasks,
                 TaskSpec(
@@ -665,22 +601,14 @@ class Planner:
             "workspace": str(self.context.layout.workspace),
             "expected_revision": expected_revision,
             "desired": {
-                key: value.model_dump(mode="json")
-                for key, value in sorted(normalized.items())
+                key: value.model_dump(mode="json") for key, value in sorted(normalized.items())
             },
             "inspections": {
-                key: value.model_dump(mode="json")
-                for key, value in sorted(inspections.items())
+                key: value.model_dump(mode="json") for key, value in sorted(inspections.items())
             },
             "tasks": [task.model_dump(mode="json") for task in tasks],
-            "preflight": [
-                check.model_dump(mode="json")
-                for check in preflight
-            ],
-            "confirmations": [
-                requirement.model_dump(mode="json")
-                for requirement in confirmations
-            ],
+            "preflight": [check.model_dump(mode="json") for check in preflight],
+            "confirmations": [requirement.model_dump(mode="json") for requirement in confirmations],
             "warnings": warnings,
             "additional_downloads": additional_downloads,
             "created_at": created_at.isoformat(),
@@ -706,12 +634,9 @@ class Planner:
             confirmations=tuple(confirmations),
             warnings=tuple(warnings),
             impacts={"downloads": additional_downloads} if additional_downloads else {},
-            estimated_download_bytes=sum(
-                task.estimated_download_bytes for task in tasks
-            )
+            estimated_download_bytes=sum(task.estimated_download_bytes for task in tasks)
             + additional_disk,
-            estimated_disk_bytes=sum(task.estimated_disk_bytes for task in tasks)
-            + additional_disk,
+            estimated_disk_bytes=sum(task.estimated_disk_bytes for task in tasks) + additional_disk,
             created_at=created_at,
             expires_at=expires_at,
             digest=digest,

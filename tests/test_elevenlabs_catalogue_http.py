@@ -9,7 +9,7 @@ import pytest
 import requests
 
 from pandrator.logic import tts_handler
-from pandrator.web.tts_providers import ElevenLabsAdapter, TtsProviderError
+from pandrator.web.providers.tts_providers import ElevenLabsAdapter, TtsProviderError
 
 BASE = "http://provider.invalid"
 INITIAL_PARAMS: dict[str, str | int] = {"show_legacy": "true", "page_size": 100}

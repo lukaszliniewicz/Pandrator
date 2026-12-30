@@ -760,10 +760,9 @@
       });
       voiceChoices = [
         ...new Map(
-          [...(more ? voiceChoices : []), ...choices].map((choice) => [
-            choice.value,
-            choice
-          ])
+          [...(more && !page.cursor_reset ? voiceChoices : []), ...choices].map(
+            (choice) => [choice.value, choice]
+          )
         ).values()
       ];
     } catch (caught) {
@@ -1094,6 +1093,12 @@
                         onclick={() => void searchVoices(true)}
                         >More voices</button
                       >{/if}
+                    {#if voicePage?.cursor_reset}<p
+                        class="muted text-xs"
+                        role="status"
+                      >
+                        The list changed, so it starts from the top again.
+                      </p>{/if}
                     {#if voiceError}<p
                         class="text-xs text-[var(--danger)]"
                         role="alert"

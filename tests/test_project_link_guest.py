@@ -20,18 +20,18 @@ from uuid import uuid4
 import pytest
 
 from pandrator.logic.tts_service_catalogue import AUDIO_CPP_DEFAULT_MODEL as BASE
-from pandrator.web import models as m
 from pandrator.web.accounts.auth_models import BrowserAuthSession
 from pandrator.web.accounts.execution_actor import UserActor, execution_actor_scope
 from pandrator.web.accounts.models import Workspace
-from pandrator.web.guest_choices import require_guest_recognition
-from pandrator.web.project_choices import (
+from pandrator.web.db import models as m
+from pandrator.web.projects.speech_reference_models import ProjectSpeechReference
+from pandrator.web.settings.guest_choices import require_guest_recognition
+from pandrator.web.settings.project_choices import (
     SERVICES_STAY,
     VOICES_STAY,
     ProjectChoiceDenied,
     refused_choices,
 )
-from pandrator.web.projects.speech_reference_models import ProjectSpeechReference
 from tests.test_first_narration_model import Studio, engine  # noqa: F401
 
 OWNER_KEY = "sk-owner-paid-key"
@@ -271,7 +271,8 @@ def test_a_guest_speaks_with_the_voice_and_gets_no_recording_of_it(cloned):
         assert asked.status_code in (200, 202), asked.get_json()
         house.work()
         previews += [
-            item for item in house.artifacts(session_id, "source_audio_preview")
+            item
+            for item in house.artifacts(session_id, "source_audio_preview")
             if item not in previews
         ]
     assert len(previews) == 2
@@ -310,9 +311,13 @@ def test_a_guest_speaks_with_the_voice_and_gets_no_recording_of_it(cloned):
             ("GET", "video-preview"),
             ("GET", "optimization-review"),
         ):
-            answer = guest(method, f"/artifacts/{artifact_id}/{path}", {} if method == "POST" else None)
+            answer = guest(
+                method, f"/artifacts/{artifact_id}/{path}", {} if method == "POST" else None
+            )
             assert answer.status_code in (403, 404), (path, answer.get_json())
-        reused = guest("POST", f"/sessions/{session_id}/sources/reuse", {"artifact_id": artifact_id})
+        reused = guest(
+            "POST", f"/sessions/{session_id}/sources/reuse", {"artifact_id": artifact_id}
+        )
         assert reused.status_code in (403, 404), reused.get_json()
     # What a guest made is there to hear.
     assert guest("GET", f"/artifacts/{take}/content").status_code == 200
@@ -358,7 +363,9 @@ def test_a_guest_who_changes_nothing_records_the_project_and_exports_it(house, s
         looked = guest("POST", f"/sessions/{session_id}/generation-runs/preview", body)
         assert looked.status_code == 200, looked.get_json()
 
-    started = guest("POST", f"/sessions/{session_id}/generation-runs", {"run_override": {"tts": again}})
+    started = guest(
+        "POST", f"/sessions/{session_id}/generation-runs", {"run_override": {"tts": again}}
+    )
     assert started.status_code == 202, started.get_json()
     house.work()
     assert house.last_job() == ("succeeded", None)
@@ -402,11 +409,14 @@ def test_a_guest_keeps_to_the_speech_service_and_model_of_the_project(cloned):
         named = {"tts": value}
         stage = {"stage_settings": {"generate_audio": value}}
         yield "patch", guest.patch(session_id, "tts", value)
-        yield "put", guest(
-            "PUT",
-            f"/sessions/{session_id}/settings/tts",
-            {"value": {**before["override"], **value}},
-            If_Match=str(before["revision"]),
+        yield (
+            "put",
+            guest(
+                "PUT",
+                f"/sessions/{session_id}/settings/tts",
+                {"value": {**before["override"], **value}},
+                If_Match=str(before["revision"]),
+            ),
         )
         bodies = [
             ("generation-runs", {"run_override": named}),
@@ -522,50 +532,61 @@ def voice_requests(guest, session_id, passage, name, voice_id):
     yield "settings", guest.patch(session_id, "tts", {"voice": name})
     yield "speaker", guest.patch(session_id, "tts", {"speaker": name})
     for key, value in (("voice", name), ("voice_id", voice_id)):
-        yield f"run {key}", guest(
-            "POST", f"{base}/generation-runs", {"run_override": {"tts": {key: value}}}
+        yield (
+            f"run {key}",
+            guest("POST", f"{base}/generation-runs", {"run_override": {"tts": {key: value}}}),
         )
-        yield f"passage {key}", guest(
-            "PATCH", f"/generation-segments/{passage['id']}", {key: value}, **revision
+        yield (
+            f"passage {key}",
+            guest("PATCH", f"/generation-segments/{passage['id']}", {key: value}, **revision),
         )
-        yield f"passages {key}", guest(
-            "PATCH",
-            f"{base}/generation-segments",
-            {
-                "updates": [
-                    {
-                        "id": passage["id"],
-                        "revision": passage["revision"],
-                        "changes": {key: value},
-                    }
-                ]
-            },
+        yield (
+            f"passages {key}",
+            guest(
+                "PATCH",
+                f"{base}/generation-segments",
+                {
+                    "updates": [
+                        {
+                            "id": passage["id"],
+                            "revision": passage["revision"],
+                            "changes": {key: value},
+                        }
+                    ]
+                },
+            ),
         )
-        yield f"plan {key}", guest(
-            "POST", f"{base}/generation-plan", {"segments": [{"text": "New.", key: value}]}
+        yield (
+            f"plan {key}",
+            guest("POST", f"{base}/generation-plan", {"segments": [{"text": "New.", key: value}]}),
         )
         yield f"cast {key}", controls(guest, session_id, narrator={key: value})
     yield "stage", guest("POST", f"{base}/stages/generate_audio/run", {"voice": name})
     yield "selection", guest("POST", f"{base}/speech-plan/selection-preview", change)
-    yield "selections", guest(
-        "POST", f"{base}/speech-plan/selection-batch-preview", {"changes": [change]}
+    yield (
+        "selections",
+        guest("POST", f"{base}/speech-plan/selection-batch-preview", {"changes": [change]}),
     )
     drafted = guest(
         "POST",
         f"{base}/performance-plans",
         {"expected_plan_revision_id": passage["revision_id"], "mode": "manual"},
     ).get_json()
-    yield "markup", guest(
-        "PATCH",
-        f"{base}/performance-plans/{drafted['id']}",
-        {
-            "expected_version": drafted["version"],
-            "items": [{"segment_id": passage["id"], "speech_xml": markup}],
-        },
+    yield (
+        "markup",
+        guest(
+            "PATCH",
+            f"{base}/performance-plans/{drafted['id']}",
+            {
+                "expected_version": drafted["version"],
+                "items": [{"segment_id": passage["id"], "speech_xml": markup}],
+            },
+        ),
     )
     yield "conversion", guest.patch(session_id, "rvc", {"enabled": True, "model": name})
-    yield "conversion of a run", guest(
-        "POST", f"{base}/generation-runs", {"run_override": {"rvc": {"model": name}}}
+    yield (
+        "conversion of a run",
+        guest("POST", f"{base}/generation-runs", {"run_override": {"rvc": {"model": name}}}),
     )
 
 
@@ -624,7 +645,9 @@ def test_a_guest_keeps_the_cast_of_the_owner(cloned):
     assert made.status_code == 200, made.get_json()
     kept = controls(guest, session_id, **owner_cast)
     assert kept.status_code == 200, kept.get_json()
-    moved = controls(guest, session_id, **owner_cast, categories={"female": {"voice_id": cloned.grandma}})
+    moved = controls(
+        guest, session_id, **owner_cast, categories={"female": {"voice_id": cloned.grandma}}
+    )
     assert moved.status_code == 200, moved.get_json()
     for binding in ({"service": "openai"}, {"model": "qwen3_tts_0_6b_base_q8_0"}):
         refused(
@@ -892,9 +915,7 @@ def test_a_subtitle_of_another_project_is_not_found(cloned):
         assert known.get_json()["error"]["message"] == unknown.get_json()["error"]["message"]
 
 
-def test_a_request_sent_again_gets_its_answer_after_the_owner_has_chosen_anew(
-    cloned, monkeypatch
-):
+def test_a_request_sent_again_gets_its_answer_after_the_owner_has_chosen_anew(cloned, monkeypatch):
     house = cloned.house
     house.paid_service()
     session_id = house.book(service="paid", model="paid-hd", voice="alloy")
@@ -919,8 +940,10 @@ def test_a_request_sent_again_gets_its_answer_after_the_owner_has_chosen_anew(
     for path, body in (
         ("output-assemblies", named),
         ("generation-admissions", named),
-        ("speech-optimization-dispatch-runs",
-         {"source_artifact_id": source.id, "tts_service": "paid"}),
+        (
+            "speech-optimization-dispatch-runs",
+            {"source_artifact_id": source.id, "tts_service": "paid"},
+        ),
     ):
         answer = send(path, body)
         assert answer.status_code in (201, 202), (path, answer.get_json())
@@ -942,8 +965,10 @@ def test_a_refused_request_leaves_its_key_free(cloned):
 
     def start(model):
         return guest(
-            "POST", f"/sessions/{session_id}/generation-runs",
-            {"run_override": {"tts": {"model": model}}}, Idempotency_Key="one-key-for-the-run",
+            "POST",
+            f"/sessions/{session_id}/generation-runs",
+            {"run_override": {"tts": {"model": model}}},
+            Idempotency_Key="one-key-for-the-run",
         )
 
     refused(start("paid-small"), SERVICES_STAY)
@@ -953,29 +978,28 @@ def test_a_refused_request_leaves_its_key_free(cloned):
     assert answer.status_code == 202, answer.get_json()
 
 
-def test_a_repeated_proposal_gets_its_answer_after_the_owner_has_chosen_anew(
-    cloned, monkeypatch
-):
+def test_a_repeated_proposal_gets_its_answer_after_the_owner_has_chosen_anew(cloned, monkeypatch):
     house, session_id = cloned.house, cloned.session_id
     first = "anthropic/claude-opus-5-6"
 
     def choose(model):
         revision = house.settings(session_id, "correction")["revision"]
         chosen = house.own(
-            "PATCH", f"/sessions/{session_id}/settings/correction",
-            {"value": {"model_name": model}}, If_Match=str(revision),
+            "PATCH",
+            f"/sessions/{session_id}/settings/correction",
+            {"value": {"model_name": model}},
+            If_Match=str(revision),
         )
         assert chosen.status_code == 200, chosen.get_json()
 
     choose(first)
-    monkeypatch.setattr(
-        house.services["media_edit"], "state", lambda *_: {"plan": {"revision": 1}}
-    )
+    monkeypatch.setattr(house.services["media_edit"], "state", lambda *_: {"plan": {"revision": 1}})
     guest = house.link(session_id)
 
     def propose():
         return guest(
-            "POST", f"/sessions/{session_id}/media-edit/propose",
+            "POST",
+            f"/sessions/{session_id}/media-edit/propose",
             {"revision": 1, "instructions": "Remove pauses.", "model": first},
             Idempotency_Key="one-key-for-the-proposal",
         )
@@ -989,11 +1013,17 @@ def test_a_repeated_proposal_gets_its_answer_after_the_owner_has_chosen_anew(
 
 
 def test_only_the_recogniser_answers_to_several_names():
-    held = {"stt": {"stt_engine": "whisper", "qwen_asr_model": "qwen3_asr_0_6b",
-                    "stt_model_quantization": "f16"}}
+    held = {
+        "stt": {
+            "stt_engine": "whisper",
+            "qwen_asr_model": "qwen3_asr_0_6b",
+            "stt_model_quantization": "f16",
+        }
+    }
     assert refused_choices({"stt_engine": "Whisper"}, held)[0] == []
     for name, other in (
-        ("qwen_asr_model", "qwen3_asr_1_7b"), ("stt_model_quantization", "q8_0"),
+        ("qwen_asr_model", "qwen3_asr_1_7b"),
+        ("stt_model_quantization", "q8_0"),
     ):
         assert refused_choices({name: held["stt"][name]}, held)[0] == []
         assert refused_choices({name: other}, held)[0] == [name]
@@ -1034,7 +1064,8 @@ def test_a_built_in_voice_of_a_guest_takes_nothing_of_the_library(house):
         kept = session.query(m.Artifact).filter_by(session_id=session_id).all()
         assert library not in {item.content_hash for item in kept}
         assert not [
-            row for row in session.query(ProjectSpeechReference).filter_by(session_id=session_id)
+            row
+            for row in session.query(ProjectSpeechReference).filter_by(session_id=session_id)
             if row.selector_json.get("voice") == "alba" and row.input_artifact_id
         ]
 
@@ -1043,10 +1074,15 @@ def test_a_guest_names_the_analysis_model_the_owner_saved_for_the_purpose(cloned
     house, session_id = cloned.house, cloned.session_id
     revision = house.settings(session_id)["revision"]
     saved = house.own(
-        "PATCH", f"/sessions/{session_id}/settings/tts",
-        {"value": {"speech_analysis_preferences": {
-            "delivery": {"model_name": "anthropic/claude-opus-5-6"}
-        }}},
+        "PATCH",
+        f"/sessions/{session_id}/settings/tts",
+        {
+            "value": {
+                "speech_analysis_preferences": {
+                    "delivery": {"model_name": "anthropic/claude-opus-5-6"}
+                }
+            }
+        },
         If_Match=str(revision),
     )
     assert saved.status_code == 200, saved.get_json()
@@ -1057,9 +1093,15 @@ def test_a_guest_names_the_analysis_model_the_owner_saved_for_the_purpose(cloned
 
     def draft(model, purpose="delivery"):
         return guest(
-            "POST", f"/sessions/{session_id}/performance-plans",
-            {"expected_plan_revision_id": plan, "mode": "manual", "purpose": purpose,
-             "annotation_format": "xml", "model_name": model},
+            "POST",
+            f"/sessions/{session_id}/performance-plans",
+            {
+                "expected_plan_revision_id": plan,
+                "mode": "manual",
+                "purpose": purpose,
+                "annotation_format": "xml",
+                "model_name": model,
+            },
         )
 
     made = draft("anthropic/claude-opus-5-6")

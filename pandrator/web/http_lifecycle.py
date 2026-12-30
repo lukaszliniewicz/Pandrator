@@ -25,12 +25,6 @@ from werkzeug.exceptions import HTTPException
 
 from pandrator.logic.model_acquisition import ModelAcquisitionDenied
 
-from .abandoned_requests import (
-    RequestAbandoned,
-    bind_disconnect_probe,
-    reset_disconnect_probe,
-    watches_disconnect,
-)
 from .access.artifact_policy import ArtifactNotFound
 from .access.contracts import AccessContext, AccessDenied, ProjectNotFound, WorkspaceNotFound
 from .access.local_tools_policy import sees_the_host
@@ -38,24 +32,30 @@ from .access.route_resources import is_project_route, require_route_access
 from .access.session_policy import SessionNotFound
 from .accounts.actor_authorization import ActorAuthorizationDenied
 from .accounts.administration import AdministratorRequired, require_administrator_actor
+from .accounts.auth import NetworkZone, Principal
 from .accounts.execution_actor import UserActor, actor_from_principal, current_execution_actor
 from .accounts.model_acquisition import model_acquisition_for_actor
 from .application_services import ApplicationServices
-from .auth import NetworkZone, Principal
-from .connection_fields import ConnectionScopeDenied
-from .credentials import contains_inline_secret
-from .database import current_write_scope, database_problem, is_sqlite_busy
-from .guest_run_choices import require_guest_run_choices
-from .host_details import HOST_DETAIL_ENDPOINTS, without_host_details
-from .inline_settings_reach import require_inline_session_reach
-from .public_links.contracts import ProjectLinkContext, PublicLinkError
-from .request_errors import (
+from .artifacts.upload_activity import InsufficientStorage, UploadBusy
+from .credentials.credentials import contains_inline_secret
+from .db.database import current_write_scope, database_problem, is_sqlite_busy
+from .http.abandoned_requests import (
+    RequestAbandoned,
+    bind_disconnect_probe,
+    reset_disconnect_probe,
+    watches_disconnect,
+)
+from .http.host_details import HOST_DETAIL_ENDPOINTS, without_host_details
+from .http.request_errors import (
     IMPOSSIBLE_RESPONSE_MESSAGE,
     not_found_response,
     validation_error_message,
 )
-from .review_holds import ReviewHoldActive
-from .upload_activity import InsufficientStorage, UploadBusy
+from .jobs.review_holds import ReviewHoldActive
+from .public_links.contracts import ProjectLinkContext, PublicLinkError
+from .settings.connection_fields import ConnectionScopeDenied
+from .settings.guest_run_choices import require_guest_run_choices
+from .workflow.inline_settings_reach import require_inline_session_reach
 
 ViewFunction = TypeVar("ViewFunction", bound=Callable[..., Any])
 # Flask reuses the app context (and therefore ``g``) for nested request
@@ -67,9 +67,7 @@ _DISCONNECT_PROBE_TOKEN_ENVIRON_KEY = "pandrator.disconnect_probe_token"
 _WRITE_SCOPE_TOKEN_ENVIRON_KEY = "pandrator.write_scope_token"
 _WAITRESS_DISCONNECT_ENVIRON_KEY = "waitress.client_disconnected"
 _REQUEST_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$")
-_TRACEPARENT = re.compile(
-    r"^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$"
-)
+_TRACEPARENT = re.compile(r"^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$")
 # ``g`` is app-context local, so nested request contexts on the same app share
 # it. Request-global overrides are therefore snapshotted per request and
 # restored on teardown; an inner request can never expose its principal,
@@ -90,10 +88,7 @@ _LIFECYCLE_GLOBALS = (
 
 
 def _snapshot_lifecycle_globals() -> dict[str, tuple[bool, Any]]:
-    return {
-        name: (name in g, getattr(g, name, None))
-        for name in _LIFECYCLE_GLOBALS
-    }
+    return {name: (name in g, getattr(g, name, None)) for name in _LIFECYCLE_GLOBALS}
 
 
 def _restore_lifecycle_globals(
@@ -144,9 +139,7 @@ def frontend_script_policy(static_dir: Path) -> str:
         html,
         flags=re.DOTALL | re.IGNORECASE,
     ):
-        digest = base64.b64encode(
-            hashlib.sha256(script.encode("utf-8")).digest()
-        ).decode("ascii")
+        digest = base64.b64encode(hashlib.sha256(script.encode("utf-8")).digest()).decode("ascii")
         hashes.append(f"'sha256-{digest}'")
     return " ".join(["'self'", *hashes])
 
@@ -157,31 +150,31 @@ def _endpoint_name() -> str:
     return str(request.endpoint or "").rsplit(".", 1)[-1]
 
 
-# Successful reads of these endpoints record nothing about who did what: the app
-# shell, its static assets, and the status feeds every open tab polls. Auditing
-# them committed one row per poll and per asset, so status polling alone filled
-# the audit log's event cap within hours and evicted every meaningful event.
-# Denied and failed requests to them are still audited.
-_AMBIENT_READ_ENDPOINTS = frozenset(
+# The audit log holds a limited number of events. It records changes and refused
+# requests, and of the reads only these: credentials, the log itself and files.
+# A row for every read would push the rest out within hours.
+_AUDITED_READ_ENDPOINTS = frozenset(
     {
-        "auth_status",
-        "event_snapshot",
-        "events",
-        "frontend_asset",
-        "manager_status",
-        "pandrator_favicon",
-        "pandrator_logo_webp",
-        "spa",
-        "static",
+        "artifact_content",
+        "audit_events",
+        "automation_client_list",
+        "credential_list",
+        "export_audio_version",
+        "project_export_manifest",
+        "token_list",
+        "transcription_result",
     }
 )
 
 
-def _is_ambient_read(status_code: int) -> bool:
+def _should_audit(status_code: int) -> bool:
+    if status_code >= 400 or request.method not in {"GET", "HEAD"}:
+        return True
     return (
-        request.method in {"GET", "HEAD"}
-        and status_code < 400
-        and _endpoint_name() in _AMBIENT_READ_ENDPOINTS
+        _endpoint_name() in _AUDITED_READ_ENDPOINTS
+        # The browser asked whether the file it holds is still the same.
+        and status_code != 304
+        and not getattr(g, "audit_routine_read", False)
     )
 
 
@@ -207,6 +200,10 @@ def _request_log_context() -> tuple[str, str, str, str]:
         request.method,
         str(request.url_rule.rule) if request.url_rule else "unmatched",
     )
+
+
+# Where a route keeps the scopes it asks for: one list, or one scope for each method.
+ROUTE_SCOPES = "required_route_scopes"
 
 
 class ApiGuards:
@@ -328,8 +325,11 @@ class ApiGuards:
         header = request.headers.get("Authorization", "")
         zone = self._network_zone()
         link_id = None
-        if request.headers.get("X-Pandrator-Project-Link") is not None or "project_link_id" in request.args:
-            from .public_link_http import selector
+        if (
+            request.headers.get("X-Pandrator-Project-Link") is not None
+            or "project_link_id" in request.args
+        ):
+            from .public_links.public_link_http import selector
 
             try:
                 link_id = selector(request)
@@ -341,7 +341,7 @@ class ApiGuards:
             if header:
                 g.principal = None
                 return None
-            from .public_link_http import cookie_name, request_allowed
+            from .public_links.public_link_http import cookie_name, request_allowed
 
             links = self.app.extensions.get("pandrator_public_links")
             raw = request.cookies.get(cookie_name(link_id), "")
@@ -356,10 +356,14 @@ class ApiGuards:
             actor = shared.actor
             g.project_link_context = shared
             g.principal = Principal(
-                subject=actor.subject, kind="project_link", scopes=actor.scopes,
-                token_id=None, network_zone=zone,
+                subject=actor.subject,
+                kind="project_link",
+                scopes=actor.scopes,
+                token_id=None,
+                network_zone=zone,
                 target_instance_id=self.services.identity.instance_id,
-                client_id=None, user_id=actor.user_id,
+                client_id=None,
+                user_id=actor.user_id,
                 auth_revision=actor.auth_revision,
                 browser_session_id=actor.browser_session_id,
             )
@@ -374,9 +378,7 @@ class ApiGuards:
             if not header.lower().startswith("bearer "):
                 g.principal = None
                 return None
-            identity = self.services.identity.snapshot(
-                observed_origin=request.url_root
-            )
+            identity = self.services.identity.snapshot(observed_origin=request.url_root)
             g.principal = self.services.auth.resolve_api_token(
                 header.split(" ", 1)[1].strip(),
                 network_zone=zone,
@@ -437,7 +439,9 @@ class ApiGuards:
         sink = self.app.extensions.get("pandrator_security_events")
         if sink is not None:
             sink.emit(
-                event, client_ip=request.remote_addr, status=status,
+                event,
+                client_ip=request.remote_addr,
+                status=status,
                 request_id=getattr(g, "request_id", None),
                 route=request.url_rule.rule if request.url_rule else "/api/v1/auth/login",
                 method=request.method,
@@ -478,9 +482,7 @@ class ApiGuards:
             "/api/v1/services/tts/xtts/models",
         }:
             return True
-        return method == "DELETE" and path.startswith(
-            "/api/v1/services/tts/xtts/models/"
-        )
+        return method == "DELETE" and path.startswith("/api/v1/services/tts/xtts/models/")
 
     def administrator_error(self, *required_scopes: str):
         try:
@@ -500,93 +502,19 @@ class ApiGuards:
     def authenticated(self) -> bool:
         return self.principal() is not None
 
-    @staticmethod
-    def required_scope() -> str:
-        method = request.method.upper()
-        path = request.path
-        endpoint = _endpoint_name()
-        if path.startswith("/api/v1/admin/"):
-            return "app.admin"
-        if path.startswith("/api/v1/manager/"):
-            if method in {"GET", "HEAD"} or path.endswith("/plans"):
-                return "manager.read"
-            if "/runtime/" in path:
-                return "manager.runtime"
-            return "manager.mutate"
-        if path.startswith(("/api/v1/auth/tokens", "/api/v1/auth/automation-clients")):
-            return "app.credentials.read" if method in {"GET", "HEAD"} else "app.credentials.write"
-        if path.startswith("/api/v1/audit/"):
-            return "app.admin"
-        if path.startswith("/api/v1/credentials"):
-            return (
-                "app.credentials.read"
-                if method in {"GET", "HEAD"}
-                else "app.credentials.write"
-            )
-        if path.startswith("/api/v1/providers") and method not in {
-            "GET",
-            "HEAD",
-        }:
-            return "app.credentials.write"
-        if method in {"GET", "HEAD", "OPTIONS"}:
-            return "app.read"
-        if (
-            method == "POST"
-            and path.endswith("/workflow-plans")
-        ):
-            # Capturing execution inputs requires the same resource RUN
-            # authority as the explicit planning route.
-            return "app.run"
-        if (
-            method == "POST"
-            and "/workflow-plans/" in path
-            and path.endswith("/execute")
-        ):
-            return "app.run"
-        if (
-            path.endswith("/cancel")
-            or endpoint in {"job_cancel", "work_cancel"}
-        ):
-            return "app.cancel"
-        if endpoint == "job_video_tail_decision":
-            return "app.run"
-        if method == "POST" and endpoint in {
-            "artifact_audio_preview", "artifact_video_preview", "artifact_waveform",
-            "output_mix_preview",
-            "create_comparison_export",
-        }:
-            return "app.run"
-        if method == "POST" and endpoint == "agent_run_accept":
-            return "app.write"
-        if path == "/api/v1/sounds/generate" or path.endswith(("/sound-plan/render", "/sound-plan/resolve")):
-            return "app.run"
-        if path == "/api/v1/jobs":
-            return "app.admin"
-        run_markers = (
-            "/run",
-            "/generation-runs",
-            "/generation-admissions",
-            "/agent-runs",
-            "/preview",
-            "/transcribe",
-            "/rvc/convert",
-            "/sources/url",
-            "/pdf/apply",
-            "/bundle",
-            "/session-bundles/import",
-            "/models/refresh",
-            "/providers/",
-        )
-        if any(marker in path for marker in run_markers):
-            return "app.run"
-        return "app.write"
+    def require_scope(self, *required_scopes: str, **by_method: str):
+        """Let only those into a route whose sign-in was given these scopes.
 
-    def require_scope(self, *required_scopes: str):
-        required = frozenset(required_scopes)
+        A route of several methods names one for each: ``GET="app.read", POST="app.run"``.
+        """
+        if bool(required_scopes) == bool(by_method):
+            raise TypeError("Name the scopes of a route once: for all its methods or for each.")
 
         def decorator(function: ViewFunction) -> ViewFunction:
             @wraps(function)
             def wrapped(*args, **kwargs):
+                method = "GET" if request.method == "HEAD" else request.method
+                required = frozenset(required_scopes or (by_method[method],))
                 principal = self.principal()
                 if principal is None:
                     return self.error_response(
@@ -594,11 +522,7 @@ class ApiGuards:
                         "Authentication is required.",
                         401,
                     )
-                missing = sorted(
-                    scope
-                    for scope in required
-                    if not principal.has_scope(scope)
-                )
+                missing = sorted(scope for scope in required if not principal.has_scope(scope))
                 if missing:
                     return self.error_response(
                         "scope_denied",
@@ -615,44 +539,14 @@ class ApiGuards:
                     return denied
                 return function(*args, **kwargs)
 
+            setattr(wrapped, ROUTE_SCOPES, by_method or required_scopes)
             return wrapped  # type: ignore[return-value]
 
         return decorator
 
-    def require_auth(self, function: ViewFunction) -> ViewFunction:
-        @wraps(function)
-        def wrapped(*args, **kwargs):
-            principal = self.principal()
-            if principal is None:
-                return self.error_response(
-                    "authentication_required",
-                    "Authentication is required.",
-                    401,
-                )
-            scope = self.required_scope()
-            if not principal.has_scope(scope):
-                return self.error_response(
-                    "scope_denied",
-                    "The authenticated principal lacks the required scope.",
-                    403,
-                    {"required_scopes": [scope]},
-                )
-            if scope == "app.admin" or self.administrative_request():
-                denied = self.administrator_error(scope)
-                if denied is not None:
-                    return denied
-            denied = self._resource_access(principal, kwargs, {scope})
-            if denied is not None:
-                return denied
-            return function(*args, **kwargs)
-
-        return wrapped  # type: ignore[return-value]
-
-    def _resource_access(
-        self, principal: Principal, arguments: dict, scopes: Collection[str]
-    ):
+    def _resource_access(self, principal: Principal, arguments: dict, scopes: Collection[str]):
         """Refuse a stranger or a viewer before the handler reads the request."""
-        denied = self._private_job_access(principal, arguments)
+        denied = self._private_job_access(arguments, scopes)
         if denied is not None:
             return denied
         rule = request.url_rule.rule if request.url_rule is not None else ""
@@ -670,7 +564,7 @@ class ApiGuards:
             )
         return None
 
-    def _private_job_access(self, principal: Principal, arguments: dict):
+    def _private_job_access(self, arguments: dict, scopes: Collection[str]):
         """Generic job/work routes must not bypass temporary-job ownership."""
         identifier = arguments.get("job_id")
         if not identifier:
@@ -681,18 +575,16 @@ class ApiGuards:
             PrivateWorkAction,
             private_job_visibility_clause,
         )
-        from .models import Job
+        from .db.models import Job
 
-        scope = self.required_scope()
-        action = {
-            "app.run": PrivateWorkAction.RUN,
-            "app.cancel": PrivateWorkAction.CANCEL,
-        }.get(scope, PrivateWorkAction.READ)
+        action = PrivateWorkAction.READ
+        if "app.run" in scopes:
+            action = PrivateWorkAction.RUN
+        elif "app.cancel" in scopes:
+            action = PrivateWorkAction.CANCEL
         with self.services.database.snapshot_session() as db_session:
             allowed = private_job_visibility_clause(db_session, self.access_context(), action)
-            visible = db_session.scalar(
-                select(Job.id).where(Job.id == identifier, allowed)
-            )
+            visible = db_session.scalar(select(Job.id).where(Job.id == identifier, allowed))
             if visible is None:
                 if request.path.startswith("/api/v1/jobs/"):
                     message = "Job not found."
@@ -715,9 +607,7 @@ class ApiGuards:
             request.environ[_WRITE_SCOPE_TOKEN_ENVIRON_KEY] = current_write_scope.set(
                 f"{request.method} {request.endpoint or request.path}"
             )
-            request.environ[_REQUEST_GLOBALS_ENVIRON_KEY] = (
-                _snapshot_lifecycle_globals()
-            )
+            request.environ[_REQUEST_GLOBALS_ENVIRON_KEY] = _snapshot_lifecycle_globals()
             self._bind_execution_actor(None)
             # Only reads (and read-only POST previews) are abandoned; a mutation
             # runs to its commit, and api_server keeps waitress from skipping a
@@ -730,21 +620,15 @@ class ApiGuards:
             acquisition_context = model_acquisition_for_actor(self.services.database)
             acquisition_context.__enter__()
             request.environ[_ACQUISITION_CONTEXT_ENVIRON_KEY] = acquisition_context
-            supplied_request_id = str(
-                request.headers.get("X-Request-ID") or ""
-            ).strip()
+            supplied_request_id = str(request.headers.get("X-Request-ID") or "").strip()
             g.request_id = (
                 supplied_request_id
                 if _REQUEST_ID.fullmatch(supplied_request_id)
                 else str(uuid.uuid4())
             )
-            supplied_traceparent = str(
-                request.headers.get("traceparent") or ""
-            ).strip()
+            supplied_traceparent = str(request.headers.get("traceparent") or "").strip()
             g.traceparent = (
-                supplied_traceparent
-                if _TRACEPARENT.fullmatch(supplied_traceparent)
-                else None
+                supplied_traceparent if _TRACEPARENT.fullmatch(supplied_traceparent) else None
             )
             g.request_started = time.perf_counter()
             g.principal_resolved = False
@@ -757,36 +641,36 @@ class ApiGuards:
                 if self.principal() is None:
                     return self.error_response(
                         "authentication_required",
-                        "This shared link has expired or was revoked.", 401,
+                        "This shared link has expired or was revoked.",
+                        401,
                     )
                 # Transport identity is consumed before business-query validation.
                 # Keep the resolved context for CSRF even on query-selected writes.
                 if "project_link_id" in request.args:
                     request.__dict__["args"] = ImmutableMultiDict(
-                        (key, value) for key, value in request.args.items(multi=True)
+                        (key, value)
+                        for key, value in request.args.items(multi=True)
                         if key != "project_link_id"
                     )
-            if (
-                request.method in {"POST", "PUT", "PATCH", "DELETE"}
-                and endpoint
-                not in {
-                    "auth_login",
-                    "auth_bootstrap",
-                    "auth_manager_bootstrap",
-                    "auth_automation_authorize",
-                    "auth_automation_token",
-                    "account_password_reset_check",
-                    "account_password_reset_redeem",
-                    "public_link_redeem",
-                    "health",
-                }
-            ):
+            if request.method in {"POST", "PUT", "PATCH", "DELETE"} and endpoint not in {
+                "auth_login",
+                "auth_bootstrap",
+                "auth_manager_bootstrap",
+                "auth_automation_authorize",
+                "auth_automation_token",
+                "account_password_reset_check",
+                "account_password_reset_redeem",
+                "public_link_redeem",
+                "health",
+            }:
                 shared = getattr(g, "project_link_context", None)
                 if shared is not None:
-                    from .public_link_http import csrf_valid
+                    from .public_links.public_link_http import csrf_valid
 
                     if not csrf_valid(shared, request.headers.get("X-CSRF-Token", "")):
-                        return self.error_response("csrf_failed", "The CSRF token is missing or invalid.", 403)
+                        return self.error_response(
+                            "csrf_failed", "The CSRF token is missing or invalid.", 403
+                        )
                     return None
                 if self.bearer_authenticated():
                     return None
@@ -806,14 +690,10 @@ class ApiGuards:
             # The actor stack is popped first so an exception from the
             # acquisition context cannot strand the request's actor bindings.
             actor_tokens = request.environ.pop(_ACTOR_TOKENS_ENVIRON_KEY, None)
-            globals_before = request.environ.pop(
-                _REQUEST_GLOBALS_ENVIRON_KEY, None
-            )
+            globals_before = request.environ.pop(_REQUEST_GLOBALS_ENVIRON_KEY, None)
             probe_token = request.environ.pop(_DISCONNECT_PROBE_TOKEN_ENVIRON_KEY, None)
             try:
-                acquisition_context = request.environ.pop(
-                    _ACQUISITION_CONTEXT_ENVIRON_KEY, None
-                )
+                acquisition_context = request.environ.pop(_ACQUISITION_CONTEXT_ENVIRON_KEY, None)
                 if acquisition_context is not None:
                     acquisition_context.__exit__(None, None, None)
             finally:
@@ -827,9 +707,7 @@ class ApiGuards:
                     finally:
                         if probe_token is not None:
                             reset_disconnect_probe(probe_token)
-                        scope_token = request.environ.pop(
-                            _WRITE_SCOPE_TOKEN_ENVIRON_KEY, None
-                        )
+                        scope_token = request.environ.pop(_WRITE_SCOPE_TOKEN_ENVIRON_KEY, None)
                         if scope_token is not None:
                             current_write_scope.reset(scope_token)
 
@@ -852,9 +730,7 @@ class ApiGuards:
             response.headers["X-Content-Type-Options"] = "nosniff"
             response.headers["Referrer-Policy"] = "no-referrer"
             response.headers["X-Frame-Options"] = "SAMEORIGIN"
-            response.headers[
-                "Permissions-Policy"
-            ] = "camera=(), geolocation=(), microphone=(self)"
+            response.headers["Permissions-Policy"] = "camera=(), geolocation=(), microphone=(self)"
             response.headers["Content-Security-Policy"] = (
                 "default-src 'self'; frame-ancestors 'self'; "
                 "img-src 'self' data: blob:; media-src 'self' blob:; "
@@ -874,20 +750,22 @@ class ApiGuards:
                 # keep their normal parent-document policy and range support.
                 response.headers["Content-Security-Policy"] += "; sandbox allow-downloads"
             if request.path.startswith(("/api/", "/share/")):
-                response.headers["Cache-Control"] = "private, no-store"
+                # These files never change. The browser keeps them but asks each
+                # time, so access is checked and nothing is sent twice.
+                response.headers["Cache-Control"] = (
+                    "private, no-cache"
+                    if _endpoint_name() in {"artifact_content", "artifact_waveform"}
+                    else "private, no-store"
+                )
             if request.path.startswith(("/share/", "/api/v1/public-links/")):
                 response.headers["X-Robots-Tag"] = "noindex, nofollow"
-            if _is_ambient_read(response.status_code):
+            if not _should_audit(response.status_code):
                 return response
             principal = self.principal()
             if principal is not None:
                 try:
                     duration_ms = int(
-                        (
-                            time.perf_counter()
-                            - float(getattr(g, "request_started", 0.0))
-                        )
-                        * 1_000
+                        (time.perf_counter() - float(getattr(g, "request_started", 0.0))) * 1_000
                     )
                     self.services.audit.record(
                         principal=principal,
@@ -898,9 +776,7 @@ class ApiGuards:
                         path=request.path,
                         status_code=response.status_code,
                         duration_ms=duration_ms,
-                        idempotency_key=request.headers.get(
-                            "Idempotency-Key"
-                        ),
+                        idempotency_key=request.headers.get("Idempotency-Key"),
                         plan_id=getattr(g, "audit_plan_id", None),
                         plan_digest=getattr(g, "audit_plan_digest", None),
                         resource_kind=getattr(
@@ -913,6 +789,7 @@ class ApiGuards:
                             "audit_resource_id",
                             None,
                         ),
+                        durable=request.method not in {"GET", "HEAD"},
                     )
                 except Exception as error:
                     self.app.logger.error(

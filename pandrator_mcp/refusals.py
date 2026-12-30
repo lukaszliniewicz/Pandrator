@@ -51,13 +51,9 @@ def _is_internal_host(host: str) -> bool:
 
 
 def safe_text(value: str, limit: int = _MESSAGE_LIMIT) -> str:
-    text = _URL.sub(
-        lambda found: _HIDDEN if _is_internal_host(found[1]) else found[0], value
-    )
+    text = _URL.sub(lambda found: _HIDDEN if _is_internal_host(found[1]) else found[0], value)
     text = _IPV4.sub(
-        lambda found: _HIDDEN
-        if _is_internal_host(found[0].split(":")[0])
-        else found[0],
+        lambda found: _HIDDEN if _is_internal_host(found[0].split(":")[0]) else found[0],
         text,
     )
     return text[:limit]

@@ -69,7 +69,9 @@ def test_audio_cpp_denies_corrupt_miss_but_allows_verified_cache_and_manager_reu
             lambda _path: pytest.fail("disk-space work ran before authorization"),
         )
         with pytest.raises(ModelAcquisitionDenied):
-            audio_cpp_assets._ensure_trusted_file_locked(spec, denied_path, None, None, opener=_unexpected_opener, manager_source=None)
+            audio_cpp_assets._ensure_trusted_file_locked(
+                spec, denied_path, None, None, opener=_unexpected_opener, manager_source=None
+            )
         with pytest.raises(ModelAcquisitionDenied):
             audio_cpp_assets._ensure_trusted_file_locked(
                 spec,
@@ -104,7 +106,9 @@ def test_audio_cpp_denies_corrupt_miss_but_allows_verified_cache_and_manager_reu
 
     with model_acquisition_scope(authorize):
         assert (
-            audio_cpp_assets._ensure_trusted_file_locked(spec, downloaded_path, None, None, opener=opener, manager_source=None).read_bytes()
+            audio_cpp_assets._ensure_trusted_file_locked(
+                spec, downloaded_path, None, None, opener=opener, manager_source=None
+            ).read_bytes()
             == payload
         )
     assert len(opens) == 1

@@ -48,16 +48,12 @@ LEGACY_DATA_PATHS: tuple[tuple[str, str], ...] = (
 # Folders inside a listed source that are downloaded again on demand, so they
 # are not worth copying: the stock XTTS v2 model is about 2 GB.
 LEGACY_DATA_EXCLUDED_NAMES: dict[str, frozenset[str]] = {
-    "xtts2_api/xtts_models": frozenset(
-        {"tts_models--multilingual--multi-dataset--xtts_v2"}
-    ),
+    "xtts2_api/xtts_models": frozenset({"tts_models--multilingual--multi-dataset--xtts_v2"}),
 }
 LEGACY_DATA_TOP_LEVEL_NAMES = frozenset(
     Path(source).parts[0] for source, _destination in LEGACY_DATA_PATHS
 )
-_SQLITE_NAMES = frozenset(
-    {"pandrator_state.sqlite3", "pandrator.sqlite3"}
-)
+_SQLITE_NAMES = frozenset({"pandrator_state.sqlite3", "pandrator.sqlite3"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,11 +160,7 @@ def _real_folders(root: Path) -> set[Path]:
     folders = {root.resolve(strict=False)}
     for directory, names, _filenames in os.walk(root, followlinks=False):
         folders.add(Path(directory).resolve(strict=False))
-        names[:] = [
-            name
-            for name in names
-            if not is_link_or_junction(Path(directory) / name)
-        ]
+        names[:] = [name for name in names if not is_link_or_junction(Path(directory) / name)]
     return folders
 
 
@@ -253,17 +245,12 @@ def _iter_item_files(
                 if is_item_root and name in excluded:
                     continue
                 link_target = _resolved(path)
-                if (
-                    not followable(link_target, root)
-                    or layout.contains(link_target, item_root)
-                ):
+                if not followable(link_target, root) or layout.contains(link_target, item_root):
                     fingerprint, size = _link_fingerprint(path, child_fingerprint_name)
                     yield _LegacyFile(path, child_relative, fingerprint, size, True)
                     continue
                 if link_target.is_file():
-                    fingerprint, size = _file_fingerprint(
-                        link_target, child_fingerprint_name
-                    )
+                    fingerprint, size = _file_fingerprint(link_target, child_fingerprint_name)
                     yield _LegacyFile(path, child_relative, fingerprint, size)
                     continue
                 if link_target.is_dir():
@@ -310,14 +297,11 @@ def legacy_data_inventory(layout: WorkspaceLayout) -> LegacyDataInventory:
                 continue
             if not linked and resolved in seen_sources:
                 continue
-            if (
-                resolved == layout.data.resolve(strict=False)
-                or layout.contains(layout.data, resolved)
+            if resolved == layout.data.resolve(strict=False) or layout.contains(
+                layout.data, resolved
             ):
                 continue
-            destination = (
-                layout.data / Path(destination_name)
-            ).resolve(strict=False)
+            destination = (layout.data / Path(destination_name)).resolve(strict=False)
             if not layout.contains(layout.data, destination):
                 raise ManagerError(
                     "unsafe_legacy_data",
@@ -340,9 +324,7 @@ def legacy_data_inventory(layout: WorkspaceLayout) -> LegacyDataInventory:
             for found in _iter_item_files(layout, entry, links):
                 size_bytes += found.size
                 file_count += 1
-                revision.update(
-                    found.fingerprint.encode("utf-8", errors="surrogatepass")
-                )
+                revision.update(found.fingerprint.encode("utf-8", errors="surrogatepass"))
             items.append(
                 LegacyDataItem(
                     source=source,
@@ -387,10 +369,7 @@ def _same_file(first: Path, second: Path) -> bool:
         second_stat = second.stat()
     except OSError:
         return False
-    return (
-        first_stat.st_size == second_stat.st_size
-        and _digest(first) == _digest(second)
-    )
+    return first_stat.st_size == second_stat.st_size and _digest(first) == _digest(second)
 
 
 def _same_size(first: Path, second: Path) -> bool:
@@ -444,9 +423,7 @@ def _copy_sqlite(source: Path, destination: Path) -> None:
                 _back_up_sqlite(copy.as_uri(), temporary)
         # SQLite makes its copy readable for every account on the computer. A
         # library that was protected against writing is used from here on.
-        temporary.chmod(
-            stat.S_IMODE(resolved.stat().st_mode) | stat.S_IRUSR | stat.S_IWUSR
-        )
+        temporary.chmod(stat.S_IMODE(resolved.stat().st_mode) | stat.S_IRUSR | stat.S_IWUSR)
         os.replace(temporary, destination)
     finally:
         try:
@@ -479,9 +456,7 @@ def _copy_file(source: Path, destination: Path) -> None:
             destination_handle.flush()
             os.fsync(destination_handle.fileno())
         if not _same_file(source, temporary):
-            raise RuntimeError(
-                f"Legacy data copy verification failed: {source}"
-            )
+            raise RuntimeError(f"Legacy data copy verification failed: {source}")
         os.replace(temporary, destination)
         shutil.copystat(
             source,
@@ -501,13 +476,9 @@ def _conflict_destination(
     relative: Path,
     source: Path,
 ) -> Path:
-    base = (
-        layout.data
-        / "legacy-conflicts"
-        / item.origin
-        / item.relative_name
-        / relative
-    ).resolve(strict=False)
+    base = (layout.data / "legacy-conflicts" / item.origin / item.relative_name / relative).resolve(
+        strict=False
+    )
     if not layout.contains(layout.data, base):
         raise ManagerError(
             "unsafe_legacy_data",
@@ -556,18 +527,10 @@ def legacy_item_copied(
         kept_paths = [copy.resolve(strict=False)]
         if compare_contents:
             kept_paths.append(
-                _conflict_destination(layout, item, relative, source).resolve(
-                    strict=False
-                )
+                _conflict_destination(layout, item, relative, source).resolve(strict=False)
             )
         else:
-            base = (
-                layout.data
-                / "legacy-conflicts"
-                / item.origin
-                / item.relative_name
-                / relative
-            )
+            base = layout.data / "legacy-conflicts" / item.origin / item.relative_name / relative
             prefix = base.name + ".legacy-"
             try:
                 siblings = list(base.parent.iterdir())
@@ -607,9 +570,7 @@ def reconcile_legacy_data(
                     continue
                 source, relative = found.source, found.relative
                 destination = (
-                    item.destination
-                    if item.source.is_file()
-                    else item.destination / relative
+                    item.destination if item.source.is_file() else item.destination / relative
                 )
                 destination = destination.resolve(strict=False)
                 if not layout.contains(layout.data, destination):

@@ -4,11 +4,11 @@ import tempfile
 import unittest
 from copy import deepcopy
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.jobs import Worker
-from pandrator.web.models import Job
-from pandrator.web.soundtrack_export import resolve_video_tail_extension_ms
+from pandrator.web.db.models import Job
+from pandrator.web.exports.soundtrack_export import resolve_video_tail_extension_ms
+from pandrator.web.jobs.jobs import Worker
 
 
 class ExportVideoTailDecisionTests(unittest.TestCase):
@@ -17,9 +17,7 @@ class ExportVideoTailDecisionTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         bootstrap = BootstrapTokenStore()
         token = bootstrap.issue()
-        self.app = create_app(
-            data_root=self.temp.name, testing=True, bootstrap_tokens=bootstrap
-        )
+        self.app = create_app(data_root=self.temp.name, testing=True, bootstrap_tokens=bootstrap)
         self.client = self.app.test_client()
         self.headers = {
             "X-CSRF-Token": self.client.post(
@@ -65,9 +63,7 @@ class ExportVideoTailDecisionTests(unittest.TestCase):
             self.renders.append(tail)
             return {"artifact_ids": ["output"]}
 
-        self.worker = Worker(
-            self.queue, "duration-test-worker", {"export.variant": export}
-        )
+        self.worker = Worker(self.queue, "duration-test-worker", {"export.variant": export})
 
     def warning_job(self):
         job = self.queue.enqueue(
@@ -96,15 +92,11 @@ class ExportVideoTailDecisionTests(unittest.TestCase):
         response = self.decide(warning.id, "extend")
         self.assertEqual(response.status_code, 202, response.get_json())
         continued_id = response.get_json()["id"]
-        self.assertEqual(
-            self.decide(warning.id, "extend").get_json()["id"], continued_id
-        )
+        self.assertEqual(self.decide(warning.id, "extend").get_json()["id"], continued_id)
         continued = self.queue.get(continued_id)
         expected = deepcopy(self.payload)
         expected["settings"]["video_tail_extension_policy"] = "extend"
-        expected["resolved_settings_snapshot"]["output"][
-            "video_tail_extension_policy"
-        ] = "extend"
+        expected["resolved_settings_snapshot"]["output"]["video_tail_extension_policy"] = "extend"
         self.assertEqual(continued.payload_json, expected)
         self.assertEqual(continued.resource_keys_json, [f"session:{self.sid}"])
         self.assertEqual(self.queue.get(warning.id).payload_json, self.payload)
@@ -119,9 +111,7 @@ class ExportVideoTailDecisionTests(unittest.TestCase):
         for _ in range(2):
             response = self.decide(warning.id, "stop")
             self.assertEqual(response.status_code, 200)
-            self.assertEqual(
-                response.get_json()["result_json"]["video_tail_decision"], "stop"
-            )
+            self.assertEqual(response.get_json()["result_json"]["video_tail_decision"], "stop")
         self.assertEqual(self.decide(warning.id, "extend").status_code, 409)
         self.assertFalse(self.worker.run_once())
         self.assertEqual(self.renders, [])

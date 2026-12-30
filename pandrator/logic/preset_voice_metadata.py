@@ -21,8 +21,7 @@ from ..constants import (
 from .audio_cpp_inventory_data import family_metadata, inventory
 
 _AUDIO_CPP_SOURCE = (
-    "https://github.com/0xShug0/audio.cpp/blob/"
-    "488cdc6f4b2e16ce01f000c5d93e717e70c0ff76/docs/"
+    "https://github.com/0xShug0/audio.cpp/blob/488cdc6f4b2e16ce01f000c5d93e717e70c0ff76/docs/"
 )
 _LANGUAGES = {
     "ar": "Arabic",
@@ -71,6 +70,8 @@ def qwen_speaker_profile(
         return None
     _name, gender, language, accent, description, textures = entry
     return gender, language, accent, description, list(textures)
+
+
 _MAGPIE = {
     "EN-US": "en",
     "ES-US": "es",
@@ -286,8 +287,7 @@ def preset_voice_info(family: str, model: str, voice: str) -> dict[str, Any]:
     if info.get("gender"):
         return info
     measured = {
-        name.lower(): gender
-        for name, gender in MEASURED_VOICE_GENDER.get(family, {}).items()
+        name.lower(): gender for name, gender in MEASURED_VOICE_GENDER.get(family, {}).items()
     }.get(voice.lower())
     if not measured:
         return info
@@ -304,7 +304,8 @@ def _documented_voice_info(family: str, model: str, voice: str) -> dict[str, Any
     if family in {"ming3_tts", "ming3_audio"}:
         if voice.startswith(("US_", "UK_")):
             return _info(
-                voice.split("_", 1)[1], language="en",
+                voice.split("_", 1)[1],
+                language="en",
                 accent="American" if voice.startswith("US_") else "British",
             )
         if family == "ming3_audio":
@@ -527,9 +528,12 @@ def _preferred(family: str) -> dict[str, str]:
     if family == "kitten_tts2":
         return {
             "en": "Bruno",
-            "ja": "JapaneseTrainConductor", "ko": "KoreanNewsAnchor",
-            "pl": "PolishNewsAnchor", "nl": "DutchWeatherPresenter",
-            "id": "IndonesianNewsAnchor", "tr": "TurkishNewsAnchor",
+            "ja": "JapaneseTrainConductor",
+            "ko": "KoreanNewsAnchor",
+            "pl": "PolishNewsAnchor",
+            "nl": "DutchWeatherPresenter",
+            "id": "IndonesianNewsAnchor",
+            "tr": "TurkishNewsAnchor",
             **{
                 code: name.title()
                 for code, name in _LANGUAGES.items()
@@ -560,12 +564,9 @@ def _preferred(family: str) -> dict[str, str]:
         # each curated language follows upstream's own example for English.
         from .audio_cpp_catalogue import curation
 
-        voices = (
-            (curation().get("models") or {}).get("kitten_tts_2_mini_f32", {}).get(
-                "preset_voices"
-            )
-            or []
-        )
+        voices = (curation().get("models") or {}).get("kitten_tts_2_mini_f32", {}).get(
+            "preset_voices"
+        ) or []
         preferred = {"en": "en.eleanor"}
         for voice in voices:
             language = str(voice).split(".", 1)[0]

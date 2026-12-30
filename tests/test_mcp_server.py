@@ -66,216 +66,218 @@ class McpServerContractTests(unittest.IsolatedAsyncioTestCase):
                 )
                 names = sorted(tool.name for tool in listed.tools)
                 self.assertEqual(
-                    sorted([
-                        *(operation.name for operation in WORKSPACE_OPERATIONS),
-                        *(operation.name for operation in PROJECT_SHARING_OPERATIONS),
-                        *(operation.name for operation in PROJECT_COPY_OPERATIONS),
-                        *(operation.name for operation in PUBLIC_LINK_OPERATIONS),
-                        "pandrator_list_users",
-                        "pandrator_create_user",
-                        "pandrator_update_user",
-                        "pandrator_issue_user_password_reset",
-                        "pandrator_fork_session",
-                        "pandrator_get_translation_project",
-                        "pandrator_create_translation_project",
-                        "pandrator_create_translation_branches",
-                        "pandrator_patch_translation_project_settings",
-                        "pandrator_create_translation_branch_hold",
-                        "pandrator_release_translation_branch_hold",
-                        "pandrator_list_translation_branch_holds",
-                        "pandrator_list_translation_branch_outputs",
-                        "pandrator_preview_translation_project_operation",
-                        "pandrator_get_translation_project_operation",
-                        "pandrator_execute_translation_project_operation",
-                        "pandrator_cancel_translation_project_operation",
-                        "pandrator_retry_translation_project_operation_preview",
-                        "pandrator_get_translation_project_export_manifest",
-                        "pandrator_request_translation_project_export_bundle",
-                        "pandrator_audition_voice",
-                        "pandrator_adopt_performance_plan",
-                        "pandrator_apply_speech_selection_batch",
-                        "pandrator_analyse_performance_plan",
-                        "pandrator_claim_performance_batch",
-                        "pandrator_create_performance_plan",
-                        "pandrator_edit_performance_plan",
-                        "pandrator_get_performance_plan",
-                        "pandrator_list_performance_plans",
-                        "pandrator_preview_performance_plan",
-                        "pandrator_release_performance_batch",
-                        "pandrator_renew_performance_batch",
-                        "pandrator_submit_performance_batch",
-                        "pandrator_adopt_subtitle_source",
-                        "pandrator_assemble_generation_run",
-                        "pandrator_attach_existing_source",
-                        "pandrator_browse_local_sources",
-                        "pandrator_cancel_work",
-                        "pandrator_claim_dispatch_batch",
-                        "pandrator_claim_media_edit_dispatch_batch",
-                        "pandrator_claim_source_cleaning_dispatch_batch",
-                        "pandrator_claim_speech_optimization_dispatch_batch",
-                        "pandrator_configure_tts",
-                        "pandrator_control_runtime",
-                        "pandrator_create_voice",
-                        "pandrator_create_voice_collection",
-                        "pandrator_create_comparison_export",
-                        "pandrator_create_dispatch_run",
-                        "pandrator_create_media_edit_dispatch_run",
-                        "pandrator_create_session",
-                        "pandrator_create_pronunciation",
-                        "pandrator_delete_output",
-                        "pandrator_delete_pronunciation",
-                        "pandrator_delete_session_permanently",
-                        "pandrator_create_source_cleaning_dispatch_run",
-                        "pandrator_create_speech_optimization_dispatch_run",
-                        "pandrator_create_text_source",
-                        "pandrator_describe_parameters",
-                        "pandrator_design_google_voice",
-                        "pandrator_download_artifact",
-                        "pandrator_execute_component_plan",
-                        "pandrator_execute_workflow_plan",
-                        "pandrator_explain_system",
-                        "pandrator_generate_speech_plan",
-                        "pandrator_generate_sound",
-                        "pandrator_get_generation_controls",
-                        "pandrator_get_generation_operation",
-                        "pandrator_get_generation_run_coverage",
-                        "pandrator_get_audiobook_setup",
-                        "pandrator_configure_audiobook",
-                        "pandrator_preview_speech_segment",
-                        "pandrator_preview_speech_selection",
-                        "pandrator_preview_speech_selection_batch",
-                        "pandrator_get_speech_selection_context",
-                        "pandrator_apply_speech_selection",
-                        "pandrator_get_capabilities",
-                        "pandrator_get_dispatch_run",
-                        "pandrator_get_dispatch_preview",
-                        "pandrator_get_workflow_inputs",
-                        "pandrator_select_workflow_input",
-                        "pandrator_terminate_dispatch_run",
-                        "pandrator_terminate_media_edit_dispatch_run",
-                        "pandrator_terminate_source_cleaning_dispatch_run",
-                        "pandrator_terminate_speech_optimization_dispatch_run",
-                        "pandrator_get_subtitle_evidence_routes",
-                        "pandrator_get_media_edit",
-                        "pandrator_get_media_edit_dispatch_run",
-                        "pandrator_get_provider_status",
-                        "pandrator_get_session",
-                        "pandrator_get_session_purge_inspection",
-                        "pandrator_get_session_settings",
-                        "pandrator_get_session_trash_policy",
-                        "pandrator_get_voice_setup",
-                        "pandrator_get_source_cleaning_dispatch_run",
-                        "pandrator_get_speech_optimization_dispatch_run",
-                        "pandrator_get_speech_plan_status",
-                        "pandrator_get_subtitle_evidence",
-                        "pandrator_get_system_status",
-                        "pandrator_get_target_status",
-                        "pandrator_get_audio_cpp_catalogue",
-                        "pandrator_get_tts_catalog",
-                        "pandrator_refresh_tts_catalog",
-                        "pandrator_get_voice_capabilities",
-                        "pandrator_get_voice_catalog",
-                        "pandrator_get_voice_samples",
-                        "pandrator_get_work",
-                        "pandrator_get_work_log",
-                        "pandrator_get_workflow",
-                        "pandrator_import_local_source",
-                        "pandrator_import_source_url",
-                        "pandrator_import_audio_reference",
-                        "pandrator_import_voice_reference",
-                        "pandrator_import_subtitles",
-                        "pandrator_inspect_media_edit_boundary",
-                        "pandrator_inspect_source_cleaning_dispatch_extraction",
-                        "pandrator_inspect_dispatch_split_boundaries",
-                        "pandrator_list_artifacts",
-                        "pandrator_list_pronunciations",
-                        "pandrator_list_dispatch_runs",
-                        "pandrator_list_generation_runs",
-                        "pandrator_list_generation_segments",
-                        "pandrator_list_media_edit_cuts",
-                        "pandrator_list_media_edit_dispatch_runs",
-                        "pandrator_list_sessions",
-                        "pandrator_list_source_cleaning_dispatch_runs",
-                        "pandrator_list_sources",
-                        "pandrator_list_speech_optimization_dispatch_runs",
-                        "pandrator_list_speech_plan_revisions",
-                        "pandrator_list_work",
-                        "pandrator_list_voice_collections",
-                        "pandrator_manager_doctor",
-                        "pandrator_manager_status",
-                        "pandrator_patch_session_settings",
-                        "pandrator_patch_subtitle_cues",
-                        "pandrator_patch_subtitle_passages",
-                        "pandrator_plan_component_change",
-                        "pandrator_plan_export_variant",
-                        "pandrator_plan_media_edit_workflow",
-                        "pandrator_plan_orchestrated_workflow",
-                        "pandrator_plan_workflow",
-                        "pandrator_prepare_media_edit",
-                        "pandrator_prepare_speech_plan",
-                        "pandrator_promote_voice_design",
-                        "pandrator_project_sounds",
-                        "pandrator_preview_subtitles",
-                        "pandrator_preview_subtitle_passages",
-                        "pandrator_preview_recast",
-                        "pandrator_preview_undo_recast",
-                        "pandrator_preview_session_deletion",
-                        "pandrator_propose_media_edit",
-                        "pandrator_recommend_next_steps",
-                        "pandrator_recast_voices",
-                        "pandrator_refine_media_edit_boundary",
-                        "pandrator_regenerate_segments",
-                        "pandrator_repair_generation_timing",
-                        "pandrator_release_dispatch_batch",
-                        "pandrator_release_media_edit_dispatch_batch",
-                        "pandrator_release_source_cleaning_dispatch_batch",
-                        "pandrator_release_speech_optimization_dispatch_batch",
-                        "pandrator_render_media_edit",
-                        "pandrator_restore_session",
-                        "pandrator_renew_dispatch_batch",
-                        "pandrator_renew_media_edit_dispatch_batch",
-                        "pandrator_renew_source_cleaning_dispatch_batch",
-                        "pandrator_renew_speech_optimization_dispatch_batch",
-                        "pandrator_replace_subtitle_text",
-                        "pandrator_request_subtitle_evidence",
-                        "pandrator_resolve_subtitle_evidence",
-                        "pandrator_review_speech_plan",
-                        "pandrator_revise_speech_block_plan",
-                        "pandrator_revise_speech_block_plan_batch",
-                        "pandrator_select_take",
-                        "pandrator_publish_voice",
-                        "pandrator_review_voice_transcript",
-                        "pandrator_unpublish_voice",
-                        "pandrator_submit_dispatch_batch",
-                        "pandrator_submit_media_edit_dispatch_batch",
-                        "pandrator_submit_source_cleaning_dispatch_batch",
-                        "pandrator_submit_speech_optimization_dispatch_batch",
-                        "pandrator_transcribe",
-                        "pandrator_transcribe_voice_sample",
-                        "pandrator_transcription_cancel",
-                        "pandrator_transcription_delete",
-                        "pandrator_transcription_get",
-                        "pandrator_transcription_result",
-                        "pandrator_trash_session",
-                        "pandrator_undo_recast",
-                        "pandrator_update_generation_segment",
-                        "pandrator_update_generation_segments",
-                        "pandrator_update_generation_controls",
-                        "pandrator_update_catalog_voice_metadata",
-                        "pandrator_update_media_edit",
-                        "pandrator_update_session",
-                        "pandrator_update_session_settings",
-                        "pandrator_update_session_trash_policy",
-                        "pandrator_update_pronunciation",
-                        "pandrator_sound_catalogue",
-                        "pandrator_sound_library",
-                        "pandrator_source_left_out",
-                        "pandrator_update_voice_collection",
-                        "pandrator_update_voice_metadata",
-                        "pandrator_configure_voice_setup",
-                        "pandrator_configure_speech_optimization",
-                        "pandrator_setup_designed_voice",
-                    ]),
+                    sorted(
+                        [
+                            *(operation.name for operation in WORKSPACE_OPERATIONS),
+                            *(operation.name for operation in PROJECT_SHARING_OPERATIONS),
+                            *(operation.name for operation in PROJECT_COPY_OPERATIONS),
+                            *(operation.name for operation in PUBLIC_LINK_OPERATIONS),
+                            "pandrator_list_users",
+                            "pandrator_create_user",
+                            "pandrator_update_user",
+                            "pandrator_issue_user_password_reset",
+                            "pandrator_fork_session",
+                            "pandrator_get_translation_project",
+                            "pandrator_create_translation_project",
+                            "pandrator_create_translation_branches",
+                            "pandrator_patch_translation_project_settings",
+                            "pandrator_create_translation_branch_hold",
+                            "pandrator_release_translation_branch_hold",
+                            "pandrator_list_translation_branch_holds",
+                            "pandrator_list_translation_branch_outputs",
+                            "pandrator_preview_translation_project_operation",
+                            "pandrator_get_translation_project_operation",
+                            "pandrator_execute_translation_project_operation",
+                            "pandrator_cancel_translation_project_operation",
+                            "pandrator_retry_translation_project_operation_preview",
+                            "pandrator_get_translation_project_export_manifest",
+                            "pandrator_request_translation_project_export_bundle",
+                            "pandrator_audition_voice",
+                            "pandrator_adopt_performance_plan",
+                            "pandrator_apply_speech_selection_batch",
+                            "pandrator_analyse_performance_plan",
+                            "pandrator_claim_performance_batch",
+                            "pandrator_create_performance_plan",
+                            "pandrator_edit_performance_plan",
+                            "pandrator_get_performance_plan",
+                            "pandrator_list_performance_plans",
+                            "pandrator_preview_performance_plan",
+                            "pandrator_release_performance_batch",
+                            "pandrator_renew_performance_batch",
+                            "pandrator_submit_performance_batch",
+                            "pandrator_adopt_subtitle_source",
+                            "pandrator_assemble_generation_run",
+                            "pandrator_attach_existing_source",
+                            "pandrator_browse_local_sources",
+                            "pandrator_cancel_work",
+                            "pandrator_claim_dispatch_batch",
+                            "pandrator_claim_media_edit_dispatch_batch",
+                            "pandrator_claim_source_cleaning_dispatch_batch",
+                            "pandrator_claim_speech_optimization_dispatch_batch",
+                            "pandrator_configure_tts",
+                            "pandrator_control_runtime",
+                            "pandrator_create_voice",
+                            "pandrator_create_voice_collection",
+                            "pandrator_create_comparison_export",
+                            "pandrator_create_dispatch_run",
+                            "pandrator_create_media_edit_dispatch_run",
+                            "pandrator_create_session",
+                            "pandrator_create_pronunciation",
+                            "pandrator_delete_output",
+                            "pandrator_delete_pronunciation",
+                            "pandrator_delete_session_permanently",
+                            "pandrator_create_source_cleaning_dispatch_run",
+                            "pandrator_create_speech_optimization_dispatch_run",
+                            "pandrator_create_text_source",
+                            "pandrator_describe_parameters",
+                            "pandrator_design_google_voice",
+                            "pandrator_download_artifact",
+                            "pandrator_execute_component_plan",
+                            "pandrator_execute_workflow_plan",
+                            "pandrator_explain_system",
+                            "pandrator_generate_speech_plan",
+                            "pandrator_generate_sound",
+                            "pandrator_get_generation_controls",
+                            "pandrator_get_generation_operation",
+                            "pandrator_get_generation_run_coverage",
+                            "pandrator_get_audiobook_setup",
+                            "pandrator_configure_audiobook",
+                            "pandrator_preview_speech_segment",
+                            "pandrator_preview_speech_selection",
+                            "pandrator_preview_speech_selection_batch",
+                            "pandrator_get_speech_selection_context",
+                            "pandrator_apply_speech_selection",
+                            "pandrator_get_capabilities",
+                            "pandrator_get_dispatch_run",
+                            "pandrator_get_dispatch_preview",
+                            "pandrator_get_workflow_inputs",
+                            "pandrator_select_workflow_input",
+                            "pandrator_terminate_dispatch_run",
+                            "pandrator_terminate_media_edit_dispatch_run",
+                            "pandrator_terminate_source_cleaning_dispatch_run",
+                            "pandrator_terminate_speech_optimization_dispatch_run",
+                            "pandrator_get_subtitle_evidence_routes",
+                            "pandrator_get_media_edit",
+                            "pandrator_get_media_edit_dispatch_run",
+                            "pandrator_get_provider_status",
+                            "pandrator_get_session",
+                            "pandrator_get_session_purge_inspection",
+                            "pandrator_get_session_settings",
+                            "pandrator_get_session_trash_policy",
+                            "pandrator_get_voice_setup",
+                            "pandrator_get_source_cleaning_dispatch_run",
+                            "pandrator_get_speech_optimization_dispatch_run",
+                            "pandrator_get_speech_plan_status",
+                            "pandrator_get_subtitle_evidence",
+                            "pandrator_get_system_status",
+                            "pandrator_get_target_status",
+                            "pandrator_get_audio_cpp_catalogue",
+                            "pandrator_get_tts_catalog",
+                            "pandrator_refresh_tts_catalog",
+                            "pandrator_get_voice_capabilities",
+                            "pandrator_get_voice_catalog",
+                            "pandrator_get_voice_samples",
+                            "pandrator_get_work",
+                            "pandrator_get_work_log",
+                            "pandrator_get_workflow",
+                            "pandrator_import_local_source",
+                            "pandrator_import_source_url",
+                            "pandrator_import_audio_reference",
+                            "pandrator_import_voice_reference",
+                            "pandrator_import_subtitles",
+                            "pandrator_inspect_media_edit_boundary",
+                            "pandrator_inspect_source_cleaning_dispatch_extraction",
+                            "pandrator_inspect_dispatch_split_boundaries",
+                            "pandrator_list_artifacts",
+                            "pandrator_list_pronunciations",
+                            "pandrator_list_dispatch_runs",
+                            "pandrator_list_generation_runs",
+                            "pandrator_list_generation_segments",
+                            "pandrator_list_media_edit_cuts",
+                            "pandrator_list_media_edit_dispatch_runs",
+                            "pandrator_list_sessions",
+                            "pandrator_list_source_cleaning_dispatch_runs",
+                            "pandrator_list_sources",
+                            "pandrator_list_speech_optimization_dispatch_runs",
+                            "pandrator_list_speech_plan_revisions",
+                            "pandrator_list_work",
+                            "pandrator_list_voice_collections",
+                            "pandrator_manager_doctor",
+                            "pandrator_manager_status",
+                            "pandrator_patch_session_settings",
+                            "pandrator_patch_subtitle_cues",
+                            "pandrator_patch_subtitle_passages",
+                            "pandrator_plan_component_change",
+                            "pandrator_plan_export_variant",
+                            "pandrator_plan_media_edit_workflow",
+                            "pandrator_plan_orchestrated_workflow",
+                            "pandrator_plan_workflow",
+                            "pandrator_prepare_media_edit",
+                            "pandrator_prepare_speech_plan",
+                            "pandrator_promote_voice_design",
+                            "pandrator_project_sounds",
+                            "pandrator_preview_subtitles",
+                            "pandrator_preview_subtitle_passages",
+                            "pandrator_preview_recast",
+                            "pandrator_preview_undo_recast",
+                            "pandrator_preview_session_deletion",
+                            "pandrator_propose_media_edit",
+                            "pandrator_recommend_next_steps",
+                            "pandrator_recast_voices",
+                            "pandrator_refine_media_edit_boundary",
+                            "pandrator_regenerate_segments",
+                            "pandrator_repair_generation_timing",
+                            "pandrator_release_dispatch_batch",
+                            "pandrator_release_media_edit_dispatch_batch",
+                            "pandrator_release_source_cleaning_dispatch_batch",
+                            "pandrator_release_speech_optimization_dispatch_batch",
+                            "pandrator_render_media_edit",
+                            "pandrator_restore_session",
+                            "pandrator_renew_dispatch_batch",
+                            "pandrator_renew_media_edit_dispatch_batch",
+                            "pandrator_renew_source_cleaning_dispatch_batch",
+                            "pandrator_renew_speech_optimization_dispatch_batch",
+                            "pandrator_replace_subtitle_text",
+                            "pandrator_request_subtitle_evidence",
+                            "pandrator_resolve_subtitle_evidence",
+                            "pandrator_review_speech_plan",
+                            "pandrator_revise_speech_block_plan",
+                            "pandrator_revise_speech_block_plan_batch",
+                            "pandrator_select_take",
+                            "pandrator_publish_voice",
+                            "pandrator_review_voice_transcript",
+                            "pandrator_unpublish_voice",
+                            "pandrator_submit_dispatch_batch",
+                            "pandrator_submit_media_edit_dispatch_batch",
+                            "pandrator_submit_source_cleaning_dispatch_batch",
+                            "pandrator_submit_speech_optimization_dispatch_batch",
+                            "pandrator_transcribe",
+                            "pandrator_transcribe_voice_sample",
+                            "pandrator_transcription_cancel",
+                            "pandrator_transcription_delete",
+                            "pandrator_transcription_get",
+                            "pandrator_transcription_result",
+                            "pandrator_trash_session",
+                            "pandrator_undo_recast",
+                            "pandrator_update_generation_segment",
+                            "pandrator_update_generation_segments",
+                            "pandrator_update_generation_controls",
+                            "pandrator_update_catalog_voice_metadata",
+                            "pandrator_update_media_edit",
+                            "pandrator_update_session",
+                            "pandrator_update_session_settings",
+                            "pandrator_update_session_trash_policy",
+                            "pandrator_update_pronunciation",
+                            "pandrator_sound_catalogue",
+                            "pandrator_sound_library",
+                            "pandrator_source_left_out",
+                            "pandrator_update_voice_collection",
+                            "pandrator_update_voice_metadata",
+                            "pandrator_configure_voice_setup",
+                            "pandrator_configure_speech_optimization",
+                            "pandrator_setup_designed_voice",
+                        ]
+                    ),
                     names,
                 )
                 self.assertEqual(
@@ -370,28 +372,22 @@ class McpServerContractTests(unittest.IsolatedAsyncioTestCase):
                     ].annotations.destructive_hint
                 )
                 self.assertTrue(
-                    tools_by_name[
-                        "pandrator_delete_session_permanently"
-                    ].input_schema["properties"]["confirm"]["const"]
+                    tools_by_name["pandrator_delete_session_permanently"].input_schema[
+                        "properties"
+                    ]["confirm"]["const"]
                 )
                 self.assertIn(
                     "confirm",
-                    tools_by_name[
-                        "pandrator_delete_session_permanently"
-                    ].input_schema["required"],
+                    tools_by_name["pandrator_delete_session_permanently"].input_schema["required"],
                 )
-                voice_setup_schema = tools_by_name[
-                    "pandrator_configure_voice_setup"
-                ].input_schema
+                voice_setup_schema = tools_by_name["pandrator_configure_voice_setup"].input_schema
                 self.assertEqual(
                     ["single_voice", "multi_voice"],
                     voice_setup_schema["properties"]["mode"]["enum"],
                 )
                 self.assertEqual(
                     64,
-                    voice_setup_schema["properties"]["expected_revision"][
-                        "maxLength"
-                    ],
+                    voice_setup_schema["properties"]["expected_revision"]["maxLength"],
                 )
                 self.assertFalse(
                     tools_by_name["pandrator_delete_output"].annotations.idempotent_hint
@@ -407,32 +403,24 @@ class McpServerContractTests(unittest.IsolatedAsyncioTestCase):
                 ):
                     self.assertEqual(
                         ["primary", "reference", "transcript", "media"],
-                        tools_by_name[source_tool].input_schema["properties"]["role"][
-                            "enum"
-                        ],
+                        tools_by_name[source_tool].input_schema["properties"]["role"]["enum"],
                     )
                 self.assertIn(
                     "edit_media",
-                    tools_by_name["pandrator_create_session"].input_schema[
-                        "properties"
-                    ]["included_stages"]["items"]["enum"],
+                    tools_by_name["pandrator_create_session"].input_schema["properties"][
+                        "included_stages"
+                    ]["items"]["enum"],
                 )
-                update_stages_schema = tools_by_name[
-                    "pandrator_update_session"
-                ].input_schema["properties"]["included_stages"]
+                update_stages_schema = tools_by_name["pandrator_update_session"].input_schema[
+                    "properties"
+                ]["included_stages"]
                 update_stages_array = next(
-                    item
-                    for item in update_stages_schema["anyOf"]
-                    if item.get("type") == "array"
+                    item for item in update_stages_schema["anyOf"] if item.get("type") == "array"
                 )
                 self.assertIn("edit_media", update_stages_array["items"]["enum"])
-                media_edit_schema = tools_by_name[
-                    "pandrator_plan_media_edit_workflow"
-                ].input_schema
+                media_edit_schema = tools_by_name["pandrator_plan_media_edit_workflow"].input_schema
                 self.assertTrue(
-                    tools_by_name[
-                        "pandrator_plan_media_edit_workflow"
-                    ].annotations.read_only_hint
+                    tools_by_name["pandrator_plan_media_edit_workflow"].annotations.read_only_hint
                 )
                 self.assertIn("recording_source", media_edit_schema["properties"])
                 self.assertIn("transcript_source", media_edit_schema["properties"])
@@ -447,13 +435,9 @@ class McpServerContractTests(unittest.IsolatedAsyncioTestCase):
                         "canary-ctc-aligner-q4_k.gguf",
                         "qwen3-forced-aligner",
                     ],
-                    media_edit_schema["properties"]["caption_alignment_ctc_model"][
-                        "enum"
-                    ],
+                    media_edit_schema["properties"]["caption_alignment_ctc_model"]["enum"],
                 )
-                topology_schema = tools_by_name[
-                    "pandrator_revise_speech_block_plan"
-                ].input_schema
+                topology_schema = tools_by_name["pandrator_revise_speech_block_plan"].input_schema
                 topology_validator = Draft202012Validator(topology_schema)
                 self.assertEqual(
                     r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$",
@@ -493,23 +477,16 @@ class McpServerContractTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIn("context_capsule", schema["properties"])
                     execution_mode_schema = schema["properties"]["execution_mode"]
                     self.assertEqual("string", execution_mode_schema["type"])
-                    self.assertEqual(
-                        ["serial", "parallel"], execution_mode_schema["enum"]
-                    )
+                    self.assertEqual(["serial", "parallel"], execution_mode_schema["enum"])
                     max_parallel_schema = schema["properties"]["max_parallel_batches"]
                     self.assertEqual("integer", max_parallel_schema["type"])
                     self.assertEqual(1, max_parallel_schema["minimum"])
                     self.assertEqual(8, max_parallel_schema["maximum"])
                     policy_description = (
-                        "Serial requires max_parallel_batches=1; "
-                        "parallel requires 2 through 8."
+                        "Serial requires max_parallel_batches=1; parallel requires 2 through 8."
                     )
-                    self.assertEqual(
-                        policy_description, execution_mode_schema["description"]
-                    )
-                    self.assertEqual(
-                        policy_description, max_parallel_schema["description"]
-                    )
+                    self.assertEqual(policy_description, execution_mode_schema["description"])
+                    self.assertEqual(policy_description, max_parallel_schema["description"])
                     self.assertFalse(list(validator.iter_errors(base)))
                     self.assertFalse(
                         list(
@@ -528,8 +505,7 @@ class McpServerContractTests(unittest.IsolatedAsyncioTestCase):
                         (
                             "serial",
                             2,
-                            "Value error, Serial execution requires "
-                            "max_parallel_batches=1.",
+                            "Value error, Serial execution requires max_parallel_batches=1.",
                         ),
                         (
                             "parallel",
@@ -548,9 +524,7 @@ class McpServerContractTests(unittest.IsolatedAsyncioTestCase):
                         )
                         self.assertTrue(invalid_execution.is_error)
                         failure_text = invalid_execution.content[0].text
-                        failure = json.loads(
-                            failure_text[failure_text.index("{") :]
-                        )
+                        failure = json.loads(failure_text[failure_text.index("{") :])
                         self.assertEqual("validation_error", failure["code"])
                         self.assertTrue(failure["request_id"])
                         self.assertEqual(
@@ -571,7 +545,7 @@ class McpServerContractTests(unittest.IsolatedAsyncioTestCase):
                         "pandrator_create_source_cleaning_dispatch_run",
                         "pandrator_create_speech_optimization_dispatch_run",
                         "pandrator_get_dispatch_run",
-                    "pandrator_get_dispatch_preview",
+                        "pandrator_get_dispatch_preview",
                         "pandrator_get_media_edit_dispatch_run",
                         "pandrator_get_source_cleaning_dispatch_run",
                         "pandrator_get_speech_optimization_dispatch_run",
@@ -747,9 +721,7 @@ class McpServerContractTests(unittest.IsolatedAsyncioTestCase):
                     {str(resource.uri) for resource in resources.resources},
                 )
                 templates = await client.list_resource_templates()
-                template_uris = {
-                    template.uri_template for template in templates.resource_templates
-                }
+                template_uris = {template.uri_template for template in templates.resource_templates}
                 self.assertIn("pandrator://guide/{topic}", template_uris)
                 self.assertIn(
                     "pandrator://sessions/{session_id}/workflow",
@@ -774,9 +746,7 @@ class McpServerContractTests(unittest.IsolatedAsyncioTestCase):
                     {"goal": "Create translated course deliverables."},
                 )
                 prompt_text = "\n".join(
-                    item.content.text
-                    for item in prompt.messages
-                    if hasattr(item.content, "text")
+                    item.content.text for item in prompt.messages if hasattr(item.content, "text")
                 )
                 self.assertIn("pandrator_browse_local_sources", prompt_text)
                 self.assertIn("pandrator_get_tts_catalog", prompt_text)
@@ -867,9 +837,7 @@ class McpServerContractTests(unittest.IsolatedAsyncioTestCase):
                 if property_schema.get("type") == type_name:
                     return property_schema
                 return next(
-                    branch
-                    for branch in property_schema["anyOf"]
-                    if branch.get("type") == type_name
+                    branch for branch in property_schema["anyOf"] if branch.get("type") == type_name
                 )
 
             for tool_name, (model, fields) in model_fields.items():
@@ -912,9 +880,7 @@ class McpServerContractTests(unittest.IsolatedAsyncioTestCase):
                             # directly as a JSON-schema reference.
                             continue
                         branch = next(
-                            branch
-                            for branch in expected["anyOf"]
-                            if branch.get("type") != "null"
+                            branch for branch in expected["anyOf"] if branch.get("type") != "null"
                         )
                         type_name = branch.get("type")
                         if type_name is None:
@@ -922,9 +888,7 @@ class McpServerContractTests(unittest.IsolatedAsyncioTestCase):
                             # property-set equality above covers their presence.
                             continue
                     expected = typed_branch(expected, type_name)
-                    actual = typed_branch(
-                        advertised["properties"][field_name], type_name
-                    )
+                    actual = typed_branch(advertised["properties"][field_name], type_name)
                     for keyword in (
                         "minLength",
                         "maxLength",
@@ -1066,13 +1030,21 @@ class McpServerContractTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(0, catalogue_schema["properties"]["offset"]["minimum"])
             self.assertEqual(10_000, catalogue_schema["properties"]["offset"]["maximum"])
             model_schema = by_name["pandrator_plan_component_change"].input_schema
-            Draft202012Validator(model_schema).validate({
-                "kind": "install", "expected_revision": 0,
-                "idempotency_key": "model-add-test",
-                "components": [{"component_id": "audio_cpp", "options": {
-                    "add_models": ["fish_audio_s2_pro_q8_0"],
-                }}],
-            })
+            Draft202012Validator(model_schema).validate(
+                {
+                    "kind": "install",
+                    "expected_revision": 0,
+                    "idempotency_key": "model-add-test",
+                    "components": [
+                        {
+                            "component_id": "audio_cpp",
+                            "options": {
+                                "add_models": ["fish_audio_s2_pro_q8_0"],
+                            },
+                        }
+                    ],
+                }
+            )
 
 
 if __name__ == "__main__":

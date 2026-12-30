@@ -18,7 +18,7 @@ from ..access.workspace_policy import (
     require_workspace_actor,
     workspace_payload,
 )
-from ..model_base import utcnow
+from ..db.model_base import utcnow
 from ..projects.models import Project, ProjectMembership
 from .auth_models import UserCredential
 from .credential_resources import enroll_workspace_resources, remove_user_workspace_resources

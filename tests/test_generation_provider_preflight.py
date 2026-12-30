@@ -12,12 +12,12 @@ from unittest.mock import patch
 from sqlalchemy import func, select
 
 from pandrator.runtime import DataPaths
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.credentials import ResolvedCredential
-from pandrator.web.database import Database
-from pandrator.web.generation_provider_preflight import generation_provider_preflight
-from pandrator.web.models import GenerationRun, GenerationSegment, Job
+from pandrator.web.credentials.credentials import ResolvedCredential
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import GenerationRun, GenerationSegment, Job
+from pandrator.web.generation.generation_provider_preflight import generation_provider_preflight
 
 
 class GenerationProviderPreflightTests(unittest.TestCase):
@@ -70,10 +70,15 @@ class GenerationProviderPreflightTests(unittest.TestCase):
 
         with (
             patch(
-                "pandrator.web.generation_provider_preflight.resolve_provider_credential",
-                return_value=ResolvedCredential(value=secret_path.read_text(encoding="utf-8"), source="file"),
+                "pandrator.web.generation.generation_provider_preflight.resolve_provider_credential",
+                return_value=ResolvedCredential(
+                    value=secret_path.read_text(encoding="utf-8"), source="file"
+                ),
             ) as resolve,
-            patch("pandrator.logic.tts_handler._vertex_access_token", side_effect=AssertionError("auth probe")),
+            patch(
+                "pandrator.logic.tts_handler._vertex_access_token",
+                side_effect=AssertionError("auth probe"),
+            ),
             patch("requests.sessions.Session.request", side_effect=AssertionError("HTTP request")),
         ):
             result = generation_provider_preflight(self.database, snapshot)
@@ -108,7 +113,7 @@ class GenerationProviderPreflightTests(unittest.TestCase):
         with (
             patch.dict(os.environ, {"GOOGLE_CLOUD_PROJECT": "", "GCLOUD_PROJECT": ""}),
             patch(
-                "pandrator.web.generation_provider_preflight.resolve_provider_credential",
+                "pandrator.web.generation.generation_provider_preflight.resolve_provider_credential",
                 return_value=ResolvedCredential(
                     value=secret_path.read_text(encoding="utf-8"), source="file"
                 ),
@@ -134,7 +139,10 @@ class GenerationProviderPreflightTests(unittest.TestCase):
                     "VERTEX_SERVICE_ACCOUNT_JSON": "",
                 },
             ),
-            patch("pandrator.logic.tts_handler._vertex_access_token", side_effect=AssertionError("auth probe")),
+            patch(
+                "pandrator.logic.tts_handler._vertex_access_token",
+                side_effect=AssertionError("auth probe"),
+            ),
             patch("requests.sessions.Session.request", side_effect=AssertionError("HTTP request")),
         ):
             cases = (
@@ -149,9 +157,12 @@ class GenerationProviderPreflightTests(unittest.TestCase):
                 ),
             )
             for secret_ref, credential in cases:
-                with self.subTest(secret_ref=secret_ref), patch(
-                    "pandrator.web.generation_provider_preflight.resolve_provider_credential",
-                    return_value=credential,
+                with (
+                    self.subTest(secret_ref=secret_ref),
+                    patch(
+                        "pandrator.web.generation.generation_provider_preflight.resolve_provider_credential",
+                        return_value=credential,
+                    ),
                 ):
                     result = generation_provider_preflight(
                         self.database, self._vertex_snapshot(secret_ref=secret_ref)
@@ -164,16 +175,17 @@ class GenerationProviderPreflightTests(unittest.TestCase):
                 self.assertFalse(result["access_checked"])
 
     def test_adc_uses_public_project_environment_without_access_check(self):
-        with patch.dict(
-            os.environ,
-            {"GOOGLE_CLOUD_PROJECT": "public-project", "GCLOUD_PROJECT": "fallback-project"},
-        ), patch(
-            "pandrator.web.generation_provider_preflight.resolve_provider_credential",
-            return_value=ResolvedCredential(source="none"),
+        with (
+            patch.dict(
+                os.environ,
+                {"GOOGLE_CLOUD_PROJECT": "public-project", "GCLOUD_PROJECT": "fallback-project"},
+            ),
+            patch(
+                "pandrator.web.generation.generation_provider_preflight.resolve_provider_credential",
+                return_value=ResolvedCredential(source="none"),
+            ),
         ):
-            result = generation_provider_preflight(
-                self.database, self._vertex_snapshot()
-            )
+            result = generation_provider_preflight(self.database, self._vertex_snapshot())
 
         self.assertEqual("public-project", result["project"])
         self.assertEqual("environment", result["project_resolution"])
@@ -185,7 +197,7 @@ class GenerationProviderPreflightTests(unittest.TestCase):
         secret_path.write_text("NOT_JSON_SECRET_SENTINEL", encoding="utf-8")
 
         with patch(
-            "pandrator.web.generation_provider_preflight.resolve_provider_credential",
+            "pandrator.web.generation.generation_provider_preflight.resolve_provider_credential",
             return_value=ResolvedCredential(
                 value=secret_path.read_text(encoding="utf-8"), source="file"
             ),
@@ -205,10 +217,13 @@ class GenerationProviderPreflightTests(unittest.TestCase):
     def test_structured_vertex_model_warns_for_non_global_location(self):
         with (
             patch(
-                "pandrator.web.generation_provider_preflight.resolve_provider_credential",
+                "pandrator.web.generation.generation_provider_preflight.resolve_provider_credential",
                 return_value=ResolvedCredential(source="none"),
             ),
-            patch("pandrator.logic.tts_handler._vertex_access_token", side_effect=AssertionError("auth probe")),
+            patch(
+                "pandrator.logic.tts_handler._vertex_access_token",
+                side_effect=AssertionError("auth probe"),
+            ),
         ):
             result = generation_provider_preflight(
                 self.database,
@@ -226,10 +241,8 @@ class GenerationProviderPreflightTests(unittest.TestCase):
         with (
             patch.dict(os.environ, {"PREFLIGHT_GEMINI_KEY_SENTINEL": "API_KEY_SENTINEL"}),
             patch(
-                "pandrator.web.generation_provider_preflight.resolve_provider_credential",
-                return_value=ResolvedCredential(
-                    value="API_KEY_SENTINEL", source="environment"
-                ),
+                "pandrator.web.generation.generation_provider_preflight.resolve_provider_credential",
+                return_value=ResolvedCredential(value="API_KEY_SENTINEL", source="environment"),
             ),
         ):
             result = generation_provider_preflight(
@@ -260,7 +273,7 @@ class GenerationProviderPreflightTests(unittest.TestCase):
         with (
             patch.dict(os.environ, {"GEMINI_API_KEY": ""}),
             patch(
-                "pandrator.web.generation_provider_preflight.resolve_provider_credential",
+                "pandrator.web.generation.generation_provider_preflight.resolve_provider_credential",
                 return_value=ResolvedCredential(
                     environment_variable="GEMINI_API_KEY", source="environment"
                 ),
@@ -276,7 +289,7 @@ class GenerationProviderPreflightTests(unittest.TestCase):
         with (
             patch.dict(os.environ, {"GOOGLE_CLOUD_PROJECT": "must-not-be-used"}),
             patch(
-                "pandrator.web.generation_provider_preflight.resolve_provider_credential",
+                "pandrator.web.generation.generation_provider_preflight.resolve_provider_credential",
                 side_effect=RuntimeError("PRIVATE_PATH_SENTINEL"),
             ),
         ):
@@ -305,9 +318,9 @@ class GenerationProviderPreflightWorkspaceTests(unittest.TestCase):
         self.addCleanup(app.extensions["pandrator"]["database"].dispose)
         client = app.test_client()
         token = bootstrap.issue()
-        csrf_token = client.post(
-            "/api/v1/auth/bootstrap", json={"token": token}
-        ).get_json()["csrf_token"]
+        csrf_token = client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
+            "csrf_token"
+        ]
         self.headers = {"X-CSRF-Token": csrf_token}
         self.client = client
         self.services = app.extensions["pandrator"]
@@ -335,14 +348,10 @@ class GenerationProviderPreflightWorkspaceTests(unittest.TestCase):
                 )
             )
             jobs_before = session.scalar(select(func.count()).select_from(Job))
-            runs_before = session.scalar(
-                select(func.count()).select_from(GenerationRun)
-            )
+            runs_before = session.scalar(select(func.count()).select_from(GenerationRun))
 
         run_override = {"tts": {"service": "xtts"}}
-        preview = self.generation.preview_selection(
-            session_id, run_override=run_override
-        )
+        preview = self.generation.preview_selection(session_id, run_override=run_override)
 
         self.assertEqual(0, self.database.engine.pool.checkedout())
         self.assertEqual("xtts", preview["provider_preflight"]["route_id"])
@@ -387,15 +396,11 @@ class GenerationProviderPreflightWorkspaceTests(unittest.TestCase):
                 "service": "vertex_ai",
                 "model": "gemini-3.8-flash-tts",
                 "xtts_model": "gemini-3.8-flash-tts",
-                "provider_configs": [
-                    {"id": "vertex_ai", "vertex_location": "us-central1"}
-                ],
+                "provider_configs": [{"id": "vertex_ai", "vertex_location": "us-central1"}],
             }
         }
 
-        preview = self.generation.preview_selection(
-            session_id, run_override=run_override
-        )
+        preview = self.generation.preview_selection(session_id, run_override=run_override)
 
         warning = "Gemini 3.8 TTS on Vertex requires the global location."
         self.assertEqual(warning, preview["provider_preflight"]["configuration_warning"])
@@ -409,9 +414,9 @@ class GenerationProviderPreflightWorkspaceTests(unittest.TestCase):
             self.assertEqual(
                 0,
                 session.scalar(
-                    select(func.count()).select_from(GenerationRun).where(
-                        GenerationRun.session_id == session_id
-                    )
+                    select(func.count())
+                    .select_from(GenerationRun)
+                    .where(GenerationRun.session_id == session_id)
                 ),
             )
 

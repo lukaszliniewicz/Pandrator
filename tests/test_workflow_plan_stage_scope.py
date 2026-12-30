@@ -7,9 +7,9 @@ import unittest
 import uuid
 from unittest.mock import patch
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.models import OutcomePlan
+from pandrator.web.db.models import OutcomePlan
 
 
 class WorkflowPlanStageScopeTests(unittest.TestCase):
@@ -272,9 +272,7 @@ class WorkflowPlanStageScopeTests(unittest.TestCase):
         self.assertEqual("run", by_stage["correct"]["decision"])
         self.assertEqual("run", by_stage["generate_audio"]["decision"])
         self.assertNotIn("reuse_basis", by_stage["correct"])
-        self.assertEqual(
-            {"correct": "transcribe", "generate_audio": "correct"}, upstream_reruns
-        )
+        self.assertEqual({"correct": "transcribe", "generate_audio": "correct"}, upstream_reruns)
 
     def test_explicit_reuse_keeps_a_result_across_an_upstream_run(self) -> None:
         upstream_reruns: dict[str, str] = {}

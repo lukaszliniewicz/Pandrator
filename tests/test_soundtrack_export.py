@@ -15,10 +15,10 @@ from unittest.mock import patch
 
 from sqlalchemy import func, select
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.models import Artifact
-from pandrator.web.soundtrack_export import (
+from pandrator.web.db.models import Artifact
+from pandrator.web.exports.soundtrack_export import (
     ensure_soundtrack_master,
     export_soundtrack_file,
     probe_soundtrack_media,
@@ -33,9 +33,7 @@ class SoundtrackExportTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         bootstrap = BootstrapTokenStore()
-        self.app = create_app(
-            data_root=self.temp.name, testing=True, bootstrap_tokens=bootstrap
-        )
+        self.app = create_app(data_root=self.temp.name, testing=True, bootstrap_tokens=bootstrap)
         self.addCleanup(self.app.extensions["pandrator"]["database"].dispose)
         self.client = self.app.test_client()
         # Start the token lifetime after potentially slow app setup.
@@ -123,7 +121,7 @@ class SoundtrackExportTests(unittest.TestCase):
 
     def master(self, settings=None, event=None):
         return ensure_soundtrack_master(
-            self.handlers,
+            self.handlers.delivery.context(),
             session_id=self.sid,
             source=self.source,
             speech=self.speech,
@@ -136,13 +134,16 @@ class SoundtrackExportTests(unittest.TestCase):
         # The recording is an earlier export made from translation A and the
         # speech comes from B. A dubbed master plays only B's speech; a source
         # master plays only the recording, so it keeps A.
-        from pandrator.web.models import Artifact
+        from pandrator.web.db.models import Artifact
 
         def register_translation(name):
             path = self.services.paths.uploads / name
             path.write_text("1\n00:00:00,000 --> 00:00:00,800\nHallo.\n", encoding="utf-8")
             return self.services.artifacts.register(
-                path, kind="srt", role="translation", session_id=self.sid,
+                path,
+                kind="srt",
+                role="translation",
+                session_id=self.sid,
                 metadata={"language": "de"},
             )
 
@@ -163,7 +164,7 @@ class SoundtrackExportTests(unittest.TestCase):
         for audio_mode, expected in (("dubbed", current.id), ("source", earlier.id)):
             with self.subTest(audio_mode=audio_mode):
                 master = ensure_soundtrack_master(
-                    self.handlers,
+                    self.handlers.delivery.context(),
                     session_id=self.sid,
                     source=self.source,
                     speech=self.speech,
@@ -178,12 +179,15 @@ class SoundtrackExportTests(unittest.TestCase):
     def test_dubbed_master_does_not_fall_back_to_the_recording_translation(self):
         # The recording is an earlier export made from translation A and the
         # speech has no translation lineage: a dubbed or mixed master has none.
-        from pandrator.web.models import Artifact
+        from pandrator.web.db.models import Artifact
 
         path = self.services.paths.uploads / "earlier.srt"
         path.write_text("1\n00:00:00,000 --> 00:00:00,800\nHallo.\n", encoding="utf-8")
         earlier = self.services.artifacts.register(
-            path, kind="srt", role="translation", session_id=self.sid,
+            path,
+            kind="srt",
+            role="translation",
+            session_id=self.sid,
             metadata={"language": "de"},
         )
         with self.services.database.session() as session:
@@ -196,7 +200,7 @@ class SoundtrackExportTests(unittest.TestCase):
         for audio_mode in ("dubbed", "mixed"):
             with self.subTest(audio_mode=audio_mode):
                 master = ensure_soundtrack_master(
-                    self.handlers,
+                    self.handlers.delivery.context(),
                     session_id=self.sid,
                     source=self.source,
                     speech=self.speech,
@@ -218,8 +222,8 @@ class SoundtrackExportTests(unittest.TestCase):
         the recording through a dub, and the recording stays a provenance
         ancestor of every media output.
         """
-        from pandrator.web.artifact_lineage import translation_lineage
-        from pandrator.web.models import ArtifactEdge
+        from pandrator.web.artifacts.artifact_lineage import translation_lineage
+        from pandrator.web.db.models import ArtifactEdge
 
         database = self.services.database
 
@@ -264,11 +268,12 @@ class SoundtrackExportTests(unittest.TestCase):
             made = {}
             for name in ("earlier", "current"):
                 path = folder / f"{name}.srt"
-                path.write_text(
-                    "1\n00:00:00,000 --> 00:00:00,800\nHallo.\n", encoding="utf-8"
-                )
+                path.write_text("1\n00:00:00,000 --> 00:00:00,800\nHallo.\n", encoding="utf-8")
                 made[name] = self.services.artifacts.register(
-                    path, kind="srt", role="translation", session_id=sid,
+                    path,
+                    kind="srt",
+                    role="translation",
+                    session_id=sid,
                     metadata={"language": "de"},
                 )
             stamps = []
@@ -288,13 +293,29 @@ class SoundtrackExportTests(unittest.TestCase):
 
         base = {"target_language": "de", "mix_ducking": "strong", "subtitle_mode": "none"}
         rows = [
-            ("dub audio", {"export_mode": "audio", "format": "wav", "audio_mode": "dubbing_only"}, "speech"),
-            ("mixed audio", {"export_mode": "audio", "format": "wav", "audio_mode": "mixed"}, "speech"),
-            ("source-only audio", {"export_mode": "audio", "format": "wav", "audio_mode": "preserve"}, "recording"),
+            (
+                "dub audio",
+                {"export_mode": "audio", "format": "wav", "audio_mode": "dubbing_only"},
+                "speech",
+            ),
+            (
+                "mixed audio",
+                {"export_mode": "audio", "format": "wav", "audio_mode": "mixed"},
+                "speech",
+            ),
+            (
+                "source-only audio",
+                {"export_mode": "audio", "format": "wav", "audio_mode": "preserve"},
+                "recording",
+            ),
             ("dub video", {"export_mode": "media", "audio_mode": "dubbing_only"}, "speech"),
             ("mixed video", {"export_mode": "media", "audio_mode": "mixed"}, "speech"),
             ("source-only video", {"export_mode": "media", "audio_mode": "preserve"}, "recording"),
-            ("subtitles", {"export_mode": "subtitles", "subtitle_selection": "translation"}, "subtitle"),
+            (
+                "subtitles",
+                {"export_mode": "subtitles", "subtitle_selection": "translation"},
+                "subtitle",
+            ),
         ]
         states = [
             (recording_from_a, speech_from_b)
@@ -331,9 +352,7 @@ class SoundtrackExportTests(unittest.TestCase):
                             )
                             self.assertEqual(expected, reported, output.role)
                             walked = translation_lineage(session, output.id)
-                            self.assertEqual(
-                                expected, walked[0] if walked else None, output.role
-                            )
+                            self.assertEqual(expected, walked[0] if walked else None, output.role)
                             if source != "subtitle":
                                 self.assertIn(
                                     recording.id, ancestors(session, output.id), output.role
@@ -346,9 +365,14 @@ class SoundtrackExportTests(unittest.TestCase):
             (
                 "cover.mp3",
                 [
-                    "-c:a", "libmp3lame", "-c:v", "mjpeg",
-                    "-metadata:s:v", "title=Album cover",
-                    "-metadata:s:v", "comment=Cover (front)",
+                    "-c:a",
+                    "libmp3lame",
+                    "-c:v",
+                    "mjpeg",
+                    "-metadata:s:v",
+                    "title=Album cover",
+                    "-metadata:s:v",
+                    "comment=Cover (front)",
                 ],
             ),
         ):
@@ -356,10 +380,24 @@ class SoundtrackExportTests(unittest.TestCase):
                 path = directory / name
                 subprocess.run(
                     [
-                        "ffmpeg", "-v", "error", "-y",
-                        "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
-                        "-f", "lavfi", "-i", "color=black:s=64x64:r=1:d=1",
-                        "-map", "0:a", "-map", "1:v", "-t", "1",
+                        "ffmpeg",
+                        "-v",
+                        "error",
+                        "-y",
+                        "-f",
+                        "lavfi",
+                        "-i",
+                        "anullsrc=r=48000:cl=stereo",
+                        "-f",
+                        "lavfi",
+                        "-i",
+                        "color=black:s=64x64:r=1:d=1",
+                        "-map",
+                        "0:a",
+                        "-map",
+                        "1:v",
+                        "-t",
+                        "1",
                         *extra,
                         str(path),
                     ],
@@ -375,16 +413,32 @@ class SoundtrackExportTests(unittest.TestCase):
         self.assertFalse(real_video["hdr"])
 
     def test_probe_marks_hdr_video_for_the_standard_colour_depth_notice(self):
-        from pandrator.web.export_video import HDR_STANDARD_DEPTH_NOTE
+        from pandrator.web.exports.export_video import HDR_STANDARD_DEPTH_NOTE
 
         path = Path(self.temp.name) / "hdr.mkv"
         subprocess.run(
             [
-                "ffmpeg", "-v", "error", "-y",
-                "-f", "lavfi", "-i", "color=black:s=64x64:r=5:d=1",
-                "-color_primaries", "bt2020", "-color_trc", "smpte2084",
-                "-colorspace", "bt2020nc", "-pix_fmt", "yuv420p10le",
-                "-c:v", "libx265", "-preset", "ultrafast", str(path),
+                "ffmpeg",
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=black:s=64x64:r=5:d=1",
+                "-color_primaries",
+                "bt2020",
+                "-color_trc",
+                "smpte2084",
+                "-colorspace",
+                "bt2020nc",
+                "-pix_fmt",
+                "yuv420p10le",
+                "-c:v",
+                "libx265",
+                "-preset",
+                "ultrafast",
+                str(path),
             ],
             check=True,
             capture_output=True,
@@ -484,9 +538,7 @@ class SoundtrackExportTests(unittest.TestCase):
             artifact = session.get(Artifact, result["artifact_ids"][0])
             self.assertEqual(artifact.role, "export_mixed_audio")
             self.assertTrue(artifact.metadata_json["audio_only"])
-            info = probe_soundtrack_media(
-                self.services.paths.managed_path(artifact.relative_path)
-            )
+            info = probe_soundtrack_media(self.services.paths.managed_path(artifact.relative_path))
         self.assertFalse(info["has_video"])
         self.assertAlmostEqual(info["duration"], 3, places=3)
 
@@ -498,7 +550,7 @@ class SoundtrackExportTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "exceeds the recording"):
             ensure_soundtrack_master(
-                self.handlers,
+                self.handlers.delivery.context(),
                 session_id=self.sid,
                 source=self.source,
                 speech=speech,
@@ -510,16 +562,14 @@ class SoundtrackExportTests(unittest.TestCase):
     def test_flac_export_preserves_master_duration_and_has_no_video(self):
         master = self.master()
         result = export_soundtrack_file(
-            self.handlers,
+            self.handlers.delivery.context(),
             session_id=self.sid,
             master=master,
             destination=self.services.paths.uploads / "final.flac",
             settings={**self.settings, "format": "flac"},
             cancel_event=threading.Event(),
         )
-        info = probe_soundtrack_media(
-            self.services.paths.managed_path(result.relative_path)
-        )
+        info = probe_soundtrack_media(self.services.paths.managed_path(result.relative_path))
         self.assertFalse(info["has_video"])
         self.assertAlmostEqual(info["duration"], 3, places=3)
         self.assertEqual(result.metadata_json["soundtrack_master_id"], master.id)
@@ -532,7 +582,7 @@ class SoundtrackExportTests(unittest.TestCase):
             speech.metadata_json = {**(speech.metadata_json or {}), "speech_language": "pl"}
         master.metadata_json = {**master.metadata_json, "language": "en"}
         result = export_soundtrack_file(
-            self.handlers,
+            self.handlers.delivery.context(),
             session_id=self.sid,
             master=master,
             destination=self.services.paths.uploads / "spoken.flac",
@@ -562,21 +612,41 @@ class SoundtrackExportTests(unittest.TestCase):
         self.assertFalse(info["has_video"])
         self.assertTrue(info["has_audio"])
         self.assertAlmostEqual(3.0, info["duration"], places=3)
-        decoded = subprocess.run([
-            "ffmpeg", "-v", "error", "-i", str(path),
-            "-f", "f32le", "-ac", "1", "-ar", "48000", "-",
-        ], check=True, capture_output=True).stdout
+        decoded = subprocess.run(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-i",
+                str(path),
+                "-f",
+                "f32le",
+                "-ac",
+                "1",
+                "-ar",
+                "48000",
+                "-",
+            ],
+            check=True,
+            capture_output=True,
+        ).stdout
         self.assertEqual(3 * 48000 * 4, len(decoded))
-        self.assertLess(max(abs(sample[0]) for sample in struct.iter_unpack("<f", decoded)),
-                        0.000001)
+        self.assertLess(
+            max(abs(sample[0]) for sample in struct.iter_unpack("<f", decoded)), 0.000001
+        )
 
     def test_source_only_master_uses_default_timeline_and_ignores_generated_track(self):
         masters = []
         for speech in (None, self.speech):
             with self.subTest(speech=speech.id if speech else None):
                 master = ensure_soundtrack_master(
-                    self.handlers, session_id=self.sid, source=self.source, speech=speech,
-                    audio_mode="source", settings={}, cancel_event=threading.Event(),
+                    self.handlers.delivery.context(),
+                    session_id=self.sid,
+                    source=self.source,
+                    speech=speech,
+                    audio_mode="source",
+                    settings={},
+                    cancel_event=threading.Event(),
                 )
                 masters.append(master)
                 definition = master.metadata_json["soundtrack"]
@@ -588,7 +658,7 @@ class SoundtrackExportTests(unittest.TestCase):
         self._assert_source_soundtrack(self.services.paths.managed_path(masters[0].relative_path))
 
     def test_legacy_master_key_is_not_reused_for_source_but_is_for_mixed_mp4(self):
-        from pandrator.web.soundtrack_export import MIX_KEYS, SAMPLE_RATE
+        from pandrator.web.exports.soundtrack_export import MIX_KEYS, SAMPLE_RATE
 
         samples = 3 * SAMPLE_RATE
         for mode in ("source", "mixed"):
@@ -603,24 +673,26 @@ class SoundtrackExportTests(unittest.TestCase):
                 "sample_rate": SAMPLE_RATE,
                 "match_reference": True,
                 "tail_extension_ms": 0,
-                "mix": {key: self.settings.get(key) for key in MIX_KEYS}
-                if mode == "mixed" else {},
+                "mix": {key: self.settings.get(key) for key in MIX_KEYS} if mode == "mixed" else {},
             }
-            legacy_key = hashlib.sha256(
-                json.dumps(definition, sort_keys=True).encode()
-            ).hexdigest()
+            legacy_key = hashlib.sha256(json.dumps(definition, sort_keys=True).encode()).hexdigest()
             legacy_path = self.services.paths.uploads / f"legacy-{mode}.wav"
             legacy_path.write_bytes(b"legacy master")
             legacy = self.services.artifacts.register(
-                legacy_path, kind="audio", role="soundtrack_master",
-                session_id=self.sid, metadata={"soundtrack_key": legacy_key},
+                legacy_path,
+                kind="audio",
+                role="soundtrack_master",
+                session_id=self.sid,
+                metadata={"soundtrack_key": legacy_key},
             )
             with self.subTest(audio_mode=mode):
                 master = ensure_soundtrack_master(
-                    self.handlers,
-                    session_id=self.sid, source=self.source,
+                    self.handlers.delivery.context(),
+                    session_id=self.sid,
+                    source=self.source,
                     speech=self.speech if mode == "mixed" else None,
-                    audio_mode=mode, settings=self.settings,
+                    audio_mode=mode,
+                    settings=self.settings,
                     cancel_event=threading.Event(),
                 )
                 if mode == "source":
@@ -632,11 +704,28 @@ class SoundtrackExportTests(unittest.TestCase):
         late_path = self.services.paths.uploads / "late.mkv"
         subprocess.run(
             [
-                "ffmpeg", "-v", "error", "-y",
-                "-f", "lavfi", "-i", "color=black:s=64x64:r=25:d=6",
-                "-f", "lavfi", "-i", "sine=f=440:d=2",
-                "-filter_complex", "[1:a]asetpts=PTS+3/TB[a]",
-                "-map", "0:v", "-map", "[a]", "-c:v", "libx264", "-c:a", "aac",
+                "ffmpeg",
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=black:s=64x64:r=25:d=6",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=f=440:d=2",
+                "-filter_complex",
+                "[1:a]asetpts=PTS+3/TB[a]",
+                "-map",
+                "0:v",
+                "-map",
+                "[a]",
+                "-c:v",
+                "libx264",
+                "-c:a",
+                "aac",
                 str(late_path),
             ],
             check=True,
@@ -646,18 +735,39 @@ class SoundtrackExportTests(unittest.TestCase):
             late_path, kind="mkv", role="upload", session_id=self.sid
         )
         master = ensure_soundtrack_master(
-            self.handlers, session_id=self.sid, source=late_source, speech=None,
-            audio_mode="source", settings={}, cancel_event=threading.Event(),
+            self.handlers.delivery.context(),
+            session_id=self.sid,
+            source=late_source,
+            speech=None,
+            audio_mode="source",
+            settings={},
+            cancel_event=threading.Event(),
         )
         path = self.services.paths.managed_path(master.relative_path)
         decoded = subprocess.run(
-            ["ffmpeg", "-v", "error", "-i", str(path),
-             "-f", "f32le", "-ac", "1", "-ar", "48000", "-"],
-            check=True, capture_output=True,
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-i",
+                str(path),
+                "-f",
+                "f32le",
+                "-ac",
+                "1",
+                "-ar",
+                "48000",
+                "-",
+            ],
+            check=True,
+            capture_output=True,
         ).stdout
         onset = next(
-            (index / 48000 for index, (sample,) in enumerate(struct.iter_unpack("<f", decoded))
-             if abs(sample) > 0.01),
+            (
+                index / 48000
+                for index, (sample,) in enumerate(struct.iter_unpack("<f", decoded))
+                if abs(sample) > 0.01
+            ),
             None,
         )
         self.assertAlmostEqual(3.0, onset, delta=0.1)
@@ -671,7 +781,8 @@ class SoundtrackExportTests(unittest.TestCase):
         ):
             result = self.handlers.export(
                 {"session_id": self.sid, "settings": settings},
-                lambda *_: None, threading.Event(),
+                lambda *_: None,
+                threading.Event(),
             )
         self.assertEqual(1, len(result["artifact_ids"]))
         with self.services.database.session() as db:

@@ -52,7 +52,10 @@ class _Application:
 
     def inspect_dispatch_split_boundaries(self, **kwargs):
         self.calls.append(("split_boundaries", kwargs))
-        return {"status": "available", "boundaries": [{"id": "sb-source-1", "left_end_ms": 800, "right_start_ms": 1000}]}
+        return {
+            "status": "available",
+            "boundaries": [{"id": "sb-source-1", "left_end_ms": 800, "right_start_ms": 1000}],
+        }
 
     def claim_dispatch_batch(self, run_id, **kwargs):
         self.calls.append(("claim", {"run_id": run_id, **kwargs}))
@@ -101,12 +104,8 @@ class _Application:
                     }
                 ],
                 "context": {
-                    "previous_output": [
-                        {"text": "Earlier", "unrelated": "must not leak"}
-                    ],
-                    "previous_source": [
-                        {"text": "Earlier source", "unrelated": "must not leak"}
-                    ],
+                    "previous_output": [{"text": "Earlier", "unrelated": "must not leak"}],
+                    "previous_source": [{"text": "Earlier source", "unrelated": "must not leak"}],
                     "following_source": [{"text": "Later", "speaker": "S1"}],
                     "unrelated": "must not leak",
                 },
@@ -191,8 +190,11 @@ class DispatchHandlerTests(unittest.TestCase):
 
     def test_split_anchor_inspection_preserves_lease_and_pagination(self):
         arguments = InspectDispatchSplitBoundariesInput(
-            batch_id="batch-1", lease_token="lease-capability", cue_id=7,
-            offset=20, limit=10,
+            batch_id="batch-1",
+            lease_token="lease-capability",
+            cue_id=7,
+            offset=20,
+            limit=10,
         )
         result = inspect_dispatch_split_boundaries(self.runtime, arguments)
         self.assertEqual("available", result["status"])
@@ -200,7 +202,9 @@ class DispatchHandlerTests(unittest.TestCase):
         self.assertEqual(("split_boundaries", arguments.model_dump()), self.application.calls[-1])
         for invalid in ({"cue_id": True}, {"limit": 101}, {"offset": -1}):
             with self.assertRaises(ValidationError):
-                InspectDispatchSplitBoundariesInput.model_validate({**arguments.model_dump(), **invalid})
+                InspectDispatchSplitBoundariesInput.model_validate(
+                    {**arguments.model_dump(), **invalid}
+                )
 
     def test_strict_inputs_bound_lease_and_response_limits(self):
         with self.assertRaises(ValidationError):

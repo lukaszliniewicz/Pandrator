@@ -17,12 +17,12 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from pandrator.runtime import DataPaths
-from pandrator.web import google_voice_design as design
 from pandrator.web.accounts.execution_actor import HostActor, execution_actor_scope
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database
-from pandrator.web.models import Artifact, Voice, Workspace
-from pandrator.web.workflow_voice import VoiceWorkflowContext
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import Artifact, Voice, Workspace
+from pandrator.web.voices import google_voice_design as design
+from pandrator.web.voices.workflow_voice import VoiceWorkflowContext
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -62,9 +62,13 @@ def harness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[DesignH
         session.flush()
         workspace_id, other_id, voice_id = workspace.id, other.id, voice.id
     service = {"models": [model], "adapter": "google", "api_base": "https://synthetic.invalid"}
-    monkeypatch.setattr(design, "configured_google_design_service", lambda *_args, **_kwargs: (service, "fake"))
     monkeypatch.setattr(
-        design, "_scope_for_payload", lambda *_args, **_kwargs: {"project": "fake-project", "fingerprint": "fake"}
+        design, "configured_google_design_service", lambda *_args, **_kwargs: (service, "fake")
+    )
+    monkeypatch.setattr(
+        design,
+        "_scope_for_payload",
+        lambda *_args, **_kwargs: {"project": "fake-project", "fingerprint": "fake"},
     )
     monkeypatch.setattr(
         design,

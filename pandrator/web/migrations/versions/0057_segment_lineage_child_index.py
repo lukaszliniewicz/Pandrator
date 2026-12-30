@@ -14,8 +14,7 @@ INDEX_NAME = "ix_segment_lineage_child_segment_id"
 def upgrade() -> None:
     inspector = sa.inspect(op.get_bind())
     if inspector.has_table("segment_lineage") and not any(
-        index["name"] == INDEX_NAME
-        for index in inspector.get_indexes("segment_lineage")
+        index["name"] == INDEX_NAME for index in inspector.get_indexes("segment_lineage")
     ):
         op.create_index(
             INDEX_NAME,
@@ -28,7 +27,6 @@ def upgrade() -> None:
 def downgrade() -> None:
     inspector = sa.inspect(op.get_bind())
     if inspector.has_table("segment_lineage") and any(
-        index["name"] == INDEX_NAME
-        for index in inspector.get_indexes("segment_lineage")
+        index["name"] == INDEX_NAME for index in inspector.get_indexes("segment_lineage")
     ):
         op.drop_index(INDEX_NAME, table_name="segment_lineage")

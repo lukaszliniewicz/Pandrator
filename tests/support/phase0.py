@@ -15,26 +15,25 @@ from sqlalchemy import event, select
 from sqlalchemy.orm import Session as OrmSession
 
 from pandrator.runtime import DataPaths
-from pandrator.web import plan_blocks
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database
-from pandrator.web.job_identity import job_creation_ownership
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     Artifact,
     AudioTake,
     GenerationRun,
     GenerationSegment,
     Job,
 )
+from pandrator.web.generation.generation_service import GenerationService
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.ownership.job_identity import job_creation_ownership
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
-from pandrator.web.sessions import SessionService
-from pandrator.web.workflow_handlers import WorkflowHandlers
-from pandrator.web.workflows import WorkflowService
-from pandrator.web.workspace import (
-    GenerationService,
-    WorkspaceSettingsService,
-)
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
+from pandrator.web.workflow.workflows import WorkflowService
+from tests.web_test_support import assemblies_of
 
 
 def _round_ms(seconds: float) -> float:
@@ -182,7 +181,9 @@ def benchmark_generation_assembly(
     settings.update(record.id, "output", output["revision"], {"format": "wav"})
 
     template_audio = session_directory / "phase0-template.wav"
-    exported = AudioSegment.silent(duration=20, frame_rate=16000).export(template_audio, format="wav")
+    exported = AudioSegment.silent(duration=20, frame_rate=16000).export(
+        template_audio, format="wav"
+    )
     exported.close()
     artifacts = ArtifactService(database, paths)
     with database.session() as session:
@@ -235,7 +236,7 @@ def benchmark_generation_assembly(
                 )
             )
 
-    assembly = generation.create_assembly(
+    assembly = assemblies_of(generation).create(
         record.id,
         generation_run_id=generation_run_id,
     )

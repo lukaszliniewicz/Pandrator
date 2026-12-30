@@ -18,19 +18,19 @@ from pandrator.logic import llm_handler
 from pandrator.runtime import DataPaths
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.accounts.models import Workspace
-from pandrator.web.context_budget import (
-    DEFAULT_CONTEXT_WINDOW_TOKENS,
-    ContextBudgetService,
-)
-from pandrator.web.credentials import (
+from pandrator.web.credentials.credentials import (
     ScopedCredentialValues,
     resolve_provider_credential,
     shared_provider_credential_key,
 )
-from pandrator.web.database import Database, sqlite_url
-from pandrator.web.models import Provider, ProviderModel, StoredCredential, utcnow
-from pandrator.web.provider_settings import build_llm_settings
-from pandrator.web.sessions import SessionService
+from pandrator.web.db.database import Database, sqlite_url
+from pandrator.web.db.models import Provider, ProviderModel, StoredCredential, utcnow
+from pandrator.web.providers.context_budget import (
+    DEFAULT_CONTEXT_WINDOW_TOKENS,
+    ContextBudgetService,
+)
+from pandrator.web.providers.provider_settings import build_llm_settings
+from pandrator.web.sessions.sessions import SessionService
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -296,7 +296,7 @@ def test_session_root_selects_workspace_and_rejects_workspace_mismatch(
     assert selected == f"custom:{provider_id}/session-model"
 
     with patch(
-        "pandrator.web.provider_settings.resolve_provider_credential",
+        "pandrator.web.providers.provider_settings.resolve_provider_credential",
         side_effect=AssertionError("credential lookup must follow ownership validation"),
     ):
         with pytest.raises(ValueError, match="workspace and project disagree"):
@@ -334,9 +334,7 @@ def test_an_unreadable_connection_cannot_replace_a_working_one(provider_case):
     assert selected == "openai/working-model"
     assert [config["id"] for config in settings.provider_configs] == ["openai"]
     assert settings.provider_configs[0]["api_key"] == "synthetic-working"
-    assert [item["id"] for item in settings.provider_configs[0]["models"]] == [
-        "working-model"
-    ]
+    assert [item["id"] for item in settings.provider_configs[0]["models"]] == ["working-model"]
 
     with pytest.raises(ValueError, match="could not be read"):
         build_llm_settings(
@@ -370,9 +368,7 @@ def test_no_other_provider_takes_the_place_of_an_unreadable_default(provider_cas
 
 
 @pytest.mark.parametrize("broken_first", (True, False))
-def test_a_model_both_connections_offer_runs_on_the_one_that_works(
-    provider_case, broken_first
-):
+def test_a_model_both_connections_offer_runs_on_the_one_that_works(provider_case, broken_first):
     case = provider_case
     workspace = case.workspaces["personal"]
     shared = model("shared-model", default=False)
@@ -424,7 +420,7 @@ def test_foreign_provider_and_custom_model_selectors_fail_before_credentials(
         credentials={"provider-key": "synthetic-beta"},
     )
     with patch(
-        "pandrator.web.provider_settings.resolve_provider_credential",
+        "pandrator.web.providers.provider_settings.resolve_provider_credential",
         side_effect=AssertionError("foreign selectors must fail before credential lookup"),
     ):
         with pytest.raises(ValueError, match="requested LLM provider is unavailable"):
@@ -468,7 +464,7 @@ def test_ambiguous_raw_selector_and_missing_default_fail_before_credentials(
         models=(model("inactive", active=False, default=False),),
     )
     with patch(
-        "pandrator.web.provider_settings.resolve_provider_credential",
+        "pandrator.web.providers.provider_settings.resolve_provider_credential",
         side_effect=AssertionError("selection must finish before credential lookup"),
     ):
         with pytest.raises(ValueError, match="unavailable or ambiguous"):
@@ -508,7 +504,7 @@ def test_disabled_provider_is_available_only_for_explicit_scoped_diagnostics(
         credentials={"provider-key": "synthetic-disabled-key"},
     )
     with patch(
-        "pandrator.web.provider_settings.resolve_provider_credential",
+        "pandrator.web.providers.provider_settings.resolve_provider_credential",
         side_effect=AssertionError("disabled providers are excluded from unscoped selection"),
     ):
         with pytest.raises(ValueError, match="select a default model"):
@@ -533,7 +529,7 @@ def test_null_and_inactive_workspace_rows_are_not_selected(
         assert workspace is not None
         workspace.state = "archived"
     with patch(
-        "pandrator.web.provider_settings.resolve_provider_credential",
+        "pandrator.web.providers.provider_settings.resolve_provider_credential",
         side_effect=AssertionError("inactive workspace must fail before credential lookup"),
     ):
         with pytest.raises(ValueError, match="inactive workspace"):
@@ -542,7 +538,9 @@ def test_null_and_inactive_workspace_rows_are_not_selected(
     # Missing ownership is only representable before the mandatory-root migration.
     # Exercise current-schema archive behavior before entering that legacy fixture.
     config = Config()
-    config.set_main_option("script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations"))
+    config.set_main_option(
+        "script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations")
+    )
     config.set_main_option("sqlalchemy.url", sqlite_url(case.database.path))
     command.downgrade(config, "0074_actor_attribution")
     null_provider_id = add_provider(
@@ -552,7 +550,7 @@ def test_null_and_inactive_workspace_rows_are_not_selected(
         models=(model("null-model"),),
     )
     with patch(
-        "pandrator.web.provider_settings.resolve_provider_credential",
+        "pandrator.web.providers.provider_settings.resolve_provider_credential",
         side_effect=AssertionError("null-owned provider must not reach credential lookup"),
     ):
         with pytest.raises(ValueError, match="requested LLM provider is unavailable"):
@@ -586,7 +584,7 @@ def test_noninitial_host_references_preloads_and_missing_database_values_are_den
         models=(model("missing-model"),),
     )
     with patch(
-        "pandrator.web.provider_settings.resolve_provider_credential",
+        "pandrator.web.providers.provider_settings.resolve_provider_credential",
         side_effect=AssertionError("noninitial host reference must be rejected before lookup"),
     ):
         with pytest.raises(ValueError, match="Configure a database credential for this workspace"):
@@ -599,7 +597,7 @@ def test_noninitial_host_references_preloads_and_missing_database_values_are_den
 
     # Restore the process environment before pytest reports the result.
     with monkeypatch.context() as scoped:
-        scoped.setattr("pandrator.web.credentials.os.environ", ForbiddenEnvironment())
+        scoped.setattr("pandrator.web.credentials.credentials.os.environ", ForbiddenEnvironment())
         with pytest.raises(ValueError, match="Configure a database credential for this workspace"):
             build_llm_settings(
                 case.database,
@@ -748,7 +746,7 @@ def test_unsupported_provider_route_is_blocked_before_credential_lookup(
         credentials={"ollama-key": "synthetic-local-key"},
     )
     with patch(
-        "pandrator.web.provider_settings.resolve_provider_credential",
+        "pandrator.web.providers.provider_settings.resolve_provider_credential",
         side_effect=AssertionError("unsupported routes must fail before credential lookup"),
     ):
         with pytest.raises(

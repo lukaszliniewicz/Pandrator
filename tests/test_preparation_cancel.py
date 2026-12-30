@@ -17,12 +17,12 @@ from pandrator.logic.preparation_control import (
     PreparationStopped,
     preparation_control,
 )
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database
-from pandrator.web.jobs import JobQueue, Worker
-from pandrator.web.sessions import SessionService
-from pandrator.web.workflow_handlers import WorkflowHandlers
-from pandrator.web.workflow_source import segment_narration
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database
+from pandrator.web.jobs.jobs import JobQueue, Worker
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
+from pandrator.web.workflow.workflow_source import segment_narration
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -170,9 +170,7 @@ def test_a_model_downloaded_before_the_folder_moved_is_still_found(monkeypatch, 
 
     assert Path(str(found)) == model
     assert (
-        assets.try_to_load_from_cache(
-            repo_id="segment-any-text/sat-12l-sm", filename="other.json"
-        )
+        assets.try_to_load_from_cache(repo_id="segment-any-text/sat-12l-sm", filename="other.json")
         is None
     )
 
@@ -182,7 +180,9 @@ def test_a_model_fetched_by_its_commit_is_found_without_a_branch_name(monkeypatc
     monkeypatch.setattr(huggingface_hub.constants, "HF_HUB_CACHE", str(tmp_path / "new"))
     commit = assets._COMMITS["segment-any-text/sat-12l-sm"]
     model = (
-        tmp_path / "new/models--segment-any-text--sat-12l-sm/snapshots" / commit
+        tmp_path
+        / "new/models--segment-any-text--sat-12l-sm/snapshots"
+        / commit
         / "model_optimized.onnx"
     )
     model.parent.mkdir(parents=True)

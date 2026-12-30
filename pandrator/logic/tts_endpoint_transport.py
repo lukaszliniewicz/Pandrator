@@ -61,9 +61,7 @@ def audio_cpp_endpoint_lock_for_key(key: str) -> RLock:
 
 
 @contextmanager
-def endpoint_lock_guard(
-    lock: RLock, cancel_event: Event | None = None
-) -> Iterator[None]:
+def endpoint_lock_guard(lock: RLock, cancel_event: Event | None = None) -> Iterator[None]:
     if cancel_event is None:
         with lock:
             yield

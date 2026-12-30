@@ -277,9 +277,7 @@ def test_model_catalogue_exposes_support_record_and_does_not_use_provider_wide_f
     assert fish["supported_languages"] == fish["language_support"]["languages"]
     assert direct_gemini["language_support"]["coverage"] == "subset"
     assert "en-us" in direct_gemini["supported_languages"]
-    assert direct_gemini["language_support"]["source_ids"] == [
-        "gemini_legacy_tts_languages"
-    ]
+    assert direct_gemini["language_support"]["source_ids"] == ["gemini_legacy_tts_languages"]
     assert vertex["language_support"]["native_route"] == "vertex_generate_content"
     assert kokoro_model["language_support"]["coverage"] == "claim"
     assert "en-gb" in kokoro_model["supported_languages"]

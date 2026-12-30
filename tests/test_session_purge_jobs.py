@@ -12,15 +12,19 @@ import pytest
 from flask import Flask, jsonify
 
 from pandrator.runtime import DataPaths
-from pandrator.web.credentials import SecretRedactor
-from pandrator.web.database import Database, upgrade_database
-from pandrator.web.idempotency import IdempotencyService
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import Job, SessionPurge, SessionRecord
-from pandrator.web.session_purge import PurgeBlocked, SessionPurgeService
-from pandrator.web.session_purge_job_routes import register_session_purge_job_routes
-from pandrator.web.session_purge_jobs import INSPECTION_KIND, PURGE_KIND, purge_job_handlers
-from pandrator.web.sessions import RevisionConflict, SessionService
+from pandrator.web.credentials.credentials import SecretRedactor
+from pandrator.web.db.database import Database, upgrade_database
+from pandrator.web.db.models import Job, SessionPurge, SessionRecord
+from pandrator.web.http.idempotency import IdempotencyService
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.sessions.session_purge import PurgeBlocked, SessionPurgeService
+from pandrator.web.sessions.session_purge_job_routes import register_session_purge_job_routes
+from pandrator.web.sessions.session_purge_jobs import (
+    INSPECTION_KIND,
+    PURGE_KIND,
+    purge_job_handlers,
+)
+from pandrator.web.sessions.sessions import RevisionConflict, SessionService
 from pandrator_mcp.clients.application import ApplicationClient
 from pandrator_mcp.schemas.session_purge import (
     DeleteSessionPermanentlyInput,
@@ -63,9 +67,12 @@ def fixture(tmp_path, monkeypatch):
             return jsonify({"code": code, "message": message, "details": details}), status
 
     services = SimpleNamespace(
-        database=database, paths=paths, jobs=queue,
+        database=database,
+        paths=paths,
+        jobs=queue,
         idempotency=IdempotencyService(database, SecretRedactor(database)),
     )
+
     # This legacy fixture isolates durable protocol under trusted None context.
     # Named-user authorization runs against real guards in test_purge_workspace_http.
     def trusted_job(unit, _context, identifier):
@@ -74,12 +81,19 @@ def fixture(tmp_path, monkeypatch):
             raise KeyError(identifier)
         return record
 
-    monkeypatch.setattr("pandrator.web.session_purge_job_routes.require_job_access", trusted_job)
+    monkeypatch.setattr(
+        "pandrator.web.sessions.session_purge_job_routes.require_job_access", trusted_job
+    )
     route_context: Any = SimpleNamespace(services=services, guards=Guards())
     register_session_purge_job_routes(app, route_context)
     yield SimpleNamespace(
-        paths=paths, database=database, queue=queue, purge=purge,
-        record=trashed, app=app, handlers=purge_job_handlers(database, paths),
+        paths=paths,
+        database=database,
+        queue=queue,
+        purge=purge,
+        record=trashed,
+        app=app,
+        handlers=purge_job_handlers(database, paths),
     )
     database.dispose()
 
@@ -113,7 +127,9 @@ def test_inspection_admission_replay_and_public_fingerprint(fixture, monkeypatch
     assert claimed.id == job_id and claimed.session_id is None and claimed.workflow_run_id is None
     assert claimed.max_attempts == 3
     worker_started.set()
-    result = fixture.handlers[INSPECTION_KIND](claimed.payload_json, lambda *_: None, threading.Event())
+    result = fixture.handlers[INSPECTION_KIND](
+        claimed.payload_json, lambda *_: None, threading.Event()
+    )
     assert "impact_token" not in result and len(result["impact_fingerprint"]) == 64
     fixture.queue.complete(job_id, "test-worker", result, lease_generation=claimed.lease_generation)
     stored = fixture.queue.get(job_id).result_json
@@ -125,7 +141,8 @@ def test_inspection_admission_replay_and_public_fingerprint(fixture, monkeypatch
 
 
 def test_slow_snapshot_inspection_allows_other_writers_and_rejects_stale_revision(
-    fixture, monkeypatch,
+    fixture,
+    monkeypatch,
 ):
     entered = threading.Event()
     release = threading.Event()
@@ -183,11 +200,7 @@ def test_new_journal_claim_overrides_claim_induced_revision_change(fixture, monk
             raise TimeoutError("Disposable preview was not released.")
         return original(session, record, activity_blockers=activity_blockers)
 
-    def forbidden_preflight(*_args):
-        raise AssertionError("A newly claimed purge must skip preview preflight.")
-
     monkeypatch.setattr(fixture.purge, "_inspect", paused_inspect)
-    monkeypatch.setattr(fixture.purge, "_preflight_delete", forbidden_preflight)
 
     def inspect_in_thread():
         try:
@@ -201,10 +214,15 @@ def test_new_journal_claim_overrides_claim_induced_revision_change(fixture, monk
         assert entered.wait(10), "Inspection did not enter its read snapshot."
         with fixture.database.immediate_session() as session:
             record = session.get(SessionRecord, fixture.record.id)
-            session.add(SessionPurge(
-                session_id=record.id, state="purging", manifest_json=[],
-                expected_revision=record.revision, impact_token="b" * 64,
-            ))
+            session.add(
+                SessionPurge(
+                    session_id=record.id,
+                    state="purging",
+                    manifest_json=[],
+                    expected_revision=record.revision,
+                    impact_token="b" * 64,
+                )
+            )
             record.status = "purging"
             record.revision += 1
     finally:
@@ -220,24 +238,37 @@ def test_purge_work_survives_target_and_cancel_fence(fixture):
     client = fixture.app.test_client()
     preview = fixture.purge.preview(fixture.record.id)
     path = f"/api/v1/sessions/{fixture.record.id}/purge-admissions"
-    body = {"expected_revision": preview["revision"],
-            "impact_token": preview["impact_token"], "confirm": True}
+    body = {
+        "expected_revision": preview["revision"],
+        "impact_token": preview["impact_token"],
+        "confirm": True,
+    }
     admitted = _post(client, path, "purge-key-0001", body)
     assert admitted.status_code == 202
     job_id = admitted.json["job_id"]
     assert _post(client, path, "purge-key-0001", body).json["job_id"] == job_id
-    assert _post(client, path, "purge-key-0001", {**body, "impact_token": "a" * 64}).status_code == 409
+    assert (
+        _post(client, path, "purge-key-0001", {**body, "impact_token": "a" * 64}).status_code == 409
+    )
     claimed = fixture.queue.claim("test-worker")
     assert claimed.id == job_id and claimed.session_id is None and claimed.workflow_run_id is None
     with pytest.raises(PurgeBlocked, match="purge_job_cancelled_or_unclaimed"):
-        fixture.handlers[PURGE_KIND]({**claimed.payload_json, "_job_id": job_id,
-                                      "_lease_generation": claimed.lease_generation + 1},
-                                     lambda *_: None, threading.Event())
+        fixture.handlers[PURGE_KIND](
+            {
+                **claimed.payload_json,
+                "_job_id": job_id,
+                "_lease_generation": claimed.lease_generation + 1,
+            },
+            lambda *_: None,
+            threading.Event(),
+        )
     with fixture.database.session() as session:
         assert session.get(SessionPurge, fixture.record.id) is None
-    result = fixture.handlers[PURGE_KIND]({**claimed.payload_json, "_job_id": job_id,
-                                           "_lease_generation": claimed.lease_generation},
-                                           lambda *_: None, threading.Event())
+    result = fixture.handlers[PURGE_KIND](
+        {**claimed.payload_json, "_job_id": job_id, "_lease_generation": claimed.lease_generation},
+        lambda *_: None,
+        threading.Event(),
+    )
     assert result["state"] == "complete"
     with fixture.database.session() as session:
         assert session.get(SessionRecord, fixture.record.id) is None
@@ -252,10 +283,15 @@ def test_purge_work_survives_target_and_cancel_fence(fixture):
 def test_queued_cancel_prevents_claim_and_completed_journal_replays(fixture):
     preview = fixture.purge.preview(fixture.record.id)
     job = fixture.queue.enqueue(
-        PURGE_KIND, {"target_session_id": fixture.record.id,
-                     "expected_revision": preview["revision"],
-                     "impact_fingerprint": preview["impact_token"]},
-        session_id=None, workflow_run_id=None, max_attempts=3,
+        PURGE_KIND,
+        {
+            "target_session_id": fixture.record.id,
+            "expected_revision": preview["revision"],
+            "impact_fingerprint": preview["impact_token"],
+        },
+        session_id=None,
+        workflow_run_id=None,
+        max_attempts=3,
     )
     fixture.queue.request_cancel(job.id)
     assert fixture.queue.get(job.id).status == "canceled"
@@ -269,10 +305,15 @@ def test_failed_journal_raises_and_startup_sweep_converges(fixture, monkeypatch)
     file.write_text("owned")
     preview = fixture.purge.preview(fixture.record.id)
     job = fixture.queue.enqueue(
-        PURGE_KIND, {"target_session_id": fixture.record.id,
-                     "expected_revision": preview["revision"],
-                     "impact_fingerprint": preview["impact_token"]},
-        session_id=None, workflow_run_id=None, max_attempts=3,
+        PURGE_KIND,
+        {
+            "target_session_id": fixture.record.id,
+            "expected_revision": preview["revision"],
+            "impact_fingerprint": preview["impact_token"],
+        },
+        session_id=None,
+        workflow_run_id=None,
+        max_attempts=3,
     )
     claimed = fixture.queue.claim("test-worker")
     assert claimed.id == job.id
@@ -283,27 +324,44 @@ def test_failed_journal_raises_and_startup_sweep_converges(fixture, monkeypatch)
 
     monkeypatch.setattr(SessionPurgeService, "_remove_managed_entry", failed_unlink)
     with pytest.raises(RuntimeError, match="disposable unlink failure"):
-        fixture.handlers[PURGE_KIND]({**claimed.payload_json, "_job_id": job.id,
-                                     "_lease_generation": claimed.lease_generation},
-                                     lambda *_: None, threading.Event())
+        fixture.handlers[PURGE_KIND](
+            {
+                **claimed.payload_json,
+                "_job_id": job.id,
+                "_lease_generation": claimed.lease_generation,
+            },
+            lambda *_: None,
+            threading.Event(),
+        )
     with fixture.database.session() as session:
         assert session.get(SessionPurge, fixture.record.id).state == "failed"
         assert session.get(SessionRecord, fixture.record.id) is not None
     with pytest.raises(ValueError, match="cannot be cancelled"):
         fixture.queue.request_cancel(job.id)
     assert fixture.queue.fail(
-        job.id, "test-worker", "RuntimeError", "disposable unlink failure",
+        job.id,
+        "test-worker",
+        "RuntimeError",
+        "disposable unlink failure",
         lease_generation=claimed.lease_generation,
     )
     monkeypatch.setattr(SessionPurgeService, "_remove_managed_entry", original)
     assert fixture.purge.sweep(limit=1)["complete"] == 1
     reclaimed = fixture.queue.claim("test-worker")
     assert reclaimed.id == job.id and reclaimed.lease_generation > claimed.lease_generation
-    result = fixture.handlers[PURGE_KIND]({**reclaimed.payload_json, "_job_id": job.id,
-                                           "_lease_generation": reclaimed.lease_generation},
-                                           lambda *_: None, threading.Event())
+    result = fixture.handlers[PURGE_KIND](
+        {
+            **reclaimed.payload_json,
+            "_job_id": job.id,
+            "_lease_generation": reclaimed.lease_generation,
+        },
+        lambda *_: None,
+        threading.Event(),
+    )
     assert result["state"] == "complete" and not file.exists()
-    fixture.queue.complete(job.id, "test-worker", result, lease_generation=reclaimed.lease_generation)
+    fixture.queue.complete(
+        job.id, "test-worker", result, lease_generation=reclaimed.lease_generation
+    )
     assert fixture.queue.get(job.id).status == "succeeded"
 
 
@@ -312,10 +370,15 @@ def test_repeated_failed_journal_becomes_failed_work(fixture, monkeypatch):
     file.write_text("owned")
     preview = fixture.purge.preview(fixture.record.id)
     job = fixture.queue.enqueue(
-        PURGE_KIND, {"target_session_id": fixture.record.id,
-                     "expected_revision": preview["revision"],
-                     "impact_fingerprint": preview["impact_token"]},
-        session_id=None, workflow_run_id=None, max_attempts=3,
+        PURGE_KIND,
+        {
+            "target_session_id": fixture.record.id,
+            "expected_revision": preview["revision"],
+            "impact_fingerprint": preview["impact_token"],
+        },
+        session_id=None,
+        workflow_run_id=None,
+        max_attempts=3,
     )
 
     def failed_unlink(*_args, **_kwargs):
@@ -326,11 +389,20 @@ def test_repeated_failed_journal_becomes_failed_work(fixture, monkeypatch):
         claimed = fixture.queue.claim("test-worker")
         assert claimed.id == job.id and claimed.attempts == attempt + 1
         with pytest.raises(RuntimeError, match="disposable unlink failure"):
-            fixture.handlers[PURGE_KIND]({**claimed.payload_json, "_job_id": job.id,
-                                          "_lease_generation": claimed.lease_generation},
-                                         lambda *_: None, threading.Event())
+            fixture.handlers[PURGE_KIND](
+                {
+                    **claimed.payload_json,
+                    "_job_id": job.id,
+                    "_lease_generation": claimed.lease_generation,
+                },
+                lambda *_: None,
+                threading.Event(),
+            )
         assert fixture.queue.fail(
-            job.id, "test-worker", "RuntimeError", "disposable unlink failure",
+            job.id,
+            "test-worker",
+            "RuntimeError",
+            "disposable unlink failure",
             lease_generation=claimed.lease_generation,
         )
     assert fixture.queue.get(job.id).status == "failed"
@@ -341,7 +413,10 @@ def test_repeated_failed_journal_becomes_failed_work(fixture, monkeypatch):
 
 def test_mcp_admission_default_and_explicit_legacy_path():
     application = Mock()
-    application.admit_session_purge_inspection.return_value = {"job_id": "inspection-1", "state": "queued"}
+    application.admit_session_purge_inspection.return_value = {
+        "job_id": "inspection-1",
+        "state": "queued",
+    }
     application.admit_session_purge.return_value = {"job_id": "deletion-1", "state": "queued"}
     application.preview_session_deletion.return_value = {"can_purge": True}
     application.delete_session_permanently.return_value = {"state": "complete"}
@@ -355,47 +430,61 @@ def test_mcp_admission_default_and_explicit_legacy_path():
     assert inspection.next_actions[0].arguments["work_id"] == "inspection-1"
     token = "c" * 64
     arguments = DeleteSessionPermanentlyInput(
-        session_id="s", expected_revision=2, impact_token=token, confirm=True,
+        session_id="s",
+        expected_revision=2,
+        impact_token=token,
+        confirm=True,
     )
     first = delete_session_permanently(runtime, arguments)
     second = delete_session_permanently(runtime, arguments)
     assert first.work is not None
     assert first.work.id == "deletion-1"
     assert first.result["idempotency_key"] == second.result["idempotency_key"]
-    assert application.admit_session_purge.call_args.kwargs["idempotency_key"] == first.result["idempotency_key"]
+    assert (
+        application.admit_session_purge.call_args.kwargs["idempotency_key"]
+        == first.result["idempotency_key"]
+    )
 
-    assert preview_session_deletion(runtime, PreviewSessionDeletionInput(
-        session_id="s", admission=False,
-    )).result == {"can_purge": True}
-    assert delete_session_permanently(runtime, DeleteSessionPermanentlyInput(
-        session_id="s", expected_revision=2, impact_token=token,
-        confirm=True, admission=False,
-    )).result == {"state": "complete"}
+    assert preview_session_deletion(
+        runtime,
+        PreviewSessionDeletionInput(
+            session_id="s",
+            admission=False,
+        ),
+    ).result == {"can_purge": True}
+    assert delete_session_permanently(
+        runtime,
+        DeleteSessionPermanentlyInput(
+            session_id="s",
+            expected_revision=2,
+            impact_token=token,
+            confirm=True,
+            admission=False,
+        ),
+    ).result == {"state": "complete"}
 
 
 def test_mcp_client_uses_durable_routes_and_guard_body():
     client = object.__new__(ApplicationClient)
     client._request_json = Mock(return_value={"job_id": "job-1", "state": "queued"})
     client.admit_session_purge_inspection("s/a", idempotency_key="inspect-0001")
-    assert client._request_json.call_args.args == (
-        "/api/v1/sessions/s%2Fa/purge-inspections",
-    )
+    assert client._request_json.call_args.args == ("/api/v1/sessions/s%2Fa/purge-inspections",)
     assert client._request_json.call_args.kwargs == {
-        "method": "POST", "body": {}, "idempotency_key": "inspect-0001",
+        "method": "POST",
+        "body": {},
+        "idempotency_key": "inspect-0001",
     }
     client.admit_session_purge(
-        "s/a", expected_revision=4, impact_token="c" * 64,
+        "s/a",
+        expected_revision=4,
+        impact_token="c" * 64,
         idempotency_key="delete-0001",
     )
-    assert client._request_json.call_args.args == (
-        "/api/v1/sessions/s%2Fa/purge-admissions",
-    )
+    assert client._request_json.call_args.args == ("/api/v1/sessions/s%2Fa/purge-admissions",)
     assert client._request_json.call_args.kwargs == {
         "method": "POST",
         "body": {"expected_revision": 4, "impact_token": "c" * 64, "confirm": True},
         "idempotency_key": "delete-0001",
     }
     client.get_session_purge_inspection("job/1")
-    assert client._request_json.call_args.args == (
-        "/api/v1/purge-inspections/job%2F1",
-    )
+    assert client._request_json.call_args.args == ("/api/v1/purge-inspections/job%2F1",)

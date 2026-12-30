@@ -77,13 +77,19 @@ class ManagerAutomationApiTests(unittest.TestCase):
 
     @staticmethod
     def _pkce():
-        verifier = base64.urlsafe_b64encode(
-            hashlib.sha256(uuid.uuid4().bytes).digest()
-            + hashlib.sha256(uuid.uuid4().bytes).digest()
-        ).rstrip(b"=").decode("ascii")
-        challenge = base64.urlsafe_b64encode(
-            hashlib.sha256(verifier.encode("ascii")).digest()
-        ).rstrip(b"=").decode("ascii")
+        verifier = (
+            base64.urlsafe_b64encode(
+                hashlib.sha256(uuid.uuid4().bytes).digest()
+                + hashlib.sha256(uuid.uuid4().bytes).digest()
+            )
+            .rstrip(b"=")
+            .decode("ascii")
+        )
+        challenge = (
+            base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest())
+            .rstrip(b"=")
+            .decode("ascii")
+        )
         return verifier, challenge
 
     def _authorize(self, *, scopes=("manager.read",)):
@@ -98,9 +104,7 @@ class ManagerAutomationApiTests(unittest.TestCase):
                 "client_name": "Pandrator MCP test",
                 "subject": "owner",
                 "application_instance_id": str(uuid.uuid4()),
-                "canonical_application_origin": (
-                    "https://pandrator.example"
-                ),
+                "canonical_application_origin": ("https://pandrator.example"),
                 "canonical_recovery_origin": "https://setup.example",
                 "scope": " ".join(scopes),
                 "expires_in_seconds": "3600",
@@ -247,16 +251,8 @@ class ManagerAutomationApiTests(unittest.TestCase):
             ).status_code,
         )
 
-        database_files = list(
-            self.application.context.layout.state.glob(
-                "manager.sqlite3*"
-            )
-        )
-        persisted = b"".join(
-            path.read_bytes()
-            for path in database_files
-            if path.is_file()
-        )
+        database_files = list(self.application.context.layout.state.glob("manager.sqlite3*"))
+        persisted = b"".join(path.read_bytes() for path in database_files if path.is_file())
         self.assertNotIn(access_token.encode("utf-8"), persisted)
 
     def test_openapi_distinguishes_local_browser_and_automation_authority(
@@ -279,9 +275,7 @@ class ManagerAutomationApiTests(unittest.TestCase):
         )
         self.assertEqual(
             "/v1/automation/authorize",
-            schemes["managerAutomationBearer"]["flows"][
-                "authorizationCode"
-            ]["authorizationUrl"],
+            schemes["managerAutomationBearer"]["flows"]["authorizationCode"]["authorizationUrl"],
         )
         self.assertNotIn(
             "security",

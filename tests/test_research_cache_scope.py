@@ -19,13 +19,20 @@ from sqlalchemy import select
 
 from pandrator.runtime import DataPaths
 from pandrator.web.accounts.identity import initial_personal_workspace
-from pandrator.web.database import Database, sqlite_url
-from pandrator.web.job_identity import job_ownership
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import Job, Project, ResearchCacheEntry, SessionRecord, Workspace, utcnow
+from pandrator.web.db.database import Database, sqlite_url
+from pandrator.web.db.models import (
+    Job,
+    Project,
+    ResearchCacheEntry,
+    SessionRecord,
+    Workspace,
+    utcnow,
+)
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.ownership.job_identity import job_ownership
 from pandrator.web.projects.identity import delete_empty_project
-from pandrator.web.sessions import SessionService
-from pandrator.web.web_research import PersistentResearchCache
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.sources.web_research import PersistentResearchCache
 from tests.web_test_support import prepare_web_test_data_root
 
 PAYLOAD = {"query": "A private synthetic project query", "limit": 3}
@@ -33,7 +40,9 @@ PAYLOAD = {"query": "A private synthetic project query", "limit": 3}
 
 def _use_legacy_schema(database: Database, revision: str) -> None:
     config = Config()
-    config.set_main_option("script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations"))
+    config.set_main_option(
+        "script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations")
+    )
     config.set_main_option("sqlalchemy.url", sqlite_url(database.path))
     command.downgrade(config, revision)
 

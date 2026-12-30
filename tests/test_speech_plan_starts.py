@@ -9,16 +9,16 @@ from unittest.mock import patch
 from pydub import AudioSegment
 from sqlalchemy import select
 
-from pandrator.web import models as m
-from pandrator.web import plan_blocks
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.jobs import Worker
-from pandrator.web.pronunciations import PronunciationLibrary, ReviewedPronunciationCache
-from pandrator.web.speech_plan_audio_reuse import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db import models as m
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.plans.speech_plan_audio_reuse import (
     inherit_rebuilt_plan_audio,
     take_speaks_block_text,
 )
+from pandrator.web.voices.pronunciations import PronunciationLibrary, ReviewedPronunciationCache
 
 
 class SpeechPlanStartsTests(unittest.TestCase):
@@ -26,16 +26,12 @@ class SpeechPlanStartsTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         bootstrap = BootstrapTokenStore()
-        app = create_app(
-            data_root=self.temporary.name, testing=True, bootstrap_tokens=bootstrap
-        )
+        app = create_app(data_root=self.temporary.name, testing=True, bootstrap_tokens=bootstrap)
         self.services = app.extensions["pandrator"]
         self.addCleanup(self.services["database"].dispose)
         self.client = app.test_client()
         token = bootstrap.issue()
-        csrf = self.client.post(
-            "/api/v1/auth/bootstrap", json={"token": token}
-        ).get_json()
+        csrf = self.client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()
         self.headers = {"X-CSRF-Token": csrf["csrf_token"]}
         created = self.client.post(
             "/api/v1/sessions",
@@ -81,9 +77,7 @@ class SpeechPlanStartsTests(unittest.TestCase):
             payload["speech_plan_revision_id"] = self.active_revision_id()
         if run_override is not None:
             payload["run_override"] = run_override
-        route = (
-            "generation-admissions" if via_admission else "generation-runs"
-        )
+        route = "generation-admissions" if via_admission else "generation-runs"
         response = self.client.post(
             f"/api/v1/sessions/{self.session_id}/{route}",
             json=payload,
@@ -100,8 +94,9 @@ class SpeechPlanStartsTests(unittest.TestCase):
         with patch.object(
             handlers.tts_providers,
             "synthesize",
-            side_effect=lambda text, *_a, **_k: spoken.append(text)
-            or AudioSegment.silent(duration=25),
+            side_effect=lambda text, *_a, **_k: (
+                spoken.append(text) or AudioSegment.silent(duration=25)
+            ),
         ):
             while worker.run_once():
                 pass
@@ -206,11 +201,13 @@ class SpeechPlanStartsTests(unittest.TestCase):
             # block with the same words, forcing inheritance to judge the take.
             new_id, _ = broadcaster._store_generation_plan(
                 self.session_id,
-                [{
-                    "text": text,
-                    "language": "en",
-                    "paragraph_break_after": self.rebuild_count % 2 == 1,
-                }],
+                [
+                    {
+                        "text": text,
+                        "language": "en",
+                        "paragraph_break_after": self.rebuild_count % 2 == 1,
+                    }
+                ],
                 settings={"service": "XTTS", "voice": "fixture"},
                 force_new=True,
             )
@@ -236,9 +233,7 @@ class SpeechPlanStartsTests(unittest.TestCase):
             take = session.scalar(select(m.AudioTake))
             self.assertIsNotNone(take)
             artifact = session.get(m.Artifact, take.artifact_id)
-            self.assertEqual(
-                "shivawn paid the bill.", artifact.metadata_json["synthesized_text"]
-            )
+            self.assertEqual("shivawn paid the bill.", artifact.metadata_json["synthesized_text"])
             self.assertNotIn("pronunciation_entries", artifact.metadata_json)
         reuse = self._rebuilt_plan_reuse()
         self.assertEqual(1, reuse["reused_audio_count"])
@@ -282,10 +277,12 @@ class SpeechPlanStartsTests(unittest.TestCase):
     def _speak_two_passages(self) -> list[str]:
         plan = self.client.post(
             f"/api/v1/sessions/{self.session_id}/generation-plan",
-            json={"segments": [
-                {"text": "Siobhan paid the bill.", "language": "en"},
-                {"text": "The waiter thanked her.", "language": "en"},
-            ]},
+            json={
+                "segments": [
+                    {"text": "Siobhan paid the bill.", "language": "en"},
+                    {"text": "The waiter thanked her.", "language": "en"},
+                ]
+            },
             headers=self.headers,
         )
         self.assertEqual(201, plan.status_code, plan.get_json())
@@ -322,6 +319,15 @@ class SpeechPlanStartsTests(unittest.TestCase):
         self.assertEqual(202, response.status_code, response.get_json())
         return self.drain_jobs()
 
+    def _active_version(self) -> dict:
+        """The version in use, with the counts that only a single version is asked for."""
+        address = f"/api/v1/sessions/{self.session_id}/generation-plan/revisions"
+        history = self.client.get(address, headers=self.headers).get_json()
+        detail = self.client.get(
+            f"{address}/{history['active_revision_id']}", headers=self.headers
+        ).get_json()
+        return detail["revision"]
+
     def test_a_pronunciation_offers_exactly_the_passages_with_the_word(self):
         self.assertEqual(
             ["Siobhan paid the bill.", "The waiter thanked her."], self._speak_two_passages()
@@ -333,10 +339,7 @@ class SpeechPlanStartsTests(unittest.TestCase):
         self.assertEqual(1, preview["generate_count"])
         self.assertEqual(1, preview["reasons"]["pronunciation_changed"])
         self.assertEqual(["pronunciation_changed", "reusable"], self._reuse_reasons())
-        history = self.client.get(
-            f"/api/v1/sessions/{self.session_id}/generation-plan/revisions", headers=self.headers
-        ).get_json()
-        active = next(item for item in history["items"] if item["is_active"])
+        active = self._active_version()
         self.assertEqual(1, active["pronunciation_changed_segment_count"])
         self.assertEqual(0, active["identity_unknown_segment_count"])
         self.assertEqual(["shivawn paid the bill."], self._speak_what_changed())
@@ -402,16 +405,11 @@ class SpeechPlanStartsTests(unittest.TestCase):
         PronunciationLibrary(self.services["database"]).update(
             entry["id"], entry["revision"], {"phonetic": "shevon"}
         )
-        history = self.client.get(
-            f"/api/v1/sessions/{self.session_id}/generation-plan/revisions",
-            query_string={"generation_run_id": run_id},
-            headers=self.headers,
-        ).get_json()
-        active = next(item for item in history["items"] if item["is_active"])
+        active = self._active_version()
         self.assertEqual(1, active["pronunciation_changed_segment_count"], active)
 
     def test_recordings_from_before_the_marks_stay_current(self):
-        from pandrator.web.pronunciation_marks import MARK_KEY
+        from pandrator.web.plans.pronunciation_marks import MARK_KEY
 
         self._speak_two_passages()
         with self.services["database"].immediate_session() as session:
@@ -458,7 +456,7 @@ class SpeechPlanStartsTests(unittest.TestCase):
         self.assertEqual(1, self._changed()["reasons"]["pronunciation_changed"])
 
     def test_model_rewritten_take_is_not_reused_after_optimisation_is_off(self):
-        from pandrator.web.tts_optimization import OptimizationUsage
+        from pandrator.web.providers.tts_optimization import OptimizationUsage
 
         self.patch_settings("text", {"llm_tts_optimization": True})
         handlers = self.services["workflow_handlers"]
@@ -473,10 +471,10 @@ class SpeechPlanStartsTests(unittest.TestCase):
             return ["Shivawn paid a bill."], OptimizationUsage()
 
         with (
-            patch.object(
-                handlers, "_with_database_llm_settings", return_value=fake_settings
+            patch.object(handlers, "_with_database_llm_settings", return_value=fake_settings),
+            patch(
+                "pandrator.web.providers.tts_optimization.optimize_texts", side_effect=fake_optimize
             ),
-            patch("pandrator.web.tts_optimization.optimize_texts", side_effect=fake_optimize),
         ):
             self.start(with_revision=True, via_admission=True)
             spoken = self.drain_jobs()
@@ -511,9 +509,7 @@ class SpeechPlanStartsTests(unittest.TestCase):
             json={
                 "operation": "regenerate",
                 "segment_ids": [rows[0]["id"]],
-                "selected_segment_override": {
-                    "tts": {"service": "Kokoro", "voice": "af_heart"}
-                },
+                "selected_segment_override": {"tts": {"service": "Kokoro", "voice": "af_heart"}},
             },
             headers={**self.headers, "Idempotency-Key": "alternate-key-0001"},
         )
@@ -521,8 +517,8 @@ class SpeechPlanStartsTests(unittest.TestCase):
         spoken = self.drain_jobs()
         self.assertTrue(any("shevon" in text for text in spoken), spoken)
 
-        from pandrator.web.projects.copy_audio import audio_metadata
-        from pandrator.web.pronunciation_marks import PronunciationMarks
+        from pandrator.web.plans.pronunciation_marks import PronunciationMarks
+        from pandrator.web.project_copy.copy_audio import audio_metadata
 
         with self.services["database"].session() as session:
             block = plan_blocks.block_by_id(session, rows[0]["id"])
@@ -544,16 +540,14 @@ class SpeechPlanStartsTests(unittest.TestCase):
                     cache=ReviewedPronunciationCache(session, session_id=self.session_id),
                 )
             )
-            marks = PronunciationMarks(
-                session, block.plan_revision_id, full_run_settings
-            )
+            marks = PronunciationMarks(session, block.plan_revision_id, full_run_settings)
             self.assertFalse(marks.changed(block, metadata))
             # A project with such a take can still be copied.
             audio_metadata(metadata, metadata["synthesized_text"])
 
     def _two_block_run_with_a_model(self):
         """Stand-ins for a model that rewrites each block as its unit ends."""
-        from pandrator.web.tts_optimization import OptimizationUsage
+        from pandrator.web.providers.tts_optimization import OptimizationUsage
 
         self.patch_settings("text", {"llm_tts_optimization": True})
         handlers = self.services["workflow_handlers"]
@@ -590,7 +584,7 @@ class SpeechPlanStartsTests(unittest.TestCase):
                     "tts_optimization_model": "local/test",
                 },
             ),
-            patch("pandrator.web.tts_optimization.optimize_texts", side_effect=rewrite),
+            patch("pandrator.web.providers.tts_optimization.optimize_texts", side_effect=rewrite),
         ):
             target.start()
             self.addCleanup(target.stop)
@@ -720,8 +714,8 @@ def _dictionary_statements_for_reuse(block_count: int) -> tuple[int, int]:
     """Reuse takes for ``block_count`` blocks and count dictionary reads."""
     from sqlalchemy import event
 
-    from pandrator.web import plan_blocks
-    from pandrator.web.generation_audio_identity import (
+    from pandrator.web.cast import plan_blocks
+    from pandrator.web.plans.generation_audio_identity import (
         IDENTITY_KEY,
         identity_for_storage,
         plan_audio_identities,
@@ -730,9 +724,7 @@ def _dictionary_statements_for_reuse(block_count: int) -> tuple[int, int]:
     temporary = tempfile.TemporaryDirectory()
     try:
         bootstrap = BootstrapTokenStore()
-        app = create_app(
-            data_root=temporary.name, testing=True, bootstrap_tokens=bootstrap
-        )
+        app = create_app(data_root=temporary.name, testing=True, bootstrap_tokens=bootstrap)
         services = app.extensions["pandrator"]
         database = services["database"]
         try:
@@ -765,11 +757,14 @@ def _dictionary_statements_for_reuse(block_count: int) -> tuple[int, int]:
                     f"/api/v1/sessions/{session_id}/settings/{section}",
                     headers=headers,
                 ).get_json()
-                assert client.patch(
-                    f"/api/v1/sessions/{session_id}/settings/{section}",
-                    json={"value": value},
-                    headers={**headers, "If-Match": f'"{current.get("revision", 0)}"'},
-                ).status_code == 200
+                assert (
+                    client.patch(
+                        f"/api/v1/sessions/{session_id}/settings/{section}",
+                        json={"value": value},
+                        headers={**headers, "If-Match": f'"{current.get("revision", 0)}"'},
+                    ).status_code
+                    == 200
+                )
             handlers = services["workflow_handlers"]
             records = [
                 {"text": f"word{index:04d} is here.", "language": "en"}
@@ -783,9 +778,7 @@ def _dictionary_statements_for_reuse(block_count: int) -> tuple[int, int]:
             AudioSegment.silent(duration=25).export(audio_path, format="wav")
             with database.session() as session:
                 record = session.get(m.SessionRecord, session_id)
-                snapshot, _ = services["workspace_settings"].resolve_in_session(
-                    session, session_id
-                )
+                snapshot, _ = services["workspace_settings"].resolve_in_session(session, session_id)
                 identities = plan_audio_identities(session, source_id, snapshot)
                 run = m.GenerationRun(
                     session_id=session_id,
@@ -799,7 +792,9 @@ def _dictionary_statements_for_reuse(block_count: int) -> tuple[int, int]:
                 session.add(run)
                 session.flush()
                 for segment_id, record in zip(segment_ids, records, strict=True):
-                    plan_blocks.block_in_revision(session, source_id, segment_id).status = "completed"
+                    plan_blocks.block_in_revision(
+                        session, source_id, segment_id
+                    ).status = "completed"
                     metadata = {
                         "kind": "tts",
                         "source_text": record["text"],
@@ -847,9 +842,7 @@ def _dictionary_statements_for_reuse(block_count: int) -> tuple[int, int]:
 
                 event.listen(database.engine, "before_cursor_execute", before_cursor)
                 try:
-                    receipt = inherit_rebuilt_plan_audio(
-                        session, source_id, target_id, snapshot
-                    )
+                    receipt = inherit_rebuilt_plan_audio(session, source_id, target_id, snapshot)
                 finally:
                     event.remove(database.engine, "before_cursor_execute", before_cursor)
                 return receipt["reused_audio_count"], len(dictionary_reads)

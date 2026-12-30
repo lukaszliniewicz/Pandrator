@@ -63,9 +63,7 @@ def plan_pieces(speech: list[Span], rule: PieceRule, audio_path: Path | None = N
         else:
             groups.append([span])
     pieces = [piece for group in groups for piece in _cut(group, rule.longest_seconds)]
-    return [
-        part for piece in pieces for part in _cut_without_pause(piece, rule, audio_path)
-    ]
+    return [part for piece in pieces for part in _cut_without_pause(piece, rule, audio_path)]
 
 
 def _cut(group: list[Span], longest: float) -> list[Span]:

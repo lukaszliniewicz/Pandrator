@@ -11,10 +11,9 @@ from jsonschema import Draft202012Validator
 from mcp import Client
 from sqlalchemy import select
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.jobs import Worker
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     Artifact,
     Document,
     DocumentRevision,
@@ -26,7 +25,8 @@ from pandrator.web.models import (
     TranslationProject,
     TranslationProjectBranch,
 )
-from pandrator.web.multilingual_setup import MultilingualSetup
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.languages.multilingual_setup import MultilingualSetup
 from pandrator_mcp.clients.application import ApplicationClient
 from pandrator_mcp.context import build_runtime
 from pandrator_mcp.errors import PandratorMcpError
@@ -42,7 +42,9 @@ def case():
         tokens = BootstrapTokenStore()
         app = create_app(data_root=root, testing=True, bootstrap_tokens=tokens)
         client = app.test_client()
-        csrf = client.post("/api/v1/auth/bootstrap", json={"token": tokens.issue()}).get_json()["csrf_token"]
+        csrf = client.post("/api/v1/auth/bootstrap", json={"token": tokens.issue()}).get_json()[
+            "csrf_token"
+        ]
         services = app.extensions["pandrator"]
         yield client, {"X-CSRF-Token": csrf}, services
         services["database"].dispose()
@@ -50,13 +52,17 @@ def case():
 
 def _source(client, headers, *, setup=None, name="Languages", **extra):
     body = {
-        "name": name, "workflow_kind": "subtitles", "source_language": "auto",
+        "name": name,
+        "workflow_kind": "subtitles",
+        "source_language": "auto",
         "included_stages": ["transcribe", "correct", "translate", "generate_audio", "export"],
         **extra,
     }
     if setup is not None:
         body["multilingual_setup"] = setup
-    response = client.post("/api/v1/sessions", json=body, headers={**headers, "Idempotency-Key": f"create-{name}-key"})
+    response = client.post(
+        "/api/v1/sessions", json=body, headers={**headers, "Idempotency-Key": f"create-{name}-key"}
+    )
     return response
 
 
@@ -68,14 +74,18 @@ def _reviewed_correction(services, session_id: str, *, language="en", reviewed=T
     directory.mkdir(parents=True, exist_ok=True)
     file = directory / "correction.srt"
     file.write_text("1\n00:00:00,000 --> 00:00:01,000\nHello.\n", encoding="utf-8")
-    checkpoint = artifacts.register(file, kind="srt", role="correction", session_id=session_id, metadata={"language": language})
+    checkpoint = artifacts.register(
+        file, kind="srt", role="correction", session_id=session_id, metadata={"language": language}
+    )
     with database.session() as db:
         document = Document(session_id=session_id, stage="correction", language=language)
         db.add(document)
         db.flush()
         revision = DocumentRevision(
-            document_id=document.id, revision_number=1,
-            content_hash=checkpoint.content_hash, reviewed=reviewed,
+            document_id=document.id,
+            revision_number=1,
+            content_hash=checkpoint.content_hash,
+            reviewed=reviewed,
         )
         db.add(revision)
         db.flush()
@@ -111,7 +121,10 @@ def test_create_validation_persists_deferred_plan_without_jobs(case):
 def test_create_setup_without_correction_keeps_transcription_and_source_inputs(case):
     client, headers, services = case
     response = _source(
-        client, headers, name="OptionalCorrection", source_language="en",
+        client,
+        headers,
+        name="OptionalCorrection",
+        source_language="en",
         included_stages=["transcribe", "translate", "generate_audio", "export"],
         setup={"target_languages": ["ja"]},
     )
@@ -129,22 +142,33 @@ def test_create_setup_without_correction_keeps_transcription_and_source_inputs(c
         assert db.scalars(select(Job).where(Job.session_id == created["id"])).all() == []
 
 
-@pytest.mark.parametrize("change", [
-    {"workflow_kind": "audiobook"},
-    {"target_language": "fr"},
-    {"source_language": "pl"},
-    {"multilingual_setup": {"target_languages": ["pl", "PL"]}},
-    {"multilingual_setup": {"target_languages": ["auto"]}},
-])
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"workflow_kind": "audiobook"},
+        {"target_language": "fr"},
+        {"source_language": "pl"},
+        {"multilingual_setup": {"target_languages": ["pl", "PL"]}},
+        {"multilingual_setup": {"target_languages": ["auto"]}},
+    ],
+)
 def test_invalid_create_does_not_replace_existing(case, change):
     client, headers, services = case
     original = _source(client, headers, name="Same").get_json()
     body = {
-        "name": "Same", "workflow_kind": "subtitles", "source_language": "en",
-        "included_stages": ["correct"], "overwrite_session_id": original["id"],
-        "multilingual_setup": {"target_languages": ["pl"]}, **change,
+        "name": "Same",
+        "workflow_kind": "subtitles",
+        "source_language": "en",
+        "included_stages": ["correct"],
+        "overwrite_session_id": original["id"],
+        "multilingual_setup": {"target_languages": ["pl"]},
+        **change,
     }
-    response = client.post("/api/v1/sessions", json=body, headers={**headers, "Idempotency-Key": "invalid-replacement-key"})
+    response = client.post(
+        "/api/v1/sessions",
+        json=body,
+        headers={**headers, "Idempotency-Key": "invalid-replacement-key"},
+    )
     assert response.status_code == 422, response.get_json()
     with services["database"].session() as db:
         assert db.get(SessionRecord, original["id"]).trashed_at is None
@@ -156,30 +180,45 @@ def test_update_revision_disable_and_project_guard(case):
     source = _source(client, headers, name="Update").get_json()
     url = f"/api/v1/sessions/{source['id']}"
     setup = {"target_languages": ["pl"]}
-    changed = client.patch(url, json={"multilingual_setup": setup}, headers={**headers, "If-Match": "1"})
+    changed = client.patch(
+        url, json={"multilingual_setup": setup}, headers={**headers, "If-Match": "1"}
+    )
     assert changed.status_code == 200, changed.get_json()
-    stale = client.patch(url, json={"multilingual_setup": None}, headers={**headers, "If-Match": "1"})
+    stale = client.patch(
+        url, json={"multilingual_setup": None}, headers={**headers, "If-Match": "1"}
+    )
     assert stale.status_code == 409
-    disabled = client.patch(url, json={"multilingual_setup": None}, headers={**headers, "If-Match": "2"})
+    disabled = client.patch(
+        url, json={"multilingual_setup": None}, headers={**headers, "If-Match": "2"}
+    )
     assert disabled.status_code == 200
     with services["database"].session() as db:
         assert db.get(SessionSetting, (source["id"], "multilingual_setup")) is None
     # An active project source cannot alter its saved plan.
-    added = client.patch(url, json={"multilingual_setup": setup}, headers={**headers, "If-Match": "3"})
+    added = client.patch(
+        url, json={"multilingual_setup": setup}, headers={**headers, "If-Match": "3"}
+    )
     checkpoint = _reviewed_correction(services, source["id"])
     project = client.post(
         f"{url}/translation-project",
-        json={"checkpoint_artifact_id": checkpoint.id, "expected_revision": added.get_json()["revision"]},
+        json={
+            "checkpoint_artifact_id": checkpoint.id,
+            "expected_revision": added.get_json()["revision"],
+        },
         headers={**headers, "Idempotency-Key": "project-guard-key"},
     )
     assert project.status_code == 200, project.get_json()
-    guarded = client.patch(url, json={"multilingual_setup": None}, headers={**headers, "If-Match": "4"})
+    guarded = client.patch(
+        url, json={"multilingual_setup": None}, headers={**headers, "If-Match": "4"}
+    )
     assert guarded.status_code in {409, 422}
 
 
 def test_update_revalidates_effective_source_before_mutation(case):
     client, headers, services = case
-    source = _source(client, headers, name="Effective", setup={"target_languages": ["pl"]}).get_json()
+    source = _source(
+        client, headers, name="Effective", setup={"target_languages": ["pl"]}
+    ).get_json()
     url = f"/api/v1/sessions/{source['id']}"
     for change in (
         {"workflow_kind": "audiobook"},
@@ -199,37 +238,51 @@ def test_update_revalidates_effective_source_before_mutation(case):
 
 def test_standalone_fork_does_not_inherit_source_plan(case):
     client, headers, services = case
-    source = _source(client, headers, name="Standalone", setup={"target_languages": ["pl"]}).get_json()
+    source = _source(
+        client, headers, name="Standalone", setup={"target_languages": ["pl"]}
+    ).get_json()
     checkpoint = _reviewed_correction(services, source["id"])
     response = client.post(
         f"/api/v1/sessions/{source['id']}/forks",
-        json={"checkpoint_artifact_id": checkpoint.id,
-              "expected_revision": source["revision"], "name": "Standalone child"},
+        json={
+            "checkpoint_artifact_id": checkpoint.id,
+            "expected_revision": source["revision"],
+            "name": "Standalone child",
+        },
         headers={**headers, "Idempotency-Key": "standalone-fork-key"},
     )
     assert response.status_code == 201, response.get_json()
     sid = response.get_json()["id"]
     with services["database"].session() as db:
         assert db.get(SessionSetting, (sid, "multilingual_setup")) is None
-    assert client.get(f"/api/v1/sessions/{sid}/translation-project").get_json()[
-        "setup_state"] == "none"
+    assert (
+        client.get(f"/api/v1/sessions/{sid}/translation-project").get_json()["setup_state"]
+        == "none"
+    )
 
 
 @pytest.mark.parametrize("carry", [False, True])
 def test_planned_branches_apply_saved_subtitle_mode(case, carry):
     client, headers, services = case
-    source = _source(client, headers, setup={
-        "target_languages": ["ja"], "carry_source_subtitle_settings": carry,
-    }).get_json()
-    custom = {"language_defaults": False, "max_chars_per_line": 42,
-              "max_cps": 15, "max_lines": 1}
+    source = _source(
+        client,
+        headers,
+        setup={
+            "target_languages": ["ja"],
+            "carry_source_subtitle_settings": carry,
+        },
+    ).get_json()
+    custom = {"language_defaults": False, "max_chars_per_line": 42, "max_cps": 15, "max_lines": 1}
     with services["database"].session() as db:
         db.add(SessionSetting(session_id=source["id"], section="subtitles", value_json=custom))
     checkpoint = _reviewed_correction(services, source["id"])
     response = client.post(
         f"/api/v1/sessions/{source['id']}/translation-project",
-        json={"checkpoint_artifact_id": checkpoint.id,
-              "expected_revision": source["revision"], "create_planned_branches": True},
+        json={
+            "checkpoint_artifact_id": checkpoint.id,
+            "expected_revision": source["revision"],
+            "create_planned_branches": True,
+        },
         headers={**headers, "Idempotency-Key": f"subtitle-mode-{carry}"},
     )
     assert response.status_code == 200, response.get_json()
@@ -246,8 +299,14 @@ def test_planned_branches_apply_saved_subtitle_mode(case, carry):
 
 def test_readiness_and_atomic_planned_branches(case):
     client, headers, services = case
-    setup = {"target_languages": ["pl", "de"], "generate_voiceover": False, "keep_source_subtitles": True}
-    source = _source(client, headers, setup=setup, name="Planned", workflow_kind="media_edit").get_json()
+    setup = {
+        "target_languages": ["pl", "de"],
+        "generate_voiceover": False,
+        "keep_source_subtitles": True,
+    }
+    source = _source(
+        client, headers, setup=setup, name="Planned", workflow_kind="media_edit"
+    ).get_json()
     url = f"/api/v1/sessions/{source['id']}/translation-project"
     unreviewed = _reviewed_correction(services, source["id"], reviewed=False)
     ready = client.get(url).get_json()
@@ -266,7 +325,11 @@ def test_readiness_and_atomic_planned_branches(case):
     assert ready["setup_state"] == "ready"
     assert ready["setup_blocked_reason"] is None
     assert ready["correction_checkpoint_artifact_id"] == unreviewed.id
-    payload = {"checkpoint_artifact_id": unreviewed.id, "expected_revision": source["revision"], "create_planned_branches": True}
+    payload = {
+        "checkpoint_artifact_id": unreviewed.id,
+        "expected_revision": source["revision"],
+        "create_planned_branches": True,
+    }
     write_headers = {**headers, "Idempotency-Key": "planned-project-key"}
     response = client.post(url, json=payload, headers=write_headers)
     assert response.status_code == 200, response.get_json()
@@ -274,11 +337,15 @@ def test_readiness_and_atomic_planned_branches(case):
     branches = response.get_json()["project"]["branches"]
     assert [branch["target_language"] for branch in branches] == ["pl", "de"]
     assert all(branch["workflow_kind"] == "subtitles" for branch in branches)
-    assert client.post(url, json=payload, headers=write_headers).headers["Idempotency-Replayed"] == "true"
+    assert (
+        client.post(url, json=payload, headers=write_headers).headers["Idempotency-Replayed"]
+        == "true"
+    )
     assert client.get(url).get_json()["setup_state"] == "active"
     branch_url = f"/api/v1/sessions/{branches[0]['session_id']}"
     change_branch = client.patch(
-        branch_url, json={"multilingual_setup": None},
+        branch_url,
+        json={"multilingual_setup": None},
         headers={**headers, "If-Match": "1"},
     )
     assert change_branch.status_code in {409, 422}
@@ -289,7 +356,10 @@ def test_readiness_and_atomic_planned_branches(case):
             record = db.get(SessionRecord, sid)
             assert record.included_stages_json == ["translate", "export"]
             assert db.get(SessionSetting, (sid, "multilingual_setup")) is None
-            assert db.get(SessionSetting, (sid, "translation")).value_json["target_language"] == language
+            assert (
+                db.get(SessionSetting, (sid, "translation")).value_json["target_language"]
+                == language
+            )
             for section in ("tts", "output"):
                 assert db.get(SessionSetting, (sid, section)).value_json["language"] == language
             output = db.get(SessionSetting, (sid, "output")).value_json
@@ -311,7 +381,8 @@ def test_readiness_and_atomic_planned_branches(case):
                 assert settings.get_json()["effective"]["language"] == language
             resolved = client.post(
                 f"/api/v1/sessions/{sid}/settings/resolve",
-                json={"sections": ["tts", "output"]}, headers=headers,
+                json={"sections": ["tts", "output"]},
+                headers=headers,
             )
             assert resolved.status_code == 200, resolved.get_json()
             assert resolved.get_json()["value"]["tts"]["language"] == language
@@ -320,7 +391,9 @@ def test_readiness_and_atomic_planned_branches(case):
 
 def test_planned_second_fork_failure_rolls_back_project_and_files(case):
     client, headers, services = case
-    source = _source(client, headers, setup={"target_languages": ["pl", "de"]}, name="Rollback").get_json()
+    source = _source(
+        client, headers, setup={"target_languages": ["pl", "de"]}, name="Rollback"
+    ).get_json()
     checkpoint = _reviewed_correction(services, source["id"])
     before = {p.name for p in services["paths"].sessions.iterdir()}
     forks = services["session_forks"]
@@ -337,7 +410,11 @@ def test_planned_second_fork_failure_rolls_back_project_and_files(case):
     with patch.object(forks, "fork_in_session", side_effect=fail_second):
         response = client.post(
             f"/api/v1/sessions/{source['id']}/translation-project",
-            json={"checkpoint_artifact_id": checkpoint.id, "expected_revision": source["revision"], "create_planned_branches": True},
+            json={
+                "checkpoint_artifact_id": checkpoint.id,
+                "expected_revision": source["revision"],
+                "create_planned_branches": True,
+            },
             headers={**headers, "Idempotency-Key": "planned-failure-key"},
         )
     assert response.status_code == 422, response.get_json()
@@ -357,8 +434,10 @@ def test_setup_dto_is_strict():
 def test_voiceover_create_setup_seeds_correction_only_outcome(case):
     client, headers, services = case
     response = _source(
-        client, headers,
-        name="NativeVoiceoverSource", workflow_kind="voiceover",
+        client,
+        headers,
+        name="NativeVoiceoverSource",
+        workflow_kind="voiceover",
         setup={"target_languages": ["fr"], "generate_voiceover": True},
     )
     assert response.status_code == 201, response.get_json()
@@ -403,7 +482,9 @@ def test_enabling_existing_voiceover_reconciles_outcome_once(case, saved_outcome
     assert updated["revision"] == initial["revision"] + 1
     with services["database"].session() as db:
         assert db.get(OutcomePlan, sid).revision == updated["revision"]
-        history = db.scalars(select(OutcomePlanHistory).where(OutcomePlanHistory.session_id == sid)).all()
+        history = db.scalars(
+            select(OutcomePlanHistory).where(OutcomePlanHistory.session_id == sid)
+        ).all()
         assert len(history) == int(saved_outcome)
         if saved_outcome:
             assert history[0].value_json["deliverables"]["voiceover"] is True
@@ -414,8 +495,10 @@ def test_enabling_existing_voiceover_reconciles_outcome_once(case, saved_outcome
     )
     assert preferences.status_code == 200, preferences.get_json()
     assert preferences.get_json()["revision"] == 3
-    assert client.get(f"/api/v1/sessions/{sid}/outcome-plan").get_json()[
-        "revision"] == updated["revision"]
+    assert (
+        client.get(f"/api/v1/sessions/{sid}/outcome-plan").get_json()["revision"]
+        == updated["revision"]
+    )
 
 
 def _attach_media(services, session_id: str, *, name: str = "source.mp4"):
@@ -427,11 +510,16 @@ def _attach_media(services, session_id: str, *, name: str = "source.mp4"):
     path = directory / name
     path.write_bytes(b"media fixture")
     artifact = artifacts.register(
-        path, kind="video", role="upload", session_id=session_id,
+        path,
+        kind="video",
+        role="upload",
+        session_id=session_id,
         metadata={"original_filename": name},
     )
     asset = services["source_library"].ensure_for_artifact(
-        artifact.id, display_name=name, kind="mp4",
+        artifact.id,
+        display_name=name,
+        kind="mp4",
     )
     services["source_library"].attach(session_id, asset.id)
     return artifact
@@ -440,15 +528,21 @@ def _attach_media(services, session_id: str, *, name: str = "source.mp4"):
 def test_voiceover_branch_stamps_mixed_only_when_the_source_has_audio(case):
     client, headers, services = case
     with_audio = _source(
-        client, headers, name="BranchWithAudio", workflow_kind="voiceover",
+        client,
+        headers,
+        name="BranchWithAudio",
+        workflow_kind="voiceover",
         setup={"target_languages": ["fr"], "generate_voiceover": True},
     ).get_json()
     _attach_media(services, with_audio["id"])
     checkpoint = _reviewed_correction(services, with_audio["id"])
     response = client.post(
         f"/api/v1/sessions/{with_audio['id']}/translation-project",
-        json={"checkpoint_artifact_id": checkpoint.id,
-              "expected_revision": with_audio["revision"], "create_planned_branches": True},
+        json={
+            "checkpoint_artifact_id": checkpoint.id,
+            "expected_revision": with_audio["revision"],
+            "create_planned_branches": True,
+        },
         headers={**headers, "Idempotency-Key": "audio-mode-mixed-key"},
     )
     assert response.status_code == 200, response.get_json()
@@ -456,18 +550,24 @@ def test_voiceover_branch_stamps_mixed_only_when_the_source_has_audio(case):
     with services["database"].session() as db:
         output = db.get(SessionSetting, (branch["session_id"], "output")).value_json
         assert output["audio_mode"] == "mixed"
-        assert db.get(OutcomePlan, branch["session_id"]).value_json["export"][
-            "audio_mode"
-        ] == "mixed"
+        assert (
+            db.get(OutcomePlan, branch["session_id"]).value_json["export"]["audio_mode"] == "mixed"
+        )
     silent = _source(
-        client, headers, name="BranchWithoutAudio", workflow_kind="voiceover",
+        client,
+        headers,
+        name="BranchWithoutAudio",
+        workflow_kind="voiceover",
         setup={"target_languages": ["fr"], "generate_voiceover": True},
     ).get_json()
     silent_checkpoint = _reviewed_correction(services, silent["id"])
     response = client.post(
         f"/api/v1/sessions/{silent['id']}/translation-project",
-        json={"checkpoint_artifact_id": silent_checkpoint.id,
-              "expected_revision": silent["revision"], "create_planned_branches": True},
+        json={
+            "checkpoint_artifact_id": silent_checkpoint.id,
+            "expected_revision": silent["revision"],
+            "create_planned_branches": True,
+        },
         headers={**headers, "Idempotency-Key": "audio-mode-dubbing-key"},
     )
     assert response.status_code == 200, response.get_json()
@@ -475,23 +575,32 @@ def test_voiceover_branch_stamps_mixed_only_when_the_source_has_audio(case):
     with services["database"].session() as db:
         output = db.get(SessionSetting, (silent_branch["session_id"], "output")).value_json
         assert output["audio_mode"] == "dubbing_only"
-        assert db.get(OutcomePlan, silent_branch["session_id"]).value_json["export"][
-            "audio_mode"
-        ] == "dubbing_only"
+        assert (
+            db.get(OutcomePlan, silent_branch["session_id"]).value_json["export"]["audio_mode"]
+            == "dubbing_only"
+        )
 
 
 def test_voiceover_plan_sets_target_language_and_dubbing_mode(case):
     client, headers, services = case
     source = _source(
-        client, headers, name="Voiceover",
-        setup={"target_languages": ["fr"], "generate_voiceover": True,
-               "keep_source_subtitles": False},
+        client,
+        headers,
+        name="Voiceover",
+        setup={
+            "target_languages": ["fr"],
+            "generate_voiceover": True,
+            "keep_source_subtitles": False,
+        },
     ).get_json()
     checkpoint = _reviewed_correction(services, source["id"])
     response = client.post(
         f"/api/v1/sessions/{source['id']}/translation-project",
-        json={"checkpoint_artifact_id": checkpoint.id,
-              "expected_revision": source["revision"], "create_planned_branches": True},
+        json={
+            "checkpoint_artifact_id": checkpoint.id,
+            "expected_revision": source["revision"],
+            "create_planned_branches": True,
+        },
         headers={**headers, "Idempotency-Key": "voiceover-plan-key"},
     )
     assert response.status_code == 200, response.get_json()
@@ -499,7 +608,11 @@ def test_voiceover_plan_sets_target_language_and_dubbing_mode(case):
     assert branch["workflow_kind"] == "voiceover"
     with services["database"].session() as db:
         sid = branch["session_id"]
-        assert db.get(SessionRecord, sid).included_stages_json == ["translate", "generate_audio", "export"]
+        assert db.get(SessionRecord, sid).included_stages_json == [
+            "translate",
+            "generate_audio",
+            "export",
+        ]
         output = db.get(SessionSetting, (sid, "output")).value_json
         assert output["subtitle_selection"] == "translation"
         assert output["audio_mode"] == "dubbing_only"
@@ -519,7 +632,8 @@ def test_voiceover_plan_sets_target_language_and_dubbing_mode(case):
         assert settings.get_json()["effective"]["language"] == "fr"
     resolved = client.post(
         f"/api/v1/sessions/{sid}/settings/resolve",
-        json={"sections": ["tts", "output"]}, headers=headers,
+        json={"sections": ["tts", "output"]},
+        headers=headers,
     )
     assert resolved.status_code == 200, resolved.get_json()
     assert resolved.get_json()["value"]["tts"]["language"] == "fr"
@@ -528,8 +642,9 @@ def test_voiceover_plan_sets_target_language_and_dubbing_mode(case):
 
 def test_known_correction_language_rechecked_and_no_plan_rejected(case):
     client, headers, services = case
-    source = _source(client, headers, name="LanguageConflict",
-                     setup={"target_languages": ["pl"]}).get_json()
+    source = _source(
+        client, headers, name="LanguageConflict", setup={"target_languages": ["pl"]}
+    ).get_json()
     checkpoint = _reviewed_correction(services, source["id"], language="pl")
     url = f"/api/v1/sessions/{source['id']}/translation-project"
     blocked = client.get(url).get_json()
@@ -538,8 +653,11 @@ def test_known_correction_language_rechecked_and_no_plan_rejected(case):
     assert "repeats" in blocked["setup_blocked_reason"]
     response = client.post(
         url,
-        json={"checkpoint_artifact_id": checkpoint.id,
-              "expected_revision": source["revision"], "create_planned_branches": True},
+        json={
+            "checkpoint_artifact_id": checkpoint.id,
+            "expected_revision": source["revision"],
+            "create_planned_branches": True,
+        },
         headers={**headers, "Idempotency-Key": "source-target-key"},
     )
     assert response.status_code == 422
@@ -549,8 +667,11 @@ def test_known_correction_language_rechecked_and_no_plan_rejected(case):
     plain_cp = _reviewed_correction(services, plain["id"])
     response = client.post(
         f"/api/v1/sessions/{plain['id']}/translation-project",
-        json={"checkpoint_artifact_id": plain_cp.id,
-              "expected_revision": plain["revision"], "create_planned_branches": True},
+        json={
+            "checkpoint_artifact_id": plain_cp.id,
+            "expected_revision": plain["revision"],
+            "create_planned_branches": True,
+        },
         headers={**headers, "Idempotency-Key": "missing-plan-key"},
     )
     assert response.status_code == 422
@@ -559,8 +680,9 @@ def test_known_correction_language_rechecked_and_no_plan_rejected(case):
 def test_native_mcp_setup_lifecycle_with_disposable_api(case, tmp_path):
     http, headers, services = case
 
-    def request_json(path, *, method="GET", body=None, idempotency_key=None,
-                     if_match_revision=None, **_kwargs):
+    def request_json(
+        path, *, method="GET", body=None, idempotency_key=None, if_match_revision=None, **_kwargs
+    ):
         if path == "/api/v1/sessions" and method == "POST":
             assert isinstance(body, dict)
             setup = body.get("multilingual_setup")
@@ -580,9 +702,12 @@ def test_native_mcp_setup_lifecycle_with_disposable_api(case, tmp_path):
 
     application = object.__new__(ApplicationClient)
     application._request_json = request_json
-    runtime = build_runtime(McpSettings(
-        target_name="unconfigured", configuration_path=tmp_path / "absent.json",
-    ))
+    runtime = build_runtime(
+        McpSettings(
+            target_name="unconfigured",
+            configuration_path=tmp_path / "absent.json",
+        )
+    )
     runtime.startup_error = None
     runtime.application = application
 
@@ -596,84 +721,123 @@ def test_native_mcp_setup_lifecycle_with_disposable_api(case, tmp_path):
                 assert not result.is_error
                 return result.structured_content["result"]
 
-            created = await call("pandrator_create_session", {
-                "name": "Native languages", "workflow_kind": "subtitles",
-                "source_language": "auto", "included_stages": ["correct", "translate"],
-                "multilingual_setup": {"target_languages": ["PL"]},
-                "idempotency_key": "native-language-create-key",
-            })
+            created = await call(
+                "pandrator_create_session",
+                {
+                    "name": "Native languages",
+                    "workflow_kind": "subtitles",
+                    "source_language": "auto",
+                    "included_stages": ["correct", "translate"],
+                    "multilingual_setup": {"target_languages": ["PL"]},
+                    "idempotency_key": "native-language-create-key",
+                },
+            )
             sid = created["id"]
             pending = await call("pandrator_get_translation_project", {"session_id": sid})
             assert pending["setup_state"] == "awaiting_correction"
-            disabled = await call("pandrator_update_session", {
-                "session_id": sid, "expected_revision": created["revision"],
-                "multilingual_setup": None,
-                "idempotency_key": "native-language-disable-key",
-            })
+            disabled = await call(
+                "pandrator_update_session",
+                {
+                    "session_id": sid,
+                    "expected_revision": created["revision"],
+                    "multilingual_setup": None,
+                    "idempotency_key": "native-language-disable-key",
+                },
+            )
             assert (await call("pandrator_get_translation_project", {"session_id": sid}))[
-                "setup_state"] == "none"
-            updated = await call("pandrator_update_session", {
-                "session_id": sid, "expected_revision": disabled["revision"],
-                "multilingual_setup": {"target_languages": ["pl", "de"]},
-                "idempotency_key": "native-language-update-key",
-            })
+                "setup_state"
+            ] == "none"
+            updated = await call(
+                "pandrator_update_session",
+                {
+                    "session_id": sid,
+                    "expected_revision": disabled["revision"],
+                    "multilingual_setup": {"target_languages": ["pl", "de"]},
+                    "idempotency_key": "native-language-update-key",
+                },
+            )
             assert updated["revision"] == 3
-            renamed = await call("pandrator_update_session", {
-                "session_id": sid, "expected_revision": updated["revision"],
-                "name": "Native languages revised",
-                "idempotency_key": "native-language-rename-key",
-            })
+            renamed = await call(
+                "pandrator_update_session",
+                {
+                    "session_id": sid,
+                    "expected_revision": updated["revision"],
+                    "name": "Native languages revised",
+                    "idempotency_key": "native-language-rename-key",
+                },
+            )
             assert renamed["revision"] == 4
             checkpoint = _reviewed_correction(services, sid)
             ready = await call("pandrator_get_translation_project", {"session_id": sid})
             assert ready["setup_state"] == "ready"
-            handle = await call("pandrator_create_translation_project", {
-                "session_id": sid, "checkpoint_artifact_id": checkpoint.id,
-                "expected_revision": renamed["revision"], "create_planned_branches": True,
-                "idempotency_key": "native-language-project-key",
-            })
+            handle = await call(
+                "pandrator_create_translation_project",
+                {
+                    "session_id": sid,
+                    "checkpoint_artifact_id": checkpoint.id,
+                    "expected_revision": renamed["revision"],
+                    "create_planned_branches": True,
+                    "idempotency_key": "native-language-project-key",
+                },
+            )
             assert handle["kind"] == "translation_project.create"
             worker = Worker(
-                services["jobs"], "native-language-worker",
+                services["jobs"],
+                "native-language-worker",
                 services["workflow_handlers"].handlers(),
             )
             while worker.run_once():
                 pass
             assert services["jobs"].get(handle["id"]).status == "succeeded"
-            project = await call(
-                "pandrator_get_translation_project", {"session_id": sid}
-            )
+            project = await call("pandrator_get_translation_project", {"session_id": sid})
             assert len(project["project"]["branches"]) == 2
             assert project["setup_state"] == "active"
-            direct_voiceover = await call("pandrator_create_session", {
-                "name": "Native voiceover setup", "workflow_kind": "voiceover",
-                "source_language": "en", "included_stages": ["correct", "translate", "generate_audio"],
-                "multilingual_setup": {"target_languages": ["it"], "generate_voiceover": True},
-                "idempotency_key": "native-voiceover-create-key",
-            })
+            direct_voiceover = await call(
+                "pandrator_create_session",
+                {
+                    "name": "Native voiceover setup",
+                    "workflow_kind": "voiceover",
+                    "source_language": "en",
+                    "included_stages": ["correct", "translate", "generate_audio"],
+                    "multilingual_setup": {"target_languages": ["it"], "generate_voiceover": True},
+                    "idempotency_key": "native-voiceover-create-key",
+                },
+            )
             direct_workflow = await call(
-                "pandrator_get_workflow", {"session_id": direct_voiceover["id"]},
+                "pandrator_get_workflow",
+                {"session_id": direct_voiceover["id"]},
             )
             included = {stage["key"] for stage in direct_workflow["stages"] if stage["included"]}
             assert "correct" in included
             assert "translate" not in included
             assert "generate_audio" not in included
-            plain_voiceover = await call("pandrator_create_session", {
-                "name": "Native voiceover existing", "workflow_kind": "voiceover",
-                "source_language": "en", "included_stages": ["correct", "translate", "generate_audio"],
-                "idempotency_key": "native-voiceover-plain-key",
-            })
-            enabled = await call("pandrator_update_session", {
-                "session_id": plain_voiceover["id"],
-                "expected_revision": plain_voiceover["revision"],
-                "multilingual_setup": {"target_languages": ["it"], "generate_voiceover": True},
-                "idempotency_key": "native-voiceover-enable-key",
-            })
+            plain_voiceover = await call(
+                "pandrator_create_session",
+                {
+                    "name": "Native voiceover existing",
+                    "workflow_kind": "voiceover",
+                    "source_language": "en",
+                    "included_stages": ["correct", "translate", "generate_audio"],
+                    "idempotency_key": "native-voiceover-plain-key",
+                },
+            )
+            enabled = await call(
+                "pandrator_update_session",
+                {
+                    "session_id": plain_voiceover["id"],
+                    "expected_revision": plain_voiceover["revision"],
+                    "multilingual_setup": {"target_languages": ["it"], "generate_voiceover": True},
+                    "idempotency_key": "native-voiceover-enable-key",
+                },
+            )
             assert enabled["revision"] == plain_voiceover["revision"] + 1
             patched_workflow = await call(
-                "pandrator_get_workflow", {"session_id": plain_voiceover["id"]},
+                "pandrator_get_workflow",
+                {"session_id": plain_voiceover["id"]},
             )
-            patched_included = {stage["key"] for stage in patched_workflow["stages"] if stage["included"]}
+            patched_included = {
+                stage["key"] for stage in patched_workflow["stages"] if stage["included"]
+            }
             assert "correct" in patched_included
             assert "translate" not in patched_included
             assert "generate_audio" not in patched_included

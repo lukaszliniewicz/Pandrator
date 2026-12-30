@@ -137,9 +137,7 @@ def refine_sound_boundary(
     gaps = _eligible_gaps(blocks, search_start, search_end, masks, min_quiet_frames)
 
     if speech is None:
-        return _pending(
-            "non_speech_evidence_unavailable", settings=settings, evidence=evidence
-        )
+        return _pending("non_speech_evidence_unavailable", settings=settings, evidence=evidence)
     if not gaps:
         return _pending("no_safe_quiet_gap", settings=settings, evidence=evidence)
 
@@ -197,7 +195,11 @@ def _intervals(value: Sequence[Sequence[int]], name: str, frame_count: int) -> l
     result: list[Interval] = []
     previous_start = -1
     for interval in value:
-        if isinstance(interval, (str, bytes)) or not isinstance(interval, Sequence) or len(interval) != 2:
+        if (
+            isinstance(interval, (str, bytes))
+            or not isinstance(interval, Sequence)
+            or len(interval) != 2
+        ):
             raise ValueError(f"Each {name} entry must contain a start and end frame.")
         start = _frame(interval[0], f"{name} start", frame_count)
         end = _frame(interval[1], f"{name} end", frame_count)
@@ -271,9 +273,7 @@ def _eligible_gaps(
     return gaps
 
 
-def _snap_inside_gap(
-    samples: np.ndarray, sample_rate: int, gap_start: int, gap_end: int
-) -> int:
+def _snap_inside_gap(samples: np.ndarray, sample_rate: int, gap_start: int, gap_end: int) -> int:
     center = (gap_start + gap_end) // 2
     radius = math.floor(_SNAP_MS * sample_rate / 1000)
     first = max(gap_start + 1, center - radius)

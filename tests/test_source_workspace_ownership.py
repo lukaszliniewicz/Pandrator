@@ -11,15 +11,15 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from sqlalchemy import Engine, event, inspect
 
-from pandrator.web import database as database_module
 from pandrator.web.accounts.models import Workspace
-from pandrator.web.database import (
+from pandrator.web.db import database as database_module
+from pandrator.web.db.database import (
     SCHEMA_HEAD,
     Database,
     sqlite_url,
     upgrade_database,
 )
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     Artifact,
     SessionRecord,
     SessionSource,
@@ -396,9 +396,7 @@ def test_source_creation_resolves_existing_and_explicit_workspaces(tmp_path: Pat
             session.add(alternate_artifact)
             session.flush()
             assert (
-                source_creation_workspace(
-                    session, alternate_artifact, workspace_id=alternate.id
-                ).id
+                source_creation_workspace(session, alternate_artifact, workspace_id=alternate.id).id
                 == alternate.id
             )
 

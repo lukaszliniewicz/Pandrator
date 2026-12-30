@@ -104,9 +104,9 @@ def upgrade() -> None:
     if not _required_tables(bind):
         return
 
-    session_ids = bind.execute(
-        sa.text("SELECT session_id FROM translation_project_branches")
-    ).scalars().all()
+    session_ids = (
+        bind.execute(sa.text("SELECT session_id FROM translation_project_branches")).scalars().all()
+    )
     read_setting = sa.text(
         "SELECT value_json, revision FROM session_settings "
         "WHERE session_id = :session_id AND section = :section"
@@ -130,9 +130,11 @@ def upgrade() -> None:
     now = datetime.now(UTC)
 
     for session_id in session_ids:
-        row = bind.execute(
-            read_setting, {"session_id": session_id, "section": "output"}
-        ).mappings().first()
+        row = (
+            bind.execute(read_setting, {"session_id": session_id, "section": "output"})
+            .mappings()
+            .first()
+        )
         if row is None:
             continue
         value = _json_object(row["value_json"])

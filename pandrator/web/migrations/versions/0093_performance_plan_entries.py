@@ -156,9 +156,7 @@ def _unit_values(unit: dict) -> dict:
     for name in _STRUCTURE:
         value = unit.get(name)
         columns[name] = value if isinstance(value, str) else None
-    columns["unit_json"] = {
-        key: value for key, value in unit.items() if key not in _UNIT_COLUMNS
-    }
+    columns["unit_json"] = {key: value for key, value in unit.items() if key not in _UNIT_COLUMNS}
     return columns
 
 
@@ -197,11 +195,15 @@ def _move_plan(bind, plan, created_at: datetime) -> dict[str, int]:
             continue
         unit = units.get(block_id)
         record = records.get(block_id)
-        columns = _unit_values(unit) if unit is not None else {
-            "spoken_text": None,
-            **{name: None for name in _STRUCTURE},
-            "unit_json": None,
-        }
+        columns = (
+            _unit_values(unit)
+            if unit is not None
+            else {
+                "spoken_text": None,
+                **{name: None for name in _STRUCTURE},
+                "unit_json": None,
+            }
+        )
         entry_id = str(uuid.uuid4())
         entries.append(
             {
@@ -214,9 +216,7 @@ def _move_plan(bind, plan, created_at: datetime) -> dict[str, int]:
                 "created_at": created_at,
             }
         )
-        lists.append(
-            {"plan_id": plan.id, "block_id": block_id, "entry_id": entry_id}
-        )
+        lists.append({"plan_id": plan.id, "block_id": block_id, "entry_id": entry_id})
     for chunk in _chunks(entries):
         bind.execute(_entries().insert(), chunk)
     for chunk in _chunks(lists):
@@ -242,10 +242,7 @@ def _move_plans(bind) -> None:
         # book's plan is megabytes of JSON.
         page = list(
             bind.execute(
-                sa.select(plans.c.id)
-                .where(plans.c.id > last)
-                .order_by(plans.c.id)
-                .limit(_PLANS)
+                sa.select(plans.c.id).where(plans.c.id > last).order_by(plans.c.id).limit(_PLANS)
             ).scalars()
         )
         if not page:
@@ -297,31 +294,19 @@ def upgrade() -> None:
         sa.Column("locked", sa.Boolean(), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.ForeignKeyConstraint(["session_id"], ["sessions.id"], ondelete="CASCADE"),
-        sa.ForeignKeyConstraint(
-            ["block_id"], ["generation_segments.id"], ondelete="CASCADE"
-        ),
+        sa.ForeignKeyConstraint(["block_id"], ["generation_segments.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
     )
-    op.create_index(
-        "ix_performance_entries_session_id", "performance_entries", ["session_id"]
-    )
-    op.create_index(
-        "ix_performance_entries_block_id", "performance_entries", ["block_id"]
-    )
+    op.create_index("ix_performance_entries_session_id", "performance_entries", ["session_id"])
+    op.create_index("ix_performance_entries_block_id", "performance_entries", ["block_id"])
     op.create_table(
         "performance_plan_entries",
         sa.Column("plan_id", sa.String(length=36), nullable=False),
         sa.Column("block_id", sa.String(length=36), nullable=False),
         sa.Column("entry_id", sa.String(length=36), nullable=False),
-        sa.ForeignKeyConstraint(
-            ["plan_id"], ["performance_plans.id"], ondelete="CASCADE"
-        ),
-        sa.ForeignKeyConstraint(
-            ["block_id"], ["generation_segments.id"], ondelete="CASCADE"
-        ),
-        sa.ForeignKeyConstraint(
-            ["entry_id"], ["performance_entries.id"], ondelete="CASCADE"
-        ),
+        sa.ForeignKeyConstraint(["plan_id"], ["performance_plans.id"], ondelete="CASCADE"),
+        sa.ForeignKeyConstraint(["block_id"], ["generation_segments.id"], ondelete="CASCADE"),
+        sa.ForeignKeyConstraint(["entry_id"], ["performance_entries.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("plan_id", "block_id"),
     )
     op.create_index(
@@ -329,9 +314,7 @@ def upgrade() -> None:
     )
 
     bind = op.get_bind()
-    columns = {
-        column["name"] for column in sa.inspect(bind).get_columns("performance_plans")
-    }
+    columns = {column["name"] for column in sa.inspect(bind).get_columns("performance_plans")}
     if {"units_json", "manual_annotations_json"} <= columns:
         _move_plans(bind)
         op.drop_column("performance_plans", "units_json")
@@ -352,9 +335,7 @@ def downgrade() -> None:
 
     bind = op.get_bind()
     if bind.execute(sa.text("SELECT 1 FROM performance_entries LIMIT 1")).first():
-        raise RuntimeError(
-            "Cannot put the speaker plans' entries back into two documents."
-        )
+        raise RuntimeError("Cannot put the speaker plans' entries back into two documents.")
     op.add_column(
         "performance_plans",
         sa.Column("units_json", sa.JSON(), nullable=False, server_default=sa.text("'[]'")),

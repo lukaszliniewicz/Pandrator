@@ -44,14 +44,24 @@ _ADAPTER_PROVIDER_IDS = {
     "azure_speech": "azure",
     "elevenlabs_native": "elevenlabs",
 }
-_SELECTED_ENDPOINT_FIELDS = frozenset({
-    "id", "name", "adapter", "provider", "default_model", "api_base", "speech_path",
-})
+_SELECTED_ENDPOINT_FIELDS = frozenset(
+    {
+        "id",
+        "name",
+        "adapter",
+        "provider",
+        "default_model",
+        "api_base",
+        "speech_path",
+    }
+)
 _SELECTED_MODEL_CATALOG_FIELDS = frozenset({"model_catalog"})
 
 
 def _lookup_selected_endpoint(
-    settings: Mapping[str, Any], selector: str, cache: dict | None,
+    settings: Mapping[str, Any],
+    selector: str,
+    cache: dict | None,
 ) -> dict[str, Any] | None:
     if cache is None:
         return cast(
@@ -106,9 +116,7 @@ def _selected_endpoint(
     if selected is None:
         # Custom OpenAI-compatible configurations are routed by the selected
         # endpoint, or by the same first configured endpoint as synthesis.
-        candidate, _error = catalogue.resolve_openai_audio_endpoint(
-            dict(settings), _cache=cache
-        )
+        candidate, _error = catalogue.resolve_openai_audio_endpoint(dict(settings), _cache=cache)
         if candidate is not None:
             selected = dict(candidate)
             selected_id = str(
@@ -159,17 +167,11 @@ def _selected_model(
             or catalogue.ELEVENLABS_TTS_DEFAULT_MODEL
         )
     else:
-        model = (
-            settings.get("xtts_model")
-            or settings.get("model")
-            or endpoint.get("default_model")
-        )
+        model = settings.get("xtts_model") or settings.get("model") or endpoint.get("default_model")
     return str(model or "").strip()
 
 
-def _exact_catalogue_model(
-    endpoint: Mapping[str, Any], model_id: str
-) -> dict[str, Any]:
+def _exact_catalogue_model(endpoint: Mapping[str, Any], model_id: str) -> dict[str, Any]:
     catalogue = endpoint.get("model_catalog")
     if not isinstance(catalogue, list):
         return {}
@@ -235,9 +237,7 @@ def _resolve_tts_language_support(
     endpoint: Mapping[str, Any] | None,
     _service_config_cache: dict | None,
 ) -> dict[str, Any] | None:
-    selected_endpoint, selector = _selected_endpoint(
-        settings, endpoint, _service_config_cache
-    )
+    selected_endpoint, selector = _selected_endpoint(settings, endpoint, _service_config_cache)
     provider_id, native_route = _provider_identity(selected_endpoint, selector)
     model_id = _selected_model(settings, selected_endpoint, provider_id)
     if not model_id:
@@ -258,9 +258,7 @@ def _resolve_tts_language_support(
 
     metadata = _exact_catalogue_model(selected_endpoint, model_id)
     discovery = (
-        "provider_live"
-        if metadata.get("language_discovery") == "provider_live"
-        else "static"
+        "provider_live" if metadata.get("language_discovery") == "provider_live" else "static"
     )
     return tts_language_support(
         provider_id,
@@ -303,10 +301,15 @@ def selected_tts_model_lifecycle(
 
 def _route_consumes_language(record: Mapping[str, Any]) -> bool:
     route = str(record.get("native_route") or "").casefold()
-    return route == "audio_cpp" or route.startswith("audio_cpp:") or route in {
-        "silero",
-        "silero_tts",
-    }
+    return (
+        route == "audio_cpp"
+        or route.startswith("audio_cpp:")
+        or route
+        in {
+            "silero",
+            "silero_tts",
+        }
+    )
 
 
 def tts_language_support_decision(

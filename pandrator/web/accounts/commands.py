@@ -12,9 +12,9 @@ from typing import Callable, NoReturn
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
-from ..database import Database
-from ..model_base import utcnow
-from ..models import ApiToken, AutomationClient, AutomationEnrollmentGrant
+from ..db.database import Database
+from ..db.model_base import utcnow
+from ..db.models import ApiToken, AutomationClient, AutomationEnrollmentGrant
 from .auth_models import BrowserAuthSession, PasswordResetGrant, UserCredential
 from .models import User, Workspace, WorkspaceMembership
 from .passwords import hash_password, mirror_initial_owner_password
@@ -286,10 +286,7 @@ class AccountCommands:
             is not None
         )
 
-
-    def list_users_in_session(
-        self, session: Session, actor: AccountActor
-    ) -> list[AccountSummary]:
+    def list_users_in_session(self, session: Session, actor: AccountActor) -> list[AccountSummary]:
         self._require_admin(session, actor)
         rows = session.execute(
             select(User, UserCredential)
@@ -297,7 +294,6 @@ class AccountCommands:
             .order_by(UserCredential.login_name)
         ).all()
         return [_summary(user, credential) for user, credential in rows]
-
 
     def create_user_in_session(
         self,
@@ -313,14 +309,10 @@ class AccountCommands:
         normalized_display = _normalize_display_name(display_name)
         normalized_role = _normalize_role(role)
         existing = session.scalar(
-            select(UserCredential.user_id).where(
-                UserCredential.login_name == normalized_login
-            )
+            select(UserCredential.user_id).where(UserCredential.login_name == normalized_login)
         )
         if existing is not None:
-            raise AccountCommandError(
-                "login_name_taken", "That login name is already in use.", 409
-            )
+            raise AccountCommandError("login_name_taken", "That login name is already in use.", 409)
 
         now = self._now()
         user = User(
@@ -363,7 +355,6 @@ class AccountCommands:
         session.flush()
         return _summary(user, credential)
 
-
     def update_user_in_session(
         self,
         session: Session,
@@ -380,14 +371,10 @@ class AccountCommands:
         self._check_expected_revision(credential, expected_auth_revision)
 
         next_display_name = (
-            _normalize_display_name(display_name)
-            if display_name is not None
-            else user.display_name
+            _normalize_display_name(display_name) if display_name is not None else user.display_name
         )
         next_is_admin = (
-            _normalize_role(role) == "administrator"
-            if role is not None
-            else user.is_instance_admin
+            _normalize_role(role) == "administrator" if role is not None else user.is_instance_admin
         )
         if is_active is not None and not isinstance(is_active, bool):
             raise AccountCommandError(
@@ -423,7 +410,6 @@ class AccountCommands:
             revoke_user_credentials(session, user.id, now)
         session.flush()
         return _summary(user, credential)
-
 
     def issue_password_reset_in_session(
         self,

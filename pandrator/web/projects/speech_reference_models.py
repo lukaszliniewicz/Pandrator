@@ -16,7 +16,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
-from ..model_base import Base, utcnow
+from ..db.model_base import Base, utcnow
 
 
 class ProjectSpeechReference(Base):
@@ -24,9 +24,7 @@ class ProjectSpeechReference(Base):
 
     __tablename__ = "project_speech_references"
     __table_args__ = (
-        CheckConstraint(
-            "revision >= 1", name="ck_project_speech_references_revision"
-        ),
+        CheckConstraint("revision >= 1", name="ck_project_speech_references_revision"),
         CheckConstraint(
             "(input_artifact_id IS NULL AND input_content_hash IS NULL) "
             "OR (input_artifact_id IS NOT NULL AND input_content_hash IS NOT NULL)",
@@ -40,9 +38,7 @@ class ProjectSpeechReference(Base):
             "input_content_hash IS NULL OR length(input_content_hash) = 64",
             name="ck_project_speech_references_input_hash_length",
         ),
-        Index(
-            "ix_project_speech_references_input_artifact_id", "input_artifact_id"
-        ),
+        Index("ix_project_speech_references_input_artifact_id", "input_artifact_id"),
     )
 
     session_id: Mapped[str] = mapped_column(

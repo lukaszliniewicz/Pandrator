@@ -9,7 +9,6 @@ from typing import Any
 import pytest
 from sqlalchemy import delete, event, select
 
-from pandrator.web import plan_blocks
 from pandrator.web.access.contracts import AccessDenied
 from pandrator.web.access.session_policy import SessionNotFound
 from pandrator.web.accounts.execution_actor import (
@@ -17,15 +16,16 @@ from pandrator.web.accounts.execution_actor import (
     execution_actor_scope,
 )
 from pandrator.web.accounts.models import WorkspaceMembership
-from pandrator.web.database import Database
-from pandrator.web.generation_review import revision_detail, revision_history
-from pandrator.web.generation_segment_reads import GenerationSegmentReader
-from pandrator.web.generation_summary import get_generation_summary
-from pandrator.web.generation_topology import GenerationTopologyService
-from pandrator.web.job_execution import JobLease, current_job_lease
-from pandrator.web.models import GenerationSegment
-from pandrator.web.workspace import GenerationService
-from pandrator.web.workspace_settings import WorkspaceSettingsService
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db.database import Database
+from pandrator.web.db.job_execution import JobLease, current_job_lease
+from pandrator.web.db.models import GenerationSegment
+from pandrator.web.generation.generation_review import revision_detail, revision_history
+from pandrator.web.generation.generation_segment_reads import GenerationSegmentReader
+from pandrator.web.generation.generation_service import GenerationService
+from pandrator.web.generation.generation_summary import get_generation_summary
+from pandrator.web.plans.generation_topology import GenerationTopologyService
+from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
 from tests.test_generation_execution_policy import (
     _job as policy_job,
 )
@@ -38,6 +38,7 @@ from tests.test_generation_execution_policy import (
 from tests.test_generation_execution_policy import (
     template as template,  # noqa: F401
 )
+from tests.web_test_support import assemblies_of
 
 _SAFE_DENIALS = (AccessDenied, SessionNotFound)
 
@@ -124,13 +125,13 @@ def test_foreign_generation_reads_deny_before_protected_payload_queries(
 
     calls = (
         lambda: reader.list_segments(case.b.id),
-        lambda: revision_history(case.database, case.b.id, include_audio_reuse=False),
+        lambda: revision_history(case.database, case.b.id),
         lambda: revision_detail(case.database, case.b.id, foreign_revision_id),
         lambda: service.prepare_start(case.b.id),
         lambda: service.preview_selection(case.b.id),
         lambda: service.request_pause(run_id),
         lambda: service.resume(run_id),
-        lambda: service.latest_assembly(case.b.id),
+        lambda: assemblies_of(service).latest(case.b.id),
         lambda: get_generation_summary(case.database, case.b.id),
     )
     with _capture_statements(case.database) as statements:
@@ -152,7 +153,7 @@ def test_viewer_reads_but_cannot_edit_run_or_cancel(case: Any) -> None:
     with execution_actor_scope(viewer):
         listed = reader.list_segments(case.a.id, view="compact")
         assert listed["total"] == 1
-        assert revision_history(case.database, case.a.id, include_audio_reuse=False)["total"] == 1
+        assert revision_history(case.database, case.a.id)["total"] == 1
         assert (
             revision_detail(case.database, case.a.id, _plan_revision_id)["revision"]["id"]
             == _plan_revision_id
@@ -276,4 +277,4 @@ def test_internal_none_and_validated_host_access_paths_still_read(case: Any) -> 
         assert reader.list_segments(case.a.id)["total"] == 1
         assert get_generation_summary(case.database, case.a.id)["total"] == 1
     with execution_actor_scope(HostActor("pandrator-cli")):
-        assert service.latest_assembly(case.a.id) is None
+        assert assemblies_of(service).latest(case.a.id) is None

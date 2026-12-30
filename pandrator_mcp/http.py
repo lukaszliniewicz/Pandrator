@@ -44,9 +44,7 @@ class BearerAuthenticationMiddleware:
             return
 
         values = [
-            value
-            for name, value in scope.get("headers", ())
-            if name.lower() == b"authorization"
+            value for name, value in scope.get("headers", ()) if name.lower() == b"authorization"
         ]
         authorized = (
             len(values) == 1
@@ -84,7 +82,7 @@ def build_http_app(
         from starlette.responses import JSONResponse
     except ImportError as error:
         raise RuntimeError(
-            "pandrator-mcp requires the pinned mcp==2.2.0 runtime dependency."
+            "pandrator-mcp requires the pinned mcp==2.4.1 runtime dependency."
         ) from error
 
     server = build_server(runtime)
@@ -144,7 +142,7 @@ def run_http_server(
         import uvicorn
     except ImportError as error:
         raise RuntimeError(
-            "pandrator-mcp requires the HTTP runtime bundled with mcp==2.2.0."
+            "The HTTP server that comes with the mcp package is missing. Install pandrator-mcp again."
         ) from error
     uvicorn.run(
         app,

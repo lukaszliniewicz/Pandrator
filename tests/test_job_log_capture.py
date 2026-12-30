@@ -12,10 +12,11 @@ from unittest.mock import Mock
 
 import pytest
 
-from pandrator.web import jobs
-from pandrator.web.database import Database
-from pandrator.web.jobs import JobQueue, Worker, _capture_job_logs, _JobLogHandler
-from pandrator.web.models import Job, utcnow
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import Job, utcnow
+from pandrator.web.jobs import job_log_capture, jobs
+from pandrator.web.jobs.job_log_capture import JobLogHandler, capture_job_logs
+from pandrator.web.jobs.jobs import JobQueue, Worker
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -108,7 +109,7 @@ def _capture(queue, kind="capture"):
     job = queue.enqueue(kind, max_attempts=2)
     claimed = queue.claim("owner")
     assert claimed is not None and claimed.id == job.id
-    return claimed, _JobLogHandler(queue, job.id, "owner", claimed.lease_generation)
+    return claimed, JobLogHandler(queue, job.id, "owner", claimed.lease_generation)
 
 
 def _record(message, *, exc_info=None):
@@ -253,7 +254,9 @@ def test_terminal_drain_can_flush_full_buffer_before_success(runtime, monkeypatc
     _database, queue = runtime
     job = queue.enqueue("burst")
     # Exercise full-buffer admission independently of workstation disk speed.
-    monkeypatch.setattr(jobs, "time", SimpleNamespace(monotonic=lambda: 1000.0))
+    clocks = SimpleNamespace(monotonic=lambda: 1000.0)
+    monkeypatch.setattr(jobs, "time", clocks)
+    monkeypatch.setattr(job_log_capture, "time", clocks)
     renewed = threading.Event()
     heartbeat_resources = queue.heartbeat_resources
 
@@ -289,14 +292,14 @@ def test_terminal_drain_waits_for_a_briefly_held_writer(runtime, monkeypatch):
     job = queue.enqueue("capture")
     held = threading.Event()
     draining = threading.Event()
-    flush = _JobLogHandler.flush_pending
+    flush = JobLogHandler.flush_pending
 
     def observed_flush(capture, max_records=20, *, deadline=None):
         if deadline is not None:
             draining.set()
         return flush(capture, max_records, deadline=deadline)
 
-    monkeypatch.setattr(_JobLogHandler, "flush_pending", observed_flush)
+    monkeypatch.setattr(JobLogHandler, "flush_pending", observed_flush)
 
     def hold_writer():
         with database.immediate_session():
@@ -326,8 +329,8 @@ def test_capture_preserves_external_root_level_change():
     handlers = (logging.NullHandler(), logging.NullHandler())
     root.setLevel(logging.WARNING)
     try:
-        with _capture_job_logs(handlers[0]):
-            with _capture_job_logs(handlers[1]):
+        with capture_job_logs(handlers[0]):
+            with capture_job_logs(handlers[1]):
                 assert root.level == logging.INFO
                 root.setLevel(logging.ERROR)
             assert root.level == logging.ERROR
@@ -424,8 +427,10 @@ def test_terminal_budget_expiry_retains_tail_without_failing_job(runtime, monkey
     _database, queue = runtime
     job = queue.enqueue("burst")
     clock = [1000.0]
-    monkeypatch.setattr(jobs, "time", SimpleNamespace(monotonic=lambda: clock[0]))
-    flush = _JobLogHandler.flush_pending
+    clocks = SimpleNamespace(monotonic=lambda: clock[0])
+    monkeypatch.setattr(jobs, "time", clocks)
+    monkeypatch.setattr(job_log_capture, "time", clocks)
+    flush = JobLogHandler.flush_pending
     captures = []
 
     def advance_after_batch(capture, max_records=20, *, deadline=None):
@@ -435,7 +440,7 @@ def test_terminal_budget_expiry_retains_tail_without_failing_job(runtime, monkey
             clock[0] += 1.0
         return result
 
-    monkeypatch.setattr(_JobLogHandler, "flush_pending", advance_after_batch)
+    monkeypatch.setattr(JobLogHandler, "flush_pending", advance_after_batch)
 
     def handler(_payload, _progress, _cancel):
         for number in range(100):

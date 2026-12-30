@@ -76,10 +76,7 @@ class _UninstallSupervisor(ProcessSupervisor):
         self.started: list[str] = []
 
     def snapshot(self, *, wait_seconds: float = -1) -> list[ManagedService]:
-        return [
-            service.model_copy(deep=True)
-            for service in self.services.values()
-        ]
+        return [service.model_copy(deep=True) for service in self.services.values()]
 
     def stop_all(self) -> list[ManagedService]:
         stopped = []
@@ -109,9 +106,7 @@ class _UninstallSupervisor(ProcessSupervisor):
 
 class ManagerUninstallTests(unittest.TestCase):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(
-            ignore_cleanup_errors=True
-        )
+        self.temporary = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(self.temporary.cleanup)
         self.environment_patch = mock.patch.dict(
             os.environ,
@@ -181,10 +176,7 @@ class ManagerUninstallTests(unittest.TestCase):
         operation, created = self.application.submit_operation(
             plan_id=plan.id,
             plan_digest=plan.digest,
-            accepted_confirmations=tuple(
-                confirmation.key
-                for confirmation in plan.confirmations
-            ),
+            accepted_confirmations=tuple(confirmation.key for confirmation in plan.confirmations),
             idempotency_key=f"uninstall-{plan.id}",
         )
         self.assertTrue(created)
@@ -349,7 +341,8 @@ class ManagerUninstallTests(unittest.TestCase):
             engine._execute(operation.id)
         final = self.application.store.get_operation(operation.id)
         task = next(
-            item for item in self.application.store.operation_tasks(operation.id)
+            item
+            for item in self.application.store.operation_tasks(operation.id)
             if item.task.kind == "export_uninstall_data"
         )
         self.assertEqual(len(published), 1)
@@ -360,7 +353,9 @@ class ManagerUninstallTests(unittest.TestCase):
         return final, task, plan, destination, published[0]
 
     def test_export_receipt_failure_cleans_owned_zip_and_allows_same_destination_retry(self):
-        final, task, _plan, destination, _published = self._run_export_receipt_or_replacement_failure("receipt")
+        final, task, _plan, destination, _published = (
+            self._run_export_receipt_or_replacement_failure("receipt")
+        )
         self.assertFalse(destination.exists())
         self.assertEqual(final.state, OperationState.FAILED)
         self.assertEqual(final.recovery["rollback_errors"], [])
@@ -372,14 +367,20 @@ class ManagerUninstallTests(unittest.TestCase):
         with zipfile.ZipFile(destination) as archive:
             self.assertIsNone(archive.testzip())
             self.assertEqual(archive.read("data/user.txt"), b"preserve me")
-        self.assertEqual(read_uninstall_handoff(self.layout, retry.id)[0].payload.operation_id, retry.id)
+        self.assertEqual(
+            read_uninstall_handoff(self.layout, retry.id)[0].payload.operation_id, retry.id
+        )
 
     def test_export_rollback_preserves_replaced_file_and_recovery_witness(self):
-        final, task, plan, destination, published = self._run_export_receipt_or_replacement_failure("replacement")
+        final, task, plan, destination, published = self._run_export_receipt_or_replacement_failure(
+            "replacement"
+        )
         self.assertTrue(destination.is_file())
         self.assertEqual(destination.read_bytes(), b"new user replacement")
         self.assertEqual(final.state, OperationState.RECOVERY_REQUIRED)
-        self.assertEqual(final.recovery["rollback_errors"][0]["error"]["code"], "uninstall_export_changed")
+        self.assertEqual(
+            final.recovery["rollback_errors"][0]["error"]["code"], "uninstall_export_changed"
+        )
         self.assertEqual(task.state, TaskState.FAILED)
         journal = self.layout.staging / final.id / "uninstall-export.json"
         witness = json.loads(journal.read_text())
@@ -420,7 +421,9 @@ class ManagerUninstallTests(unittest.TestCase):
         handler.rollback(execution, task.task, task.result)
 
     def test_terminal_recovery_required_is_preserved_on_restart_and_direct_execution(self):
-        final, _task, _plan, destination, _published = self._run_export_receipt_or_replacement_failure("replacement")
+        final, _task, _plan, destination, _published = (
+            self._run_export_receipt_or_replacement_failure("replacement")
+        )
         self.assertEqual(final.state, OperationState.RECOVERY_REQUIRED)
         journal = self.layout.staging / final.id / "uninstall-export.json"
         destination_bytes = destination.read_bytes()
@@ -476,9 +479,23 @@ class ManagerUninstallTests(unittest.TestCase):
             return publish(source, target, native_publish)
 
         with (
-            mock.patch.object(FilesystemTaskHandler, "_publish_export", side_effect=publish_export, create=True),
-            mock.patch.object(uninstall_module.os, "replace", side_effect=lambda source, target, **kwargs: publish(source, target, native_replace, **kwargs)),
-            mock.patch.object(uninstall_module.os, "link", side_effect=lambda source, target, **kwargs: publish(source, target, native_link, **kwargs)),
+            mock.patch.object(
+                FilesystemTaskHandler, "_publish_export", side_effect=publish_export, create=True
+            ),
+            mock.patch.object(
+                uninstall_module.os,
+                "replace",
+                side_effect=lambda source, target, **kwargs: publish(
+                    source, target, native_replace, **kwargs
+                ),
+            ),
+            mock.patch.object(
+                uninstall_module.os,
+                "link",
+                side_effect=lambda source, target, **kwargs: publish(
+                    source, target, native_link, **kwargs
+                ),
+            ),
         ):
             engine = OperationEngine(
                 self.application.context,
@@ -538,7 +555,9 @@ class ManagerUninstallTests(unittest.TestCase):
         witness = source.stat()
         FilesystemTaskHandler._publish_export(source, destination)
         self.assertEqual(destination.read_bytes(), b"verified ZIP candidate")
-        self.assertEqual((destination.stat().st_dev, destination.stat().st_ino), (witness.st_dev, witness.st_ino))
+        self.assertEqual(
+            (destination.stat().st_dev, destination.stat().st_ino), (witness.st_dev, witness.st_ino)
+        )
         if source.exists():
             source.unlink()
         source.write_bytes(b"another candidate")
@@ -547,17 +566,27 @@ class ManagerUninstallTests(unittest.TestCase):
         self.assertEqual(destination.read_bytes(), b"verified ZIP candidate")
         self.assertEqual(source.read_bytes(), b"another candidate")
 
-    @unittest.skipUnless(uninstall_module.sys.platform.startswith("linux"), "Linux publication fallback")
+    @unittest.skipUnless(
+        uninstall_module.sys.platform.startswith("linux"), "Linux publication fallback"
+    )
     def test_export_publication_fallback_remains_exclusive(self):
         for mode in ("missing_symbol", "unsupported_flag"):
             with self.subTest(mode=mode):
                 source = Path(self.temporary.name) / f"{mode}-source.zip"
                 destination = Path(self.temporary.name) / f"{mode}-destination.zip"
                 source.write_bytes(b"fallback candidate")
-                library = object() if mode == "missing_symbol" else mock.Mock(renameat2=mock.Mock(return_value=-1))
+                library = (
+                    object()
+                    if mode == "missing_symbol"
+                    else mock.Mock(renameat2=mock.Mock(return_value=-1))
+                )
                 with (
                     mock.patch.object(uninstall_tasks_module.ctypes, "CDLL", return_value=library),
-                    mock.patch.object(uninstall_tasks_module.ctypes, "get_errno", return_value=uninstall_module.errno.EINVAL),
+                    mock.patch.object(
+                        uninstall_tasks_module.ctypes,
+                        "get_errno",
+                        return_value=uninstall_module.errno.EINVAL,
+                    ),
                 ):
                     FilesystemTaskHandler._publish_export(source, destination)
                     self.assertEqual(destination.read_bytes(), b"fallback candidate")
@@ -566,7 +595,9 @@ class ManagerUninstallTests(unittest.TestCase):
                         FilesystemTaskHandler._publish_export(source, destination)
                     self.assertEqual(destination.read_bytes(), b"fallback candidate")
 
-    @unittest.skipUnless(uninstall_module.sys.platform.startswith("linux"), "Linux publication errors")
+    @unittest.skipUnless(
+        uninstall_module.sys.platform.startswith("linux"), "Linux publication errors"
+    )
     def test_export_publication_propagates_native_denial_without_fallback(self):
         source = Path(self.temporary.name) / "denied-source.zip"
         destination = Path(self.temporary.name) / "denied-destination.zip"
@@ -574,7 +605,11 @@ class ManagerUninstallTests(unittest.TestCase):
         library = mock.Mock(renameat2=mock.Mock(return_value=-1))
         with (
             mock.patch.object(uninstall_tasks_module.ctypes, "CDLL", return_value=library),
-            mock.patch.object(uninstall_tasks_module.ctypes, "get_errno", return_value=uninstall_module.errno.EACCES),
+            mock.patch.object(
+                uninstall_tasks_module.ctypes,
+                "get_errno",
+                return_value=uninstall_module.errno.EACCES,
+            ),
             mock.patch.object(uninstall_tasks_module.os, "link") as link,
         ):
             with self.assertRaises(PermissionError):
@@ -601,11 +636,7 @@ class ManagerUninstallTests(unittest.TestCase):
         )
         for choice in (
             {"purge_data": True},
-            {
-                "export_data": str(
-                    Path(self.temporary.name) / "export.zip"
-                )
-            },
+            {"export_data": str(Path(self.temporary.name) / "export.zip")},
         ):
             with self.assertRaises(ManagerError) as raised:
                 self._plan(**choice)
@@ -636,9 +667,7 @@ class ManagerUninstallTests(unittest.TestCase):
         elsewhere.mkdir()
         (elsewhere / "big.wav").write_bytes(b"audio")
         (self.layout.data / "models").mkdir()
-        (self.layout.data / "models" / "linked").symlink_to(
-            elsewhere, target_is_directory=True
-        )
+        (self.layout.data / "models" / "linked").symlink_to(elsewhere, target_is_directory=True)
         real_walk = os.walk
 
         with mock.patch.object(
@@ -692,9 +721,7 @@ class ManagerUninstallTests(unittest.TestCase):
         (models / "MyVoice" / "model.pth").write_bytes(b"trained")
         (models / stock).symlink_to(cache, target_is_directory=True)
 
-        reconcile_legacy_data(
-            self.layout, inventory=legacy_data_inventory(self.layout)
-        )
+        reconcile_legacy_data(self.layout, inventory=legacy_data_inventory(self.layout))
         copied = self.layout.data / "models" / "xtts"
         self.assertTrue((copied / "MyVoice" / "model.pth").is_file())
         self.assertFalse((copied / stock).exists())
@@ -706,9 +733,7 @@ class ManagerUninstallTests(unittest.TestCase):
         with closing(sqlite3.connect(library)) as database:
             database.execute("PRAGMA journal_mode=DELETE")
             database.execute("CREATE TABLE kept (value TEXT)")
-            database.executemany(
-                "INSERT INTO kept VALUES (?)", [("before",)] * 2_000
-            )
+            database.executemany("INSERT INTO kept VALUES (?)", [("before",)] * 2_000)
             database.commit()
             # A small cache makes SQLite write the change before its commit.
             database.execute("PRAGMA cache_size=1")
@@ -729,9 +754,7 @@ class ManagerUninstallTests(unittest.TestCase):
             values = database.execute("SELECT DISTINCT value FROM kept").fetchall()
         self.assertEqual(values, [("before",)])
         self.assertEqual(source.read_bytes(), before)
-        self.assertEqual(
-            [path.name for path in destination.parent.iterdir()], [library.name]
-        )
+        self.assertEqual([path.name for path in destination.parent.iterdir()], [library.name])
         if os.name != "nt":
             self.assertEqual(destination.stat().st_mode & 0o777, 0o600)
 
@@ -816,9 +839,7 @@ class ManagerUninstallTests(unittest.TestCase):
         self.assertIn(str(models / "broken"), inventory.links)
         self.assertIn(str(outputs), inventory.links)
         reconcile_legacy_data(self.layout, inventory=inventory)
-        self.assertEqual(
-            (self.layout.data / "models" / "voice.bin").read_bytes(), b"voice"
-        )
+        self.assertEqual((self.layout.data / "models" / "voice.bin").read_bytes(), b"voice")
 
     @unittest.skipIf(os.name == "nt", "requires portable symlink creation")
     def test_links_inside_an_item_do_not_loop_and_file_links_are_copied(self):
@@ -1240,9 +1261,7 @@ class ManagerUninstallTests(unittest.TestCase):
         self.assertEqual(status["status"], "succeeded")
         self.assertIsNone(status["cleanup_residue"])
         self.assertFalse(quarantine.exists())
-        self.assertIsNone(
-            read_uninstall_status(self.layout, operation_id)
-        )
+        self.assertIsNone(read_uninstall_status(self.layout, operation_id))
 
     def test_a_menu_entry_that_could_not_be_removed_is_tried_again(self):
         operation_id = "menu-left"
@@ -1250,22 +1269,16 @@ class ManagerUninstallTests(unittest.TestCase):
         workspace.mkdir()
         layout = WorkspaceLayout.from_value(workspace)
         uninstall_module._safe_control_root(layout, create=True)
-        payload = mock.Mock(
-            purge_data=False, export_data=None, cleanup_executable="helper"
-        )
+        payload = mock.Mock(purge_data=False, export_data=None, cleanup_executable="helper")
         quarantine = Path(self.temporary.name) / "nothing.quarantine"
         remove = mock.Mock(side_effect=PermissionError("menu is read-only"))
         login = mock.Mock()
         with (
             mock.patch.object(uninstall_module, "remove_desktop_entry", remove),
             mock.patch.object(uninstall_module, "configure_tray_autostart", login),
-            mock.patch.object(
-                uninstall_module, "_retire_cleanup_runtime", return_value=None
-            ),
+            mock.patch.object(uninstall_module, "_retire_cleanup_runtime", return_value=None),
         ):
-            finished = uninstall_module._finish_uninstall(
-                layout, payload, operation_id, quarantine
-            )
+            finished = uninstall_module._finish_uninstall(layout, payload, operation_id, quarantine)
             self.assertEqual("succeeded_with_cleanup_residue", finished["status"])
             self.assertIn("menu is read-only", finished["message"])
             uninstall_module._write_status(
@@ -1449,9 +1462,7 @@ class ManagerUninstallTests(unittest.TestCase):
             launcher.open("rb"),
             mock.patch.object(uninstall_module.sys, "executable", str(launcher)),
         ):
-            self.assertIsNone(
-                uninstall_module._retire_cleanup_runtime(self.layout, payload)
-            )
+            self.assertIsNone(uninstall_module._retire_cleanup_runtime(self.layout, payload))
             clear_uninstall_status(self.layout, operation_id)
             self.assertTrue(launcher.is_file())
 
@@ -1500,9 +1511,7 @@ class ManagerUninstallTests(unittest.TestCase):
         self.assertTrue(entry.is_file())
         self.assertTrue(icon.is_file())
         operation = self._pending_operation(self._plan())
-        with mock.patch.object(
-            uninstall_module, "_wait_for_old_manager"
-        ):
+        with mock.patch.object(uninstall_module, "_wait_for_old_manager"):
             result = uninstall_module.run_uninstall_handoff(
                 self.layout.workspace,
                 operation.id,
@@ -1546,18 +1555,14 @@ class ManagerUninstallTests(unittest.TestCase):
             mock.patch.object(uninstall_module, "_wait_for_old_manager"),
             mock.patch.object(uninstall_module, "_cleanup_control", side_effect=read_first),
         ):
-            result = uninstall_module.run_uninstall_handoff(
-                self.layout.workspace, operation.id
-            )
+            result = uninstall_module.run_uninstall_handoff(self.layout.workspace, operation.id)
 
         self.assertEqual(result, 0)
         self.assertFalse(os.path.lexists(control))
 
     def test_second_helper_changes_nothing_while_the_first_holds_the_lock(self):
         export = Path(self.temporary.name) / "held-export.zip"
-        operation = self._pending_operation(
-            self._plan(purge_data=True, export_data=export)
-        )
+        operation = self._pending_operation(self._plan(purge_data=True, export_data=export))
         lock = uninstall_module._uninstall_lock_path(self.layout, operation.id)
         first = FileLock(lock)
         self.assertTrue(first.acquire())
@@ -1743,12 +1748,7 @@ class ManagerUninstallTests(unittest.TestCase):
         )
         operation = self._pending_operation(plan)
         self.assertEqual(
-            (
-                self.layout.data
-                / "Outputs"
-                / "Legacy Book"
-                / "chapter.wav"
-            ).read_bytes(),
+            (self.layout.data / "Outputs" / "Legacy Book" / "chapter.wav").read_bytes(),
             b"legacy audio",
         )
         with mock.patch.object(
@@ -1762,12 +1762,7 @@ class ManagerUninstallTests(unittest.TestCase):
         self.assertEqual(result, 0)
         self.assertFalse(legacy.exists())
         self.assertEqual(
-            (
-                self.layout.data
-                / "Outputs"
-                / "Legacy Book"
-                / "chapter.wav"
-            ).read_bytes(),
+            (self.layout.data / "Outputs" / "Legacy Book" / "chapter.wav").read_bytes(),
             b"legacy audio",
         )
         clear_uninstall_status(self.layout, operation.id)
@@ -1782,14 +1777,8 @@ class ManagerUninstallTests(unittest.TestCase):
         )
         xtts = root / "xtts2_api"
         (xtts / "xtts_models" / "MyVoice").mkdir(parents=True)
-        (xtts / "xtts_models" / "MyVoice" / "model.pth").write_bytes(
-            b"hours of training"
-        )
-        stock = (
-            xtts
-            / "xtts_models"
-            / "tts_models--multilingual--multi-dataset--xtts_v2"
-        )
+        (xtts / "xtts_models" / "MyVoice" / "model.pth").write_bytes(b"hours of training")
+        stock = xtts / "xtts_models" / "tts_models--multilingual--multi-dataset--xtts_v2"
         stock.mkdir(parents=True)
         (stock / "model.pth").write_bytes(b"stock model")
         (xtts / "run.py").write_text("x", encoding="utf-8")
@@ -1815,11 +1804,7 @@ class ManagerUninstallTests(unittest.TestCase):
     def test_uninstall_keeping_data_keeps_legacy_voices_and_trained_xtts_models(self):
         xtts = self._import_legacy_xtts_with_voices()
         plan = self._plan()
-        reconcile = next(
-            task
-            for task in plan.tasks
-            if task.id == "uninstall:legacy-data"
-        )
+        reconcile = next(task for task in plan.tasks if task.id == "uninstall:legacy-data")
         self.assertGreaterEqual(
             reconcile.estimated_disk_bytes,
             len(b"hours of training") + len(b"recording"),
@@ -2095,9 +2080,7 @@ class ManagerUninstallTests(unittest.TestCase):
 
     def test_precommit_failure_restores_files_state_and_service_desires(self):
         export = Path(self.temporary.name) / "rollback-export.zip"
-        operation = self._pending_operation(
-            self._plan(export_data=export)
-        )
+        operation = self._pending_operation(self._plan(export_data=export))
         configure_tray = self.tray_configurator
         registration = configure_tray(self.layout, enabled=True)
         assert isinstance(registration, Path)
@@ -2147,8 +2130,7 @@ class ManagerUninstallTests(unittest.TestCase):
             str(export.resolve().with_name("rollback-export-2.zip")),
         )
         restored_service = {
-            service.id: service
-            for service in self.application.store.list_services()
+            service.id: service for service in self.application.store.list_services()
         }["fixture.service"]
         self.assertTrue(restored_service.desired_running)
         restart.assert_called_once()
@@ -2175,9 +2157,7 @@ class ManagerUninstallTests(unittest.TestCase):
             mock.patch.object(uninstall_module.time, "sleep"),
             mock.patch.object(uninstall_module.os, "replace", side_effect=refuse_the_last),
         ):
-            result = uninstall_module.run_uninstall_handoff(
-                self.layout.workspace, operation.id
-            )
+            result = uninstall_module.run_uninstall_handoff(self.layout.workspace, operation.id)
 
         self.assertTrue(refused)
         self.assertEqual(2, result)

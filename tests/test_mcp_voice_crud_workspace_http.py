@@ -7,7 +7,7 @@ from typing import Any, cast
 
 import pytest
 
-from pandrator.web import models as m
+from pandrator.web.db import models as m
 from pandrator.web.openapi import build_openapi_document
 from pandrator_mcp.clients.application_voices import ApplicationVoiceMethods
 from pandrator_mcp.context import McpRuntime
@@ -65,33 +65,43 @@ def test_mcp_create_edit_and_sample_list_use_actual_voice_owner(case, monkeypatc
     alice = VoiceRecordHttpClient(members.alice, members.ah)
     bob = VoiceRecordHttpClient(members.bob, members.bh)
     own = create_voice(
-        _runtime(alice), VoiceCreateInput(name="Alice private narrator", idempotency_key="crud-own-mcp")
+        _runtime(alice),
+        VoiceCreateInput(name="Alice private narrator", idempotency_key="crud-own-mcp"),
     ).result
     shared = create_voice(
         _runtime(bob),
         VoiceCreateInput(
-            name="Shared narrator", workspace_id=members.workspace_id, idempotency_key="crud-team-mcp"
+            name="Shared narrator",
+            workspace_id=members.workspace_id,
+            idempotency_key="crud-team-mcp",
         ),
     )
     assert own["workspace_id"] != members.workspace_id
     assert shared.result["workspace_id"] == members.workspace_id
     assert shared.next_actions[0].arguments == {
-        "query": shared.result["id"], "kind": "managed", "workspace_id": members.workspace_id
+        "query": shared.result["id"],
+        "kind": "managed",
+        "workspace_id": members.workspace_id,
     }
     voice_id = shared.result["id"]
     with case.database.immediate_session() as session:
         voice = session.get_one(m.Voice, voice_id)
         voice.metadata_json = {**voice.metadata_json, "private_extension": "SYNTHETIC PRIVATE PATH"}
-    update = UpdateVoiceMetadataInput.model_validate({
-        "voice_id": voice_id, "expected_revision": shared.result["revision"],
-        "changes": {"name": "Shared team lead"},
-    })
+    update = UpdateVoiceMetadataInput.model_validate(
+        {
+            "voice_id": voice_id,
+            "expected_revision": shared.result["revision"],
+            "changes": {"name": "Shared team lead"},
+        }
+    )
     edited = update_voice_metadata(_runtime(alice), update)
     assert edited.result["workspace_id"] == members.workspace_id
     assert edited.result["name"] == "Shared team lead"
     assert "SYNTHETIC PRIVATE PATH" not in str(edited.result)
     assert edited.next_actions[0].arguments == {
-        "query": voice_id, "kind": "managed", "workspace_id": members.workspace_id
+        "query": voice_id,
+        "kind": "managed",
+        "workspace_id": members.workspace_id,
     }
     samples = get_voice_samples(_runtime(alice), GetVoiceSamplesInput(voice_id=voice_id))
     assert samples["workspace_id"] == members.workspace_id and samples["items"] == []
@@ -100,7 +110,10 @@ def test_mcp_create_edit_and_sample_list_use_actual_voice_owner(case, monkeypatc
     assert alice.last_status == 409
     _, readonly = scoped_token(case, members.alice_id, {"app.read"}, workspace=members.workspace_id)
     read_client = VoiceRecordHttpClient(members.alice, readonly)
-    assert get_voice_samples(_runtime(read_client), GetVoiceSamplesInput(voice_id=voice_id))["items"] == []
+    assert (
+        get_voice_samples(_runtime(read_client), GetVoiceSamplesInput(voice_id=voice_id))["items"]
+        == []
+    )
     with pytest.raises(PandratorMcpError):
         update_voice_metadata(_runtime(read_client), update)
     assert read_client.last_status == 403
@@ -111,13 +124,16 @@ def test_mcp_voice_receipt_and_by_id_reads_recheck_current_membership(case, monk
     application = VoiceRecordHttpClient(members.alice, members.ah)
     runtime = _runtime(application)
     command = VoiceCreateInput(
-        name="Retained team voice", workspace_id=members.workspace_id,
+        name="Retained team voice",
+        workspace_id=members.workspace_id,
         idempotency_key="crud-team-retry-mcp",
     )
     first = create_voice(runtime, command)
     assert create_voice(runtime, command).result == first.result
     with case.database.immediate_session() as session:
-        session.delete(session.get_one(m.WorkspaceMembership, (members.workspace_id, members.alice_id)))
+        session.delete(
+            session.get_one(m.WorkspaceMembership, (members.workspace_id, members.alice_id))
+        )
     with pytest.raises(PandratorMcpError):
         create_voice(runtime, command)
     assert application.last_status == 404
@@ -140,4 +156,6 @@ def test_voice_record_openapi_matches_workspace_query_and_current_scopes():
         assert roots["workspace_id"]["in"] == "query"
         assert roots["workspace_id"]["schema"]["maxLength"] == 80
         assert "session_id" not in roots
-        assert operation["x-required-scopes"] == (["app.read"] if method == "get" else ["app.read", "app.write"])
+        assert operation["x-required-scopes"] == (
+            ["app.read"] if method == "get" else ["app.read", "app.write"]
+        )

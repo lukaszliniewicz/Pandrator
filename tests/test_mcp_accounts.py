@@ -149,7 +149,6 @@ class ApplicationAccountRequestTests(unittest.TestCase):
                     "role": "user",
                 },
                 "idempotency_key": "account-create-1",
-                "maximum_body_bytes": 16 * 1024,
             },
             self.client.calls[0],
         )
@@ -186,7 +185,6 @@ class ApplicationAccountRequestTests(unittest.TestCase):
         self.assertEqual("POST", call["method"])
         self.assertEqual({"expected_auth_revision": 4}, call["body"])
         self.assertIsNone(call.get("idempotency_key"))
-        self.assertEqual(16 * 1024, call["maximum_body_bytes"])
 
     def test_invalid_arguments_fail_before_transport(self) -> None:
         invalid_requests = (

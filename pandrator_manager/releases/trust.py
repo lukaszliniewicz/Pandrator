@@ -83,9 +83,7 @@ class VerifiedReleaseManifest:
         matches = [
             artifact
             for artifact in self.payload.artifacts
-            if system_aliases.intersection(
-                value.casefold() for value in artifact.systems
-            )
+            if system_aliases.intersection(value.casefold() for value in artifact.systems)
             and architecture_aliases.intersection(
                 value.casefold() for value in artifact.architectures
             )
@@ -188,28 +186,19 @@ class TrustStore:
             published = published.replace(tzinfo=timezone.utc)
         if published > selected_now + timedelta(hours=24):
             raise ValueError("Release manifest publication time is in the future.")
-        if Version(manager_version) < Version(
-            payload.minimum_manager_version or "0"
-        ):
-            raise ValueError(
-                "This release requires a newer Pandrator Manager."
-            )
+        if Version(manager_version) < Version(payload.minimum_manager_version or "0"):
+            raise ValueError("This release requires a newer Pandrator Manager.")
         if payload.sequence < self.activation_sequence:
             raise ValueError("Release was signed by a key that is not active yet.")
 
-        exact_replay = (
-            current_manifest_digest is not None
-            and current_manifest_digest == digest
-        )
+        exact_replay = current_manifest_digest is not None and current_manifest_digest == digest
         if current_version is not None:
             candidate = Version(payload.version)
             installed = Version(current_version)
             if candidate < installed:
                 raise ValueError("Release downgrade is not permitted.")
             if candidate == installed and not exact_replay:
-                raise ValueError(
-                    "A different manifest cannot replace the installed version."
-                )
+                raise ValueError("A different manifest cannot replace the installed version.")
         if payload.sequence <= last_sequence and not exact_replay:
             raise ValueError("Release sequence is not newer than trusted state.")
         return VerifiedReleaseManifest(

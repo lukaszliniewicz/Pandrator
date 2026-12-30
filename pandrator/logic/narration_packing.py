@@ -11,9 +11,7 @@ MAX_SENTENCE_PACKING_THRESHOLD = 8192
 SENTENCE_PACKING_MODES = frozenset({"auto", "sentences", "clauses"})
 
 _PACKING_ERROR = "audiobook_sentence_packing must be 'auto', 'sentences' or 'clauses'."
-_THRESHOLD_ERROR = (
-    "audiobook_sentence_packing_threshold must be an integer between 1 and 8192."
-)
+_THRESHOLD_ERROR = "audiobook_sentence_packing_threshold must be an integer between 1 and 8192."
 
 
 def validate_sentence_packing_settings(settings: Mapping[str, Any]) -> None:
@@ -40,9 +38,7 @@ def validate_sentence_packing_settings(settings: Mapping[str, Any]) -> None:
         raise ValueError(_THRESHOLD_ERROR)
 
 
-def preserve_sentence_boundaries(
-    settings: Mapping[str, Any], target_chars: int
-) -> bool:
+def preserve_sentence_boundaries(settings: Mapping[str, Any], target_chars: int) -> bool:
     """Resolve sentence packing from mode and the effective character target."""
 
     validate_sentence_packing_settings(settings)

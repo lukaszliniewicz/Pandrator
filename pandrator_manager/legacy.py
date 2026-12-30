@@ -54,37 +54,40 @@ LEGACY_GPU_FLAGS: dict[str, str] = {
     "magpie": "magpie_gpu_support",
 }
 
-LEGACY_KNOWN_TOP_LEVEL = frozenset(
-    {
-        ".pixi-cache",
-        ".pixi-home",
-        "bin",
-        "cache",
-        "Calibre Portable",
-        "config.json",
-        "easy_xtts_trainer",
-        "envs",
-        "fishs2-cpp-fastapi",
-        "installer_state.json",
-        "Kokoro-FastAPI",
-        "kobold-qwen-fastapi",
-        "magpie-fastapi",
-        "models",
-        "Outputs",
-        "packaging_layout.json",
-        "Pandrator",
-        "pandrator.sqlite3",
-        "pandrator_state.sqlite3",
-        "rvc-python",
-        "silero-fastapi",
-        "voices",
-        "voxcpm_fastapi",
-        "voxtral-fastapi",
-        "xtts2_api",
-        "chatterbox-fastapi",
-        "CrispASR",
-    }
-) | LEGACY_DATA_TOP_LEVEL_NAMES
+LEGACY_KNOWN_TOP_LEVEL = (
+    frozenset(
+        {
+            ".pixi-cache",
+            ".pixi-home",
+            "bin",
+            "cache",
+            "Calibre Portable",
+            "config.json",
+            "easy_xtts_trainer",
+            "envs",
+            "fishs2-cpp-fastapi",
+            "installer_state.json",
+            "Kokoro-FastAPI",
+            "kobold-qwen-fastapi",
+            "magpie-fastapi",
+            "models",
+            "Outputs",
+            "packaging_layout.json",
+            "Pandrator",
+            "pandrator.sqlite3",
+            "pandrator_state.sqlite3",
+            "rvc-python",
+            "silero-fastapi",
+            "voices",
+            "voxcpm_fastapi",
+            "voxtral-fastapi",
+            "xtts2_api",
+            "chatterbox-fastapi",
+            "CrispASR",
+        }
+    )
+    | LEGACY_DATA_TOP_LEVEL_NAMES
+)
 
 LEGACY_AUXILIARY_FILES = (
     "installer_state.json",
@@ -126,9 +129,7 @@ LEGACY_PACKAGING_COMPONENT_PATHS = {
     "voxcpm": frozenset({"voxcpm_fastapi"}),
     "fish_speech": frozenset({"fishs2-cpp-fastapi"}),
     "voxtral": frozenset({"voxtral-fastapi"}),
-    "kokoro": frozenset(
-        {"Kokoro-FastAPI", "envs/kokoro_api_server_installer"}
-    ),
+    "kokoro": frozenset({"Kokoro-FastAPI", "envs/kokoro_api_server_installer"}),
     "silero": frozenset({"silero-fastapi"}),
     "crispasr": frozenset({"CrispASR"}),
     "xtts_finetuning": frozenset(
@@ -191,17 +192,21 @@ class LegacyImporter:
         gpu = bool(config.get(LEGACY_GPU_FLAGS.get(component_id, ""), False))
         if not gpu:
             return ComputeVariant.CPU
-        raw_backend = str(
-            config.get(
-                {
-                    "fish_speech": "fishs2_backend",
-                    "qwen_tts": "kobold_qwen_backend",
-                    "crispasr": "crispasr_backend",
-                }.get(component_id, ""),
-                "cuda",
+        raw_backend = (
+            str(
+                config.get(
+                    {
+                        "fish_speech": "fishs2_backend",
+                        "qwen_tts": "kobold_qwen_backend",
+                        "crispasr": "crispasr_backend",
+                    }.get(component_id, ""),
+                    "cuda",
+                )
+                or "cuda"
             )
-            or "cuda"
-        ).strip().lower()
+            .strip()
+            .lower()
+        )
         try:
             return ComputeVariant(raw_backend)
         except ValueError:
@@ -223,14 +228,9 @@ class LegacyImporter:
                 "models": list(config.get("kobold_qwen_installed_models") or []),
             }
         elif component_id == "crispasr":
-            quantization = str(
-                config.get("crispasr_model_quantization") or "q8_0"
-            )
+            quantization = str(config.get("crispasr_model_quantization") or "q8_0")
             options = {
-                "engine": str(
-                    config.get("crispasr_engine")
-                    or "moss-transcribe-diarize-0.9b"
-                )
+                "engine": str(config.get("crispasr_engine") or "moss-transcribe-diarize-0.9b")
             }
         return DesiredComponentState(
             present=True,
@@ -258,8 +258,7 @@ class LegacyImporter:
             )
         ):
             message = (
-                "Legacy control files must be regular files contained in the "
-                f"workspace: {path}"
+                f"Legacy control files must be regular files contained in the workspace: {path}"
             )
             if required:
                 raise ManagerError(
@@ -283,9 +282,7 @@ class LegacyImporter:
                     },
                     409,
                 ) from error
-            warnings.append(
-                f"Legacy control file could not be read: {path}"
-            )
+            warnings.append(f"Legacy control file could not be read: {path}")
             return None
 
     def _source_files(
@@ -332,8 +329,7 @@ class LegacyImporter:
                 raise ValueError("unsupported packaging layout schema")
         except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
             warnings.append(
-                "Legacy packaging layout is invalid and will not grant path "
-                f"ownership: {error}"
+                f"Legacy packaging layout is invalid and will not grant path ownership: {error}"
             )
             return None
         return value
@@ -348,9 +344,7 @@ class LegacyImporter:
         warnings: list[str],
     ) -> LegacyOwnershipCandidate | None:
         if "\\" in relative or "\x00" in relative:
-            warnings.append(
-                f"Ignored unsafe legacy ownership path: {relative!r}"
-            )
+            warnings.append(f"Ignored unsafe legacy ownership path: {relative!r}")
             return None
         portable = PurePosixPath(relative)
         if (
@@ -359,13 +353,9 @@ class LegacyImporter:
             or ".." in portable.parts
             or any(part in {"", "."} for part in portable.parts)
         ):
-            warnings.append(
-                f"Ignored unsafe legacy ownership path: {relative!r}"
-            )
+            warnings.append(f"Ignored unsafe legacy ownership path: {relative!r}")
             return None
-        path = self.context.layout.root.joinpath(
-            *portable.parts
-        )
+        path = self.context.layout.root.joinpath(*portable.parts)
         if not os.path.lexists(path):
             return None
         resolved = path.resolve(strict=False)
@@ -377,10 +367,7 @@ class LegacyImporter:
                 resolved,
             )
         ):
-            warnings.append(
-                "Ignored redirected legacy ownership candidate: "
-                + str(path)
-            )
+            warnings.append("Ignored redirected legacy ownership candidate: " + str(path))
             return None
         return LegacyOwnershipCandidate(
             path=str(resolved),
@@ -402,12 +389,9 @@ class LegacyImporter:
     ) -> str:
         payload = {
             "valid": valid,
-            "source_files": [
-                item.model_dump(mode="json") for item in source_files
-            ],
+            "source_files": [item.model_dump(mode="json") for item in source_files],
             "desired": {
-                key: value.model_dump(mode="json")
-                for key, value in sorted(desired.items())
+                key: value.model_dump(mode="json") for key, value in sorted(desired.items())
             },
             "inspections": {
                 key: value.model_dump(
@@ -416,9 +400,7 @@ class LegacyImporter:
                 )
                 for key, value in sorted(inspections.items())
             },
-            "ownership": [
-                item.model_dump(mode="json") for item in ownership
-            ],
+            "ownership": [item.model_dump(mode="json") for item in ownership],
             "legacy_data": legacy_data,
             "unknown_paths": list(unknown_paths),
         }
@@ -439,18 +421,13 @@ class LegacyImporter:
         source_files, raw_files = self._source_files(warnings)
         raw = raw_files["config.json"]
         try:
-            legacy_data = legacy_data_inventory(
-                self.context.layout
-            ).as_dict()
+            legacy_data = legacy_data_inventory(self.context.layout).as_dict()
         except ManagerError as error:
             legacy_data = {
                 "error": error.message,
                 "details": error.details or {},
             }
-            warnings.append(
-                "Known legacy data could not be safely inventoried: "
-                + error.message
-            )
+            warnings.append("Known legacy data could not be safely inventoried: " + error.message)
         try:
             config = json.loads(raw.decode("utf-8"))
             if not isinstance(config, dict):
@@ -471,14 +448,9 @@ class LegacyImporter:
                 source=source_key,
                 source_digest=digest,
                 valid=False,
-                already_imported=bool(
-                    existing
-                    and existing.get("source_digest") == digest
-                ),
+                already_imported=bool(existing and existing.get("source_digest") == digest),
                 warnings=tuple(warnings)
-                + (
-                    f"Legacy configuration is malformed and will be quarantined: {error}",
-                ),
+                + (f"Legacy configuration is malformed and will be quarantined: {error}",),
                 unknown_paths=unknown_paths,
                 legacy_data=legacy_data,
                 source_files=source_files,
@@ -547,8 +519,7 @@ class LegacyImporter:
                             top_level,
                             owner_kind="legacy_component",
                             owner_id=component_id,
-                            evidence=marker_evidence
-                            or tuple(inspection.evidence),
+                            evidence=marker_evidence or tuple(inspection.evidence),
                             warnings=warnings,
                         )
                     )
@@ -576,14 +547,10 @@ class LegacyImporter:
         if packaging is not None:
             for value in packaging["shared_paths"]:
                 if not isinstance(value, str):
-                    warnings.append(
-                        "Ignored a non-string legacy shared path."
-                    )
+                    warnings.append("Ignored a non-string legacy shared path.")
                     continue
                 if value not in LEGACY_PACKAGING_SHARED_PATHS:
-                    warnings.append(
-                        f"Ignored unknown legacy shared path: {value}"
-                    )
+                    warnings.append(f"Ignored unknown legacy shared path: {value}")
                     continue
                 add_candidate(
                     self._ownership_candidate(
@@ -595,9 +562,7 @@ class LegacyImporter:
                     )
                 )
             for legacy_id, values in packaging["component_paths"].items():
-                component_id = LEGACY_PACKAGING_COMPONENT_IDS.get(
-                    str(legacy_id)
-                )
+                component_id = LEGACY_PACKAGING_COMPONENT_IDS.get(str(legacy_id))
                 if (
                     component_id is None
                     or component_id not in identified
@@ -608,8 +573,7 @@ class LegacyImporter:
                 for value in values:
                     if not isinstance(value, str) or value not in allowed:
                         warnings.append(
-                            "Ignored an unknown packaging path for "
-                            f"{legacy_id}: {value!r}"
+                            f"Ignored an unknown packaging path for {legacy_id}: {value!r}"
                         )
                         continue
                     add_candidate(
@@ -635,9 +599,7 @@ class LegacyImporter:
             )
         if "installer_state.json" in raw_files:
             try:
-                installer_state = json.loads(
-                    raw_files["installer_state.json"].decode("utf-8")
-                )
+                installer_state = json.loads(raw_files["installer_state.json"].decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError):
                 installer_state = None
             if isinstance(installer_state, dict):
@@ -658,23 +620,17 @@ class LegacyImporter:
 
         fallback_shared_markers = {
             "bin": ("bin/ffmpeg.exe",),
-            "Calibre Portable": (
-                "Calibre Portable/Calibre/ebook-convert.exe",
-            ),
+            "Calibre Portable": ("Calibre Portable/Calibre/ebook-convert.exe",),
             ".pixi-home": (
                 ".pixi-home/bin/pixi",
                 ".pixi-home/bin/pixi.exe",
             ),
-            "envs/pandrator_installer": (
-                "envs/pandrator_installer/pixi.toml",
-            ),
+            "envs/pandrator_installer": ("envs/pandrator_installer/pixi.toml",),
         }
         pixi_identified = False
         for relative, markers in fallback_shared_markers.items():
             present_markers = tuple(
-                marker
-                for marker in markers
-                if (self.context.layout.root / marker).is_file()
+                marker for marker in markers if (self.context.layout.root / marker).is_file()
             )
             if not present_markers:
                 continue
@@ -701,10 +657,7 @@ class LegacyImporter:
             )
 
         unknown_paths = self._unknown_paths()
-        ownership = tuple(
-            ownership_by_path[key]
-            for key in sorted(ownership_by_path)
-        )
+        ownership = tuple(ownership_by_path[key] for key in sorted(ownership_by_path))
         digest = self._review_digest(
             valid=True,
             source_files=source_files,
@@ -719,10 +672,7 @@ class LegacyImporter:
             source=source_key,
             source_digest=digest,
             valid=True,
-            already_imported=bool(
-                existing
-                and existing.get("source_digest") == digest
-            ),
+            already_imported=bool(existing and existing.get("source_digest") == digest),
             desired=desired,
             inspections=inspections,
             positively_identified=tuple(sorted(identified)),
@@ -741,7 +691,8 @@ class LegacyImporter:
                 entry.name
                 for entry in self.context.layout.root.iterdir()
                 if entry.name not in LEGACY_KNOWN_TOP_LEVEL
-                and entry.name not in {
+                and entry.name
+                not in {
                     "app",
                     "manager",
                     "services",
@@ -765,23 +716,21 @@ class LegacyImporter:
             raise ValueError("Legacy configuration changed after it was inspected.")
         source_key = str(self.source.resolve(strict=False))
         existing = self.store.legacy_import(source_key)
-        already_recorded = bool(
-            existing
-            and existing.get("source_digest") == report.source_digest
-        )
-        if existing is not None and already_recorded and isinstance(
-            existing.get("data_reconciliation"),
-            dict,
+        already_recorded = bool(existing and existing.get("source_digest") == report.source_digest)
+        if (
+            existing is not None
+            and already_recorded
+            and isinstance(
+                existing.get("data_reconciliation"),
+                dict,
+            )
         ):
             return (
                 self.store.configuration_revision(),
                 dict(existing["data_reconciliation"]),
             )
 
-        destination_root = (
-            self.context.layout.state
-            / ("legacy" if report.valid else "quarantine")
-        )
+        destination_root = self.context.layout.state / ("legacy" if report.valid else "quarantine")
         destination_root.mkdir(parents=True, exist_ok=True)
         snapshot_root = destination_root / report.source_digest
         snapshot_root.mkdir(parents=True, exist_ok=True)
@@ -789,9 +738,7 @@ class LegacyImporter:
             report.source_files
             if report.valid
             else tuple(
-                item
-                for item in report.source_files
-                if Path(item.path).name == "config.json"
+                item for item in report.source_files if Path(item.path).name == "config.json"
             )
         )
         for source_record in selected_sources:
@@ -813,8 +760,7 @@ class LegacyImporter:
             raw = source.read_bytes()
             if (
                 len(raw) != source_record.size_bytes
-                or hashlib.sha256(raw).hexdigest()
-                != source_record.sha256
+                or hashlib.sha256(raw).hexdigest() != source_record.sha256
             ):
                 raise ManagerError(
                     "legacy_import_changed",
@@ -865,9 +811,7 @@ class LegacyImporter:
                     "legacy_import_changed",
                     "Known legacy data changed after the migration review.",
                     {
-                        "reviewed_revision": report.legacy_data.get(
-                            "revision_digest"
-                        ),
+                        "reviewed_revision": report.legacy_data.get("revision_digest"),
                         "current_revision": inventory.revision_digest,
                     },
                     409,
@@ -883,8 +827,7 @@ class LegacyImporter:
                 for candidate in report.ownership:
                     path = Path(candidate.path).resolve(strict=False)
                     if (
-                        path
-                        == self.context.layout.root.resolve(strict=False)
+                        path == self.context.layout.root.resolve(strict=False)
                         or not self.context.layout.contains(
                             self.context.layout.root,
                             path,

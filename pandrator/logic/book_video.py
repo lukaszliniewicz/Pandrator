@@ -132,7 +132,9 @@ def _font_choice(
                 timeout=FONT_SEARCH_SECONDS,
             )
         except (OSError, subprocess.SubprocessError) as error:
-            logger.warning("Fontconfig named no font (%s); a common one is used.", type(error).__name__)
+            logger.warning(
+                "Fontconfig named no font (%s); a common one is used.", type(error).__name__
+            )
         else:
             match = _parse_font_match(result.stdout)
             if match is not None:
@@ -268,9 +270,7 @@ def write_book_ass(
             layout.style,
             "center",
             layout.font_index,
-            ImageFont.truetype(
-                str(layout.font_path), heading_size, index=layout.font_index
-            ),
+            ImageFont.truetype(str(layout.font_path), heading_size, index=layout.font_index),
         )
     for cue in cues:
         start, end = _ass_time(cue.start_ms), _ass_time(cue.end_ms)

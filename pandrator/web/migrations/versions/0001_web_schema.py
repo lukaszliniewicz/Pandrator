@@ -2,8 +2,8 @@
 
 from alembic import op
 
-from pandrator.web.block_table_history import metadata_before_0090
-from pandrator.web.models import Base
+from pandrator.web.db.block_table_history import metadata_before_0090
+from pandrator.web.db.models import Base
 
 revision = "0001_web_schema"
 down_revision = None
@@ -98,4 +98,3 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     Base.metadata.drop_all(bind=op.get_bind())
-

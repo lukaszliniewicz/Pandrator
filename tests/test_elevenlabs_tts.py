@@ -6,8 +6,8 @@ import requests
 
 from pandrator.logic import tts_handler, tts_provider_profiles
 from pandrator.logic.speech_performance import compile_performance
-from pandrator.web.credentials import TTS_SERVICE_ENVS, redact_inline_secrets
-from pandrator.web.tts_providers import (
+from pandrator.web.credentials.credentials import TTS_SERVICE_ENVS, redact_inline_secrets
+from pandrator.web.providers.tts_providers import (
     ElevenLabsAdapter,
     TtsCatalogueService,
     TtsHealth,
@@ -70,32 +70,34 @@ class ElevenLabsRequestTests(unittest.TestCase):
             {"text": "Hello", "model_id": "eleven_multilingual_v2"},
             post.call_args.kwargs["json"],
         )
-        self.assertEqual(
-            {"output_format": "mp3_44100_128"}, post.call_args.kwargs["params"]
-        )
+        self.assertEqual({"output_format": "mp3_44100_128"}, post.call_args.kwargs["params"])
         self.assertEqual(300, post.call_args.kwargs["timeout"])
 
     @patch("pandrator.logic.tts_handler.requests.post")
     def test_v3_request_compiles_inline_controls_and_matches_preview(self, post):
         post.return_value = _response({}, status_code=200)
         settings = self._settings()
-        settings.update({
-            "xtts_model": "eleven_multilingual_v2",
-            "elevenlabs_model": "eleven_v3",
-            "generation_prompt": "Restrained",
-            "performance_allow_vocalizations": True,
-            "tts_context_mode": "both",
-            "_semantic_context": {"before": "Before.", "after": "After."},
-            "_performance": {
-                "decision": "steer",
-                "spans": [{"anchor": {"quote": "there"}, "delivery": {"emphasis": "strong"}}],
-                "events": [{"kind": "sigh", "position": "before"}],
-            },
-            "elevenlabs_voice_settings": {"stability": 0.5},
-        })
+        settings.update(
+            {
+                "xtts_model": "eleven_multilingual_v2",
+                "elevenlabs_model": "eleven_v3",
+                "generation_prompt": "Restrained",
+                "performance_allow_vocalizations": True,
+                "tts_context_mode": "both",
+                "_semantic_context": {"before": "Before.", "after": "After."},
+                "_performance": {
+                    "decision": "steer",
+                    "spans": [{"anchor": {"quote": "there"}, "delivery": {"emphasis": "strong"}}],
+                    "events": [{"kind": "sigh", "position": "before"}],
+                },
+                "elevenlabs_voice_settings": {"stability": 0.5},
+            }
+        )
         endpoint: dict[str, object] = {
-            "id": "my-eleven-endpoint", "adapter": "elevenlabs_native",
-            "api_base": "https://custom.example.test", "api_key": "custom-key",
+            "id": "my-eleven-endpoint",
+            "adapter": "elevenlabs_native",
+            "api_base": "https://custom.example.test",
+            "api_key": "custom-key",
         }
         preview = compile_performance("Hello there.", settings, endpoint)
         tts_handler._request_elevenlabs_audio("Hello there.", settings, endpoint=endpoint)
@@ -108,21 +110,30 @@ class ElevenLabsRequestTests(unittest.TestCase):
         self.assertNotIn("instructions", payload)
         self.assertNotIn("previous_text", payload)
         self.assertNotIn("next_text", payload)
-        self.assertEqual("https://custom.example.test/v1/text-to-speech/voice%2Fwith%20spaces%3Fx", post.call_args.args[0])
+        self.assertEqual(
+            "https://custom.example.test/v1/text-to-speech/voice%2Fwith%20spaces%3Fx",
+            post.call_args.args[0],
+        )
         self.assertEqual("custom-key", post.call_args.kwargs["headers"]["xi-api-key"])
 
     @patch("pandrator.logic.tts_handler.requests.post")
     def test_older_model_request_sends_only_selected_context(self, post):
         post.return_value = _response({}, status_code=200)
         settings = self._settings()
-        settings.update({
-            "tts_context_mode": "before",
-            "_semantic_context": {"before": "Previous.", "after": "Next."},
-            "generation_prompt": "Unsupported instruction.",
-            "elevenlabs_voice_settings": {"stability": 0.4, "similarity_boost": 0.8,
-                                           "style": 0.2, "speed": 1.1,
-                                           "use_speaker_boost": False},
-        })
+        settings.update(
+            {
+                "tts_context_mode": "before",
+                "_semantic_context": {"before": "Previous.", "after": "Next."},
+                "generation_prompt": "Unsupported instruction.",
+                "elevenlabs_voice_settings": {
+                    "stability": 0.4,
+                    "similarity_boost": 0.8,
+                    "style": 0.2,
+                    "speed": 1.1,
+                    "use_speaker_boost": False,
+                },
+            }
+        )
         tts_handler._request_elevenlabs_audio("Current.", settings)
         payload = post.call_args.kwargs["json"]
         self.assertEqual("Current.", payload["text"])
@@ -142,10 +153,18 @@ class ElevenLabsRequestTests(unittest.TestCase):
     def test_unknown_model_discards_unsupported_controls(self, post):
         post.return_value = _response({}, status_code=200)
         settings = self._settings()
-        settings.update({"elevenlabs_model": "future_model", "generation_prompt": "Do not speak.",
-                         "tts_context_mode": "both", "_semantic_context": {"before": "Earlier."}})
+        settings.update(
+            {
+                "elevenlabs_model": "future_model",
+                "generation_prompt": "Do not speak.",
+                "tts_context_mode": "both",
+                "_semantic_context": {"before": "Earlier."},
+            }
+        )
         tts_handler._request_elevenlabs_audio("Current.", settings)
-        self.assertEqual({"text": "Current.", "model_id": "future_model"}, post.call_args.kwargs["json"])
+        self.assertEqual(
+            {"text": "Current.", "model_id": "future_model"}, post.call_args.kwargs["json"]
+        )
 
     @patch("pandrator.logic.tts_handler.requests.post")
     def test_empty_voice_settings_are_omitted(self, post):
@@ -216,12 +235,8 @@ class ElevenLabsRequestTests(unittest.TestCase):
         with patch.dict("os.environ", {"TEST_ELEVENLABS_KEY": "env-secret"}):
             tts_handler._request_elevenlabs_audio("Hello", settings)
 
-        self.assertEqual(
-            "env-secret", post.call_args.kwargs["headers"]["xi-api-key"]
-        )
-        self.assertEqual(
-            "ELEVENLABS_API_KEY", TTS_SERVICE_ENVS["elevenlabs"]
-        )
+        self.assertEqual("env-secret", post.call_args.kwargs["headers"]["xi-api-key"])
+        self.assertEqual("ELEVENLABS_API_KEY", TTS_SERVICE_ENVS["elevenlabs"])
         self.assertNotIn(
             "env-secret",
             str(redact_inline_secrets({"api_key": "env-secret", **settings})),
@@ -252,13 +267,22 @@ class ElevenLabsRequestTests(unittest.TestCase):
             tts_handler._request_elevenlabs_audio("Hello", self._settings())
 
 
-@pytest.mark.parametrize("value", [
-    {"stability": True}, {"stability": float("nan")},
-    {"stability": 10**400}, {"stability": -(10**400)},
-    {"style": float("inf")}, {"speed": 0.69}, {"speed": 1.21},
-    {"similarity_boost": 1.01}, {"use_speaker_boost": 1},
-    {"unknown": 0.5}, ["stability"],
-])
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"stability": True},
+        {"stability": float("nan")},
+        {"stability": 10**400},
+        {"stability": -(10**400)},
+        {"style": float("inf")},
+        {"speed": 0.69},
+        {"speed": 1.21},
+        {"similarity_boost": 1.01},
+        {"use_speaker_boost": 1},
+        {"unknown": 0.5},
+        ["stability"],
+    ],
+)
 def test_invalid_elevenlabs_voice_settings_fail_before_http(value):
     settings = ElevenLabsRequestTests()._settings()
     settings["elevenlabs_voice_settings"] = value
@@ -270,12 +294,20 @@ def test_invalid_elevenlabs_voice_settings_fail_before_http(value):
         post.assert_not_called()
 
 
-@pytest.mark.parametrize("value", [
-    {"stability": 0.3},
-    {"stability": 0.3, "similarity_boost": 0.5, "style": 0.5,
-     "speed": 1.2, "use_speaker_boost": True},
-    {"speed": 0.7},
-])
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"stability": 0.3},
+        {
+            "stability": 0.3,
+            "similarity_boost": 0.5,
+            "style": 0.5,
+            "speed": 1.2,
+            "use_speaker_boost": True,
+        },
+        {"speed": 0.7},
+    ],
+)
 def test_v3_accepts_valid_generic_voice_settings_with_qualified_report(value):
     settings = ElevenLabsRequestTests()._settings()
     settings["elevenlabs_model"] = "eleven_v3"
@@ -283,7 +315,8 @@ def test_v3_accepts_valid_generic_voice_settings_with_qualified_report(value):
     compiled = compile_performance("Text.", settings)
     assert compiled.request_options["voice_settings"] == value
     approximated = [
-        item for item in compiled.report
+        item
+        for item in compiled.report
         if item["control"] == "voice_settings" and item["status"] == "approximated"
     ]
     assert bool(approximated) is any(key != "stability" for key in value)
@@ -350,9 +383,7 @@ class ElevenLabsCatalogueTests(unittest.TestCase):
         models = tts_handler.get_elevenlabs_model_catalog(api_key="secret")
 
         self.assertEqual("eleven_multilingual_v2", models[0]["id"])
-        self.assertEqual(
-            [{"language_id": "pl", "name": "Polish"}], models[0]["languages"]
-        )
+        self.assertEqual([{"language_id": "pl", "name": "Polish"}], models[0]["languages"])
         self.assertEqual(
             {"xi-api-key": "secret", "Accept": "application/json"},
             get.call_args.kwargs["headers"],
@@ -379,9 +410,7 @@ class ElevenLabsCatalogueTests(unittest.TestCase):
 
         self.assertEqual(["voice-1", "voice-2"], [item["voice_id"] for item in voices])
         self.assertEqual("next", get.call_args_list[1].kwargs["params"]["next_page_token"])
-        self.assertEqual(
-            "https://api.elevenlabs.io/v2/voices", get.call_args.args[0]
-        )
+        self.assertEqual("https://api.elevenlabs.io/v2/voices", get.call_args.args[0])
 
     @patch("pandrator.logic.tts_handler.get_elevenlabs_voice_catalog")
     @patch("pandrator.logic.tts_handler.get_elevenlabs_model_catalog")

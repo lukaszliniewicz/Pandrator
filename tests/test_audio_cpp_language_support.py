@@ -24,11 +24,10 @@ def test_package_language_mapping_does_not_copy_the_complete_registry(monkeypatc
 
     monkeypatch.setattr(language_capabilities.copy, "deepcopy", guarded_deepcopy)
     for model_id, count in (("fish_audio_s2_pro_q8_0", 83), ("omnivoice_q8_0", 646)):
-        first = _support(model_id)
-        assert len(first["languages"]) == count
-        expected = list(first["languages"])
-        first["languages"].clear()
-        assert _support(model_id)["languages"] == expected
+        languages = _support(model_id)["languages"]
+        assert len(languages) == count
+        # The record is read once and shared by every reader, who may not change it.
+        assert _support(model_id)["languages"] is languages
 
 
 def test_language_mapping_preserves_aliases_sentinels_and_unregistered_tags():
@@ -73,11 +72,13 @@ def test_pinned_source_records_bind_exact_packages_and_keep_source_revisions():
         package["id"]
         for package in packages.values()
         if catalogue.package_metadata(package["id"])["entry_role"] != "component"
-        and (package["family"] in {"omnivoice", "fish_audio", "higgs_audio_tts"}
-        or (
-            package["family"] == "dots_tts"
-            and package["id"].startswith(("dots_tts_mf_", "dots_tts_soar_"))
-        ))
+        and (
+            package["family"] in {"omnivoice", "fish_audio", "higgs_audio_tts"}
+            or (
+                package["family"] == "dots_tts"
+                and package["id"].startswith(("dots_tts_mf_", "dots_tts_soar_"))
+            )
+        )
     }
     actual_source_bound_models = {
         model_id

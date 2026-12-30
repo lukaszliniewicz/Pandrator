@@ -49,7 +49,6 @@ UNNOTICED_LEAD_MS = 1500
 NATURAL_PAUSE_WORTH_MS = 1000
 
 
-
 def _is_integer(value: Any) -> TypeGuard[int]:
     return isinstance(value, int) and not isinstance(value, bool)
 
@@ -139,9 +138,7 @@ def _load_cues(
         if not isinstance(display_text, str):
             return None
         speech_text = raw_cue.get("speech_text")
-        if speech_text is None or (
-            isinstance(speech_text, str) and not speech_text.strip()
-        ):
+        if speech_text is None or (isinstance(speech_text, str) and not speech_text.strip()):
             speech_text = display_text
         if not isinstance(speech_text, str):
             return None
@@ -177,9 +174,7 @@ def _load_cues(
     return cues
 
 
-def _layer_rank(
-    cue_text: str, following_text: str, language_code: str
-) -> int | None:
+def _layer_rank(cue_text: str, following_text: str, language_code: str) -> int | None:
     """Rank one text layer at a cue seam, if the seam is usable.
 
     A punctuated cue ranks by its terminal mark (sentence 0, strong clause
@@ -267,18 +262,14 @@ def find_repair_boundary(
     last = cues[-1]
     source_span = last.end_ms - first.start_ms
     shortfall = source_span - incoming_delay_ms - audio_duration_ms - start_delay_ms
-    if (
-        shortfall < min_shortfall_ms
-        or shortfall * 100 < source_span * min_shortfall_percent
-    ):
+    if shortfall < min_shortfall_ms or shortfall * 100 < source_span * min_shortfall_percent:
         return None
 
     speech_start = first.start_ms + incoming_delay_ms + start_delay_ms
     spoken_total = len(spoken_text.strip())
     # The spoken text before each cue, as a share of the whole take.
     offsets = [
-        len(spoken_text[: cue.speech_span[0]].strip()) / max(1, spoken_total)
-        for cue in cues
+        len(spoken_text[: cue.speech_span[0]].strip()) / max(1, spoken_total) for cue in cues
     ]
     leads = [
         cue.start_ms - speech_start - audio_duration_ms * offset
@@ -314,10 +305,7 @@ def find_repair_boundary(
 
         left_child_span = left.end_ms - first.start_ms
         right_child_span = last.end_ms - right.start_ms
-        if (
-            left_child_span < min_child_span_ms
-            or right_child_span < min_child_span_ms
-        ):
+        if left_child_span < min_child_span_ms or right_child_span < min_child_span_ms:
             continue
 
         spoken_left_length = len(speech_left.strip())
@@ -325,12 +313,8 @@ def find_repair_boundary(
         total_spoken_length = spoken_left_length + spoken_right_length
         if total_spoken_length <= 0:
             continue
-        approximate_left_audio = (
-            audio_duration_ms * spoken_left_length / total_spoken_length
-        )
-        estimated_advance = (
-            right.start_ms - speech_start - approximate_left_audio
-        )
+        approximate_left_audio = audio_duration_ms * spoken_left_length / total_spoken_length
+        estimated_advance = right.start_ms - speech_start - approximate_left_audio
         if estimated_advance < min_advance_ms:
             continue
         right_share = spoken_right_length / total_spoken_length
@@ -364,10 +348,9 @@ def find_repair_boundary(
         # continuation ("…, because …") is a natural discourse seam and wins
         # ties without ever rewriting the authored text.
         rank = max(display_rank, speech_rank)
-        conjunction_led = (
-            starts_with_safe_conjunction(display_following, language_code=language_code)
-            or starts_with_safe_conjunction(speech_following, language_code=language_code)
-        )
+        conjunction_led = starts_with_safe_conjunction(
+            display_following, language_code=language_code
+        ) or starts_with_safe_conjunction(speech_following, language_code=language_code)
         candidate = (
             max(remaining_lead, UNNOTICED_LEAD_MS) + rank * NATURAL_PAUSE_WORTH_MS,
             rank,

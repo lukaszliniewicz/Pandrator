@@ -13,18 +13,14 @@ def _overlapping_rows(*, turn_ids):
 
 
 def test_projection_keeps_different_turns_separate_and_retains_ids():
-    projected = project_subtitle_display(
-        _overlapping_rows(turn_ids=("turn-a", "turn-b")), {}
-    )
+    projected = project_subtitle_display(_overlapping_rows(turn_ids=("turn-a", "turn-b")), {})
 
     assert len(projected) == 2
     assert [item["turn_id"] for item in projected] == ["turn-a", "turn-b"]
 
 
 def test_projection_can_merge_within_same_turn_and_keeps_legacy_when_ids_absent():
-    same_turn = project_subtitle_display(
-        _overlapping_rows(turn_ids=("turn-a", "turn-a")), {}
-    )
+    same_turn = project_subtitle_display(_overlapping_rows(turn_ids=("turn-a", "turn-a")), {})
     legacy = project_subtitle_display(_overlapping_rows(turn_ids=None), {})
 
     assert len(same_turn) == 1

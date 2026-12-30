@@ -7,8 +7,8 @@ from unittest import mock
 
 import pytest
 
-from pandrator.web import audio_assembly
-from pandrator.web.audio_assembly import (
+from pandrator.logic.media import audio_assembly
+from pandrator.logic.media.audio_assembly import (
     AudioAssemblyPart,
     assemble_audio_plan,
     build_audio_assembly_plan,

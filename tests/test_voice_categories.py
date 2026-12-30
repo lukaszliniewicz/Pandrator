@@ -1,9 +1,9 @@
 import tempfile
 import unittest
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.models import Voice
+from pandrator.web.db.models import Voice
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -19,9 +19,9 @@ class VoiceCategoryApiTests(unittest.TestCase):
             bootstrap_tokens=bootstrap,
         )
         self.client = self.app.test_client()
-        self.csrf = self.client.post(
-            "/api/v1/auth/bootstrap", json={"token": token}
-        ).get_json()["csrf_token"]
+        self.csrf = self.client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
+            "csrf_token"
+        ]
 
     def tearDown(self):
         self.app.extensions["pandrator"]["database"].dispose()
@@ -67,9 +67,7 @@ class VoiceCategoryApiTests(unittest.TestCase):
         self.assertEqual(created["revision"] + 1, updated["revision"])
         self.assertEqual("female", updated["voice_category"])
         self.assertEqual("female", updated["metadata_json"]["voice_category"])
-        self.assertEqual(
-            {"status": "linked"}, updated["metadata_json"]["providers"]["custom"]
-        )
+        self.assertEqual({"status": "linked"}, updated["metadata_json"]["providers"]["custom"])
         self.assertEqual({"keep": True}, updated["metadata_json"]["custom_metadata"])
 
         unspecified_response = self.client.patch(
@@ -80,15 +78,11 @@ class VoiceCategoryApiTests(unittest.TestCase):
         self.assertEqual(200, unspecified_response.status_code)
         unspecified = unspecified_response.get_json()
         self.assertEqual("unspecified", unspecified["voice_category"])
-        self.assertEqual(
-            "unspecified", unspecified["metadata_json"]["voice_category"]
-        )
+        self.assertEqual("unspecified", unspecified["metadata_json"]["voice_category"])
 
         readback = self._read(created["id"])
         self.assertEqual("unspecified", readback["voice_category"])
-        self.assertEqual(
-            "unspecified", readback["metadata_json"]["voice_category"]
-        )
+        self.assertEqual("unspecified", readback["metadata_json"]["voice_category"])
 
     def test_category_update_obeys_stale_etag(self):
         created = self.client.post(

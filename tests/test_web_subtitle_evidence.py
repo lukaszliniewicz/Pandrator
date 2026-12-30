@@ -20,9 +20,10 @@ from pandrator.logic.dubbing.transcription import (
     extract_audio_excerpt,
 )
 from pandrator.logic.timeline_audio import timeline_audio_filter
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.models import (
+from pandrator.web.artifacts.source_resolution import resolve_primary_source
+from pandrator.web.db.models import (
     Artifact,
     Document,
     DocumentRevision,
@@ -31,12 +32,11 @@ from pandrator.web.models import (
     SourceAsset,
     SubtitleEvidence,
 )
-from pandrator.web.schemas import (
+from pandrator.web.http.schemas import (
     SubtitleEvidenceCreateRequest,
     SubtitleEvidenceResolveRequest,
 )
-from pandrator.web.source_resolution import resolve_primary_source
-from pandrator.web.workflow_handlers import WorkflowHandlers
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -53,17 +53,13 @@ class SubtitleEvidenceBackendTests(unittest.TestCase):
             background_maintenance=False,
         )
         self.client = self.app.test_client()
-        csrf = self.client.post(
-            "/api/v1/auth/bootstrap", json={"token": token}
-        ).get_json()["csrf_token"]
+        csrf = self.client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
+            "csrf_token"
+        ]
         self.headers = {"X-CSRF-Token": csrf}
         self.services = self.app.extensions["pandrator"]["services"]
-        self.session = self.services.sessions.create(
-            "Evidence", workflow_kind="subtitles"
-        )
-        self.subtitle_path = (
-            self.services.paths.sessions / self.session.storage_key / "source.srt"
-        )
+        self.session = self.services.sessions.create("Evidence", workflow_kind="subtitles")
+        self.subtitle_path = self.services.paths.sessions / self.session.storage_key / "source.srt"
         self.subtitle_path.parent.mkdir(parents=True, exist_ok=True)
         self.subtitle_path.write_text("1\n00:00:10,000 --> 00:00:12,000\nhello\n")
         self.subtitle = self.services.artifacts.register(
@@ -73,9 +69,7 @@ class SubtitleEvidenceBackendTests(unittest.TestCase):
             session_id=self.session.id,
             metadata={},
         )
-        self.media_path = (
-            self.services.paths.sessions / self.session.storage_key / "media.mp4"
-        )
+        self.media_path = self.services.paths.sessions / self.session.storage_key / "media.mp4"
         self.media_path.write_bytes(b"not-decoded-by-unit-test")
         self.media = self.services.artifacts.register(
             self.media_path,
@@ -177,10 +171,7 @@ class SubtitleEvidenceBackendTests(unittest.TestCase):
         self.assertEqual(self.media.id, record["source_media_artifact_id"])
         self.assertEqual(
             {"evidence_id", "session_id"},
-            set(
-                payload["job"]["id"]
-                and self.services.jobs.get(record["job_id"]).payload_json
-            ),
+            set(payload["job"]["id"] and self.services.jobs.get(record["job_id"]).payload_json),
         )
         self.assertEqual("subtitle.evidence", payload["job"]["kind"])
         self.assertIn(
@@ -236,9 +227,7 @@ class SubtitleEvidenceBackendTests(unittest.TestCase):
         matching = self._rendered_media(
             edit_revision="edit-1", content_hash="cut-hash", name="edit-1.mp4"
         )
-        self._rendered_media(
-            edit_revision="edit-2", content_hash="new-hash", name="edit-2.mp4"
-        )
+        self._rendered_media(edit_revision="edit-2", content_hash="new-hash", name="edit-2.mp4")
         replacement_path = (
             self.services.paths.sessions / self.session.storage_key / "new-primary.mp4"
         )
@@ -250,9 +239,7 @@ class SubtitleEvidenceBackendTests(unittest.TestCase):
             session_id=self.session.id,
         )
 
-        correction_path = (
-            self.services.paths.sessions / self.session.storage_key / "correction.srt"
-        )
+        correction_path = self.services.paths.sessions / self.session.storage_key / "correction.srt"
         correction_path.write_text("1\n00:00:10,000 --> 00:00:12,000\nhello\n")
         correction = self.services.artifacts.register(
             correction_path,
@@ -268,9 +255,7 @@ class SubtitleEvidenceBackendTests(unittest.TestCase):
         translation_path = (
             self.services.paths.sessions / self.session.storage_key / "translation.srt"
         )
-        translation_path.write_text(
-            "1\n00:00:10,000 --> 00:00:12,000\nhello translated\n"
-        )
+        translation_path.write_text("1\n00:00:10,000 --> 00:00:12,000\nhello translated\n")
         translation = self.services.artifacts.register(
             translation_path,
             kind="srt",
@@ -305,9 +290,7 @@ class SubtitleEvidenceBackendTests(unittest.TestCase):
         matching = self._rendered_media(
             edit_revision="edit-1", content_hash="cut-hash", name="edit-1.mp4"
         )
-        correction_path = (
-            self.services.paths.sessions / self.session.storage_key / "same-cut.srt"
-        )
+        correction_path = self.services.paths.sessions / self.session.storage_key / "same-cut.srt"
         correction_path.write_text("1\n00:00:10,000 --> 00:00:12,000\nhello\n")
         correction = self.services.artifacts.register(
             correction_path,
@@ -339,9 +322,7 @@ class SubtitleEvidenceBackendTests(unittest.TestCase):
         second_cut = self._cut_subtitle(
             edit_revision="edit-2", content_hash="new-hash", filename="cut-second.srt"
         )
-        correction_path = (
-            self.services.paths.sessions / self.session.storage_key / "conflict.srt"
-        )
+        correction_path = self.services.paths.sessions / self.session.storage_key / "conflict.srt"
         correction_path.write_text("1\n00:00:10,000 --> 00:00:12,000\nhello\n")
         correction = self.services.artifacts.register(
             correction_path,
@@ -377,12 +358,8 @@ class SubtitleEvidenceBackendTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "matching rendered edit"):
             self.services.subtitle_evidence.request(self.session.id, values)
 
-        foreign_session = self.services.sessions.create(
-            "Foreign", workflow_kind="media_edit"
-        )
-        foreign_path = (
-            self.services.paths.sessions / foreign_session.storage_key / "foreign.mp4"
-        )
+        foreign_session = self.services.sessions.create("Foreign", workflow_kind="media_edit")
+        foreign_path = self.services.paths.sessions / foreign_session.storage_key / "foreign.mp4"
         foreign_path.parent.mkdir(parents=True, exist_ok=True)
         foreign_path.write_bytes(b"foreign")
         self.services.artifacts.register(
@@ -471,9 +448,7 @@ class SubtitleEvidenceBackendTests(unittest.TestCase):
             )
 
     def test_cut_descendant_rejects_foreign_metadata_parent(self):
-        foreign_session = self.services.sessions.create(
-            "Foreign", workflow_kind="media_edit"
-        )
+        foreign_session = self.services.sessions.create("Foreign", workflow_kind="media_edit")
         foreign_path = (
             self.services.paths.sessions / foreign_session.storage_key / "foreign-cut.srt"
         )
@@ -517,9 +492,7 @@ class SubtitleEvidenceBackendTests(unittest.TestCase):
             )
 
     def test_cut_lineage_allows_current_attached_foreign_sources_then_fails_detached(self):
-        foreign_session = self.services.sessions.create(
-            "Foreign", workflow_kind="media_edit"
-        )
+        foreign_session = self.services.sessions.create("Foreign", workflow_kind="media_edit")
         foreign_media_path = (
             self.services.paths.sessions / foreign_session.storage_key / "foreign.mp4"
         )
@@ -534,9 +507,7 @@ class SubtitleEvidenceBackendTests(unittest.TestCase):
         foreign_transcript_path = (
             self.services.paths.sessions / foreign_session.storage_key / "foreign.srt"
         )
-        foreign_transcript_path.write_text(
-            "1\n00:00:10,000 --> 00:00:12,000\nhello\n"
-        )
+        foreign_transcript_path.write_text("1\n00:00:10,000 --> 00:00:12,000\nhello\n")
         foreign_transcript = self.services.artifacts.register(
             foreign_transcript_path,
             kind="srt",
@@ -600,9 +571,7 @@ class SubtitleEvidenceBackendTests(unittest.TestCase):
             links = session.scalars(
                 select(SessionSource).where(
                     SessionSource.session_id == self.session.id,
-                    SessionSource.source_asset_id.in_(
-                        [media_asset.id, transcript_asset.id]
-                    ),
+                    SessionSource.source_asset_id.in_([media_asset.id, transcript_asset.id]),
                 )
             ).all()
             for link in links:
@@ -611,9 +580,7 @@ class SubtitleEvidenceBackendTests(unittest.TestCase):
             self.services.subtitle_evidence.request(self.session.id, values)
 
     def test_pinned_attached_foreign_media_fails_after_detach_without_repinning(self):
-        foreign_session = self.services.sessions.create(
-            "Foreign", workflow_kind="subtitles"
-        )
+        foreign_session = self.services.sessions.create("Foreign", workflow_kind="subtitles")
         foreign_media_path = (
             self.services.paths.sessions / foreign_session.storage_key / "foreign.mp4"
         )
@@ -657,9 +624,10 @@ class SubtitleEvidenceBackendTests(unittest.TestCase):
         self.assertEqual(foreign_media.id, created["record"]["source_media_artifact_id"])
         with self.services.database.session() as session:
             evidence = session.get(SubtitleEvidence, created["record"]["id"])
-            self.assertEqual(foreign_media.id, self.services.subtitle_evidence._pinned_media(
-                session, evidence
-            ).id)
+            self.assertEqual(
+                foreign_media.id,
+                self.services.subtitle_evidence._pinned_media(session, evidence).id,
+            )
             session.get(SessionSource, link_id).is_current = False
 
         with self.services.database.session() as session:
@@ -700,9 +668,7 @@ class SubtitleEvidenceBackendTests(unittest.TestCase):
                                 "start_ms": 2_000,
                                 "end_ms": 4_000,
                                 "text": "hello",
-                                "words": [
-                                    {"text": "hello", "start_ms": 2_000, "end_ms": 4_000}
-                                ],
+                                "words": [{"text": "hello", "start_ms": 2_000, "end_ms": 4_000}],
                             }
                         ],
                     }
@@ -717,11 +683,11 @@ class SubtitleEvidenceBackendTests(unittest.TestCase):
 
         with (
             patch(
-                "pandrator.web.subtitle_evidence.extract_audio_excerpt",
+                "pandrator.web.subtitles.subtitle_evidence.extract_audio_excerpt",
                 side_effect=fake_extract,
             ),
             patch(
-                "pandrator.web.subtitle_evidence.transcribe_source_file_with_metadata",
+                "pandrator.web.subtitles.subtitle_evidence.transcribe_source_file_with_metadata",
                 side_effect=fake_transcribe,
             ),
             patch.object(
@@ -730,7 +696,7 @@ class SubtitleEvidenceBackendTests(unittest.TestCase):
                 return_value=({"stt": {"stt_engine": "whisper"}}, "settings-hash"),
             ),
             patch(
-                "pandrator.web.subtitle_evidence.hydrate_stt_settings",
+                "pandrator.web.subtitles.subtitle_evidence.hydrate_stt_settings",
                 return_value={"stt_engine": "whisper"},
             ),
         ):
@@ -826,7 +792,8 @@ class SubtitleEvidenceBackendTests(unittest.TestCase):
                         engine=route_id,
                         compute_backend=(
                             "remote"
-                            if route_id in {
+                            if route_id
+                            in {
                                 "azure_mai_transcribe_1_5",
                                 "azure_mai_transcribe_2",
                                 "azure_mai_transcribe_2_5",
@@ -837,11 +804,11 @@ class SubtitleEvidenceBackendTests(unittest.TestCase):
 
                 with (
                     patch(
-                        "pandrator.web.subtitle_evidence.extract_audio_excerpt",
+                        "pandrator.web.subtitles.subtitle_evidence.extract_audio_excerpt",
                         side_effect=fake_extract,
                     ),
                     patch(
-                        "pandrator.web.subtitle_evidence.transcribe_source_file_with_metadata",
+                        "pandrator.web.subtitles.subtitle_evidence.transcribe_source_file_with_metadata",
                         side_effect=fake_transcribe,
                     ),
                     patch.object(
@@ -853,7 +820,7 @@ class SubtitleEvidenceBackendTests(unittest.TestCase):
                         ),
                     ),
                     patch(
-                        "pandrator.web.subtitle_evidence.hydrate_stt_settings",
+                        "pandrator.web.subtitles.subtitle_evidence.hydrate_stt_settings",
                         side_effect=lambda _database, _paths, values, *, session_id: (
                             self.assertEqual(self.session.id, session_id) or dict(values)
                         ),
@@ -877,9 +844,7 @@ class SubtitleEvidenceBackendTests(unittest.TestCase):
                     self.assertEqual("estimate", candidate["cost"]["kind"])
                     self.assertEqual(0.000055, candidate["cost"]["amount"])
                 with self.services.database.session() as session:
-                    artifact = session.get(
-                        Artifact, candidate["transcript_artifact_id"]
-                    )
+                    artifact = session.get(Artifact, candidate["transcript_artifact_id"])
                     self.assertEqual(
                         candidate["timing_kind"],
                         artifact.metadata_json["timing_kind"],
@@ -980,7 +945,7 @@ class SubtitleEvidenceBackendTests(unittest.TestCase):
         }
         with (
             patch(
-                "pandrator.web.subtitle_evidence.extract_audio_excerpt",
+                "pandrator.web.subtitles.subtitle_evidence.extract_audio_excerpt",
                 side_effect=fake_extract,
             ),
             patch.object(
@@ -989,7 +954,7 @@ class SubtitleEvidenceBackendTests(unittest.TestCase):
                 return_value=runtime,
             ),
             patch(
-                "pandrator.web.subtitle_evidence.transcribe_audio_evidence",
+                "pandrator.web.subtitles.subtitle_evidence.transcribe_audio_evidence",
                 return_value=audio_result,
             ),
         ):
@@ -1004,12 +969,8 @@ class SubtitleEvidenceBackendTests(unittest.TestCase):
         self.assertEqual([], candidate["segments"])
         self.assertEqual([], candidate["words"])
         with self.services.database.session() as session:
-            transcript_artifact = session.get(
-                Artifact, candidate["transcript_artifact_id"]
-            )
-            self.assertEqual(
-                "bounded_clip", transcript_artifact.metadata_json["timing_method"]
-            )
+            transcript_artifact = session.get(Artifact, candidate["transcript_artifact_id"])
+            self.assertEqual("bounded_clip", transcript_artifact.metadata_json["timing_method"])
 
     def test_create_and_resolve_replay_idempotently(self):
         create_payload = {
@@ -1039,9 +1000,7 @@ class SubtitleEvidenceBackendTests(unittest.TestCase):
         self.assertEqual(evidence_id, replay.get_json()["record"]["id"])
         with self.services.database.session() as session:
             records = session.scalars(
-                select(SubtitleEvidence).where(
-                    SubtitleEvidence.session_id == self.session.id
-                )
+                select(SubtitleEvidence).where(SubtitleEvidence.session_id == self.session.id)
             ).all()
             self.assertEqual([evidence_id], [record.id for record in records])
             evidence = session.get(SubtitleEvidence, evidence_id)
@@ -1051,10 +1010,7 @@ class SubtitleEvidenceBackendTests(unittest.TestCase):
             **self.headers,
             "Idempotency-Key": "subtitle-evidence:resolve:one",
         }
-        resolve_url = (
-            f"/api/v1/sessions/{self.session.id}/subtitle-evidence/"
-            f"{evidence_id}/resolve"
-        )
+        resolve_url = f"/api/v1/sessions/{self.session.id}/subtitle-evidence/{evidence_id}/resolve"
         resolved = self.client.post(
             resolve_url,
             json={"action": "dismissed"},
@@ -1178,7 +1134,6 @@ class SubtitleEvidenceBackendTests(unittest.TestCase):
                 self.session.id, evidence_id, {"action": "dismissed"}
             )
 
-
     def test_mai_evidence_clone_forces_literal_verbatim_style(self):
         saved = self.client.put(
             "/api/v1/settings/services.stt",
@@ -1196,30 +1151,22 @@ class SubtitleEvidenceBackendTests(unittest.TestCase):
             headers={**self.headers, "If-Match": '"0"'},
         )
         self.assertEqual(200, saved.status_code, saved.get_json())
-        settings, _settings_hash = (
-            self.services.subtitle_evidence._evidence_route_settings(
-                self.session.id, "azure_mai_transcribe_2"
-            )
+        settings, _settings_hash = self.services.subtitle_evidence._evidence_route_settings(
+            self.session.id, "azure_mai_transcribe_2"
         )
         stt = settings["stt"]
         self.assertEqual("verbatim", stt["stt_transcribe_style"])
         clone = next(
-            item
-            for item in stt["provider_configs"]
-            if item["id"] == "azure_mai_transcribe_2"
+            item for item in stt["provider_configs"] if item["id"] == "azure_mai_transcribe_2"
         )
         legacy = next(
-            item
-            for item in stt["provider_configs"]
-            if item["id"] == "azure_mai_transcribe_1_5"
+            item for item in stt["provider_configs"] if item["id"] == "azure_mai_transcribe_1_5"
         )
         self.assertEqual("MAI-Transcribe-2", clone["model"])
         self.assertEqual(legacy["api_base"], clone["api_base"])
         self.assertEqual(legacy.get("secret_ref"), clone.get("secret_ref"))
         self.assertNotIn("pricing", clone)
-        profile = cloud_stt._profile_for(
-            {**stt, "stt_engine": "azure_mai_transcribe_2"}
-        )
+        profile = cloud_stt._profile_for({**stt, "stt_engine": "azure_mai_transcribe_2"})
         self.assertEqual(0.10, profile["pricing"]["amount_usd"])
         self.assertEqual("2026-12-31", profile["pricing"]["price_effective_until"])
 
@@ -1295,9 +1242,7 @@ class SubtitleEvidenceSchemaAndExcerptTests(unittest.TestCase):
         )
         self.assertEqual(
             {"kind": "unknown"},
-            service._safe_cost(
-                {"usage": {"kind": "not_applicable"}}, commercial=True
-            ),
+            service._safe_cost({"usage": {"kind": "not_applicable"}}, commercial=True),
         )
         for source, kind in (
             ("litellm_hidden_params", "actual"),
@@ -1352,28 +1297,22 @@ class SubtitleEvidenceSchemaAndExcerptTests(unittest.TestCase):
                         {"usage": {"kind": kind, "amount": amount, "currency": "USD"}},
                         commercial=True,
                     )
-                    self.assertEqual(
-                        {"kind": kind, "amount": amount, "currency": "USD"}, cost
-                    )
+                    self.assertEqual({"kind": kind, "amount": amount, "currency": "USD"}, cost)
                     self.assertIs(type(cost["amount"]), type(amount))
 
     def test_evidence_route_catalog_reports_language_and_safe_readiness(self):
-        from pandrator.web import subtitle_evidence
+        from pandrator.web.subtitles import subtitle_evidence
 
         catalog = subtitle_evidence.evidence_route_catalog(language="xx")
         self.assertEqual(8, len(catalog))
         self.assertTrue(all(item["ready"] is None for item in catalog))
         self.assertEqual(
             False,
-            next(item for item in catalog if item["route"] == "whisper")[
-                "language_supported"
-            ],
+            next(item for item in catalog if item["route"] == "whisper")["language_supported"],
         )
         self.assertEqual(
             False,
-            next(item for item in catalog if item["route"] == "qwen3")[
-                "language_supported"
-            ],
+            next(item for item in catalog if item["route"] == "qwen3")["language_supported"],
         )
         self.assertNotIn("api_key", json.dumps(catalog).lower())
 
@@ -1448,7 +1387,7 @@ class SubtitleEvidenceSchemaAndExcerptTests(unittest.TestCase):
 
     @staticmethod
     def _service_class():
-        from pandrator.web.subtitle_evidence import SubtitleEvidenceService
+        from pandrator.web.subtitles.subtitle_evidence import SubtitleEvidenceService
 
         return SubtitleEvidenceService
 
@@ -1472,7 +1411,7 @@ class SubtitleEvidenceSchemaAndExcerptTests(unittest.TestCase):
     def test_all_seven_routes_are_accepted_and_come_from_canonical_registry(self):
         from typing import get_args
 
-        from pandrator.web.subtitle_evidence import EVIDENCE_ROUTES, evidence_stt_routes
+        from pandrator.web.subtitles.subtitle_evidence import EVIDENCE_ROUTES, evidence_stt_routes
 
         expected = set(evidence_stt_routes()) | {"audio_llm"}
         web_routes = get_args(
@@ -1517,7 +1456,7 @@ class SubtitleEvidenceSchemaAndExcerptTests(unittest.TestCase):
         self.assertFalse(formats.intersection({"hls", "concat", "dash", "sdp", "rtsp"}))
         input_index = command.index("-i")
         self.assertEqual(
-            command[input_index:input_index + 6],
+            command[input_index : input_index + 6],
             ["-i", "/managed/source.mp4", "-ss", "10", "-t", "5"],
         )
         self.assertIn("-acodec", command)

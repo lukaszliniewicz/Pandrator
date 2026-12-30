@@ -8,7 +8,7 @@ from typing import Any
 from .models import SubtitleSegment
 from .speaker_presence import document_has_speaker_labels
 from .subtitle_finalization import SubtitleFinalizationConfig, finalize_segments
-from .subtitle_rebalancing import rebalance_display_cues
+from .subtitle_rebalancing import SourceWordIndex, rebalance_display_cues
 from .text_units import join_fragments
 
 
@@ -33,38 +33,50 @@ def project_subtitle_display(
     only when needed for readability or contradictory same-speaker overlaps.
     Speaker changes, substantial pauses and review metadata remain boundaries.
     """
-    config = SubtitleFinalizationConfig.from_settings(settings, text=join_fragments(item.get("text", "") for item in values))
+    config = SubtitleFinalizationConfig.from_settings(
+        settings, text=join_fragments(item.get("text", "") for item in values)
+    )
     if not values:
         return []
-    groups = [
-        (dict(item), 1) for item in sorted(values, key=lambda v: int(v["start_ms"]))
-    ]
+    groups = [(dict(item), 1) for item in sorted(values, key=lambda v: int(v["start_ms"]))]
     labels_expected = document_has_speaker_labels(values, timing_words)
     timeline_end = max(int(item["end_ms"]) for item in values)
 
+    layout_cache: dict[tuple[str, int, int, str], list[tuple[int, int, str]]] = {}
+
     def render(item: dict[str, Any]) -> list[dict[str, Any]]:
         source_start, source_end = int(item["start_ms"]), int(item["end_ms"])
-        cues = finalize_segments(
-            [
-                SubtitleSegment(
-                    0,
-                    source_start,
-                    source_end,
-                    str(item["text"]),
-                    str(item.get("speaker") or ""),
-                )
-            ],
-            config,
+        key = (
+            str(item["text"]),
+            source_start,
+            source_end,
+            str(item.get("speaker") or ""),
         )
-        result = []
-        for cue in cues:
-            end_ms = min(cue.end_ms, source_end)
-            if end_ms <= cue.start_ms:
-                raise ValueError("Edited text cannot fit within its subtitle interval.")
-            result.append(
-                {**item, "start_ms": cue.start_ms, "end_ms": end_ms, "text": cue.text}
+        layout = layout_cache.get(key)
+        if layout is None:
+            cues = finalize_segments(
+                [
+                    SubtitleSegment(
+                        0,
+                        source_start,
+                        source_end,
+                        str(item["text"]),
+                        str(item.get("speaker") or ""),
+                    )
+                ],
+                config,
             )
-        return result
+            layout = []
+            for cue in cues:
+                end_ms = min(cue.end_ms, source_end)
+                if end_ms <= cue.start_ms:
+                    raise ValueError("Edited text cannot fit within its subtitle interval.")
+                layout.append((cue.start_ms, end_ms, cue.text))
+            layout_cache[key] = layout
+        return [
+            {**item, "start_ms": start_ms, "end_ms": end_ms, "text": text}
+            for start_ms, end_ms, text in layout
+        ]
 
     def quality(items: list[dict[str, Any]]) -> tuple[int, float, int]:
         deficits = []
@@ -72,9 +84,7 @@ def project_subtitle_display(
         for item in items:
             duration = int(item["end_ms"]) - int(item["start_ms"])
             chars = config.character_count(str(item["text"]))
-            needed = max(
-                config.min_duration_ms, ceil(chars * 1000 / config.max_chars_per_second)
-            )
+            needed = max(config.min_duration_ms, ceil(chars * 1000 / config.max_chars_per_second))
             deficits.append(max(0, needed - duration))
             speeds.append(chars * 1000 / duration)
         return sum(d > 1 for d in deficits), max(speeds, default=0), sum(deficits)
@@ -165,6 +175,7 @@ def project_subtitle_display(
     # invocation at turn changes so it cannot repartition text across turns.
     rebalanced: list[dict[str, Any]] = []
     window: list[dict[str, Any]] = []
+    word_index = SourceWordIndex(timing_words)
     current_turn: str | None = None
     for item in ordered_output:
         turn_id = _turn_id(item)
@@ -176,6 +187,7 @@ def project_subtitle_display(
                     timing_words=timing_words,
                     match_source_words=match_source_words,
                     labels_expected=labels_expected,
+                    word_index=word_index,
                 )
             )
             window = []
@@ -189,6 +201,7 @@ def project_subtitle_display(
                 timing_words=timing_words,
                 match_source_words=match_source_words,
                 labels_expected=labels_expected,
+                word_index=word_index,
             )
         )
     return rebalanced

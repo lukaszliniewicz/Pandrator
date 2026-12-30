@@ -9,12 +9,12 @@ from unittest.mock import patch
 from sqlalchemy import select
 
 from pandrator.logic import tts_handler
-from pandrator.web import plan_blocks
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db.models import (
     Artifact,
     ArtifactEdge,
     AudioTake,
@@ -32,15 +32,15 @@ from pandrator.web.models import (
     WorkspaceSetting,
     utcnow,
 )
+from pandrator.web.ownership.usage_identity import bind_usage_ownership
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
-from pandrator.web.settings_policy import (
+from pandrator.web.providers.tts_providers import KoboldQwenAdapter, TtsBatchItem
+from pandrator.web.settings.settings_policy import (
     BUILTIN_DEFAULTS,
     RUNTIME_SETTING_ALIASES,
     adapt_runtime_settings,
 )
-from pandrator.web.tts_providers import KoboldQwenAdapter, TtsBatchItem
-from pandrator.web.usage_identity import bind_usage_ownership
-from pandrator.web.workspace_settings import WorkspaceSettingsService
+from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -54,9 +54,9 @@ class WebParityWorkspaceTests(unittest.TestCase):
             data_root=self.temporary.name, testing=True, bootstrap_tokens=bootstrap
         )
         self.client = self.app.test_client()
-        self.csrf = self.client.post(
-            "/api/v1/auth/bootstrap", json={"token": token}
-        ).get_json()["csrf_token"]
+        self.csrf = self.client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
+            "csrf_token"
+        ]
         self.headers = {"X-CSRF-Token": self.csrf}
 
     def tearDown(self):
@@ -100,9 +100,7 @@ class WebParityWorkspaceTests(unittest.TestCase):
                     workspace_id=initial_personal_workspace(session).id,
                     key="services.tts",
                     value_json={
-                        "provider_configs": [
-                            {"id": "local", "api_base": "http://127.0.0.1:9000"}
-                        ],
+                        "provider_configs": [{"id": "local", "api_base": "http://127.0.0.1:9000"}],
                         "kokoro_base_url": "http://127.0.0.1:8880",
                     },
                 )
@@ -165,9 +163,7 @@ class WebParityWorkspaceTests(unittest.TestCase):
         services = self.client.get("/api/v1/services/tts").get_json()
         self.assertEqual("audio_cpp", services["default_service"])
         self.assertEqual(10, services["builtin_defaults"]["max_attempts"])
-        fish = next(
-            service for service in services["services"] if service["id"] == "fishs2"
-        )
+        fish = next(service for service in services["services"] if service["id"] == "fishs2")
         self.assertEqual(["fishaudio/s2-pro"], fish["models"])
         defaults = self.client.get("/api/v1/defaults/subtitles")
         self.assertEqual(200, defaults.status_code, defaults.get_json())
@@ -216,9 +212,7 @@ class WebParityWorkspaceTests(unittest.TestCase):
 
     def test_subtitle_workspace_inherits_document_export_defaults(self):
         subtitle = self.create_session(kind="subtitles")
-        output = self.client.get(
-            f"/api/v1/sessions/{subtitle['id']}/settings/output"
-        ).get_json()
+        output = self.client.get(f"/api/v1/sessions/{subtitle['id']}/settings/output").get_json()
         self.assertEqual("subtitles", output["effective"]["export_mode"])
         self.assertEqual("source", output["effective"]["subtitle_selection"])
         self.assertEqual("none", output["effective"]["subtitle_mode"])
@@ -260,9 +254,7 @@ class WebParityWorkspaceTests(unittest.TestCase):
         ).get_json()
         self.assertEqual("none", empty_output["context"]["source_profile"])
         self.assertEqual("dubbing_only", empty_output["effective"]["audio_mode"])
-        self.assertNotIn(
-            "audiobook_metadata", empty_output["context"]["applicable_groups"]
-        )
+        self.assertNotIn("audiobook_metadata", empty_output["context"]["applicable_groups"])
         self.assertNotIn("cover", empty_output["context"]["applicable_groups"])
 
         extension = self.app.extensions["pandrator"]
@@ -299,9 +291,7 @@ class WebParityWorkspaceTests(unittest.TestCase):
         self.assertEqual("strong", video_output["effective"]["mix_ducking"])
         self.assertEqual("wav", video_output["effective"]["format"])
         self.assertIn("mix", video_output["context"]["applicable_groups"])
-        self.assertNotIn(
-            "audiobook_metadata", video_output["context"]["applicable_groups"]
-        )
+        self.assertNotIn("audiobook_metadata", video_output["context"]["applicable_groups"])
 
         transcript_path = Path(self.temporary.name) / "voiceover-transcript.srt"
         transcript_path.write_text(
@@ -376,9 +366,7 @@ class WebParityWorkspaceTests(unittest.TestCase):
         # Kept for an export of the sound alone, and without a use in the video.
         self.assertEqual("m4b", coerced["override"]["format"])
 
-        audio = self.client.get(
-            f"/api/v1/sessions/{voiceover['id']}/settings/audio"
-        ).get_json()
+        audio = self.client.get(f"/api/v1/sessions/{voiceover['id']}/settings/audio").get_json()
         self.assertEqual(800, audio["effective"]["synchronization_delay_ms"])
         self.assertEqual(1.15, audio["effective"]["synchronization_speed"])
 
@@ -402,9 +390,7 @@ class WebParityWorkspaceTests(unittest.TestCase):
 
                 recording = Path(self.temporary.name) / f"{kind}.mp4"
                 recording.write_bytes(b"video fixture")
-                artifact = ArtifactService(
-                    extension["database"], extension["paths"]
-                ).register(
+                artifact = ArtifactService(extension["database"], extension["paths"]).register(
                     recording,
                     kind="video",
                     role="upload",
@@ -483,9 +469,7 @@ class WebParityWorkspaceTests(unittest.TestCase):
             session_id=voiceover["id"],
         )
 
-        output = self.client.get(
-            f"/api/v1/sessions/{voiceover['id']}/settings/output"
-        ).get_json()
+        output = self.client.get(f"/api/v1/sessions/{voiceover['id']}/settings/output").get_json()
         self.assertEqual("none", output["context"]["source_profile"])
         self.assertEqual("none", output["context"]["source_resolution"])
 
@@ -551,9 +535,7 @@ class WebParityWorkspaceTests(unittest.TestCase):
             json={"segments": [{"text": "Preview this voiceover."}]},
             headers=self.headers,
         ).get_json()
-        assembly_path = (
-            paths.sessions / record["storage_key"] / "mix-preview-assembly.wav"
-        )
+        assembly_path = paths.sessions / record["storage_key"] / "mix-preview-assembly.wav"
         assembly_path.parent.mkdir(parents=True, exist_ok=True)
         assembly_path.write_bytes(b"assembled voice fixture")
         assembled = artifacts.register(
@@ -584,14 +566,21 @@ class WebParityWorkspaceTests(unittest.TestCase):
         before_path = assembly_path.parent / "mix-preview-before.wav"
         before_path.write_bytes(b"before-side voice fixture")
         before_assembly = artifacts.register(
-            before_path, kind="audio", role="output_assembly", session_id=record["id"],
+            before_path,
+            kind="audio",
+            role="output_assembly",
+            session_id=record["id"],
         )
         with extension["database"].session() as session:
-            session.add(OutputAssembly(
-                session_id=record["id"], generation_run_id=run_id,
-                artifact_id=before_assembly.id, status="completed",
-                settings_json={"audio_version_side": "before"},
-            ))
+            session.add(
+                OutputAssembly(
+                    session_id=record["id"],
+                    generation_run_id=run_id,
+                    artifact_id=before_assembly.id,
+                    status="completed",
+                    settings_json={"audio_version_side": "before"},
+                )
+            )
 
         response = self.client.post(
             f"/api/v1/sessions/{record['id']}/output-mix-preview",
@@ -644,7 +633,10 @@ class WebParityWorkspaceTests(unittest.TestCase):
         edited_path = assembly_path.parent / "edited-source.wav"
         edited_path.write_bytes(b"edited source fixture")
         edited = artifacts.register(
-            edited_path, kind="audio", role="media_edit_media", session_id=record["id"],
+            edited_path,
+            kind="audio",
+            role="media_edit_media",
+            session_id=record["id"],
             metadata={"media_edit_revision_id": edit_revision_id, "content_hash": "reviewed-edit"},
         )
         edited_response = self.client.post(
@@ -663,7 +655,11 @@ class WebParityWorkspaceTests(unittest.TestCase):
 
         selected_before = self.client.post(
             f"/api/v1/sessions/{record['id']}/output-mix-preview",
-            json={"generation_run_id": run_id, "audio_version_side": "before", "mix_voice_gain_db": 4},
+            json={
+                "generation_run_id": run_id,
+                "audio_version_side": "before",
+                "mix_voice_gain_db": 4,
+            },
             headers=self.headers,
         )
         self.assertEqual(202, selected_before.status_code, selected_before.get_json())
@@ -676,17 +672,22 @@ class WebParityWorkspaceTests(unittest.TestCase):
         # A newer unmatched render must never send the preview back to the upload.
         with extension["database"].session() as session:
             row = session.get_one(Artifact, edited.id)
-            row.metadata_json = {"media_edit_revision_id": edit_revision_id, "content_hash": "wrong"}
+            row.metadata_json = {
+                "media_edit_revision_id": edit_revision_id,
+                "content_hash": "wrong",
+            }
         rejected = self.client.post(
             f"/api/v1/sessions/{record['id']}/output-mix-preview",
-            json={"generation_run_id": run_id}, headers=self.headers,
+            json={"generation_run_id": run_id},
+            headers=self.headers,
         )
         self.assertEqual(409, rejected.status_code, rejected.get_json())
         self.assertEqual("mix_preview_unavailable", rejected.get_json()["error"]["code"])
         self.assertIn("current media edit", rejected.get_json()["error"]["message"])
         with extension["database"].session() as session:
             session.get_one(Artifact, edited.id).metadata_json = {
-                "media_edit_revision_id": edit_revision_id, "content_hash": "reviewed-edit",
+                "media_edit_revision_id": edit_revision_id,
+                "content_hash": "reviewed-edit",
             }
         unavailable = self.client.post(
             f"/api/v1/sessions/{record['id']}/output-mix-preview",
@@ -715,9 +716,7 @@ class WebParityWorkspaceTests(unittest.TestCase):
             metadata={"original_filename": source_path.name},
         )
 
-        output = self.client.get(
-            f"/api/v1/sessions/{voiceover['id']}/settings/output"
-        ).get_json()
+        output = self.client.get(f"/api/v1/sessions/{voiceover['id']}/settings/output").get_json()
 
         self.assertEqual("video", output["context"]["source_profile"])
         self.assertEqual("legacy", output["context"]["source_resolution"])
@@ -746,7 +745,8 @@ class WebParityWorkspaceTests(unittest.TestCase):
             session.add(
                 WorkspaceSetting(
                     workspace_id=initial_personal_workspace(session).id,
-                    key="defaults.tts", value_json={"service": "Kokoro", "speed": 0.9}
+                    key="defaults.tts",
+                    value_json={"service": "Kokoro", "speed": 0.9},
                 )
             )
             session.add(
@@ -813,9 +813,7 @@ class WebParityWorkspaceTests(unittest.TestCase):
                                 "default_model": "kokoro",
                                 "default_voice": "af_heart",
                                 "default_voices": {"kokoro": "af_heart"},
-                                "default_voices_by_language": {
-                                    "kokoro": {"en-gb": "bf_alice"}
-                                },
+                                "default_voices_by_language": {"kokoro": {"en-gb": "bf_alice"}},
                             }
                         ]
                     },
@@ -1018,9 +1016,7 @@ class WebParityWorkspaceTests(unittest.TestCase):
         self.assertEqual("Voice Cloning", settings["xtts_model"])
         self.assertEqual("cloned-voice", settings["voice"])
         catalogue = self.client.get("/api/v1/services/tts").get_json()
-        qwen = next(
-            item for item in catalogue["services"] if item["id"] == "kobold_qwen"
-        )
+        qwen = next(item for item in catalogue["services"] if item["id"] == "kobold_qwen")
         self.assertEqual(
             {
                 "Aiden",
@@ -1104,13 +1100,9 @@ class WebParityWorkspaceTests(unittest.TestCase):
         self.assertTrue(capabilities.batch_synthesis)
         self.assertTrue(capabilities.streaming_batch)
         self.assertEqual(32, capabilities.max_batch_size)
-        self.assertEqual(
-            [2, 2, 1], [len(call.args[0]) for call in generate.call_args_list]
-        )
+        self.assertEqual([2, 2, 1], [len(call.args[0]) for call in generate.call_args_list])
         self.assertEqual([item.id for item in items], [item.id for item in results])
-        self.assertTrue(
-            all(result.audio is audio_by_id[result.id] for result in results)
-        )
+        self.assertTrue(all(result.audio is audio_by_id[result.id] for result in results))
 
     def test_tts_catalogue_restores_managed_previews_and_marks_unavailable_services(
         self,
@@ -1139,14 +1131,10 @@ class WebParityWorkspaceTests(unittest.TestCase):
             ),
             patch("socket.create_connection", side_effect=OSError("offline")),
         ):
-            response = self.client.post(
-                "/api/v1/services/tts/refresh", headers=self.headers
-            )
+            response = self.client.post("/api/v1/services/tts/refresh", headers=self.headers)
         self.assertEqual(200, response.status_code, response.get_json())
         payload = response.get_json()
-        restored = next(
-            item for item in payload["previews"] if item["artifact_id"] == preview.id
-        )
+        restored = next(item for item in payload["previews"] if item["artifact_id"] == preview.id)
         self.assertEqual("af_heart", restored["voice"])
         self.assertEqual("Persist me.", restored["preview_text"])
         kokoro = next(item for item in payload["services"] if item["id"] == "kokoro")
@@ -1196,14 +1184,10 @@ class WebParityWorkspaceTests(unittest.TestCase):
                 return_value=voices,
             ),
         ):
-            response = self.client.post(
-                "/api/v1/services/tts/refresh", headers=self.headers
-            )
+            response = self.client.post("/api/v1/services/tts/refresh", headers=self.headers)
 
         self.assertEqual(200, response.status_code, response.get_json())
-        silero = next(
-            item for item in response.get_json()["services"] if item["id"] == "silero"
-        )
+        silero = next(item for item in response.get_json()["services"] if item["id"] == "silero")
         self.assertEqual(["v5_cis_base_nostress"], silero["models"])
         self.assertEqual(
             ["ukr_igor"],
@@ -1245,12 +1229,8 @@ class WebParityWorkspaceTests(unittest.TestCase):
         payload = queued.get_json()["payload_json"]
         self.assertEqual("Kokoro", payload["settings"]["service"])
         self.assertEqual("Kokoro", payload["settings"]["tts_service"])
-        self.assertEqual(
-            "Kokoro", payload["stage_settings"]["generate_audio"]["service"]
-        )
-        self.assertEqual(
-            "Kokoro", payload["stage_settings"]["generate_audio"]["tts_service"]
-        )
+        self.assertEqual("Kokoro", payload["stage_settings"]["generate_audio"]["service"])
+        self.assertEqual("Kokoro", payload["stage_settings"]["generate_audio"]["tts_service"])
 
         # The queued continuation is a run of Generate audio, not of the
         # stages that it may prepare on the way.
@@ -1325,9 +1305,7 @@ class WebParityWorkspaceTests(unittest.TestCase):
         self.assertEqual(60, BUILTIN_DEFAULTS["subtitles"]["max_chars_per_line"])
         self.assertEqual(833, BUILTIN_DEFAULTS["subtitles"]["min_duration_ms"])
         self.assertEqual(800, BUILTIN_DEFAULTS["stt"]["crispasr_vad_min_silence_ms"])
-        self.assertEqual(
-            300, BUILTIN_DEFAULTS["stt"]["crispasr_vad_max_speech_seconds"]
-        )
+        self.assertEqual(300, BUILTIN_DEFAULTS["stt"]["crispasr_vad_max_speech_seconds"])
         self.assertEqual("libx264", BUILTIN_DEFAULTS["output"]["burn_video_encoder"])
         self.assertEqual("source", BUILTIN_DEFAULTS["output"]["burn_video_resolution"])
         self.assertEqual(18, BUILTIN_DEFAULTS["output"]["burn_video_quality"])
@@ -1343,9 +1321,7 @@ class WebParityWorkspaceTests(unittest.TestCase):
 
     def test_outcome_plan_supports_translation_without_correction(self):
         record = self.create_session()
-        current = self.client.get(
-            f"/api/v1/sessions/{record['id']}/outcome-plan"
-        ).get_json()
+        current = self.client.get(f"/api/v1/sessions/{record['id']}/outcome-plan").get_json()
         plan = current["value"]
         plan["transformations"].update(
             {
@@ -1370,9 +1346,7 @@ class WebParityWorkspaceTests(unittest.TestCase):
         record = self.create_session()
         database = self.app.extensions["pandrator"]["database"]
         with database.session() as session:
-            artifact_ownership = resolve_artifact_ownership(
-                session, session_id=record["id"]
-            )
+            artifact_ownership = resolve_artifact_ownership(session, session_id=record["id"])
             source = Artifact(
                 session_id=record["id"],
                 workspace_id=artifact_ownership.workspace_id,
@@ -1394,9 +1368,7 @@ class WebParityWorkspaceTests(unittest.TestCase):
             session.flush()
             source_id = source.id
             correction_id = correction.id
-        current = self.client.get(
-            f"/api/v1/sessions/{record['id']}/outcome-plan"
-        ).get_json()
+        current = self.client.get(f"/api/v1/sessions/{record['id']}/outcome-plan").get_json()
         current["value"]["inputs"]["translation"] = "source"
         current["value"]["transformations"]["translate"] = True
         saved = self.client.put(
@@ -1411,20 +1383,14 @@ class WebParityWorkspaceTests(unittest.TestCase):
             headers=self.headers,
         )
         self.assertEqual(202, queued.status_code, queued.get_json())
-        self.assertEqual(
-            source_id, queued.get_json()["payload_json"]["source_artifact_id"]
-        )
-        self.assertNotEqual(
-            correction_id, queued.get_json()["payload_json"]["source_artifact_id"]
-        )
+        self.assertEqual(source_id, queued.get_json()["payload_json"]["source_artifact_id"])
+        self.assertNotEqual(correction_id, queued.get_json()["payload_json"]["source_artifact_id"])
 
     def test_translation_snapshot_uses_its_exact_recorded_parent(self):
         record = self.create_session()
         database = self.app.extensions["pandrator"]["database"]
         with database.session() as session:
-            artifact_ownership = resolve_artifact_ownership(
-                session, session_id=record["id"]
-            )
+            artifact_ownership = resolve_artifact_ownership(session, session_id=record["id"])
             transcription = Artifact(
                 session_id=record["id"],
                 workspace_id=artifact_ownership.workspace_id,
@@ -1516,9 +1482,7 @@ class WebParityWorkspaceTests(unittest.TestCase):
         self.assertEqual(200, response.status_code, response.get_json())
         status = self.client.get(f"/api/v1/uploads/{upload_id}").get_json()
         self.assertEqual([0], status["received"])
-        completed = self.client.post(
-            f"/api/v1/uploads/{upload_id}/complete", headers=self.headers
-        )
+        completed = self.client.post(f"/api/v1/uploads/{upload_id}/complete", headers=self.headers)
         self.assertEqual(201, completed.status_code, completed.get_json())
         completed_again = self.client.post(
             f"/api/v1/uploads/{upload_id}/complete", headers=self.headers
@@ -1529,9 +1493,7 @@ class WebParityWorkspaceTests(unittest.TestCase):
         self.assertEqual("completed", completed_status["state"])
         self.assertEqual(completed.get_json(), completed_status["result"])
         sources = self.client.get("/api/v1/sources").get_json()["items"]
-        attached = self.client.get(
-            f"/api/v1/sessions/{record['id']}/sources"
-        ).get_json()["items"]
+        attached = self.client.get(f"/api/v1/sessions/{record['id']}/sources").get_json()["items"]
         self.assertEqual(completed.get_json()["source_asset_id"], sources[0]["id"])
         self.assertTrue(attached[0]["attachment"]["is_current"])
 
@@ -1541,11 +1503,15 @@ class WebParityWorkspaceTests(unittest.TestCase):
             with self.subTest(owner_status=owner_status):
                 record = self.create_session()
                 payload = {"filename": "pending.txt", "size_bytes": 10, "session_id": record["id"]}
-                initialized = self.client.post("/api/v1/uploads/init", json=payload, headers=self.headers)
+                initialized = self.client.post(
+                    "/api/v1/uploads/init", json=payload, headers=self.headers
+                )
                 self.assertEqual(201, initialized.status_code)
                 upload_id = initialized.get_json()["id"]
                 response = self.client.put(
-                    f"/api/v1/uploads/{upload_id}/chunks/0", data=b"1234567890", headers=self.headers
+                    f"/api/v1/uploads/{upload_id}/chunks/0",
+                    data=b"1234567890",
+                    headers=self.headers,
                 )
                 self.assertEqual(200, response.status_code)
                 with database.immediate_session() as session:
@@ -1554,19 +1520,54 @@ class WebParityWorkspaceTests(unittest.TestCase):
                     owner.trashed_at = utcnow()
                     relative = session.get(UploadSessionRecord, upload_id).temporary_relative_path
                 root = Path(self.temporary.name)
-                files_before = sorted(path.relative_to(root).as_posix() for path in (root / "tmp/uploads").rglob("*"))
-                self.assertEqual(422, self.client.post("/api/v1/uploads/init", json=payload, headers=self.headers).status_code)
-                self.assertNotEqual(201, self.client.post(
-                    "/api/v1/uploads/init", json=payload,
-                    headers={**self.headers, "Idempotency-Key": f"blocked-upload:{owner_status}"},
-                ).status_code)
-                self.assertEqual(422, self.client.put(
-                    f"/api/v1/uploads/{upload_id}/chunks/0", data=b"abcdefghij", headers=self.headers,
-                ).status_code)
-                self.assertEqual(409, self.client.post(f"/api/v1/uploads/{upload_id}/complete", headers=self.headers).status_code)
-                self.assertEqual(409, self.client.delete(f"/api/v1/uploads/{upload_id}", headers=self.headers).status_code)
+                files_before = sorted(
+                    path.relative_to(root).as_posix() for path in (root / "tmp/uploads").rglob("*")
+                )
+                self.assertEqual(
+                    422,
+                    self.client.post(
+                        "/api/v1/uploads/init", json=payload, headers=self.headers
+                    ).status_code,
+                )
+                self.assertNotEqual(
+                    201,
+                    self.client.post(
+                        "/api/v1/uploads/init",
+                        json=payload,
+                        headers={
+                            **self.headers,
+                            "Idempotency-Key": f"blocked-upload:{owner_status}",
+                        },
+                    ).status_code,
+                )
+                self.assertEqual(
+                    422,
+                    self.client.put(
+                        f"/api/v1/uploads/{upload_id}/chunks/0",
+                        data=b"abcdefghij",
+                        headers=self.headers,
+                    ).status_code,
+                )
+                self.assertEqual(
+                    409,
+                    self.client.post(
+                        f"/api/v1/uploads/{upload_id}/complete", headers=self.headers
+                    ).status_code,
+                )
+                self.assertEqual(
+                    409,
+                    self.client.delete(
+                        f"/api/v1/uploads/{upload_id}", headers=self.headers
+                    ).status_code,
+                )
                 self.assertEqual(b"1234567890", (root / relative / "00000000.part").read_bytes())
-                self.assertEqual(files_before, sorted(path.relative_to(root).as_posix() for path in (root / "tmp/uploads").rglob("*")))
+                self.assertEqual(
+                    files_before,
+                    sorted(
+                        path.relative_to(root).as_posix()
+                        for path in (root / "tmp/uploads").rglob("*")
+                    ),
+                )
 
     def test_generation_segment_edits_stale_existing_takes_and_pause_is_safe(self):
         record = self.create_session("audiobook")
@@ -1584,9 +1585,7 @@ class WebParityWorkspaceTests(unittest.TestCase):
             headers=self.headers,
         )
         self.assertEqual(201, plan.status_code, plan.get_json())
-        listed = self.client.get(
-            f"/api/v1/sessions/{record['id']}/generation-segments"
-        ).get_json()
+        listed = self.client.get(f"/api/v1/sessions/{record['id']}/generation-segments").get_json()
         first = listed["items"][0]
         self.assertEqual(["source-paragraph-1"], first["source_segment_ids"])
         self.assertFalse(first["paragraph_break_after"])
@@ -1654,17 +1653,13 @@ class WebParityWorkspaceTests(unittest.TestCase):
             headers=self.headers,
         )
         self.assertEqual(201, created.status_code, created.get_json())
-        listed = self.client.get(
-            f"/api/v1/sessions/{record['id']}/generation-segments"
-        ).get_json()["items"]
+        listed = self.client.get(f"/api/v1/sessions/{record['id']}/generation-segments").get_json()[
+            "items"
+        ]
         database = self.app.extensions["pandrator"]["database"]
         with database.session() as session:
-            artifact_ownership = resolve_artifact_ownership(
-                session, session_id=record["id"]
-            )
-            for index, verification_status in enumerate(
-                ("warning", "failed", "passed")
-            ):
+            artifact_ownership = resolve_artifact_ownership(session, session_id=record["id"])
+            for index, verification_status in enumerate(("warning", "failed", "passed")):
                 artifact = Artifact(
                     session_id=record["id"],
                     workspace_id=artifact_ownership.workspace_id,
@@ -1672,9 +1667,7 @@ class WebParityWorkspaceTests(unittest.TestCase):
                     kind="audio",
                     role="generation_take",
                     relative_path=f"verification-{index}.wav",
-                    metadata_json={
-                        "audio_verification": {"status": verification_status}
-                    },
+                    metadata_json={"audio_verification": {"status": verification_status}},
                 )
                 session.add(artifact)
                 session.flush()
@@ -1709,8 +1702,7 @@ class WebParityWorkspaceTests(unittest.TestCase):
             )
 
         first_page = self.client.get(
-            f"/api/v1/sessions/{record['id']}/generation-segments"
-            "?verification=issues&limit=1"
+            f"/api/v1/sessions/{record['id']}/generation-segments?verification=issues&limit=1"
         )
         self.assertEqual(200, first_page.status_code, first_page.get_json())
         self.assertEqual(2, first_page.get_json()["total"])
@@ -1806,14 +1798,10 @@ class WebParityWorkspaceTests(unittest.TestCase):
             job.status = "failed"
             job.progress = 0.42
             job.error_message = "The speech endpoint rejected the request."
-        latest = self.client.get(
-            f"/api/v1/generation-runs/{started['id']}"
-        ).get_json()
+        latest = self.client.get(f"/api/v1/generation-runs/{started['id']}").get_json()
         self.assertEqual("failed", latest["status"])
         self.assertEqual(0.42, latest["progress"])
-        self.assertEqual(
-            "The speech endpoint rejected the request.", latest["error_message"]
-        )
+        self.assertEqual("The speech endpoint rejected the request.", latest["error_message"])
 
     def test_segment_regeneration_creates_a_new_run_from_the_latest_failed_run(self):
         record = self.create_session("audiobook")
@@ -1849,9 +1837,9 @@ class WebParityWorkspaceTests(unittest.TestCase):
         self.assertEqual(
             2,
             len(
-                self.client.get(
-                    f"/api/v1/sessions/{record['id']}/generation-runs"
-                ).get_json()["items"]
+                self.client.get(f"/api/v1/sessions/{record['id']}/generation-runs").get_json()[
+                    "items"
+                ]
             ),
         )
 
@@ -2048,12 +2036,8 @@ class WebParityWorkspaceTests(unittest.TestCase):
         with database.session() as session:
             run = session.get(GenerationRun, retry.get_json()["id"])
             self.assertEqual("Chatterbox", run.settings_snapshot_json["tts"]["service"])
-            self.assertEqual(
-                "chatterbox-alt", run.settings_snapshot_json["tts"]["model"]
-            )
-            self.assertEqual(
-                "alternate-reference", run.settings_snapshot_json["tts"]["voice"]
-            )
+            self.assertEqual("chatterbox-alt", run.settings_snapshot_json["tts"]["model"])
+            self.assertEqual("alternate-reference", run.settings_snapshot_json["tts"]["voice"])
             self.assertEqual("fr", run.settings_snapshot_json["tts"]["language"])
             self.assertTrue(run.settings_snapshot_json["rvc"]["enabled"])
             persisted = list(
@@ -2068,9 +2052,7 @@ class WebParityWorkspaceTests(unittest.TestCase):
             self.assertEqual("stored-second", persisted[1].voice)
             self.assertEqual("it", persisted[1].language)
             untouched_take = session.scalar(
-                select(AudioTake).where(
-                    AudioTake.generation_segment_id == persisted[2].id
-                )
+                select(AudioTake).where(AudioTake.generation_segment_id == persisted[2].id)
             )
             self.assertIsNotNone(untouched_take)
             self.assertTrue(untouched_take.is_active)
@@ -2114,12 +2096,8 @@ class WebParityWorkspaceTests(unittest.TestCase):
         with database.session() as session:
             first_run = session.get(GenerationRun, first.get_json()["id"])
             second_run = session.get(GenerationRun, second.get_json()["id"])
-            self.assertEqual(
-                "first-preset", first_run.settings_snapshot_json["tts"]["model"]
-            )
-            self.assertEqual(
-                "second-preset", second_run.settings_snapshot_json["tts"]["model"]
-            )
+            self.assertEqual("first-preset", first_run.settings_snapshot_json["tts"]["model"])
+            self.assertEqual("second-preset", second_run.settings_snapshot_json["tts"]["model"])
             self.assertIsNone(first_run.source_generation_run_id)
             self.assertIsNone(second_run.source_generation_run_id)
 
@@ -2176,24 +2154,16 @@ class WebParityWorkspaceTests(unittest.TestCase):
             second_run_id = second_run.id
 
         old_payload = self.client.get(
-            f"/api/v1/sessions/{record['id']}/generation-segments"
-            f"?generation_run_id={first_run_id}"
+            f"/api/v1/sessions/{record['id']}/generation-segments?generation_run_id={first_run_id}"
         ).get_json()
         current_payload = self.client.get(
-            f"/api/v1/sessions/{record['id']}/generation-segments"
-            f"?generation_run_id={second_run_id}"
+            f"/api/v1/sessions/{record['id']}/generation-segments?generation_run_id={second_run_id}"
         ).get_json()
 
-        self.assertEqual(
-            first_plan["active_revision_id"], old_payload["plan_revision_id"]
-        )
-        self.assertEqual(
-            ["Older plan text."], [item["text"] for item in old_payload["items"]]
-        )
+        self.assertEqual(first_plan["active_revision_id"], old_payload["plan_revision_id"])
+        self.assertEqual(["Older plan text."], [item["text"] for item in old_payload["items"]])
         self.assertEqual("Narrator A", old_payload["items"][0]["speaker"])
-        self.assertEqual(
-            second_plan["active_revision_id"], current_payload["plan_revision_id"]
-        )
+        self.assertEqual(second_plan["active_revision_id"], current_payload["plan_revision_id"])
         self.assertEqual(
             ["Current plan text."], [item["text"] for item in current_payload["items"]]
         )
@@ -2214,9 +2184,7 @@ class WebParityWorkspaceTests(unittest.TestCase):
         self.assertFalse(retry.get_json()["reused_run"])
         with database.session() as session:
             new_run = session.get(GenerationRun, retry.get_json()["id"])
-            self.assertEqual(
-                "preset-two", new_run.settings_snapshot_json["tts"]["model"]
-            )
+            self.assertEqual("preset-two", new_run.settings_snapshot_json["tts"]["model"])
 
     def test_generation_runs_have_readable_labels_and_can_be_deleted_with_their_takes(
         self,
@@ -2229,11 +2197,7 @@ class WebParityWorkspaceTests(unittest.TestCase):
         )
         first = self.client.post(
             f"/api/v1/sessions/{record['id']}/generation-runs",
-            json={
-                "run_override": {
-                    "tts": {"service": "Kokoro", "model": "v1", "voice": "Ada"}
-                }
-            },
+            json={"run_override": {"tts": {"service": "Kokoro", "model": "v1", "voice": "Ada"}}},
             headers=self.headers,
         ).get_json()
         second = self.client.post(
@@ -2272,22 +2236,20 @@ class WebParityWorkspaceTests(unittest.TestCase):
                 )
             )
 
-        runs = self.client.get(
-            f"/api/v1/sessions/{record['id']}/generation-runs"
-        ).get_json()["items"]
+        runs = self.client.get(f"/api/v1/sessions/{record['id']}/generation-runs").get_json()[
+            "items"
+        ]
         self.assertEqual([2, 1], [item["sequence_number"] for item in runs])
         self.assertEqual("Run 1: Kokoro · v1 · Ada", runs[1]["label"])
         self.assertIn("RVC narrator-v2", runs[0]["label"])
         self.assertEqual(1, runs[1]["take_count"])
 
-        deleted = self.client.delete(
-            f"/api/v1/generation-runs/{first['id']}", headers=self.headers
-        )
+        deleted = self.client.delete(f"/api/v1/generation-runs/{first['id']}", headers=self.headers)
         self.assertEqual(204, deleted.status_code)
         self.assertFalse(take_path.exists())
-        remaining = self.client.get(
-            f"/api/v1/sessions/{record['id']}/generation-runs"
-        ).get_json()["items"]
+        remaining = self.client.get(f"/api/v1/sessions/{record['id']}/generation-runs").get_json()[
+            "items"
+        ]
         self.assertEqual([second["id"]], [item["id"] for item in remaining])
         with database.session() as session:
             self.assertEqual(0, session.query(AudioTake).count())
@@ -2303,18 +2265,12 @@ class WebParityWorkspaceTests(unittest.TestCase):
         second = directory / "second.wav"
         first.write_bytes(b"first")
         second.write_bytes(b"second")
-        service.register(
-            first, kind="audio", role="generation_take", session_id=record["id"]
-        )
-        service.register(
-            second, kind="audio", role="generation_take", session_id=record["id"]
-        )
+        service.register(first, kind="audio", role="generation_take", session_id=record["id"])
+        service.register(second, kind="audio", role="generation_take", session_id=record["id"])
         with self.app.extensions["pandrator"]["database"].session() as session:
             states = [
                 item.state
-                for item in session.query(Artifact)
-                .filter(Artifact.role == "generation_take")
-                .all()
+                for item in session.query(Artifact).filter(Artifact.role == "generation_take").all()
             ]
         self.assertEqual(["current", "current"], states)
 

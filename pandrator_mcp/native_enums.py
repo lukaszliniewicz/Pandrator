@@ -1,4 +1,8 @@
-"""Runtime annotation bridge for nullable native MCP enum inputs."""
+"""Runtime annotation bridge for nullable native MCP enum inputs.
+
+The SDK decodes a string sent for a choice as JSON, so that the word "null"
+would silently mean "no choice". Text parameters it leaves as they are.
+"""
 
 from __future__ import annotations
 

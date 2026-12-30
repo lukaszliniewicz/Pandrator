@@ -33,9 +33,9 @@ from pandrator.web.accounts.resource_grant_models import (
     AutomationClientProjectGrant,
     AutomationClientWorkspaceGrant,
 )
-from pandrator.web.database import Database
-from pandrator.web.model_base import new_id
-from pandrator.web.models import ApiToken, AutomationClient, SessionRecord
+from pandrator.web.db.database import Database
+from pandrator.web.db.model_base import new_id
+from pandrator.web.db.models import ApiToken, AutomationClient, SessionRecord
 from pandrator.web.projects.identity import create_session_project
 from pandrator.web.projects.models import Project, ProjectMembership
 from tests.web_test_support import prepare_web_test_data_root
@@ -165,9 +165,7 @@ def _insert_project(
 ) -> str:
     if retained_source:
         source = SessionRecord(id=new_id(), name=name)
-        project = create_session_project(
-            session, source, workspace_id=workspace_id, legacy=True
-        )
+        project = create_session_project(session, source, workspace_id=workspace_id, legacy=True)
         project.name = name
         project.created_by_user_id = creator_id
     else:
@@ -216,9 +214,7 @@ def _grant_actor_resources(
     }
     for workspace_id in dict.fromkeys(workspace_ids):
         key = (actor.token_id, workspace_id)
-        if key not in pending_token_workspaces and session.get(
-            ApiTokenWorkspaceGrant, key
-        ) is None:
+        if key not in pending_token_workspaces and session.get(ApiTokenWorkspaceGrant, key) is None:
             session.add(
                 ApiTokenWorkspaceGrant(
                     token_id=actor.token_id,
@@ -234,9 +230,7 @@ def _grant_actor_resources(
     }
     for project_id in dict.fromkeys(project_ids):
         key = (actor.token_id, project_id)
-        if key not in pending_token_projects and session.get(
-            ApiTokenProjectGrant, key
-        ) is None:
+        if key not in pending_token_projects and session.get(ApiTokenProjectGrant, key) is None:
             session.add(
                 ApiTokenProjectGrant(
                     token_id=actor.token_id,
@@ -256,9 +250,10 @@ def _grant_actor_resources(
     }
     for workspace_id in dict.fromkeys(workspace_ids):
         key = (actor.client_id, workspace_id)
-        if key not in pending_client_workspaces and session.get(
-            AutomationClientWorkspaceGrant, key
-        ) is None:
+        if (
+            key not in pending_client_workspaces
+            and session.get(AutomationClientWorkspaceGrant, key) is None
+        ):
             session.add(
                 AutomationClientWorkspaceGrant(
                     client_id=actor.client_id,
@@ -274,9 +269,10 @@ def _grant_actor_resources(
     }
     for project_id in dict.fromkeys(project_ids):
         key = (actor.client_id, project_id)
-        if key not in pending_client_projects and session.get(
-            AutomationClientProjectGrant, key
-        ) is None:
+        if (
+            key not in pending_client_projects
+            and session.get(AutomationClientProjectGrant, key) is None
+        ):
             session.add(
                 AutomationClientProjectGrant(
                     client_id=actor.client_id,
@@ -546,9 +542,7 @@ def test_archived_workspaces_and_malformed_personal_roles_do_not_grant_access(
             member_id=archived_owner,
             role="owner",
         )
-        archived_project = _insert_project(
-            session, archived_workspace, retained_source=False
-        )
+        archived_project = _insert_project(session, archived_workspace, retained_source=False)
         _grant_project(session, archived_project, archived_owner, "manager")
         archived_actor = _insert_actor(session, archived_owner)
         _grant_actor_resources(

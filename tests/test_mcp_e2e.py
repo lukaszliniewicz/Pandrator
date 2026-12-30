@@ -48,18 +48,26 @@ def test_audio_cpp_model_selectability_preserves_unknown_health_and_advertisemen
         (True, True, "available"),
     ):
         service = {
-            "id": "audio_cpp", "adapter": "audio_cpp", "available": availability,
+            "id": "audio_cpp",
+            "adapter": "audio_cpp",
+            "available": availability,
             "models": ["listed-model"],
             "model_catalog": [{"id": "listed-model"}, {"id": "other-model"}],
         }
         rows = _safe_tts_service(service, detail="summary")["model_states"]
         assert rows[0] == {
-            "id": "listed-model", "listed": True, "selectable": expected,
-            "selectability_reason": reason, "loaded": None,
+            "id": "listed-model",
+            "listed": True,
+            "selectable": expected,
+            "selectability_reason": reason,
+            "loaded": None,
         }
         assert rows[1] == {
-            "id": "other-model", "listed": False, "selectable": False,
-            "selectability_reason": "not_advertised", "loaded": None,
+            "id": "other-model",
+            "listed": False,
+            "selectable": False,
+            "selectability_reason": "not_advertised",
+            "loaded": None,
         }
 
 
@@ -214,8 +222,7 @@ class _Application:
                 "voice": value.get("voice"),
                 "language": value.get("language"),
                 "origin": {
-                    key: "session_override"
-                    for key in ("service", "model", "voice", "language")
+                    key: "session_override" for key in ("service", "model", "voice", "language")
                 },
                 "language_support": "unverified",
                 "language_support_language": "ja",
@@ -235,9 +242,7 @@ class _Application:
         }
 
     def create_workflow_plan(self, session_id, **kwargs):
-        self.calls.append(
-            ("create_workflow_plan", {"session_id": session_id, **kwargs})
-        )
+        self.calls.append(("create_workflow_plan", {"session_id": session_id, **kwargs}))
         return {"id": "plan-1", **kwargs}
 
     def artifact_context(self, artifact_id):
@@ -345,9 +350,7 @@ class McpEndToEndToolTests(unittest.TestCase):
                     arguments = {"session_id": "session-1"}
                     if selection is not None:
                         arguments["subtitle_selection"] = selection
-                    plan = plan_export_variant(
-                        runtime, PlanExportVariantInput(**arguments)
-                    ).result
+                    plan = plan_export_variant(runtime, PlanExportVariantInput(**arguments)).result
                     output = plan["overrides"]["output"]
                     if selection is None:
                         self.assertNotIn("subtitle_selection", output)
@@ -357,11 +360,17 @@ class McpEndToEndToolTests(unittest.TestCase):
     def test_configure_tts_receipt_carries_the_backend_route_and_origins(self):
         with tempfile.TemporaryDirectory() as directory:
             runtime, application = _runtime(Path(directory))
-            application.services = [{
-                "id": "gemini", "adapter": "gemini", "available": True,
-                "models": ["gemini-tts"], "default_model": "gemini-tts",
-                "voices": ["Aoede"], "default_voice": "Aoede",
-            }]
+            application.services = [
+                {
+                    "id": "gemini",
+                    "adapter": "gemini",
+                    "available": True,
+                    "models": ["gemini-tts"],
+                    "default_model": "gemini-tts",
+                    "voices": ["Aoede"],
+                    "default_voice": "Aoede",
+                }
+            ]
             outcome = configure_tts(
                 runtime,
                 ConfigureTtsInput(
@@ -399,46 +408,82 @@ class McpEndToEndToolTests(unittest.TestCase):
         async def exercise():
             with tempfile.TemporaryDirectory() as directory:
                 runtime, application = _runtime(Path(directory))
-                application.services = [{
-                    "id": "gemini", "adapter": "gemini", "available": True,
-                    "models": ["gemini-tts"], "default_model": "gemini-tts",
-                    "voices": ["Aoede"], "default_voice": "Aoede",
-                    "expressive_capabilities": {"gemini-tts": {
-                        "instructions": "prompt", "semantic_context": "prompt",
-                        "event_tags": {"laugh": "laugh"},
-                    }},
-                }]
-                async with Client(build_server(runtime), mode="auto", raise_exceptions=True) as client:
+                application.services = [
+                    {
+                        "id": "gemini",
+                        "adapter": "gemini",
+                        "available": True,
+                        "models": ["gemini-tts"],
+                        "default_model": "gemini-tts",
+                        "voices": ["Aoede"],
+                        "default_voice": "Aoede",
+                        "expressive_capabilities": {
+                            "gemini-tts": {
+                                "instructions": "prompt",
+                                "semantic_context": "prompt",
+                                "event_tags": {"laugh": "laugh"},
+                            }
+                        },
+                    }
+                ]
+                async with Client(
+                    build_server(runtime), mode="auto", raise_exceptions=True
+                ) as client:
                     tools = {tool.name: tool for tool in (await client.list_tools()).tools}
                     schema = tools["pandrator_configure_tts"].input_schema
                     for field in (
-                        "tts_context_mode", "performance_context_before",
-                        "performance_context_after", "performance_context_max_chars",
-                        "performance_allow_vocalizations", "elevenlabs_voice_settings",
+                        "tts_context_mode",
+                        "performance_context_before",
+                        "performance_context_after",
+                        "performance_context_max_chars",
+                        "performance_allow_vocalizations",
+                        "elevenlabs_voice_settings",
                     ):
                         self.assertIn(field, schema["properties"])
-                    result = await client.call_tool("pandrator_configure_tts", {
-                        "session_id": "session-1", "service_id": "gemini",
-                        "expected_revision": 4, "idempotency_key": "mcp-gemini-1",
-                        "tts_context_mode": "both", "performance_context_before": 4,
-                        "performance_context_after": 3,
-                        "performance_context_max_chars": 6000,
-                        "performance_allow_vocalizations": True,
-                        "style_instructions": "Clear narration",
-                    })
+                    result = await client.call_tool(
+                        "pandrator_configure_tts",
+                        {
+                            "session_id": "session-1",
+                            "service_id": "gemini",
+                            "expected_revision": 4,
+                            "idempotency_key": "mcp-gemini-1",
+                            "tts_context_mode": "both",
+                            "performance_context_before": 4,
+                            "performance_context_after": 3,
+                            "performance_context_max_chars": 6000,
+                            "performance_allow_vocalizations": True,
+                            "style_instructions": "Clear narration",
+                        },
+                    )
                     self.assertFalse(result.is_error)
                     value = application.calls[-1][1]["value"]
                     self.assertEqual("both", value["tts_context_mode"])
                     self.assertEqual("gemini-tts", value["xtts_model"])
                     self.assertEqual("Aoede", value["speaker"])
-                    updates = len([name for name, _ in application.calls if name == "update_session_settings"])
-                    bad = await client.call_tool("pandrator_configure_tts", {
-                        "session_id": "session-1", "service_id": "gemini",
-                        "expected_revision": 4, "idempotency_key": "mcp-gemini-2",
-                        "performance_context_before": 21,
-                    })
+                    updates = len(
+                        [name for name, _ in application.calls if name == "update_session_settings"]
+                    )
+                    bad = await client.call_tool(
+                        "pandrator_configure_tts",
+                        {
+                            "session_id": "session-1",
+                            "service_id": "gemini",
+                            "expected_revision": 4,
+                            "idempotency_key": "mcp-gemini-2",
+                            "performance_context_before": 21,
+                        },
+                    )
                     self.assertTrue(bad.is_error)
-                    self.assertEqual(updates, len([name for name, _ in application.calls if name == "update_session_settings"]))
+                    self.assertEqual(
+                        updates,
+                        len(
+                            [
+                                name
+                                for name, _ in application.calls
+                                if name == "update_session_settings"
+                            ]
+                        ),
+                    )
 
         asyncio.run(exercise())
 
@@ -625,7 +670,6 @@ class McpEndToEndToolTests(unittest.TestCase):
 
             self.assertEqual("validation_error", captured.exception.code)
             application.tts_catalog.assert_called_once_with(
-                refresh=False,
                 service_id="service_a",
                 session_id="session-1",
                 model="missing-model",
@@ -693,12 +737,6 @@ class McpEndToEndToolTests(unittest.TestCase):
                     if call[0] in {"refresh_tts_catalog", "tts_catalog", "list_voices"}
                 ],
             )
-            self.assertFalse(
-                any(
-                    name == "tts_catalog" and values["refresh"]
-                    for name, values in application.calls
-                )
-            )
             self.assertEqual(
                 1,
                 len([name for name, _ in application.calls if name == "update_session_settings"]),
@@ -748,31 +786,50 @@ class McpEndToEndToolTests(unittest.TestCase):
     def test_tts_capability_guards_and_atomic_context_settings(self):
         with tempfile.TemporaryDirectory() as directory:
             runtime, application = _runtime(Path(directory))
-            application.services = [{
-                "id": "gemini", "adapter": "gemini", "available": True,
-                "models": ["gemini-2.5-flash-preview-tts"],
-                "default_model": "gemini-2.5-flash-preview-tts",
-                "voices": ["Aoede"], "default_voice": "Aoede",
-                "expressive_capabilities": {
-                    "gemini-2.5-flash-preview-tts": {
-                        "instructions": "prompt", "semantic_context": "prompt",
-                        "event_tags": {"laugh": "laugh"},
-                    }
-                },
-            }]
+            application.services = [
+                {
+                    "id": "gemini",
+                    "adapter": "gemini",
+                    "available": True,
+                    "models": ["gemini-2.5-flash-preview-tts"],
+                    "default_model": "gemini-2.5-flash-preview-tts",
+                    "voices": ["Aoede"],
+                    "default_voice": "Aoede",
+                    "expressive_capabilities": {
+                        "gemini-2.5-flash-preview-tts": {
+                            "instructions": "prompt",
+                            "semantic_context": "prompt",
+                            "event_tags": {"laugh": "laugh"},
+                        }
+                    },
+                }
+            ]
             application.settings_override = {
-                "speed": 0.95, "service": "audio_cpp", "tts_service": "audio_cpp",
-                "model": "old", "xtts_model": "old", "voice": "old", "speaker": "old",
+                "speed": 0.95,
+                "service": "audio_cpp",
+                "tts_service": "audio_cpp",
+                "model": "old",
+                "xtts_model": "old",
+                "voice": "old",
+                "speaker": "old",
             }
-            outcome = configure_tts(runtime, ConfigureTtsInput(
-                session_id="session-1", service_id="gemini",
-                model="gemini-2.5-flash-preview-tts", voice="Aoede",
-                style_instructions="Warm narrator", tts_context_mode="both",
-                performance_context_before=4, performance_context_after=3,
-                performance_context_max_chars=6000,
-                performance_allow_vocalizations=True,
-                expected_revision=4, idempotency_key="gemini-combined-1",
-            ))
+            outcome = configure_tts(
+                runtime,
+                ConfigureTtsInput(
+                    session_id="session-1",
+                    service_id="gemini",
+                    model="gemini-2.5-flash-preview-tts",
+                    voice="Aoede",
+                    style_instructions="Warm narrator",
+                    tts_context_mode="both",
+                    performance_context_before=4,
+                    performance_context_after=3,
+                    performance_context_max_chars=6000,
+                    performance_allow_vocalizations=True,
+                    expected_revision=4,
+                    idempotency_key="gemini-combined-1",
+                ),
+            )
             updates = [call for call in application.calls if call[0] == "update_session_settings"]
             self.assertEqual(1, len(updates))
             update = updates[0][1]
@@ -790,7 +847,9 @@ class McpEndToEndToolTests(unittest.TestCase):
 
             application.calls.clear()
             application.services[0]["expressive_capabilities"]["gemini-2.5-flash-preview-tts"] = {
-                "instructions": "none", "semantic_context": "none", "event_tags": {},
+                "instructions": "none",
+                "semantic_context": "none",
+                "event_tags": {},
             }
             for changes in (
                 {"tts_context_mode": "before"},
@@ -798,37 +857,68 @@ class McpEndToEndToolTests(unittest.TestCase):
                 {"performance_allow_vocalizations": True},
             ):
                 with self.assertRaises(PandratorMcpError) as captured:
-                    configure_tts(runtime, ConfigureTtsInput(
-                        session_id="session-1", service_id="gemini",
-                        expected_revision=4, idempotency_key="gemini-reject-1",
-                        **changes,
-                    ))
+                    configure_tts(
+                        runtime,
+                        ConfigureTtsInput(
+                            session_id="session-1",
+                            service_id="gemini",
+                            expected_revision=4,
+                            idempotency_key="gemini-reject-1",
+                            **changes,
+                        ),
+                    )
                 self.assertEqual("validation_error", captured.exception.code)
-            self.assertFalse(any(name == "update_session_settings" for name, _ in application.calls))
+            self.assertFalse(
+                any(name == "update_session_settings" for name, _ in application.calls)
+            )
 
-            clear = configure_tts(runtime, ConfigureTtsInput(
-                session_id="session-1", service_id="gemini", style_instructions="",
-                tts_context_mode="off", performance_allow_vocalizations=False,
-                expected_revision=4, idempotency_key="gemini-clear-1",
-            ))
+            clear = configure_tts(
+                runtime,
+                ConfigureTtsInput(
+                    session_id="session-1",
+                    service_id="gemini",
+                    style_instructions="",
+                    tts_context_mode="off",
+                    performance_allow_vocalizations=False,
+                    expected_revision=4,
+                    idempotency_key="gemini-clear-1",
+                ),
+            )
             self.assertEqual("", application.calls[-1][1]["value"]["generation_prompt"])
             self.assertTrue(clear.result["selection"]["style_instructions_applied"])
 
     def test_tts_provider_aliases_and_native_elevenlabs_voice_settings(self):
         with tempfile.TemporaryDirectory() as directory:
             runtime, application = _runtime(Path(directory))
-            application.services = [{
-                "id": "elevenlabs", "adapter": "elevenlabs_native", "available": True,
-                "models": ["eleven_v3", "eleven_multilingual_v2"],
-                "default_model": "eleven_v3", "voices": ["new-voice"], "default_voice": "new-voice",
-                "expressive_capabilities": {
-                    "eleven_v3": {"instructions": "inline", "semantic_context": "none", "event_tags": {"laugh": "[laughs]"}},
-                    "eleven_multilingual_v2": {"instructions": "none", "semantic_context": "field", "event_tags": {}},
-                },
-            }]
+            application.services = [
+                {
+                    "id": "elevenlabs",
+                    "adapter": "elevenlabs_native",
+                    "available": True,
+                    "models": ["eleven_v3", "eleven_multilingual_v2"],
+                    "default_model": "eleven_v3",
+                    "voices": ["new-voice"],
+                    "default_voice": "new-voice",
+                    "expressive_capabilities": {
+                        "eleven_v3": {
+                            "instructions": "inline",
+                            "semantic_context": "none",
+                            "event_tags": {"laugh": "[laughs]"},
+                        },
+                        "eleven_multilingual_v2": {
+                            "instructions": "none",
+                            "semantic_context": "field",
+                            "event_tags": {},
+                        },
+                    },
+                }
+            ]
             application.settings_override = {
-                "elevenlabs_model": "old", "elevenlabs_voice_id": "old-voice",
-                "voice": "old-voice", "speaker": "old-voice", "keep": 42,
+                "elevenlabs_model": "old",
+                "elevenlabs_voice_id": "old-voice",
+                "voice": "old-voice",
+                "speaker": "old-voice",
+                "keep": 42,
             }
             native_settings = {
                 "stability": 0.3,
@@ -837,11 +927,17 @@ class McpEndToEndToolTests(unittest.TestCase):
                 "speed": 1.15,
                 "use_speaker_boost": True,
             }
-            outcome = configure_tts(runtime, ConfigureTtsInput(
-                session_id="session-1", service_id="elevenlabs", model="eleven_v3",
-                elevenlabs_voice_settings=native_settings,
-                expected_revision=4, idempotency_key="eleven-v3-1",
-            ))
+            outcome = configure_tts(
+                runtime,
+                ConfigureTtsInput(
+                    session_id="session-1",
+                    service_id="elevenlabs",
+                    model="eleven_v3",
+                    elevenlabs_voice_settings=native_settings,
+                    expected_revision=4,
+                    idempotency_key="eleven-v3-1",
+                ),
+            )
             value = application.calls[-1][1]["value"]
             self.assertNotIn("elevenlabs_model", value)
             self.assertNotIn("elevenlabs_voice_id", value)
@@ -850,44 +946,81 @@ class McpEndToEndToolTests(unittest.TestCase):
             self.assertEqual("eleven_v3", value["xtts_model"])
             self.assertEqual(native_settings, value["elevenlabs_voice_settings"])
             self.assertEqual(42, value["keep"])
-            self.assertEqual(native_settings, outcome.result["selection"]["elevenlabs_voice_settings"])
+            self.assertEqual(
+                native_settings, outcome.result["selection"]["elevenlabs_voice_settings"]
+            )
             application.services[0]["voices"] = []
             application.services[0]["default_voice"] = ""
-            configure_tts(runtime, ConfigureTtsInput(
-                session_id="session-1", service_id="elevenlabs", model="eleven_v3",
-                expected_revision=4, idempotency_key="eleven-no-voice-1",
-            ))
+            configure_tts(
+                runtime,
+                ConfigureTtsInput(
+                    session_id="session-1",
+                    service_id="elevenlabs",
+                    model="eleven_v3",
+                    expected_revision=4,
+                    idempotency_key="eleven-no-voice-1",
+                ),
+            )
             self.assertEqual("", application.calls[-1][1]["value"]["voice"])
             self.assertEqual("", application.calls[-1][1]["value"]["speaker"])
             application.calls.clear()
             for bad in (
-                {"stability": float("nan")}, {"speed": True},
-                {"speed": 0.69}, {"speed": 1.21},
-                {"style": 1.01}, {"unknown": 1},
+                {"stability": float("nan")},
+                {"speed": True},
+                {"speed": 0.69},
+                {"speed": 1.21},
+                {"style": 1.01},
+                {"unknown": 1},
                 {"use_speaker_boost": None},
             ):
                 with self.assertRaises(ValidationError):
                     ConfigureTtsInput(
-                        session_id="session-1", service_id="elevenlabs",
+                        session_id="session-1",
+                        service_id="elevenlabs",
                         elevenlabs_voice_settings=bad,
-                        expected_revision=4, idempotency_key="eleven-invalid",
+                        expected_revision=4,
+                        idempotency_key="eleven-invalid",
                     )
-            self.assertFalse(any(name == "update_session_settings" for name, _ in application.calls))
-            configure_tts(runtime, ConfigureTtsInput(
-                session_id="session-1", service_id="elevenlabs",
-                model="eleven_multilingual_v2", elevenlabs_voice_settings={},
-                expected_revision=4, idempotency_key="eleven-clear-1",
-            ))
+            self.assertFalse(
+                any(name == "update_session_settings" for name, _ in application.calls)
+            )
+            configure_tts(
+                runtime,
+                ConfigureTtsInput(
+                    session_id="session-1",
+                    service_id="elevenlabs",
+                    model="eleven_multilingual_v2",
+                    elevenlabs_voice_settings={},
+                    expected_revision=4,
+                    idempotency_key="eleven-clear-1",
+                ),
+            )
             self.assertEqual({}, application.calls[-1][1]["value"]["elevenlabs_voice_settings"])
-            application.services = [{"id": "other", "adapter": "openai_compatible", "available": True, "models": ["m"], "default_model": "m"}]
+            application.services = [
+                {
+                    "id": "other",
+                    "adapter": "openai_compatible",
+                    "available": True,
+                    "models": ["m"],
+                    "default_model": "m",
+                }
+            ]
             application.calls.clear()
             with self.assertRaises(PandratorMcpError):
-                configure_tts(runtime, ConfigureTtsInput(
-                    session_id="session-1", service_id="other",
-                    elevenlabs_voice_settings={}, expected_revision=4,
-                    idempotency_key="non-eleven-1",
-                ))
-            self.assertFalse(any(name == "update_session_settings" for name, _ in application.calls))
+                configure_tts(
+                    runtime,
+                    ConfigureTtsInput(
+                        session_id="session-1",
+                        service_id="other",
+                        elevenlabs_voice_settings={},
+                        expected_revision=4,
+                        idempotency_key="non-eleven-1",
+                    ),
+                )
+            self.assertFalse(
+                any(name == "update_session_settings" for name, _ in application.calls)
+            )
+
     def test_browse_and_import_use_only_approved_relative_regular_files(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -904,9 +1037,7 @@ class McpEndToEndToolTests(unittest.TestCase):
                 runtime,
                 BrowseLocalSourcesInput(root="downloads", sort="name_asc"),
             )
-            self.assertEqual(
-                ["lesson.srt"], [item["relative_path"] for item in listed["items"]]
-            )
+            self.assertEqual(["lesson.srt"], [item["relative_path"] for item in listed["items"]])
             self.assertNotIn(str(root), str(listed))
 
             imported = import_local_source(
@@ -978,10 +1109,8 @@ class McpEndToEndToolTests(unittest.TestCase):
             output = root / "outputs"
             runtime, application = _runtime(root, output)
 
-            with self.assertRaises(PandratorMcpError) as rejected_refresh:
-                tts_catalog(runtime, TtsCatalogInput(refresh=True))
-            self.assertEqual("validation_error", rejected_refresh.exception.code)
-            self.assertIn("pandrator_refresh_tts_catalog", str(rejected_refresh.exception))
+            with self.assertRaises(ValidationError):
+                TtsCatalogInput(refresh=True)
 
             catalog = tts_catalog(runtime, TtsCatalogInput())
             self.assertEqual("service-a", catalog["services"][0]["id"])
@@ -1172,7 +1301,6 @@ def test_configuration_filters_heavy_model_detail_and_preserves_advertised_model
         _for_configuration=True,
     )
     application.tts_catalog.assert_called_once_with(
-        refresh=False,
         service_id="audio_cpp",
         view="full",
         model="model-a",
@@ -1218,9 +1346,9 @@ def test_configure_tts_keeps_chosen_model_and_voice_when_style_changes():
                 idempotency_key="keep-style-1",
             ),
         )
-        update = next(
-            call for call in application.calls if call[0] == "update_session_settings"
-        )[1]["value"]
+        update = next(call for call in application.calls if call[0] == "update_session_settings")[
+            1
+        ]["value"]
         assert update["model"] == "m-chosen"
         assert update["xtts_model"] == "m-chosen"
         assert update["voice"] == "nova"
@@ -1253,9 +1381,9 @@ def test_configure_tts_keeps_chosen_model_and_voice_when_style_changes():
                 idempotency_key="change-service-1",
             ),
         )
-        update = next(
-            call for call in application.calls if call[0] == "update_session_settings"
-        )[1]["value"]
+        update = next(call for call in application.calls if call[0] == "update_session_settings")[
+            1
+        ]["value"]
         assert update["model"] == "g-model"
         assert update["voice"] == "Aoede"
         assert changed.result["selection"]["model_origin"] == "default"
@@ -1274,9 +1402,7 @@ def test_a_search_for_a_model_asks_for_the_details_of_that_model():
 
     def catalogue(**arguments):
         model = arguments.get("model")
-        return _tts_catalog_payload(
-            {**row, "model_catalog": [details[model]]} if model else row
-        )
+        return _tts_catalog_payload({**row, "model_catalog": [details[model]]} if model else row)
 
     application = mock.Mock()
     application.tts_catalog.side_effect = catalogue

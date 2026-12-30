@@ -14,10 +14,12 @@ from alembic.config import Config
 from sqlalchemy import select
 
 from pandrator.runtime import DataPaths
-from pandrator.web import uploads as uploads_module
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database, sqlite_url
-from pandrator.web.models import (
+from pandrator.web.artifacts import uploads as uploads_module
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.artifacts.upload_activity import UploadBusy, upload_activity
+from pandrator.web.artifacts.uploads import ChunkUploadService
+from pandrator.web.db.database import Database, sqlite_url
+from pandrator.web.db.models import (
     Artifact,
     SessionRecord,
     SourceAsset,
@@ -26,10 +28,8 @@ from pandrator.web.models import (
     utcnow,
 )
 from pandrator.web.projects.identity import initial_personal_workspace
-from pandrator.web.sessions import SessionService
-from pandrator.web.source_library import SourceLibraryService
-from pandrator.web.upload_activity import UploadBusy, upload_activity
-from pandrator.web.uploads import ChunkUploadService
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.sources.source_library import SourceLibraryService
 from tests.web_test_support import prepare_web_test_data_root
 
 CHUNK_SIZE = 1024 * 1024
@@ -39,7 +39,9 @@ def _current_upload_mode(database: Database) -> None:
     # Historical ownership fixtures use the current service after downgrade.
     # Restore only the default-preserving attachment mode its current ORM needs.
     with database.engine.begin() as connection:
-        columns = {row[1] for row in connection.exec_driver_sql("PRAGMA table_info(upload_sessions)")}
+        columns = {
+            row[1] for row in connection.exec_driver_sql("PRAGMA table_info(upload_sessions)")
+        }
         if "attach_to_session" not in columns:
             connection.exec_driver_sql(
                 "ALTER TABLE upload_sessions ADD COLUMN attach_to_session BOOLEAN NOT NULL DEFAULT 1"
@@ -49,7 +51,9 @@ def _current_upload_mode(database: Database) -> None:
 def _use_pre_constraint_schema(database: Database) -> None:
     """Exercise retained-owner defenses before storage forbids the corruption."""
     config = Config()
-    config.set_main_option("script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations"))
+    config.set_main_option(
+        "script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations")
+    )
     config.set_main_option("sqlalchemy.url", sqlite_url(database.path))
     command.downgrade(config, "0076_project_graph_consistency")
     _current_upload_mode(database)
@@ -204,7 +208,9 @@ def test_null_archived_and_mismatched_scope_are_rejected_without_repair(
 ):
     # Retained NULL ownership is a legacy state, rejected by current INSERT/UPDATE.
     config = Config()
-    config.set_main_option("script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations"))
+    config.set_main_option(
+        "script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations")
+    )
     config.set_main_option("sqlalchemy.url", sqlite_url(uploads.database.path))
     command.downgrade(config, "0074_actor_attribution")
     _current_upload_mode(uploads.database)

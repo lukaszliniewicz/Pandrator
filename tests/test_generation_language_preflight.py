@@ -4,8 +4,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from pandrator.web import models as m
-from pandrator.web.speech_plan_workspace import freeze_speech_snapshot
+from pandrator.web.db import models as m
+from pandrator.web.plans.speech_plan_workspace import freeze_speech_snapshot
 
 
 class FrozenSession:
@@ -69,9 +69,7 @@ def test_selected_alternate_model_and_language_are_validated_before_freeze():
             "performance_enabled": False,
             "casting_enabled": False,
         },
-        "selected_segment_override": {
-            "tts": {"silero_model": "v3_en", "language": "fr"}
-        },
+        "selected_segment_override": {"tts": {"silero_model": "v3_en", "language": "fr"}},
     }
 
     with pytest.raises(ValueError, match="v3_en does not support 'fr'"):
@@ -122,9 +120,7 @@ def test_selected_alternate_language_precedes_stored_segment_language():
             "performance_enabled": False,
             "casting_enabled": False,
         },
-        "selected_segment_override": {
-            "tts": {"silero_model": "v3_en", "language": "en"}
-        },
+        "selected_segment_override": {"tts": {"silero_model": "v3_en", "language": "en"}},
     }
 
     freeze_speech_snapshot(session, revision.id, snapshot)

@@ -25,15 +25,15 @@ from pandrator.web.accounts.execution_actor import (
     execution_actor_scope,
 )
 from pandrator.web.accounts.models import User, Workspace, WorkspaceMembership
-from pandrator.web.job_execution import JobLease, current_job_lease
-from pandrator.web.models import ApiToken, Job, SoundItem, SoundVariant, utcnow
-from pandrator.web.settings_policy import RevisionConflict
-from pandrator.web.sound_library_commands import (
+from pandrator.web.db.job_execution import JobLease, current_job_lease
+from pandrator.web.db.models import ApiToken, Job, SoundItem, SoundVariant, utcnow
+from pandrator.web.settings.settings_policy import RevisionConflict
+from pandrator.web.sounds.sound_library_commands import (
     discard_in_session,
     save_in_session,
     update_in_session,
 )
-from pandrator.web.sound_library_queries import (
+from pandrator.web.sounds.sound_library_queries import (
     get_candidate,
     get_sound,
     list_candidates,
@@ -276,14 +276,18 @@ def test_foreign_scope_and_item_candidate_headers_stop_before_record_bodies(soun
             with pytest.raises(WorkspaceNotFound):
                 get_sound(session, bob_item, workspace_id=alice_home)
         item_queries = [statement for statement in statements if "from sound_items" in statement]
-        assert item_queries and all("sound_items.workspace_id =" in statement for statement in item_queries)
+        assert item_queries and all(
+            "sound_items.workspace_id =" in statement for statement in item_queries
+        )
         assert bob_item not in loaded_items
 
         statements.clear()
         with execution_actor_scope(alice), f.case.database.snapshot_session() as session:
             with pytest.raises(WorkspaceNotFound):
                 get_candidate(session, bob_candidate, workspace_id=alice_home)
-        candidate_queries = [statement for statement in statements if "from sound_variants" in statement]
+        candidate_queries = [
+            statement for statement in statements if "from sound_variants" in statement
+        ]
         assert candidate_queries and all(
             "sound_variants.workspace_id =" in statement for statement in candidate_queries
         )
@@ -297,10 +301,20 @@ def test_foreign_scope_and_item_candidate_headers_stop_before_record_bodies(soun
             ):
                 with pytest.raises(WorkspaceNotFound):
                     require_sound_library_headers(session, alice_home, **kwargs)
-        assert any("select sound_items.id from sound_items" in statement for statement in statements)
-        assert any("select sound_variants.id from sound_variants" in statement for statement in statements)
-        assert not any("select sound_items.id, sound_items.workspace_id" in statement for statement in statements)
-        assert not any("select sound_variants.id, sound_variants.workspace_id" in statement for statement in statements)
+        assert any(
+            "select sound_items.id from sound_items" in statement for statement in statements
+        )
+        assert any(
+            "select sound_variants.id from sound_variants" in statement for statement in statements
+        )
+        assert not any(
+            "select sound_items.id, sound_items.workspace_id" in statement
+            for statement in statements
+        )
+        assert not any(
+            "select sound_variants.id, sound_variants.workspace_id" in statement
+            for statement in statements
+        )
 
         statements.clear()
         with execution_actor_scope(alice), f.case.database.immediate_session() as session:
@@ -311,7 +325,9 @@ def test_foreign_scope_and_item_candidate_headers_stop_before_record_bodies(soun
                     {"expected_revision": 1, "preferred_variant_id": bob_candidate},
                     workspace_id=alice_home,
                 )
-        candidate_queries = [statement for statement in statements if "from sound_variants" in statement]
+        candidate_queries = [
+            statement for statement in statements if "from sound_variants" in statement
+        ]
         assert candidate_queries and all(
             "sound_variants.workspace_id =" in statement for statement in candidate_queries
         )
@@ -596,7 +612,10 @@ def test_host_and_legacy_actorless_defaults_remain_structural_but_cannot_borrow_
         assert require_sound_library_workspace(session, ProjectAction.READ).id == owner_home
         assert legacy_item in {row["id"] for row in list_sounds(session)["items"]}
 
-    with execution_actor_scope(HostActor("pandrator-cli")), f.case.database.snapshot_session() as session:
+    with (
+        execution_actor_scope(HostActor("pandrator-cli")),
+        f.case.database.snapshot_session() as session,
+    ):
         assert (
             require_sound_library_workspace(
                 session,

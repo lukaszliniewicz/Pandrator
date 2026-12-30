@@ -11,7 +11,6 @@ import pytest
 from pydub import AudioSegment
 from sqlalchemy import delete, event, func, select
 
-from pandrator.web import speech_inputs
 from pandrator.web.access.contracts import AccessContext, AccessDenied
 from pandrator.web.access.job_policy import JobNotFound
 from pandrator.web.access.speech_preview_policy import require_preview_replay
@@ -20,14 +19,14 @@ from pandrator.web.accounts.auth_models import BrowserAuthSession, UserCredentia
 from pandrator.web.accounts.execution_actor import HostActor, UserActor, execution_actor_scope
 from pandrator.web.accounts.models import User, WorkspaceMembership
 from pandrator.web.accounts.resource_grant_models import ApiTokenWorkspaceGrant
-from pandrator.web.credentials import (
+from pandrator.web.cast import speech_inputs
+from pandrator.web.cast.speech_input_contracts import SpeechInputOwner
+from pandrator.web.credentials.credentials import (
     database_reference,
     tts_service_credential_key,
     upsert_credential,
 )
-from pandrator.web.http_lifecycle import ApiGuards
-from pandrator.web.jobs import Worker
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     ApiIdempotency,
     ApiToken,
     Artifact,
@@ -40,9 +39,10 @@ from pandrator.web.models import (
     new_id,
     utcnow,
 )
+from pandrator.web.http_lifecycle import ApiGuards
+from pandrator.web.jobs.jobs import Worker
 from pandrator.web.projects.models import ProjectMembership
-from pandrator.web.speech_input_contracts import SpeechInputOwner
-from pandrator.web.voice_provider_settings import capture_voice_provider_settings
+from pandrator.web.providers.voice_provider_settings import capture_voice_provider_settings
 from tests.test_job_access_routes import case as case
 from tests.test_job_access_routes import credential, grant_workspace_content_access
 from tests.test_job_access_routes import no_network as no_network
@@ -110,13 +110,14 @@ def submit(case, *, key=None, name="editor", subject=None):
 def synthetic_worker(case, monkeypatch, *, synthesis=None):
     handlers = case.services.workflow_handlers
     monkeypatch.setattr(
-        handlers, "_tts_urls", lambda _settings: {"kobold_qwen_base_url": "fake://qwen"}
+        "pandrator.web.generation.voice_previews.speech_service_urls",
+        lambda _settings: {"kobold_qwen_base_url": "fake://qwen"},
     )
     prepare = Mock(side_effect=lambda settings, **_kwargs: settings)
     ensure = Mock()
     synthesize = Mock(side_effect=synthesis or (lambda *_args, **_kwargs: AudioSegment.silent(25)))
-    monkeypatch.setattr(handlers, "prepare_audio_cpp_voice_reference", prepare)
-    monkeypatch.setattr(handlers, "_ensure_qwen_cloned_voice", ensure)
+    monkeypatch.setattr(handlers.voice_references, "prepare_audio_cpp", prepare)
+    monkeypatch.setattr(handlers.voice_references, "require_qwen_voice", ensure)
     monkeypatch.setattr(handlers.tts_providers, "synthesize", synthesize)
     worker = Worker(
         case.services.jobs, "synthetic-private-preview", {"tts.preview": handlers.preview_tts_voice}
@@ -435,7 +436,7 @@ def test_revocation_before_worker_prevents_credential_and_provider_work(case, mo
     response = caller.client.post(PREVIEW, headers=headers, json=BODY)
     assert response.status_code == (404 if loss == "grant" else 401), response.get_json()
     assert counts(case) == before
-    import pandrator.web.workflow_handlers as module
+    import pandrator.web.generation.voice_previews as module
 
     hydrate = Mock(side_effect=AssertionError("Revoked worker loaded credentials"))
     monkeypatch.setattr(module, "hydrate_tts_settings", hydrate)
@@ -522,9 +523,7 @@ def test_pinned_speech_input_revocation_denies_before_synthesis(case, monkeypatc
         row = session.get(Job, identifier)
         row.payload_json = {**row.payload_json, "settings": settings, "speech_input": pin}
         session.execute(
-            delete(ApiTokenWorkspaceGrant).where(
-                ApiTokenWorkspaceGrant.token_id == caller.token.id
-            )
+            delete(ApiTokenWorkspaceGrant).where(ApiTokenWorkspaceGrant.token_id == caller.token.id)
         )
     worker, prepare, ensure, synthesize = synthetic_worker(case, monkeypatch)
     before = counts(case)
@@ -603,7 +602,7 @@ def test_legacy_unpinned_reference_revocation_fails_closed(case, monkeypatch):
 
     worker, _, ensure, synthesize = synthetic_worker(case, monkeypatch)
     monkeypatch.setattr(
-        case.services.workflow_handlers, "prepare_audio_cpp_voice_reference", prepare
+        case.services.workflow_handlers.voice_references, "prepare_audio_cpp", prepare
     )
     assert worker.run_once()
     completed = case.services.jobs.get(identifier)
@@ -731,7 +730,7 @@ def test_preview_worker_rejects_payload_workspace_before_loading_credentials(cas
     with case.database.immediate_session() as session:
         row = session.get(Job, identifier)
         row.payload_json = {**row.payload_json, "workspace_id": case.personal[case.users["owner"]]}
-    import pandrator.web.workflow_handlers as module
+    import pandrator.web.generation.voice_previews as module
 
     hydrate = Mock(side_effect=AssertionError("Misrooted work loaded credentials"))
     monkeypatch.setattr(module, "hydrate_tts_settings", hydrate)

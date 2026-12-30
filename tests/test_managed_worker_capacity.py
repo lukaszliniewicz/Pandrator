@@ -15,7 +15,6 @@ from pandrator_manager.api import create_api
 from pandrator_manager.application import create_application
 from pandrator_manager.context import CancellationToken, WorkspaceLayout
 from pandrator_manager.models import HealthResult, HealthState, ManagedService, ProcessIdentity
-from pandrator_manager.operations.release_tasks import ReleaseTasks
 from pandrator_manager.runtime_specs import PANDRATOR_WORKER_SERVICES, pandrator_runtime_specs
 from pandrator_manager.supervisor import ProcessSupervisor
 
@@ -220,25 +219,6 @@ def test_failed_secondary_never_reports_full_capacity(managed_client):
     assert status["worker_capacity"] == {"configured": 2, "running": 1, "ready": False}
 
 
-def test_release_stop_and_rollback_restore_actual_worker_set(tmp_path):
-    supervisor = MemorySupervisor(
-        pandrator_runtime_specs(
-            WorkspaceLayout.from_value(tmp_path),
-            preferences={"PANDRATOR_WORKER_COUNT": "2"},
-            mcp_supported=False,
-        )
-    )
-    supervisor.running = {"pandrator.api", "pandrator.worker.2"}
-    execution = SimpleNamespace(supervisor=supervisor)
-    handler = ReleaseTasks()
-    result = handler._execute_stop_application_release(execution, None)
-    assert not supervisor.running
-    assert result["services"]["pandrator.worker.2"]["was_running"]
-    assert not result["services"]["pandrator.worker"]["was_running"]
-    handler._rollback_stop_application_release(execution, None, result)
-    assert supervisor.running == {"pandrator.api", "pandrator.worker.2"}
-
-
 @pytest.mark.parametrize("expected,prefix", [("1", "WARNING:"), ("2", "INFO:")])
 def test_worker_presence_advisory_distinguishes_expected_companion(
     tmp_path, capsys, expected, prefix
@@ -250,7 +230,7 @@ def test_worker_presence_advisory_distinguishes_expected_companion(
 
     from pandrator.runtime import DataPaths
     from pandrator.web.cli import command_worker
-    from pandrator.web.process_guard import worker_liveness_dir
+    from pandrator.web.jobs.process_guard import worker_liveness_dir
 
     paths = DataPaths.from_value(tmp_path).ensure()
     directory = worker_liveness_dir(paths.database)
@@ -371,28 +351,6 @@ def test_install_startup_starts_all_selected_workers(tmp_path, count):
         result = handler._execute_start_application(execution, task)
     assert result["started"]
     assert supervisor.running == {spec.service_id for spec in specs}
-
-
-def test_release_rollback_reports_mcp_dependency_without_restarting_stopped_primary(tmp_path):
-    application = create_application(tmp_path)
-    supervisor = MemorySupervisor(
-        pandrator_runtime_specs(
-            application.context.layout,
-            preferences={"PANDRATOR_WORKER_COUNT": "2"},
-            mcp_supported=True,
-        )
-    )
-    supervisor.running = {"pandrator.api", "pandrator.worker.2", "pandrator.mcp"}
-    execution = SimpleNamespace(
-        supervisor=supervisor, context=application.context, operation=SimpleNamespace(id="fixture")
-    )
-    handler = ReleaseTasks()
-    result = handler._execute_stop_application_release(execution, None)
-    with mock.patch.object(application.context.event_sink, "emit") as event:
-        handler._rollback_stop_application_release(execution, None, result)
-    assert supervisor.running == {"pandrator.api", "pandrator.worker.2"}
-    assert event.call_args.args[0] == "application.mcp_start_failed"
-    assert "primary worker was stopped" in event.call_args.args[1]["error"]
 
 
 @pytest.mark.parametrize("workers", [{"pandrator.worker.2"}, set(PANDRATOR_WORKER_SERVICES)])

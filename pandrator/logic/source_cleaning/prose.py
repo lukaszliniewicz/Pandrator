@@ -16,9 +16,7 @@ _THAI_RE = re.compile(r"[\u0e00-\u0e7f]")
 _SENTENCE_END = r"[.!?…。！？｡]"
 _CLOSING = r"[\"'”’“»«)\]」』】〉》]*"
 # A note marker may stand directly behind the full stop.
-_ENDS_SENTENCE_RE = re.compile(
-    rf"{_SENTENCE_END}{_CLOSING}(?:\[?\d{{1,3}}\]?|[*†‡]+)?\s*$"
-)
+_ENDS_SENTENCE_RE = re.compile(rf"{_SENTENCE_END}{_CLOSING}(?:\[?\d{{1,3}}\]?|[*†‡]+)?\s*$")
 _HAS_SENTENCE_END_RE = re.compile(rf"{_SENTENCE_END}{_CLOSING}(?:\s|\d|$)|[。！？｡]")
 
 PROSE_MIN_CHARACTERS = 100
@@ -112,7 +110,11 @@ def legal_phrases(text: str) -> set[str]:
 def opens_with_legal_phrase(text: str) -> bool:
     """Whether the first words of a passage are legal wording, and not quoted."""
     first = min(
-        (match.start() for pattern in _LEGAL_PHRASES.values() if (match := pattern.search(text or ""))),
+        (
+            match.start()
+            for pattern in _LEGAL_PHRASES.values()
+            if (match := pattern.search(text or ""))
+        ),
         default=None,
     )
     return first is not None and first <= 15 and not re.search(r"[\"“„«»「『]", text[:first])

@@ -65,9 +65,7 @@ def test_historical_generation_selector_matches_documentation(model: type) -> No
         assert "settings_generation_run_id" not in text, page
         assert 'settings_source="matching"' not in text, page
         assert not re.search(r'settings_source="matching"', text), page
-        for value in re.findall(
-            r'settings_source\s*=\s*"([A-Za-z_]+)"', text
-        ):
+        for value in re.findall(r'settings_source\s*=\s*"([A-Za-z_]+)"', text):
             assert value in choices, (page, value)
 
 

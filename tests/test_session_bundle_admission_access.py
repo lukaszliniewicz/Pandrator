@@ -9,7 +9,6 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import delete, event, func, select, text
 
-from pandrator.web import models as m
 from pandrator.web.access.contracts import AccessContext, AccessDenied
 from pandrator.web.access.session_bundle_policy import require_bundle_import_creation_access
 from pandrator.web.accounts.actor_models import JobActorRecord
@@ -20,7 +19,8 @@ from pandrator.web.accounts.execution_actor import (
 )
 from pandrator.web.accounts.models import Workspace, WorkspaceMembership
 from pandrator.web.accounts.resource_grant_models import ApiTokenWorkspaceGrant
-from pandrator.web.job_commands import enqueue_bundle_import_in_session
+from pandrator.web.db import models as m
+from pandrator.web.jobs.job_commands import enqueue_bundle_import_in_session
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_provider_workspace_access import no_network as no_network  # noqa: F401
 from tests.test_source_library_workspace_http import library as library  # noqa: F401

@@ -12,14 +12,9 @@ from sqlalchemy import event, func, select, text
 from sqlalchemy.orm import Session
 
 from pandrator.logic.dubbing.srt_utils import parse_srt
-from pandrator.web.agentic_runs import (
-    AgenticRunStore,
-    operation_settings_snapshot,
-    stable_payload_hash,
-)
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     AgentRun,
     AgentStep,
     Artifact,
@@ -30,10 +25,17 @@ from pandrator.web.models import (
     SegmentLineage,
     UsageEvent,
 )
-from pandrator.web.pronunciations import PronunciationLibrary
-from pandrator.web.sessions import SessionService
-from pandrator.web.workflow_handlers import WorkflowHandlers
-from pandrator.web.workflow_srt_documents import store_srt_document_in_session
+from pandrator.web.jobs.agentic_runs import (
+    AgenticRunStore,
+    operation_settings_snapshot,
+    stable_payload_hash,
+)
+from pandrator.web.jobs.usage_records import UsageRecords
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.subtitles.subtitle_records import SubtitleRecords
+from pandrator.web.subtitles.workflow_srt_documents import store_srt_document_in_session
+from pandrator.web.voices.pronunciations import PronunciationLibrary
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import prepare_web_test_data_root
 
 CUES = "1\n00:00:00,000 --> 00:00:01,000\nHello.\n"
@@ -57,11 +59,13 @@ def ports(tmp_path: Path):
 
     source = add_artifact("source.srt", PARENT_CUES)
     output = add_artifact("output.srt", CUES)
-    # Only the two called Handler methods need these direct data/service ports.
+    # Only the called parts of the handlers, with their direct data and service ports.
     handlers = object.__new__(WorkflowHandlers)
     handlers.database = database
     handlers.paths = paths
     handlers.artifacts = artifacts
+    handlers.subtitles = SubtitleRecords(database, artifacts)
+    handlers.usage = UsageRecords(database)
     yield SimpleNamespace(
         database=database,
         record=record,
@@ -200,7 +204,7 @@ def test_operation_settings_snapshot_preserves_hash_fields_and_fallbacks(usage, 
 
 
 def test_handler_operation_keeps_legacy_checkpoint_ports_and_resume(ports):
-    with patch.object(ports.handlers, "_record_usage") as usage:
+    with patch.object(ports.handlers.usage, "record") as usage:
         store, started, checkpoint = ports.handlers._begin_agentic_operation(
             payload={"session_id": ports.record.id},
             kind="correction",
@@ -489,7 +493,7 @@ def test_handler_validates_actual_parent_namespace_before_segment_hydration(port
     # Payload session/metadata are untrusted; the actual Artifact session remains source.
     ports.source.session_id = ports.other.id
     ports.source.metadata_json = {"revision_id": parent_revision}
-    _, revision_id = ports.handlers._store_srt_document(
+    _, revision_id = ports.handlers.subtitles.store_srt_document(
         ports.record.id,
         ports.output,
         "tts_optimized",
@@ -511,7 +515,7 @@ def test_speakers_survive_a_stage_that_follows_an_older_import(ports):
     ports.artifacts.resolve(ports.output.id)[1].write_text(labelled, encoding="utf-8")
     # As versions up to 0.21.0 imported it: labels in the text, no stored speaker.
     ports.source.metadata_json = {"imported_source_hash": "a" * 64}
-    _, revision_id = ports.handlers._store_srt_document(
+    _, revision_id = ports.handlers.subtitles.store_srt_document(
         ports.record.id, ports.output, "correction", parent_artifact=ports.source
     )
     with ports.database.session() as session:
@@ -524,7 +528,7 @@ def test_speakers_survive_a_stage_that_follows_an_older_import(ports):
 
 
 def test_a_reviewed_speaker_wins_over_the_label_in_the_text(ports):
-    _, reviewed_revision = ports.handlers._store_srt_document(
+    _, reviewed_revision = ports.handlers.subtitles.store_srt_document(
         ports.record.id,
         ports.output,
         "tts_optimized",

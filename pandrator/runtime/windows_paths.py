@@ -20,7 +20,7 @@ WINDOWS_MAX_PATH_CHARS = 259
 # 36-character uuids. The runners-up are the soundtrack temp (200), book
 # alignment (199) and the video render scratch (192). The soundtrack temp is 200
 # only because export file-name stems are capped at 80 characters
-# (``pandrator/web/export_names.py``); its version suffix adds a character per
+# (``pandrator/web/exports/export_names.py``); its version suffix adds a character per
 # digit past ``-9``.
 DEEPEST_PATH_BELOW_DATA_ROOT = 203
 
@@ -101,9 +101,7 @@ def _is_under(path: str, root: str) -> bool:
     return ntpath.normcase(path).startswith(ntpath.normcase(root).rstrip("\\") + "\\")
 
 
-def explain_long_path_error(
-    error: BaseException, root: str | os.PathLike[str]
-) -> str | None:
+def explain_long_path_error(error: BaseException, root: str | os.PathLike[str]) -> str | None:
     """A message naming the data root when the error comes from a too-long path."""
     if not long_paths_limited():
         return None
@@ -119,9 +117,7 @@ def explain_long_path_error(
         seen.add(id(current))
         steps += 1
         if isinstance(current, OSError):
-            refused = (
-                getattr(current, "winerror", None) == _ERROR_FILENAME_EXCED_RANGE
-            )
+            refused = getattr(current, "winerror", None) == _ERROR_FILENAME_EXCED_RANGE
             for name in (current.filename, current.filename2):
                 if name is None:
                     continue
@@ -141,9 +137,7 @@ def explain_long_path_error(
                 else:
                     advice = _ENABLE_LONG_PATHS
                 if over_limit:
-                    detail = (
-                        f"over the Windows limit of {WINDOWS_MAX_PATH_CHARS}"
-                    )
+                    detail = f"over the Windows limit of {WINDOWS_MAX_PATH_CHARS}"
                 else:
                     detail = "which Windows refused as too long"
                 return (

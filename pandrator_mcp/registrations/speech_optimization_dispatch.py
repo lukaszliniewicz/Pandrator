@@ -8,7 +8,6 @@ from typing import Annotated, Any, Literal
 from pydantic import Field
 
 from ..context import McpRuntime
-from ..native_text import NativeNullableString
 from ..schemas.common import IdempotencyKey
 from ..schemas.delegation import DelegationContextCapsuleInput, DelegationContextDeltaInput
 from ..schemas.speech_optimization_dispatch import (
@@ -54,19 +53,19 @@ def register_speech_optimization_dispatch_tools(
         session_id: str,
         idempotency_key: IdempotencyKey,
         source_artifact_id: Annotated[
-            NativeNullableString,
+            str | None,
             Field(min_length=1, max_length=80),
         ] = None,
         language: Annotated[
-            NativeNullableString,
+            str | None,
             Field(min_length=1, max_length=40),
         ] = None,
         voice_language: Annotated[
-            NativeNullableString,
+            str | None,
             Field(min_length=1, max_length=40),
         ] = None,
         tts_service: Annotated[
-            NativeNullableString,
+            str | None,
             Field(min_length=1, max_length=80),
         ] = None,
         instructions: Annotated[str, Field(max_length=16_000)] = "",
@@ -143,9 +142,7 @@ def register_speech_optimization_dispatch_tools(
         idempotency_key: IdempotencyKey,
         lease_seconds: Annotated[int, Field(ge=30, le=3_600)] = 900,
         packet_format: Literal["standard", "compact"] = "compact",
-        known_manifest_hash: Annotated[
-            NativeNullableString, Field(pattern=r"^[a-f0-9]{64}$")
-        ] = None,
+        known_manifest_hash: Annotated[str | None, Field(pattern=r"^[a-f0-9]{64}$")] = None,
         response_mode: Literal["standard", "structured"] = "standard",
     ) -> dict[str, Any]:
         """Claim the next sequential units plus read-only boundary context."""
@@ -249,10 +246,10 @@ def register_speech_optimization_dispatch_tools(
     def speech_optimization_dispatch_terminate_tool(
         run_id: str,
         idempotency_key: IdempotencyKey,
-        expected_status: NativeNullableString = None,
+        expected_status: str | None = None,
         action: Literal["cancelled", "superseded"] = "cancelled",
         reason: str = "Cancelled.",
-        replacement_run_id: NativeNullableString = None,
+        replacement_run_id: str | None = None,
     ) -> dict[str, Any]:
         """Terminate an open speech-optimisation run, releasing its leased batches."""
 
@@ -266,6 +263,10 @@ def register_speech_optimization_dispatch_tools(
                 **({"expected_status": expected_status} if expected_status is not None else {}),
                 **({"action": action} if action != "cancelled" else {}),
                 **({"reason": reason} if reason != "Cancelled." else {}),
-                **({"replacement_run_id": replacement_run_id} if replacement_run_id is not None else {}),
+                **(
+                    {"replacement_run_id": replacement_run_id}
+                    if replacement_run_id is not None
+                    else {}
+                ),
             },
         )

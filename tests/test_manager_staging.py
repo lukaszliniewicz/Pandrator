@@ -277,9 +277,7 @@ class ReleasedSourceTests(unittest.TestCase):
         operation, _created = self.application.submit_operation(
             plan_id=plan.id,
             plan_digest=plan.digest,
-            accepted_confirmations=tuple(
-                confirmation.key for confirmation in plan.confirmations
-            ),
+            accepted_confirmations=tuple(confirmation.key for confirmation in plan.confirmations),
             idempotency_key=str(uuid.uuid4()),
         )
         return operation
@@ -559,11 +557,7 @@ class ReleasedSourceTests(unittest.TestCase):
     def test_plan_names_the_sentence_model_and_the_first_start_downloads_it(self):
         plan = self.application.plan(
             kind=OperationKind.INSTALL,
-            desired={
-                "pandrator": DesiredComponentState(
-                    options={"start_after_install": True}
-                )
-            },
+            desired={"pandrator": DesiredComponentState(options={"start_after_install": True})},
         )
         self.assertEqual(
             [
@@ -599,17 +593,11 @@ class ReleasedSourceTests(unittest.TestCase):
                 "digest",
             },
         )
-        task = next(
-            task for task in plan.tasks if task.kind == "download_sentence_model"
-        )
+        task = next(task for task in plan.tasks if task.kind == "download_sentence_model")
         self.assertEqual("Download the model that finds sentences", task.label)
         self.assertEqual(("pandrator:start",), task.dependencies)
-        self.assertGreaterEqual(
-            plan.estimated_download_bytes, SENTENCE_MODEL_DOWNLOAD_BYTES
-        )
-        self.assertGreaterEqual(
-            plan.estimated_disk_bytes, SENTENCE_MODEL_DOWNLOAD_BYTES
-        )
+        self.assertGreaterEqual(plan.estimated_download_bytes, SENTENCE_MODEL_DOWNLOAD_BYTES)
+        self.assertGreaterEqual(plan.estimated_disk_bytes, SENTENCE_MODEL_DOWNLOAD_BYTES)
         without_start = self.application.plan(
             kind=OperationKind.INSTALL,
             desired={"pandrator": DesiredComponentState()},
@@ -626,15 +614,9 @@ class ReleasedSourceTests(unittest.TestCase):
     def test_a_missing_sentence_model_fetch_does_not_fail_the_install(self):
         plan = self.application.plan(
             kind=OperationKind.INSTALL,
-            desired={
-                "pandrator": DesiredComponentState(
-                    options={"start_after_install": True}
-                )
-            },
+            desired={"pandrator": DesiredComponentState(options={"start_after_install": True})},
         )
-        task = next(
-            task for task in plan.tasks if task.kind == "download_sentence_model"
-        )
+        task = next(task for task in plan.tasks if task.kind == "download_sentence_model")
         operation = self._submit(plan)
         execution = OperationTaskContext(
             context=self.application.context,
@@ -658,11 +640,7 @@ class ReleasedSourceTests(unittest.TestCase):
         )
 
     def test_a_cached_sentence_model_is_not_named_again(self):
-        cache = (
-            self.application.context.layout.cache
-            / "huggingface"
-            / "hub"
-        )
+        cache = self.application.context.layout.cache / "huggingface" / "hub"
         from pandrator_manager.components.builtin import SENTENCE_MODEL_FILES
 
         for repository, filename, revision, _size in SENTENCE_MODEL_FILES:
@@ -697,11 +675,7 @@ class ArchiveSizeAndMoveTests(unittest.TestCase):
             "audio-v0.9.9-bin-windows-x64-cuda12.4.zip": 479_185_945,
             "audio-v0.9.9-cudart-windows-x64-cuda12.4.zip": 607_273_675,
         }
-        audio = {
-            asset.name: asset.size_bytes
-            for assets in ASSETS.values()
-            for asset in assets
-        }
+        audio = {asset.name: asset.size_bytes for assets in ASSETS.values() for asset in assets}
         self.assertEqual(expected_audio, audio)
         self.assertTrue(all(size > 0 for size in audio.values()))
 
@@ -715,16 +689,10 @@ class ArchiveSizeAndMoveTests(unittest.TestCase):
             "crispasr-linux-arm64.tar.gz": 34_470_343,
             "crispasr-macos.tar.gz": 17_162_396,
         }
-        crispasr = {
-            asset.name: asset.size_bytes
-            for asset in CRISPASR_ASSETS.values()
-        }
+        crispasr = {asset.name: asset.size_bytes for asset in CRISPASR_ASSETS.values()}
         self.assertEqual(expected_crispasr, crispasr)
 
-        pixi = {
-            asset.filename: asset.size_bytes
-            for asset in bootstrap._PIXI_ASSETS.values()
-        }
+        pixi = {asset.filename: asset.size_bytes for asset in bootstrap._PIXI_ASSETS.values()}
         self.assertEqual(
             {
                 "pixi-x86_64-pc-windows-msvc.zip": 35_460_068,
@@ -750,12 +718,7 @@ class ArchiveSizeAndMoveTests(unittest.TestCase):
             registry = builtin_registry()
             definition = registry.definition("audio_cpp")
             driver = registry.driver("audio_cpp")
-            active = (
-                application.context.layout.services
-                / "audio_cpp"
-                / "versions"
-                / "v1"
-            )
+            active = application.context.layout.services / "audio_cpp" / "versions" / "v1"
             package = MODEL_PACKAGES[model_id]
             for path in package.required_paths(active / "models"):
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -766,9 +729,7 @@ class ArchiveSizeAndMoveTests(unittest.TestCase):
                         "package_id": model_id,
                         "provenance": {
                             "digest_verified": True,
-                            "sha256": dict(
-                                zip(package.files, package.sha256, strict=True)
-                            ),
+                            "sha256": dict(zip(package.files, package.sha256, strict=True)),
                         },
                     }
                 ),
@@ -784,14 +745,8 @@ class ArchiveSizeAndMoveTests(unittest.TestCase):
             )
             (active / "audiocpp_server").write_text("", encoding="utf-8")
             (active / "tools").mkdir()
-            (active / "tools" / "model_manager_v2.py").write_text(
-                "", encoding="utf-8"
-            )
-            pointer = (
-                application.context.layout.services
-                / "audio_cpp"
-                / "current.json"
-            )
+            (active / "tools" / "model_manager_v2.py").write_text("", encoding="utf-8")
+            pointer = application.context.layout.services / "audio_cpp" / "current.json"
             pointer.parent.mkdir(parents=True, exist_ok=True)
             pointer.write_text(
                 json.dumps(
@@ -818,9 +773,7 @@ class ArchiveSizeAndMoveTests(unittest.TestCase):
                     return_value=[],
                 ),
             ):
-                inspection = driver.inspect(
-                    application.context, definition, desired
-                )
+                inspection = driver.inspect(application.context, definition, desired)
                 tasks = driver.plan_update(
                     application.context,
                     definition,
@@ -835,9 +788,7 @@ class ArchiveSizeAndMoveTests(unittest.TestCase):
             stage = next(task for task in tasks if task.kind == "stage_audio_cpp")
             self.assertEqual("cuda", effective.value)
             expected_download = sum(asset.size_bytes for asset in assets)
-            expected_disk = sum(
-                asset.size_bytes + asset.unpacked_bytes for asset in assets
-            )
+            expected_disk = sum(asset.size_bytes + asset.unpacked_bytes for asset in assets)
             self.assertEqual(expected_download, stage.estimated_download_bytes)
             self.assertEqual(expected_disk, stage.estimated_disk_bytes)
             self.assertGreater(stage.estimated_download_bytes, 0)
@@ -851,9 +802,7 @@ class ArchiveSizeAndMoveTests(unittest.TestCase):
             application = create_application(Path(directory) / "workspace")
             plan = application.plan(
                 kind=OperationKind.INSTALL,
-                desired={
-                    "crispasr": DesiredComponentState(compute=ComputeVariant.CPU)
-                },
+                desired={"crispasr": DesiredComponentState(compute=ComputeVariant.CPU)},
                 persist=False,
             )
             definition = application.registry.definition("crispasr")

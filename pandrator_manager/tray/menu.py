@@ -137,9 +137,7 @@ def build_engine_menu_snapshot(
 
     service_items = list(services)
     by_id = {
-        str(service.get("id") or ""): service
-        for service in service_items
-        if service.get("id")
+        str(service.get("id") or ""): service for service in service_items if service.get("id")
     }
     by_component = {
         str(service.get("component_id") or ""): service
@@ -153,11 +151,7 @@ def build_engine_menu_snapshot(
         component_id = str(definition.get("id") or "")
         service_id = str(definition.get("service_key") or "")
         inspection_state = str(inspection.get("state") or "unknown")
-        if (
-            not component_id
-            or not service_id
-            or inspection_state not in {"present", "degraded"}
-        ):
+        if not component_id or not service_id or inspection_state not in {"present", "degraded"}:
             continue
 
         service = by_id.get(service_id) or by_component.get(component_id)
@@ -166,18 +160,11 @@ def build_engine_menu_snapshot(
             service,
         )
         supported = set(definition.get("supported_actions") or ())
-        wants_to_run = bool(
-            service
-            and (service.get("process") or service.get("desired_running"))
-        )
+        wants_to_run = bool(service and (service.get("process") or service.get("desired_running")))
         if wants_to_run and "stop" in supported:
             action = "stop"
             action_label = f"Stop {definition.get('label') or component_id}"
-        elif (
-            service is not None
-            and inspection_state == "present"
-            and "start" in supported
-        ):
+        elif service is not None and inspection_state == "present" and "start" in supported:
             action = "start"
             action_label = f"Start {definition.get('label') or component_id}"
         else:
@@ -187,9 +174,7 @@ def build_engine_menu_snapshot(
         items.append(
             EngineMenuItem(
                 component_id=component_id,
-                service_id=str(
-                    (service or {}).get("id") or service_id
-                ),
+                service_id=str((service or {}).get("id") or service_id),
                 label=str(definition.get("label") or component_id),
                 state=state,
                 state_label=state_label,

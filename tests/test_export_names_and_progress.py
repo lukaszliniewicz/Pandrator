@@ -10,14 +10,14 @@ from pathlib import Path
 import pytest
 
 from pandrator.logic.dubbing.languages import normalize_language_code
+from pandrator.logic.media.audio_assembly import highest_pcm_format
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.audio_assembly import highest_pcm_format
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.export_contract import assembled_format_refusal
-from pandrator.web.export_names import export_file_stem
-from pandrator.web.models import Artifact, SessionRecord
-from pandrator.web.step_progress import StepProgress, heartbeat_progress
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.models import Artifact, SessionRecord
+from pandrator.web.exports.export_names import export_file_stem
+from pandrator.web.exports.step_progress import StepProgress, heartbeat_progress
+from pandrator.web.subtitles.export_contract import assembled_format_refusal
 
 
 @pytest.mark.parametrize(
@@ -28,7 +28,7 @@ from pandrator.web.step_progress import StepProgress, heartbeat_progress
         ("Война и мир", "Война_и_мир"),
         ("日本語の本", "日本語の本"),
         ("CON", "_CON"),
-        ("a/b<c>:d\"e\\f|g?h*i", "abcdefghi"),
+        ('a/b<c>:d"e\\f|g?h*i', "abcdefghi"),
         ("x" * 300, "x" * 80),
         ("हिन्दी की किताब", "हिन्दी_की_किताब"),
     ],
@@ -159,9 +159,7 @@ def test_real_export_and_download_keep_unicode_letters(tmp_path, name):
             relative = session.get(Artifact, artifact_id).relative_path
         expected_stem = export_file_stem(name, "storage-key")
         assert expected_stem in Path(relative).name
-        download = client.get(
-            f"/api/v1/artifacts/{artifact_id}/content", headers=headers
-        )
+        download = client.get(f"/api/v1/artifacts/{artifact_id}/content", headers=headers)
         assert download.status_code == 200
         assert len(download.data) == audio_path.stat().st_size
     finally:
@@ -199,7 +197,7 @@ def test_the_name_of_a_name_is_that_name():
 def test_a_cancelled_export_stops_between_two_recordings(tmp_path):
     import threading
 
-    from pandrator.web.audio_assembly import AudioAssemblyCancelled
+    from pandrator.logic.media.audio_assembly import AudioAssemblyCancelled
 
     cancelled = threading.Event()
     cancelled.set()
@@ -239,7 +237,9 @@ def test_the_assistants_package_stands_on_its_own():
     root = Path(pandrator_mcp.__file__).parent
     imports = re.compile(r"^\s*(?:from|import) pandrator(?:\.|\s)", re.MULTILINE)
 
-    assert [str(path) for path in root.rglob("*.py") if imports.search(path.read_text("utf-8"))] == []
+    assert [
+        str(path) for path in root.rglob("*.py") if imports.search(path.read_text("utf-8"))
+    ] == []
 
 
 @pytest.mark.parametrize(

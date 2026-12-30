@@ -16,7 +16,7 @@ from ..accounts.credential_resources import (
 )
 from ..accounts.execution_actor import UserActor
 from ..accounts.models import User, Workspace, WorkspaceMembership
-from ..models import Job, QuickTranscription, SessionRecord
+from ..db.models import Job, QuickTranscription, SessionRecord
 from ..projects.models import Project
 from .contracts import AccessContext, AccessDenied, ProjectAction
 from .not_found import NotFound
@@ -129,9 +129,9 @@ def _project_clause(actor: UserActor, action: JobAction) -> ColumnElement[bool]:
             credential_project_clause(actor)
         )
         authority = Project.id.in_(readable.correlate(None))
-    governance_projects = project_ids_for_user(
-        actor.user_id, action=ProjectAction.PURGE
-    ).where(credential_project_clause(actor))
+    governance_projects = project_ids_for_user(actor.user_id, action=ProjectAction.PURGE).where(
+        credential_project_clause(actor)
+    )
     governance = case(
         (Job.kind.in_(_PURGE_JOB_KINDS), Project.id.in_(governance_projects.correlate(None))),
         else_=true(),

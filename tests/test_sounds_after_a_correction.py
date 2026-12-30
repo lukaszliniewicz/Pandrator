@@ -15,7 +15,7 @@ import pytest
 from pydub import AudioSegment
 from sqlalchemy import select
 
-from pandrator.web.models import Artifact, AudioTake, Job
+from pandrator.web.db.models import Artifact, AudioTake, Job
 from tests.web_test_support import place_test_sounds, placed_test_sounds
 
 RATE = 24000
@@ -41,9 +41,7 @@ class Book:
         def synthesize(*_args, **_kwargs):
             return AudioSegment.silent(duration=500, frame_rate=RATE)
 
-        with patch.object(
-            self.handlers.tts_providers, "synthesize", side_effect=synthesize
-        ):
+        with patch.object(self.handlers.tts_providers, "synthesize", side_effect=synthesize):
             self.project._run_job(self.handlers, {"generation_run_id": run["id"]})
         with self.database.session() as session:
             session.get(Job, run["job_id"]).status = "succeeded"
@@ -108,9 +106,7 @@ class Book:
             take, recording = session.execute(
                 select(AudioTake, Artifact)
                 .join(Artifact, Artifact.id == AudioTake.artifact_id)
-                .where(
-                    AudioTake.generation_segment_id == second, AudioTake.is_active.is_(True)
-                )
+                .where(AudioTake.generation_segment_id == second, AudioTake.is_active.is_(True))
             ).one()
             resolution = {
                 "status": "ready",
@@ -142,9 +138,7 @@ class Book:
 
     def assemble(self, output_format: str = "wav"):
         self.output = {"output": {"format": output_format}}
-        queued = self.services["generation"].create_assembly(
-            self.session_id, run_override=self.output
-        )
+        queued = self.services["assemblies"].create(self.session_id, run_override=self.output)
         result = self.handlers.assemble_generation_output(
             {"output_assembly_id": queued["id"]}, lambda *_args: None, threading.Event()
         )
@@ -252,9 +246,13 @@ def test_only_the_word_in_the_corrected_passage_asks_for_a_new_place(book):
     assert result["sound_mix_status"] == "not_rendered"
     with pytest.raises(ValueError) as refusal:
         book.export()
-    assert str(refusal.value) == result["sound_mix_error"] == (
-        'The sound "Station bell" after "Two" in passage 2 ("Two, corrected") needs a '
-        "place. Press Find the words in the recordings in Project sounds & music, or place it again."
+    assert (
+        str(refusal.value)
+        == result["sound_mix_error"]
+        == (
+            'The sound "Station bell" after "Two" in passage 2 ("Two, corrected") needs a '
+            "place. Press Find the words in the recordings in Project sounds & music, or place it again."
+        )
     )
 
 
@@ -358,8 +356,7 @@ def test_restoring_an_older_plan_still_asks_for_every_place(book):
         book.session_id, current, {"action": "restore", "target_revision_id": original}
     )
     statuses = [
-        status
-        for status, _segment in placed_test_sounds(book.database, book.session_id, cues)
+        status for status, _segment in placed_test_sounds(book.database, book.session_id, cues)
     ]
     assert statuses == ["needs_placement", "needs_placement"]
 

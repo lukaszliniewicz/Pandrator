@@ -12,8 +12,8 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-from pandrator.web import security_events
-from pandrator.web.security_events import SecurityEventSink
+from pandrator.web.accounts import security_events
+from pandrator.web.accounts.security_events import SecurityEventSink
 
 _REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 _TEMP_ROOT = _REPOSITORY_ROOT / "verification" / "security-events"
@@ -69,11 +69,11 @@ class SecurityEventLogTests(unittest.TestCase):
                 self.assertFalse(sink.enabled)
                 with (
                     patch(
-                        "pandrator.web.security_events.os.open",
+                        "pandrator.web.accounts.security_events.os.open",
                         side_effect=AssertionError("disabled sink opened a file"),
                     ),
                     patch(
-                        "pandrator.web.security_events.time.monotonic",
+                        "pandrator.web.accounts.security_events.time.monotonic",
                         side_effect=AssertionError("disabled sink accessed the clock"),
                     ),
                     redirect_stdout(output),
@@ -87,10 +87,12 @@ class SecurityEventLogTests(unittest.TestCase):
         refusal = "this platform cannot restrict the file's permissions"
         with (
             patch(
-                "pandrator.web.security_events._file_sink_refusal",
+                "pandrator.web.accounts.security_events._file_sink_refusal",
                 return_value=refusal,
             ),
-            self.assertLogs("pandrator.web.security_events", level=logging.WARNING) as captured,
+            self.assertLogs(
+                "pandrator.web.accounts.security_events", level=logging.WARNING
+            ) as captured,
         ):
             sink = SecurityEventSink(str(target))
             self.assertFalse(sink.enabled)
@@ -122,7 +124,9 @@ class SecurityEventLogTests(unittest.TestCase):
         self.assertIn("permissions", refusal)
 
     def test_relative_target_is_off_and_announced(self):
-        with self.assertLogs("pandrator.web.security_events", level=logging.WARNING) as captured:
+        with self.assertLogs(
+            "pandrator.web.accounts.security_events", level=logging.WARNING
+        ) as captured:
             sink = SecurityEventSink("relative-security-events.jsonl")
             self.assertFalse(sink.enabled)
             self.assertFalse(self.emit(sink))
@@ -134,7 +138,9 @@ class SecurityEventLogTests(unittest.TestCase):
         self.assertIn("stdout", message)
 
     def test_stdout_and_unset_targets_announce_once_or_not_at_all(self):
-        with self.assertLogs("pandrator.web.security_events", level=logging.INFO) as captured:
+        with self.assertLogs(
+            "pandrator.web.accounts.security_events", level=logging.INFO
+        ) as captured:
             SecurityEventSink("stdout").announce()
 
         self.assertEqual(len(captured.records), 1)
@@ -146,7 +152,9 @@ class SecurityEventLogTests(unittest.TestCase):
 
         for target in (None, "", 17):
             with self.subTest(target=target):
-                with self.assertNoLogs("pandrator.web.security_events", level=logging.DEBUG):
+                with self.assertNoLogs(
+                    "pandrator.web.accounts.security_events", level=logging.DEBUG
+                ):
                     SecurityEventSink(target).announce()  # type: ignore[arg-type]
 
     def test_stdout_is_resolved_at_write_time_and_records_are_ordered_jsonl(self):
@@ -248,15 +256,17 @@ class SecurityEventLogTests(unittest.TestCase):
         private_path = root / "private-path-marker.jsonl"
         # The write path is the same wherever the file sink is offered, so
         # this also runs on Windows, where the sink would otherwise be off.
-        with patch("pandrator.web.security_events._file_sink_refusal", return_value=None):
+        with patch("pandrator.web.accounts.security_events._file_sink_refusal", return_value=None):
             sink = SecurityEventSink(str(private_path))
         output = io.StringIO()
         with (
             patch(
-                "pandrator.web.security_events.os.open",
+                "pandrator.web.accounts.security_events.os.open",
                 side_effect=PermissionError(f"cannot open {private_path}"),
             ),
-            self.assertLogs("pandrator.web.security_events", level=logging.WARNING) as captured,
+            self.assertLogs(
+                "pandrator.web.accounts.security_events", level=logging.WARNING
+            ) as captured,
         ):
             self.assertFalse(self.emit(sink))
             self.assertFalse(self.emit(sink))
@@ -294,7 +304,7 @@ class SecurityEventLogTests(unittest.TestCase):
         sink = SecurityEventSink("stdout")
         with (
             patch(
-                "pandrator.web.security_events.time.monotonic",
+                "pandrator.web.accounts.security_events.time.monotonic",
                 side_effect=[10.0, 10.0, 10.0, 40.0, 40.0, 40.0],
             ),
             redirect_stdout(output),

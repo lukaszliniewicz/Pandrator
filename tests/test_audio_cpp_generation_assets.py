@@ -60,9 +60,7 @@ def test_cache_paths_are_exact_and_model_paths_match_every_package_layout(tmp_pa
         for item in model.files:
             assert generation_assets.file_path(model.id, item.path, settings) == package / item.path
     with pytest.raises(AudioAssetsError, match="not in its pinned manifest"):
-        generation_assets.file_path(
-            "minimax_music3_q8_0", "unlisted.gguf", settings
-        )
+        generation_assets.file_path("minimax_music3_q8_0", "unlisted.gguf", settings)
 
 
 def test_package_and_nested_paths_cannot_escape_through_symlinks(tmp_path):
@@ -86,7 +84,9 @@ def test_package_and_nested_paths_cannot_escape_through_symlinks(tmp_path):
         generation_assets.file_path(model_id, "tokenizer/tokenizer.json", settings)
 
 
-def test_ensure_downloads_and_verifies_only_the_selected_direct_model(tmp_path, monkeypatch, host_model_acquisition):
+def test_ensure_downloads_and_verifies_only_the_selected_direct_model(
+    tmp_path, monkeypatch, host_model_acquisition
+):
     model_id = "stable_audio_3_small_music_q8_0"
     asset_path = registry.get_model(model_id).model_path_asset.path
     spec, payloads = _small_spec(model_id, {asset_path: b"synthetic stable weights"})
@@ -107,14 +107,15 @@ def test_ensure_downloads_and_verifies_only_the_selected_direct_model(tmp_path, 
         f"https://huggingface.co/{spec.repository}/resolve/{spec.revision}/"
         f"{spec.files[0].source_path}"
     ]
-    assert not generation_assets.package_path(
-        "stable_audio_3_small_sfx_q8_0", settings
-    ).exists()
-    assert generation_assets.ensure_model(
-        model_id,
-        settings,
-        opener=lambda *_args, **_kwargs: pytest.fail("verified cache should be reused"),
-    ) == installed
+    assert not generation_assets.package_path("stable_audio_3_small_sfx_q8_0", settings).exists()
+    assert (
+        generation_assets.ensure_model(
+            model_id,
+            settings,
+            opener=lambda *_args, **_kwargs: pytest.fail("verified cache should be reused"),
+        )
+        == installed
+    )
 
 
 @pytest.mark.parametrize("model_id", ("minimax_music3_q4_0", "yue2_main_q8_0"))
@@ -132,11 +133,7 @@ def test_directory_model_waits_for_every_manifest_file_before_returning(
     def opener(request, timeout=30):
         url = request.full_url
         requested.append(url)
-        item = next(
-            asset
-            for asset in spec.files
-            if url.endswith("/" + asset.source_path)
-        )
+        item = next(asset for asset in spec.files if url.endswith("/" + asset.source_path))
         return FakeResponse(payloads[item.path])
 
     installed = generation_assets.ensure_model(model_id, settings, opener=opener)
@@ -148,7 +145,9 @@ def test_directory_model_waits_for_every_manifest_file_before_returning(
     assert set(selected_paths) == {asset.path for asset in manifest.files}
 
 
-def test_h3_selects_exact_dit_but_verifies_every_package_file(tmp_path, monkeypatch, host_model_acquisition):
+def test_h3_selects_exact_dit_but_verifies_every_package_file(
+    tmp_path, monkeypatch, host_model_acquisition
+):
     model_id = "minimax_h3_q4_k_int8_dit"
     manifest = registry.get_model(model_id)
     selected_paths = tuple(asset.path for asset in manifest.files)
@@ -160,13 +159,16 @@ def test_h3_selects_exact_dit_but_verifies_every_package_file(tmp_path, monkeypa
 
     def opener(request, timeout=30):
         requested.append(request.full_url)
-        item = next(asset for asset in spec.files if request.full_url.endswith("/" + asset.source_path))
+        item = next(
+            asset for asset in spec.files if request.full_url.endswith("/" + asset.source_path)
+        )
         return FakeResponse(payloads[item.path])
 
     installed = generation_assets.ensure_model(model_id, settings, opener=opener)
-    assert installed == (
-        generation_assets.package_path(model_id, settings) / "dit_int8.gguf"
-    ).resolve()
+    assert (
+        installed
+        == (generation_assets.package_path(model_id, settings) / "dit_int8.gguf").resolve()
+    )
     assert installed.is_file()
     assert installed.read_bytes() == payloads["dit_int8.gguf"]
     assert len(requested) == len(selected_paths) == 12
@@ -183,7 +185,7 @@ def test_corrupt_file_is_not_installed_and_retries_do_not_leave_partial_files(
     settings = {"audio_cpp_cache_dir": str(tmp_path / "cache")}
     with pytest.raises(AudioAssetsError, match="SHA-256"):
         generation_assets.ensure_model(
-        model_id, settings, opener=lambda *_a, **_k: FakeResponse(b"bad payload!!!")
+            model_id, settings, opener=lambda *_a, **_k: FakeResponse(b"bad payload!!!")
         )
     destination = generation_assets.file_path(model_id, path, settings)
     assert not destination.exists()
@@ -275,4 +277,7 @@ def test_verified_manager_files_are_reused_without_downloading(tmp_path, monkeyp
         opener=lambda *_a, **_k: pytest.fail("verified Manager copy should be reused"),
     )
     assert installed.read_bytes() == payload
-    assert installed.stat().st_ino == source.stat().st_ino or installed.read_bytes() == source.read_bytes()
+    assert (
+        installed.stat().st_ino == source.stat().st_ino
+        or installed.read_bytes() == source.read_bytes()
+    )

@@ -14,8 +14,8 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy import func, select
 
-from pandrator.web import models as m
-from pandrator.web import performance_plans as plans
+from pandrator.web.db import models as m
+from pandrator.web.plans import performance_plans as plans
 from tests.test_generation_cast_runtime import seed_cast
 from tests.test_performance_plans import case as performance_case
 
@@ -72,7 +72,7 @@ def _records(*, second_marked):
 
 def _generate(case, artifact, generated=None):
     """Run the live reviewable stage from the test's own source artifact."""
-    from pandrator.web.workflow_generation_start import run_reviewable_generation
+    from pandrator.web.generation.workflow_generation_start import run_reviewable_generation
 
     services = case["services"]
     handlers = services["workflow_handlers"]
@@ -153,7 +153,10 @@ def test_a_source_stored_from_new_text_is_refused_with_the_one_message(case):
     assert "no adopted speaker plan" in message
     assert adopted["id"] in message
     assert "(allow_without_speaker_plan)" in message
-    assert "that choice is kept for this revision and the revisions edited or prepared again from it" in message
+    assert (
+        "that choice is kept for this revision and the revisions edited or prepared again from it"
+        in message
+    )
     # One rule: the message no longer names blocks that would be narrated.
     assert "spoken block" not in message
     assert _count(case, m.AudioTake) == 0
@@ -172,14 +175,19 @@ def test_a_source_stored_from_new_text_is_refused_with_the_one_message(case):
 
 
 def test_the_reviewable_stage_refuses_a_split_of_the_adopted_revision(case):
-    from pandrator.web.workflow_generation_start import run_reviewable_generation
+    from pandrator.web.generation.workflow_generation_start import run_reviewable_generation
 
     adopted, _xml = seed_cast(case)
     services = case["services"]
     split = services["generation"].revise_topology(
         case["session_id"],
         adopted["plan_revision_id"],
-        {"action": "split", "segment_id": case["segment_ids"][1], "cursor": 3, "text_layer": "display"},
+        {
+            "action": "split",
+            "segment_id": case["segment_ids"][1],
+            "cursor": 3,
+            "text_layer": "display",
+        },
     )
     split_id = split["plan_revision_id"]
     _drop_carried_plan(case, split_id)
@@ -218,21 +226,27 @@ def test_the_reviewable_stage_refuses_a_split_of_the_adopted_revision(case):
         pass
 
     with patch(
-        "pandrator.web.speech_plan_workspace.freeze_speech_snapshot", side_effect=PastTheGuard()
+        "pandrator.web.plans.speech_plan_workspace.freeze_speech_snapshot",
+        side_effect=PastTheGuard(),
     ):
         with pytest.raises(PastTheGuard):
             run({**SETTINGS, "casting_enabled": False})
 
 
 def test_the_stage_passes_once_the_revision_is_acknowledged(case):
-    from pandrator.web.workflow_generation_start import run_reviewable_generation
+    from pandrator.web.generation.workflow_generation_start import run_reviewable_generation
 
     adopted, _xml = seed_cast(case)
     services = case["services"]
     split = services["generation"].revise_topology(
         case["session_id"],
         adopted["plan_revision_id"],
-        {"action": "split", "segment_id": case["segment_ids"][1], "cursor": 3, "text_layer": "display"},
+        {
+            "action": "split",
+            "segment_id": case["segment_ids"][1],
+            "cursor": 3,
+            "text_layer": "display",
+        },
     )
     split_id = split["plan_revision_id"]
     _drop_carried_plan(case, split_id)
@@ -260,9 +274,7 @@ def test_the_stage_passes_once_the_revision_is_acknowledged(case):
     with pytest.raises(ValueError) as refused:
         run()
     assert "no adopted speaker plan" in str(refused.value)
-    assert '"Generate without the speaker plan" (allow_without_speaker_plan)' in str(
-        refused.value
-    )
+    assert '"Generate without the speaker plan" (allow_without_speaker_plan)' in str(refused.value)
     with services["database"].session() as session:
         plans.waive_speaker_plan(session, split_id, adopted["id"])
     # The same stage now reaches the run.

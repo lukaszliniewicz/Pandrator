@@ -29,10 +29,7 @@ def _is_frozen_temporary_path(value: str) -> bool:
         temporary = Path(tempfile.gettempdir()).resolve(strict=False)
     except (OSError, RuntimeError, ValueError):
         return False
-    return (
-        selected.parent == temporary
-        and selected.name.startswith("_MEI")
-    )
+    return selected.parent == temporary and selected.name.startswith("_MEI")
 
 
 def host_process_environment(
@@ -72,16 +69,10 @@ def host_process_environment(
             decoded = None
         if isinstance(decoded, dict):
             entries = decoded
-            if (
-                set(decoded) == {"variable", "value"}
-                and isinstance(decoded.get("variable"), str)
-            ):
+            if set(decoded) == {"variable", "value"} and isinstance(decoded.get("variable"), str):
                 entries = {decoded["variable"]: decoded.get("value")}
             for variable, value in entries.items():
-                if (
-                    not isinstance(variable, str)
-                    or variable not in {"TMPDIR", "TEMP", "TMP"}
-                ):
+                if not isinstance(variable, str) or variable not in {"TMPDIR", "TEMP", "TMP"}:
                     continue
                 if isinstance(value, str):
                     selected[variable] = value

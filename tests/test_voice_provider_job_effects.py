@@ -11,9 +11,9 @@ import pytest
 from alembic import command
 from alembic.script import ScriptDirectory
 
-from pandrator.web.database import SCHEMA_HEAD
-from pandrator.web.models import Job
-from pandrator.web.voice_provider_effects import voice_provider_effect_summary
+from pandrator.web.db.database import SCHEMA_HEAD
+from pandrator.web.db.models import Job
+from pandrator.web.voices.voice_provider_effects import voice_provider_effect_summary
 from tests.test_workspace_invitation_migration import FIXTURE, config
 
 PREVIOUS = "0083_workspace_invitations"

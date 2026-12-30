@@ -26,9 +26,8 @@ from ..accounts.execution_actor import (
 )
 from ..accounts.job_authorization import require_execution_actor_in_session
 from ..accounts.models import Workspace
-from ..credential_identity import credential_namespace
-from ..job_execution import current_job_lease
-from ..models import (
+from ..db.job_execution import current_job_lease
+from ..db.models import (
     GenerationPlan,
     GenerationPlanRevision,
     GenerationRun,
@@ -36,9 +35,10 @@ from ..models import (
     JobActorRecord,
     SessionRecord,
 )
+from ..generation.repair_continuation import WORKFLOW_JOB_FINISHED_STATUSES
+from ..ownership.credential_identity import credential_namespace
 from ..projects.models import Project
-from ..repair_continuation import WORKFLOW_JOB_FINISHED_STATUSES
-from ..settings_policy import EARLY_REPAIR_THRESHOLD_BOUNDS
+from ..settings.settings_policy import EARLY_REPAIR_THRESHOLD_BOUNDS
 from .contracts import AccessDenied, ProjectAction
 from .project_visibility import project_ids_for_user
 
@@ -46,6 +46,8 @@ _INJECTED = frozenset({"_job_id", "_lease_generation"})
 _LEASE_KEYS = frozenset({"job_id", "owner_id", "lease_generation"})
 _BRIDGES = frozenset({"workflow.continue", "outputs.refresh"})
 _BRIDGE_KEYS = frozenset({"generation_run_id", "operation", "segment_ids"}) | _INJECTED
+
+
 def _valid_repair_thresholds(value: Any) -> bool:
     if type(value) is not dict or set(value) != {
         name for name, _minimum, _maximum in EARLY_REPAIR_THRESHOLD_BOUNDS
@@ -179,9 +181,7 @@ def _read_job(session: Session, run: _RunHeader) -> _JobHeader | None:
         header.workspace_id != run.workspace_id
         or header.project_id != run.project_id
         or header.session_id != run.session_id
-        or header.kind not in _BRIDGES | {
-            "generation.run", "generation.repair-existing"
-        }
+        or header.kind not in _BRIDGES | {"generation.run", "generation.repair-existing"}
     ):
         _deny()
     return header
@@ -352,10 +352,7 @@ def _require_child_lineage(
             # this job did not stage must be completed and belong to the same
             # pass, named by its marker.
             (GenerationRun.job_id == parent.job_id)
-            | (
-                (GenerationRun.status == "completed")
-                & (_repair_marker() == parent.run_id)
-            ),
+            | ((GenerationRun.status == "completed") & (_repair_marker() == parent.run_id)),
         )
     )
     if session.scalar(select(lineage.c.id).where(lineage.c.id == parent.run_id).limit(1)) is None:
@@ -468,8 +465,7 @@ def _check_payload(session: Session, payload: Mapping[str, Any], header: _JobHea
             # descendants, not arbitrary generation runs in the session.
             repair_session_id = header.session_id
             if (
-                set(stored) - {"repair_thresholds"}
-                != {"generation_run_id", "session_id"}
+                set(stored) - {"repair_thresholds"} != {"generation_run_id", "session_id"}
                 or not _identifier(stored.get("generation_run_id"))
                 or not _identifier(repair_session_id)
                 or stored.get("session_id") != repair_session_id
@@ -486,21 +482,19 @@ def _check_payload(session: Session, payload: Mapping[str, Any], header: _JobHea
             child = session.get(GenerationRun, supplied["generation_run_id"])
             root = session.get(GenerationRun, stored["generation_run_id"])
             if (
-                child is None or root is None
+                child is None
+                or root is None
                 or child.session_id != header.session_id
                 or root.session_id != header.session_id
                 or child.job_id != header.id
                 or child.source_generation_run_id is None
                 or not isinstance(child.settings_snapshot_json, dict)
-                or child.settings_snapshot_json.get(EARLY_REPAIR_MARKER_KEY)
-                != root.id
+                or child.settings_snapshot_json.get(EARLY_REPAIR_MARKER_KEY) != root.id
             ):
                 _deny()
             if root.job_id is not None:
                 root_job = session.execute(
-                    select(Job.kind, Job.status, Job.session_id).where(
-                        Job.id == root.job_id
-                    )
+                    select(Job.kind, Job.status, Job.session_id).where(Job.id == root.job_id)
                 ).one_or_none()
                 # A root generated directly carries a generation job of the
                 # same session, whatever its status. A workflow's job may own

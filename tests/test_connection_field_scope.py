@@ -24,13 +24,13 @@ from types import SimpleNamespace
 import pytest
 
 from pandrator.logic import tts_handler
-from pandrator.web import api_routes, generation_routes, voice_routes, workflow_handlers
 from pandrator.web.accounts.execution_actor import (
     HostActor,
     UserActor,
     execution_actor_scope,
 )
-from pandrator.web.connection_fields import (
+from pandrator.web.generation import generation_routes
+from pandrator.web.settings.connection_fields import (
     CONNECTION_FIELD_KEYS,
     CONNECTION_FIELD_SUFFIXES,
     HOST_FIELD_KEYS,
@@ -44,6 +44,8 @@ from pandrator.web.connection_fields import (
     require_stored_reach,
     same_value,
 )
+from pandrator.web.voices import rvc_routes, voice_routes
+from pandrator.web.workflow import workflow_handlers
 from pandrator_mcp.clients.application import ApplicationClient
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_audio_cpp_contract_fixes import _inventory_path_option_names
@@ -742,7 +744,7 @@ def _inline_requests(f):
             prefix + "/output-assemblies",
             {"run_override": {"output": {"external_server_url": "https://x.invalid"}}},
             "output.external_server_url",
-            (f.services.generation, "create_assembly"),
+            (f.services.assemblies, "create"),
         ),
         (
             "agent_run",
@@ -830,7 +832,7 @@ def test_inline_selection_only_settings_pass_for_a_plain_token(case, monkeypatch
 
 def test_plain_token_run_still_resolves_the_stored_workspace_credential(case, monkeypatch):
     """Stored connections keep working; only writing them needs the scope."""
-    from pandrator.web.jobs import Worker
+    from pandrator.web.jobs.jobs import Worker
     from tests.test_google_design_workspace_http import MODEL, SECRET, configure
     from tests.test_shared_tts_preview import fake_post
 
@@ -960,8 +962,9 @@ def test_the_host_cli_never_runs_a_host_field_stored_in_another_workspace(case, 
 
 def test_a_workflow_plan_checks_run_access_before_comparing_its_overrides(case, monkeypatch):
     # Someone who may read but not run the project learns nothing from the comparison.
-    from pandrator.web import http_session_access, inline_settings_reach
     from pandrator.web.access.contracts import AccessDenied
+    from pandrator.web.http import http_session_access
+    from pandrator.web.workflow import inline_settings_reach
 
     f = _legacy(case)
     compared = []
@@ -1195,7 +1198,7 @@ def test_mcp_media_edit_stt_update_and_plan_keep_an_owner_stored_api_base(case, 
 
 
 def test_mcp_generation_run_with_stored_connection_and_trusted_host_fields(case, monkeypatch):
-    from pandrator.web.jobs import Worker
+    from pandrator.web.jobs.jobs import Worker
     from tests.test_google_design_workspace_http import MODEL, configure
     from tests.test_shared_tts_preview import fake_post
 
@@ -1315,7 +1318,7 @@ def _shared(case, monkeypatch):
 
 def _plant(services, *, session_id=None, workspace_id=None, section="stt", value):
     """Write a layer as a value stored before this change would sit in the database."""
-    from pandrator.web.models import SessionSetting, WorkspaceSetting
+    from pandrator.web.db.models import SessionSetting, WorkspaceSetting
 
     with services.database.immediate_session() as session:
         if session_id is not None:
@@ -1359,11 +1362,9 @@ def _assert_refused_at_run_time(response, field):
     assert "Clear" in error["message"] and field in error["message"]
 
 
-def test_plan_status_checks_the_speech_section_alone_and_preparation_checks_all(
-    case, monkeypatch
-):
+def test_plan_status_checks_the_speech_section_alone_and_preparation_checks_all(case, monkeypatch):
     """The status uses speech settings only, so only their host fields stop it."""
-    from pandrator.web.speech_plan_workspace import planning_settings
+    from pandrator.web.plans.speech_plan_workspace import planning_settings
 
     shared = _shared(case, monkeypatch)
     url = f"/api/v1/sessions/{shared.session}/generation-plan/status?summary=true"
@@ -1515,7 +1516,9 @@ def test_resubmitting_the_inherited_endpoint_does_not_store_it_for_a_member(case
     resolved = body(_resolve(members.alice, members.ah, shared.session))["value"]["stt"]
     assert resolved["stt_api_base"] == "https://changed.invalid"
     body(
-        _team_write(shared, members.owner, members.oh, "stt", {"stt_api_base": "https://changed.invalid"})
+        _team_write(
+            shared, members.owner, members.oh, "stt", {"stt_api_base": "https://changed.invalid"}
+        )
     )
     override = shared.services.workspace_settings.get(shared.session, "stt")["override"]
     assert override["stt_api_base"] == "https://changed.invalid"
@@ -1565,7 +1568,7 @@ def test_an_inherited_reference_in_a_list_goes_only_with_its_whole_list(case, mo
 
 
 def test_a_list_changed_by_type_or_under_a_dotted_key_stays_the_members(case, monkeypatch):
-    from pandrator.web.connection_fields import same_value
+    from pandrator.web.settings.connection_fields import same_value
 
     shared = _shared(case, monkeypatch)
     members = shared.members
@@ -1588,9 +1591,7 @@ def test_a_list_changed_by_type_or_under_a_dotted_key_stays_the_members(case, mo
         assert same_value(stored["options"], edited["options"]), stored
 
 
-def test_stripping_an_inherited_field_keeps_a_setting_with_the_same_display_path(
-    case, monkeypatch
-):
+def test_stripping_an_inherited_field_keeps_a_setting_with_the_same_display_path(case, monkeypatch):
     shared = _shared(case, monkeypatch)
     members = shared.members
     inherited = {"options": {"x": {"y": "env:TEAM_KEY"}, "refs": ["plain", "env:TEAM_KEY"]}}
@@ -1610,7 +1611,7 @@ def test_stripping_an_inherited_field_keeps_a_setting_with_the_same_display_path
 
 
 def test_a_project_speech_connection_refusal_names_the_scope_or_the_role(case, monkeypatch):
-    from pandrator.web import project_settings_policy
+    from pandrator.web.settings import project_settings_policy
 
     f = _legacy(case)
     selected = {"preview_service_id": "audio_cpp"}
@@ -1677,7 +1678,7 @@ def test_inline_connection_fields_need_the_workspace_manage_role(case, monkeypat
 
 
 def test_voice_transcription_without_a_workspace_param_uses_the_voices_workspace(case, monkeypatch):
-    from pandrator.web.models import Voice
+    from pandrator.web.db.models import Voice
 
     shared = _shared(case, monkeypatch)
     members = shared.members
@@ -1716,9 +1717,9 @@ def test_rvc_convert_connection_fields_need_the_workspace_manage_role(case, monk
     shared = _shared(case, monkeypatch)
     members = shared.members
     api = case.app.test_client()
-    monkeypatch.setattr(api_routes, "require_local_tool_inputs", lambda *args, **kwargs: None)
+    monkeypatch.setattr(rvc_routes, "require_local_tool_inputs", lambda *args, **kwargs: None)
     monkeypatch.setattr(
-        api_routes,
+        rvc_routes,
         "artifact_job_ownership",
         lambda *args, **kwargs: SimpleNamespace(workspace_id=members.workspace_id, project_id=None),
     )
@@ -1771,7 +1772,7 @@ def test_a_shared_workspace_service_record_cannot_carry_a_host_field(case, monke
 
 
 def test_a_project_copy_never_carries_connection_or_host_fields():
-    from pandrator.web.projects.copy_snapshot import _settings
+    from pandrator.web.project_copy.copy_snapshot import _settings
 
     blockers: set[tuple[str, str]] = set()
     removed: dict[str, int] = {}
@@ -1907,7 +1908,7 @@ def test_quick_transcription_uses_host_fields_only_from_the_original_workspace(c
 def test_quick_transcription_saved_before_the_check_is_refused_at_start(case, monkeypatch):
     import hashlib
 
-    from pandrator.web import models as m
+    from pandrator.web.db import models as m
     from tests.test_evidence_access_routes import headers
 
     shared = _shared(case, monkeypatch)
@@ -1953,7 +1954,7 @@ def test_quick_transcription_saved_before_the_check_is_refused_at_start(case, mo
 def test_quick_transcription_start_checks_the_selected_cloud_provider_record(case, monkeypatch):
     import hashlib
 
-    from pandrator.web import models as m
+    from pandrator.web.db import models as m
     from tests.test_evidence_access_routes import headers
 
     shared = _shared(case, monkeypatch)
@@ -2015,8 +2016,8 @@ def test_quick_transcription_start_checks_the_selected_cloud_provider_record(cas
 
 
 def test_voice_sample_transcription_uses_no_shared_workspace_host_field(case, monkeypatch):
-    from pandrator.web.connection_fields import HostFieldRefused
-    from pandrator.web.voice_sample_transcription import capture_voice_transcription_settings
+    from pandrator.web.settings.connection_fields import HostFieldRefused
+    from pandrator.web.voices.voice_sample_transcription import capture_voice_transcription_settings
 
     shared = _shared(case, monkeypatch)
     workspace = shared.members.workspace_id
@@ -2092,7 +2093,7 @@ def test_security_events_reach_a_pipe_while_the_process_is_still_running(tmp_pat
         textwrap.dedent(
             """
             import sys
-            from pandrator.web.security_events import SecurityEventSink
+            from pandrator.web.accounts.security_events import SecurityEventSink
 
             sink = SecurityEventSink("stdout")
             assert sink.emit(

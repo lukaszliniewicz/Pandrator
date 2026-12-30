@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hmac
 import json
-import re
 import threading
 from typing import Any
 from urllib.parse import quote
@@ -15,11 +14,9 @@ from ..credentials import CredentialResolver
 from ..errors import FailureCode, PandratorMcpError
 from ..refusals import envelope, safe_details
 from ..request_context import correlation_headers
-from ..schemas.common import IDEMPOTENCY_KEY_PATTERN
+from ..schemas.common import IDEMPOTENCY_KEY as _IDEMPOTENCY_KEY
 from ..targets import TargetBinding
 from ..transport import PinnedAddressAdapter
-
-_IDEMPOTENCY_KEY = re.compile(IDEMPOTENCY_KEY_PATTERN)
 
 
 def _raise_for_recovery_response(status_code: int, payload: Any) -> None:
@@ -106,17 +103,12 @@ class RecoveryManagerGateway:
         if (
             not value.startswith("/v1/")
             or "://" in value
-            or "\\"
-            in value
-            or "?"
-            in value
-            or "#"
-            in value
+            or "\\" in value
+            or "?" in value
+            or "#" in value
             or ".." in value.split("/")
         ):
-            raise ValueError(
-                "Manager recovery paths must be fixed v1 resources."
-            )
+            raise ValueError("Manager recovery paths must be fixed v1 resources.")
         return value
 
     def _request_json(
@@ -145,12 +137,8 @@ class RecoveryManagerGateway:
             raise ValueError("The Manager recovery method is not allowlisted.")
         if selected_method == "GET" and body is not None:
             raise ValueError("Manager recovery reads cannot include JSON.")
-        if idempotency_key is not None and not _IDEMPOTENCY_KEY.fullmatch(
-            idempotency_key
-        ):
-            raise ValueError(
-                "Idempotency keys must contain 8-200 safe ASCII characters."
-            )
+        if idempotency_key is not None and not _IDEMPOTENCY_KEY.fullmatch(idempotency_key):
+            raise ValueError("Idempotency keys must contain 8-200 safe ASCII characters.")
         headers = {
             "Accept": "application/json",
             **correlation_headers(),
@@ -177,13 +165,9 @@ class RecoveryManagerGateway:
                     allow_nan=False,
                 ).encode("utf-8")
             except (TypeError, ValueError) as error:
-                raise ValueError(
-                    "Manager recovery values must be finite JSON."
-                ) from error
+                raise ValueError("Manager recovery values must be finite JSON.") from error
             if len(encoded_body) > 512 * 1024:
-                raise ValueError(
-                    "The Manager recovery request exceeds its body limit."
-                )
+                raise ValueError("The Manager recovery request exceeds its body limit.")
             headers["Content-Type"] = "application/json"
         if idempotency_key is not None:
             headers["Idempotency-Key"] = idempotency_key
@@ -226,9 +210,7 @@ class RecoveryManagerGateway:
                     chunks: list[bytes] = []
                     size = 0
                     try:
-                        for chunk in response.iter_content(
-                            chunk_size=64 * 1024
-                        ):
+                        for chunk in response.iter_content(chunk_size=64 * 1024):
                             size += len(chunk)
                             if size > self.maximum_response_bytes:
                                 raise PandratorMcpError(
@@ -238,10 +220,7 @@ class RecoveryManagerGateway:
                             chunks.append(chunk)
                         status_code = response.status_code
                         response_instance = str(
-                            response.headers.get(
-                                "X-Pandrator-Manager-Instance"
-                            )
-                            or ""
+                            response.headers.get("X-Pandrator-Manager-Instance") or ""
                         )
                     finally:
                         response.close()
@@ -307,8 +286,7 @@ class RecoveryManagerGateway:
             or payload.get("service") != "pandrator-manager"
             or not payload.get("automation_enabled")
             or endpoint is None
-            or payload.get("canonical_recovery_origin")
-            != endpoint.origin
+            or payload.get("canonical_recovery_origin") != endpoint.origin
         ):
             raise PandratorMcpError(
                 "target_identity_mismatch",
@@ -343,14 +321,10 @@ class RecoveryManagerGateway:
         return self._request_json("/v1/releases")
 
     def operation(self, operation_id: str) -> dict[str, Any]:
-        return self._request_json(
-            f"/v1/operations/{quote(operation_id, safe='')}"
-        )
+        return self._request_json(f"/v1/operations/{quote(operation_id, safe='')}")
 
     def operation_tasks(self, operation_id: str) -> dict[str, Any]:
-        return self._request_json(
-            f"/v1/operations/{quote(operation_id, safe='')}/tasks"
-        )
+        return self._request_json(f"/v1/operations/{quote(operation_id, safe='')}/tasks")
 
     def create_plan(
         self,
@@ -385,9 +359,7 @@ class RecoveryManagerGateway:
             body={
                 "plan_id": plan_id,
                 "plan_digest": plan_digest,
-                "accepted_confirmations": list(
-                    accepted_confirmations
-                ),
+                "accepted_confirmations": list(accepted_confirmations),
             },
             idempotency_key=idempotency_key,
         )

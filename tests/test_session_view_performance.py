@@ -2,7 +2,7 @@
 
 These tests pin the profiled session-view bottlenecks without wall-clock
 assertions:
-- revision_history must not issue per-segment SQL (deferred-column N+1),
+- revision_detail must not issue per-segment SQL (deferred-column N+1),
   including with performance/casting enabled;
 - provider catalogue builds are request-scoped (a second identical read
   rebuilds) and bounded by distinct catalogue inputs, not by segments;
@@ -25,22 +25,10 @@ from unittest.mock import patch
 from sqlalchemy import event, func, select
 from sqlalchemy.orm import Session as OrmSession
 
-from pandrator.web import generation_history_reads as history_reads
-from pandrator.web import plan_blocks
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.generation_audio_identity import (
-    IDENTITY_KEY,
-    AudioIdentityContext,
-)
-from pandrator.web.generation_history_reads import (
-    COMPACT_RUN_SNAPSHOT_KEYS,
-    GenerationHistoryReader,
-    project_generation_run,
-)
-from pandrator.web.generation_review import revision_history
-from pandrator.web.job_identity import job_creation_ownership
-from pandrator.web.models import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db.models import (
     Artifact,
     AudioTake,
     GenerationPlanRevision,
@@ -52,8 +40,20 @@ from pandrator.web.models import (
     UsageEvent,
     utcnow,
 )
+from pandrator.web.generation import generation_history_reads as history_reads
+from pandrator.web.generation.generation_history_reads import (
+    COMPACT_RUN_SNAPSHOT_KEYS,
+    GenerationHistoryReader,
+    project_generation_run,
+)
+from pandrator.web.generation.generation_review import revision_detail
+from pandrator.web.ownership.job_identity import job_creation_ownership
+from pandrator.web.ownership.usage_identity import bind_usage_ownership
+from pandrator.web.plans.generation_audio_identity import (
+    IDENTITY_KEY,
+    AudioIdentityContext,
+)
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
-from pandrator.web.usage_identity import bind_usage_ownership
 
 
 class SessionViewPerformanceTests(unittest.TestCase):
@@ -127,9 +127,7 @@ class SessionViewPerformanceTests(unittest.TestCase):
         )
 
     def _seed_reusable_takes(self, session_id, revision_id, override):
-        snapshot, _ = self.services["workspace_settings"].resolve(
-            session_id, run_override=override
-        )
+        snapshot, _ = self.services["workspace_settings"].resolve(session_id, run_override=override)
         with self.database.session() as session:
             context = AudioIdentityContext(session, snapshot)
             segment_ids = list(
@@ -142,9 +140,7 @@ class SessionViewPerformanceTests(unittest.TestCase):
             expected = {
                 segment.id: context.for_segment(segment)
                 for segment in session.scalars(
-                    select(GenerationSegment).where(
-                        GenerationSegment.id.in_(segment_ids)
-                    )
+                    select(GenerationSegment).where(GenerationSegment.id.in_(segment_ids))
                 )
             }
         for segment_id in segment_ids:
@@ -176,9 +172,7 @@ class SessionViewPerformanceTests(unittest.TestCase):
             log.append(statement)
 
         event.listen(self.database.engine, "before_cursor_execute", _record)
-        self.addCleanup(
-            event.remove, self.database.engine, "before_cursor_execute", _record
-        )
+        self.addCleanup(event.remove, self.database.engine, "before_cursor_execute", _record)
         return log
 
     def test_segment_reads_batch_takes_and_artifacts_at_constant_query_budget(self):
@@ -187,9 +181,7 @@ class SessionViewPerformanceTests(unittest.TestCase):
         for count in (1, 10, 50):
             session_id = self._create_session("Segment-read perf")
             plan = self._plan(session_id, count)
-            segment_ids = self._seed_reusable_takes(
-                session_id, plan["active_revision_id"], {}
-            )
+            segment_ids = self._seed_reusable_takes(session_id, plan["active_revision_id"], {})
             for name, options in (
                 ("full", {}),
                 ("compact", {"view": "compact"}),
@@ -199,23 +191,33 @@ class SessionViewPerformanceTests(unittest.TestCase):
             ):
                 with self.subTest(count=count, read=name):
                     log.clear()
-                    payload = self.generation.list_segments(
-                        session_id, limit=250, **options
-                    )
+                    payload = self.generation.list_segments(session_id, limit=250, **options)
                     selects = [sql for sql in log if sql.lstrip().upper().startswith("SELECT")]
                     # Include fixed workspace validation and assembly-pause
                     # reads; measured counts stay flat at 1, 10 and 50 segments.
-                    budget = {"full": 33, "compact": 30, "provenance": 30,
-                              "search": 34, "source-cue": 34}[name]
+                    budget = {
+                        "full": 33,
+                        "compact": 30,
+                        "provenance": 30,
+                        "search": 34,
+                        "source-cue": 34,
+                    }[name]
                     self.assertLessEqual(len(selects), budget, f"{name}: {count} segments")
                     counts_by_read.setdefault(name, []).append(len(selects))
                     self.assertEqual(1, sum("FROM audio_takes" in sql for sql in selects))
                     # Isolate page take-artifact retrieval by primary key from
                     # any artifact reads used to resolve the settings context.
-                    self.assertLessEqual(sum("FROM artifacts" in sql and "artifacts.id IN" in sql for sql in selects), 1)
+                    self.assertLessEqual(
+                        sum(
+                            "FROM artifacts" in sql and "artifacts.id IN" in sql for sql in selects
+                        ),
+                        1,
+                    )
                     expected_count = min(count, 3) if name == "source-cue" else count
                     self.assertEqual(expected_count, len(payload["items"]))
-                    self.assertEqual(segment_ids[:expected_count], [item["id"] for item in payload["items"]])
+                    self.assertEqual(
+                        segment_ids[:expected_count], [item["id"] for item in payload["items"]]
+                    )
                     self.assertEqual(plan["active_revision_id"], payload["plan_revision_id"])
                     for item in payload["items"]:
                         self.assertNotIn("plan_revision_id", item)
@@ -243,8 +245,34 @@ class SessionViewPerformanceTests(unittest.TestCase):
         for name, counts in counts_by_read.items():
             self.assertEqual(1, len(set(counts)), (name, counts))
 
+    def test_segment_read_computes_the_plan_signature_once_and_only_with_a_cast(self):
+        session_id = self._create_session()
+        plan = self._plan(session_id, 4)
+        self._seed_reusable_takes(session_id, plan["active_revision_id"], self._override())
+        for casting in (False, True):
+            with self.subTest(casting=casting):
+                response = self.client.patch(
+                    f"/api/v1/sessions/{session_id}/settings/tts",
+                    json={"value": {"casting_enabled": casting}},
+                    headers={
+                        **self.headers,
+                        "If-Match": self.client.get(
+                            f"/api/v1/sessions/{session_id}/settings/tts", headers=self.headers
+                        ).headers["ETag"],
+                    },
+                )
+                self.assertEqual(200, response.status_code, response.get_json())
+                log = self._statement_log()
+                self.generation.list_segments(session_id, limit=10)
+                signature_reads = [
+                    sql
+                    for sql in log
+                    if "generation_segments.content_hash, generation_revision_blocks.removed" in sql
+                ]
+                self.assertEqual(int(casting), len(signature_reads), log)
+
     def test_standalone_segment_reader_matches_facade_and_forwards_every_keyword(self):
-        from pandrator.web.generation_segment_reads import GenerationSegmentReader
+        from pandrator.web.generation.generation_segment_reads import GenerationSegmentReader
 
         session_id = self._create_session()
         self._plan(session_id, 2)
@@ -253,22 +281,42 @@ class SessionViewPerformanceTests(unittest.TestCase):
             inspect.signature(type(self.generation).list_segments),
             inspect.signature(GenerationSegmentReader.list_segments),
         )
-        self.assertEqual(reader.list_segments(session_id), self.generation.list_segments(session_id))
+        self.assertEqual(
+            reader.list_segments(session_id), self.generation.list_segments(session_id)
+        )
         options = {
-            "cursor": 3, "limit": 17, "status": "completed", "marked": True,
-            "verification": "issues", "generation_run_id": "run", "plan_revision_id": "revision",
-            "view": "provenance", "fields": ["text"], "end_ordinal": 9,
-            "around_ordinal": 5, "source_cue_id": "cue", "radius": 4,
-            "q": "needle", "match_case": True, "whole_word": True,
-            "text_field": "spoken", "boundary_flags": False,
-            "audio_version_side": "before", "take_history": "selected",
-            "segment_ids": ["segment-1", "segment-2"], "operation": "full",
+            "cursor": 3,
+            "limit": 17,
+            "status": "completed",
+            "marked": True,
+            "verification": "issues",
+            "generation_run_id": "run",
+            "plan_revision_id": "revision",
+            "view": "provenance",
+            "fields": ["text"],
+            "end_ordinal": 9,
+            "around_ordinal": 5,
+            "source_cue_id": "cue",
+            "radius": 4,
+            "q": "needle",
+            "match_case": True,
+            "whole_word": True,
+            "text_field": "spoken",
+            "boundary_flags": False,
+            "audio_version_side": "before",
+            "take_history": "selected",
+            "segment_ids": ["segment-1", "segment-2"],
+            "operation": "full",
             "doubtful_only": True,
         }
         replacement_database, replacement_settings = object(), object()
-        with patch.object(self.generation, "database", replacement_database), patch.object(
-            self.generation, "settings", replacement_settings
-        ), patch("pandrator.web.workspace.GenerationSegmentReader") as reader_class:
+        with (
+            patch.object(self.generation, "database", replacement_database),
+            patch.object(self.generation, "settings", replacement_settings),
+            patch(
+                "pandrator.web.generation.generation_service.GenerationSegmentReader"
+            ) as reader_class,
+        ):
             expected = {"items": []}
             reader_class.return_value.list_segments.return_value = expected
             self.assertIs(expected, self.generation.list_segments(session_id, **options))
@@ -276,18 +324,22 @@ class SessionViewPerformanceTests(unittest.TestCase):
             reader_class.return_value.list_segments.assert_called_once_with(session_id, **options)
 
     def test_updated_segment_projection_reads_uncommitted_caller_state_without_session(self):
-        from pandrator.web.generation_segment_reads import updated_segment_payload
+        from pandrator.web.generation.generation_segment_reads import updated_segment_payload
 
         session_id = self._create_session()
         plan = self._plan(session_id, 1)
         with self.database.session() as session:
-            segment = session.scalar(select(GenerationSegment).where(
-                GenerationSegment.plan_revision_id == plan["active_revision_id"]
-            ))
+            segment = session.scalar(
+                select(GenerationSegment).where(
+                    GenerationSegment.plan_revision_id == plan["active_revision_id"]
+                )
+            )
             segment.text = "Uncommitted caller text"
             segment.marked = True
             session.flush()
-            with patch.object(self.database, "session", side_effect=AssertionError("nested session")):
+            with patch.object(
+                self.database, "session", side_effect=AssertionError("nested session")
+            ):
                 payload = updated_segment_payload(segment)
                 self.assertEqual(payload, self.generation._updated_segment_payload(segment))
             self.assertEqual("Uncommitted caller text", payload["text"])
@@ -299,26 +351,50 @@ class SessionViewPerformanceTests(unittest.TestCase):
         plan = self._plan(session_id, 1)
         segment_id = self._seed_reusable_takes(session_id, plan["active_revision_id"], {})[0]
         rich = {
-            "generation_task_run_id": "task-rich", "source_text": "source-rich",
-            "synthesized_text": "spoken-rich", "llm_optimized": "yes",
-            "llm_model": "model-rich", "audio_verification": {"status": "warning"},
+            "generation_task_run_id": "task-rich",
+            "source_text": "source-rich",
+            "synthesized_text": "spoken-rich",
+            "llm_optimized": "yes",
+            "llm_model": "model-rich",
+            "audio_verification": {"status": "warning"},
         }
         with self.database.session() as session:
-            active = session.scalar(select(AudioTake).where(AudioTake.generation_segment_id == segment_id))
+            active = session.scalar(
+                select(AudioTake).where(AudioTake.generation_segment_id == segment_id)
+            )
             artifact = session.get(Artifact, active.artifact_id)
             artifact.metadata_json = {**artifact.metadata_json, **rich}
-            empty = Artifact(session_id=session_id, kind="audio", role="generation_take", relative_path=f"empty-{uuid.uuid4().hex}.wav", metadata_json={})
+            empty = Artifact(
+                session_id=session_id,
+                kind="audio",
+                role="generation_take",
+                relative_path=f"empty-{uuid.uuid4().hex}.wav",
+                metadata_json={},
+            )
             ownership = resolve_artifact_ownership(session, session_id=empty.session_id)
             empty.workspace_id = ownership.workspace_id
             empty.project_id = ownership.project_id
             session.add(empty)
             session.flush()
             active.created_at = datetime(2025, 1, 2, 3, 4, 5)
-            session.add_all([
-                AudioTake(generation_segment_id=segment_id, artifact_id=artifact.id, created_at=active.created_at - timedelta(seconds=1)),
-                AudioTake(generation_segment_id=segment_id, artifact_id=empty.id, created_at=active.created_at - timedelta(seconds=2)),
-                AudioTake(generation_segment_id=segment_id, created_at=active.created_at - timedelta(seconds=3)),
-            ])
+            session.add_all(
+                [
+                    AudioTake(
+                        generation_segment_id=segment_id,
+                        artifact_id=artifact.id,
+                        created_at=active.created_at - timedelta(seconds=1),
+                    ),
+                    AudioTake(
+                        generation_segment_id=segment_id,
+                        artifact_id=empty.id,
+                        created_at=active.created_at - timedelta(seconds=2),
+                    ),
+                    AudioTake(
+                        generation_segment_id=segment_id,
+                        created_at=active.created_at - timedelta(seconds=3),
+                    ),
+                ]
+            )
         takes = self.generation.list_segments(session_id)["items"][0]["takes"]
         self.assertEqual(4, len(takes))
         for take in takes[:2]:
@@ -329,10 +405,15 @@ class SessionViewPerformanceTests(unittest.TestCase):
                 self.assertEqual(False if key == "llm_optimized" else None, take[key])
         self.assertTrue(takes[0]["is_active"])
         self.assertIsNone(takes[-1]["artifact_id"])
-        self.assertEqual([
-            "2025-01-02T03:04:05", "2025-01-02T03:04:04",
-            "2025-01-02T03:04:03", "2025-01-02T03:04:02",
-        ], [take["created_at"] for take in takes])
+        self.assertEqual(
+            [
+                "2025-01-02T03:04:05+00:00",
+                "2025-01-02T03:04:04+00:00",
+                "2025-01-02T03:04:03+00:00",
+                "2025-01-02T03:04:02+00:00",
+            ],
+            [take["created_at"] for take in takes],
+        )
         for index, take in enumerate(takes):
             self.assertEqual("tts", take["kind"])
             self.assertEqual("completed" if index == 0 else "queued", take["status"])
@@ -381,8 +462,7 @@ class SessionViewPerformanceTests(unittest.TestCase):
     def _history_selects(log):
         selects = [item for item in log if item.lstrip().upper().startswith("SELECT")]
         blockers = [
-            item for item in selects
-            if "FROM jobs" in item and "jobs.lease_expires_at >" in item
+            item for item in selects if "FROM jobs" in item and "jobs.lease_expires_at >" in item
         ]
         return selects, blockers
 
@@ -426,11 +506,18 @@ class SessionViewPerformanceTests(unittest.TestCase):
                 session.add_all([old_job, latest_job])
                 session.flush()
                 self._history_assembly(
-                    session, session_id, run_id, old_job,
+                    session,
+                    session_id,
+                    run_id,
+                    old_job,
                     created_at=now - timedelta(seconds=1),
                 )
                 expected[run_id] = self._history_assembly(
-                    session, session_id, run_id, latest_job, created_at=now,
+                    session,
+                    session_id,
+                    run_id,
+                    latest_job,
+                    created_at=now,
                 )
         return session_id, run_ids, expected
 
@@ -443,8 +530,16 @@ class SessionViewPerformanceTests(unittest.TestCase):
                 )
                 for read_name, read in (
                     ("full", lambda session_id=session_id: self.generation.list_runs(session_id)),
-                    ("limit", lambda session_id=session_id: self.generation.list_runs(session_id, limit=1)),
-                    ("latest", lambda session_id=session_id: [self.generation.latest_run(session_id)]),
+                    (
+                        "limit",
+                        lambda session_id=session_id: self.generation.list_runs(
+                            session_id, limit=1
+                        ),
+                    ),
+                    (
+                        "latest",
+                        lambda session_id=session_id: [self.generation.latest_run(session_id)],
+                    ),
                 ):
                     with self.subTest(run_status=run_status, count=count, read=read_name):
                         log.clear()
@@ -461,7 +556,11 @@ class SessionViewPerformanceTests(unittest.TestCase):
                             )
                         self.assertEqual(
                             [],
-                            [sql for sql in selects if "FROM jobs" in sql and "WHERE jobs.id =" in sql],
+                            [
+                                sql
+                                for sql in selects
+                                if "FROM jobs" in sql and "WHERE jobs.id =" in sql
+                            ],
                         )
                         # Bounded reads add exactly one lightweight ancestry
                         # query; payload queries stay batched independently of N.
@@ -487,8 +586,11 @@ class SessionViewPerformanceTests(unittest.TestCase):
             reused_job.progress = 0.6
             reused_job.progress_detail = "reused-generation-job"
             selected_job = Job(
-                session_id=session_id, kind="output.assembly", status="queued",
-                progress=0.25, progress_detail="selected-queued-assembly-job",
+                session_id=session_id,
+                kind="output.assembly",
+                status="queued",
+                progress=0.25,
+                progress_detail="selected-queued-assembly-job",
             )
             ownership = job_creation_ownership(session, session_id=selected_job.session_id)
             selected_job.workspace_id = ownership.workspace_id
@@ -498,7 +600,9 @@ class SessionViewPerformanceTests(unittest.TestCase):
             selected_job_id = selected_job.id
             for run_id, selected in zip(run_ids, (None, reused_job, selected_job), strict=True):
                 older_job = Job(
-                    session_id=session_id, kind="output.assembly", status="queued",
+                    session_id=session_id,
+                    kind="output.assembly",
+                    status="queued",
                     progress_detail="unused-old-assembly-job",
                 )
                 older_job.workspace_id = ownership.workspace_id
@@ -506,11 +610,18 @@ class SessionViewPerformanceTests(unittest.TestCase):
                 session.add(older_job)
                 session.flush()
                 self._history_assembly(
-                    session, session_id, run_id, older_job,
+                    session,
+                    session_id,
+                    run_id,
+                    older_job,
                     created_at=now - timedelta(seconds=1),
                 )
                 expected[run_id] = self._history_assembly(
-                    session, session_id, run_id, selected, created_at=now,
+                    session,
+                    session_id,
+                    run_id,
+                    selected,
+                    created_at=now,
                 )
 
         job_batches = []
@@ -565,13 +676,16 @@ class SessionViewPerformanceTests(unittest.TestCase):
                         items[0]["settings_snapshot"],
                     )
                     self.assertLessEqual(
-                        len(selects), 8,
+                        len(selects),
+                        8,
                         f"{len(selects)} SELECTs ({len(blockers)} blockers) for {count} runs",
                     )
                     self.assertEqual(1 if job_status == "queued" else 0, len(blockers))
 
                     for read in (
-                        lambda session_id=session_id: self.generation.list_runs(session_id, limit=1)[0],
+                        lambda session_id=session_id: self.generation.list_runs(
+                            session_id, limit=1
+                        )[0],
                         lambda session_id=session_id: self.generation.latest_run(session_id),
                     ):
                         log.clear()
@@ -584,16 +698,10 @@ class SessionViewPerformanceTests(unittest.TestCase):
                         self.assertLessEqual(len(blockers), 1)
 
     def test_database_only_history_reader_preserves_service_payloads(self):
-        session_id, _ = self._run_history_fixture(
-            2, run_status="completed", job_status="succeeded"
-        )
+        session_id, _ = self._run_history_fixture(2, run_status="completed", job_status="succeeded")
         reader = GenerationHistoryReader(self.database)
-        self.assertEqual(
-            self.generation.list_runs(session_id), reader.list_runs(session_id)
-        )
-        self.assertEqual(
-            self.generation.latest_run(session_id), reader.latest_run(session_id)
-        )
+        self.assertEqual(self.generation.list_runs(session_id), reader.list_runs(session_id))
+        self.assertEqual(self.generation.latest_run(session_id), reader.latest_run(session_id))
 
     def test_limited_and_latest_history_hydrate_only_selected_ordinary_runs(self):
         for count in (10, 200):
@@ -601,26 +709,34 @@ class SessionViewPerformanceTests(unittest.TestCase):
                 count, run_status="completed", job_status="succeeded"
             )
             with self.database.session() as session:
-                runs = session.scalars(select(GenerationRun).where(
-                    GenerationRun.session_id == session_id
-                )).all()
+                runs = session.scalars(
+                    select(GenerationRun).where(GenerationRun.session_id == session_id)
+                ).all()
                 for run in runs:
                     run.settings_snapshot_json = {
-                        "tts": {"voice": "history-voice"}, "unused": "x" * 4096,
+                        "tts": {"voice": "history-voice"},
+                        "unused": "x" * 4096,
                     }
                     usage_event = UsageEvent(
-                        session_id=session_id, generation_run_id=run.id,
-                        provider_key="fixture", model_id="fixture-model", input_tokens=1,
+                        session_id=session_id,
+                        generation_run_id=run.id,
+                        provider_key="fixture",
+                        model_id="fixture-model",
+                        input_tokens=1,
                     )
                     bind_usage_ownership(session, usage_event)
                     session.add(usage_event)
                     for offset in (0, 1):
-                        session.add(OutputAssembly(
-                            session_id=session_id, generation_run_id=run.id,
-                            job_id=run.job_id, status="completed",
-                            settings_json={"large_setting": "x" * 4096},
-                            created_at=utcnow() + timedelta(seconds=offset),
-                        ))
+                        session.add(
+                            OutputAssembly(
+                                session_id=session_id,
+                                generation_run_id=run.id,
+                                job_id=run.job_id,
+                                status="completed",
+                                settings_json={"large_setting": "x" * 4096},
+                                created_at=utcnow() + timedelta(seconds=offset),
+                            )
+                        )
             reader = GenerationHistoryReader(self.database)
             all_items = reader.list_runs(session_id)
             for latest in (False, True):
@@ -634,17 +750,26 @@ class SessionViewPerformanceTests(unittest.TestCase):
                 try:
                     actual = (
                         reader.latest_run(session_id)
-                        if latest else reader.list_runs(session_id, limit=3)
+                        if latest
+                        else reader.list_runs(session_id, limit=3)
                     )
                 finally:
                     elapsed = perf_counter() - started
                     event.remove(OrmSession, "loaded_as_persistent", record_load)
                 self.assertEqual(all_items[0] if latest else all_items[:3], actual)
-                print({"history_size": count, "latest": latest, "loaded": dict(loaded), "seconds": elapsed})
+                print(
+                    {
+                        "history_size": count,
+                        "latest": latest,
+                        "loaded": dict(loaded),
+                        "seconds": elapsed,
+                    }
+                )
                 self.assertEqual(1 if latest else 3, loaded["GenerationRun"])
                 self.assertEqual(1 if latest else 3, loaded["Job"])
                 self.assertEqual(1 if latest else 3, loaded["OutputAssembly"])
-                self.assertEqual(1 if latest else 3, loaded["UsageEvent"])
+                # Usage is aggregated in SQL, never loaded as ORM rows.
+                self.assertEqual(0, loaded["UsageEvent"])
 
     def test_history_hydrates_one_assembly_per_selected_run(self):
         for attempts in (1, 150):
@@ -656,14 +781,19 @@ class SessionViewPerformanceTests(unittest.TestCase):
             with self.database.session() as session:
                 for run_id in run_ids:
                     for index in range(attempts):
-                        session.add(OutputAssembly(
-                            session_id=session_id, generation_run_id=run_id,
-                            status="completed", settings_json={
-                                "attempt": index, "large_setting": "x" * 4096,
-                            },
-                            # Also preserve existing selection for tied dates.
-                            created_at=now + timedelta(seconds=index // 2),
-                        ))
+                        session.add(
+                            OutputAssembly(
+                                session_id=session_id,
+                                generation_run_id=run_id,
+                                status="completed",
+                                settings_json={
+                                    "attempt": index,
+                                    "large_setting": "x" * 4096,
+                                },
+                                # Also preserve existing selection for tied dates.
+                                created_at=now + timedelta(seconds=index // 2),
+                            )
+                        )
                 session.flush()
                 for run_id in run_ids:
                     assembly = session.scalars(
@@ -675,8 +805,10 @@ class SessionViewPerformanceTests(unittest.TestCase):
                     expected[run_id] = self.generation._assembly_payload(assembly, None)
                 # An uncommitted newest assembly remains visible to its caller.
                 newest = OutputAssembly(
-                    session_id=session_id, generation_run_id=run_ids[-1],
-                    status="queued", settings_json={"uncommitted": True},
+                    session_id=session_id,
+                    generation_run_id=run_ids[-1],
+                    status="queued",
+                    settings_json={"uncommitted": True},
                     created_at=now + timedelta(seconds=attempts + 1),
                 )
                 session.add(newest)
@@ -699,7 +831,8 @@ class SessionViewPerformanceTests(unittest.TestCase):
                 event.listen(OrmSession, "loaded_as_persistent", record_load)
                 try:
                     actual = (
-                        reader.latest_run(session_id) if latest
+                        reader.latest_run(session_id)
+                        if latest
                         else reader.list_runs(session_id, limit=2)
                     )
                 finally:
@@ -764,9 +897,13 @@ class SessionViewPerformanceTests(unittest.TestCase):
             runs[17].source_generation_run_id = foreign_runs[0]
             for index, run in enumerate(runs):
                 usage_event = UsageEvent(
-                    session_id=session_id, generation_run_id=run.id,
-                    provider_key="fixture", model_id="fixture-model",
-                    input_tokens=index + 1, output_tokens=2, cost_usd=0.01 * (index + 1),
+                    session_id=session_id,
+                    generation_run_id=run.id,
+                    provider_key="fixture",
+                    model_id="fixture-model",
+                    input_tokens=index + 1,
+                    output_tokens=2,
+                    cost_usd=0.01 * (index + 1),
                 )
                 bind_usage_ownership(session, usage_event)
                 session.add(usage_event)
@@ -795,19 +932,24 @@ class SessionViewPerformanceTests(unittest.TestCase):
                     expected = [item for item in all_items if root_id(item) in chosen]
                     self.assertEqual(
                         [item["id"] for item in expected],
-                        [item["id"] for item in reader.list_runs(
-                            session_id, include_repairs=include_repairs, limit=limit,
-                            view="compact",
-                        )],
+                        [
+                            item["id"]
+                            for item in reader.list_runs(
+                                session_id,
+                                include_repairs=include_repairs,
+                                limit=limit,
+                                view="compact",
+                            )
+                        ],
                     )
                     # A full run can be large, so there the limit counts runs.
                     self.assertEqual(
                         all_items[:limit],
                         reader.list_runs(session_id, include_repairs=include_repairs, limit=limit),
                     )
-                    self.assertEqual(len(chosen), sum(
-                        1 for item in expected if root_id(item) == item["id"]
-                    ))
+                    self.assertEqual(
+                        len(chosen), sum(1 for item in expected if root_id(item) == item["id"])
+                    )
         full = reader.list_runs(session_id)
         root_payload = next(item for item in full if item["id"] == run_ids[0])
         self.assertEqual(run_ids[2], root_payload["result_generation_run_id"])
@@ -896,21 +1038,31 @@ class SessionViewPerformanceTests(unittest.TestCase):
                     "tts": {"voice": f"child-{index}"},
                     "selected_segment_override": {"tts": {"voice": "o"}},
                     "performance_snapshot": pad,
-                    ("regroup_parent_run_id" if index == 2 else "early_repair_parent_run_id"):
-                        root.id,
+                    (
+                        "regroup_parent_run_id" if index == 2 else "early_repair_parent_run_id"
+                    ): root.id,
                 }
             # A malformed marker, an empty snapshot and explicit nulls.
             runs[5].settings_snapshot_json = {"early_repair_parent_run_id": {"bad": root.id}}
             runs[6].settings_snapshot_json = {}
             runs[7].settings_snapshot_json = {
-                "tts": None, "rvc": None, "audio": None, "selected_segment_override": None,
-                "early_repair_parent_run_id": None, "regroup_parent_run_id": None, **pad,
+                "tts": None,
+                "rvc": None,
+                "audio": None,
+                "selected_segment_override": None,
+                "early_repair_parent_run_id": None,
+                "regroup_parent_run_id": None,
+                **pad,
             }
             runs[8].status = "queued"
             queued_job = session.get(Job, runs[8].job_id)
             queued_job.status = "queued"
-            running = Job(session_id=session_id, kind="generation", status="running",
-                          lease_expires_at=utcnow() + timedelta(minutes=5))
+            running = Job(
+                session_id=session_id,
+                kind="generation",
+                status="running",
+                lease_expires_at=utcnow() + timedelta(minutes=5),
+            )
             ownership = job_creation_ownership(session, session_id=session_id)
             running.workspace_id = ownership.workspace_id
             running.project_id = ownership.project_id
@@ -921,38 +1073,63 @@ class SessionViewPerformanceTests(unittest.TestCase):
                 settings = {"history_run": root.id, **pad, "pinned_takes": [pad] * 3}
                 if side is not None:
                     settings["audio_version_side"] = side
-                session.add(OutputAssembly(
-                    session_id=session_id, generation_run_id=root.id, status="completed",
-                    settings_json=settings, created_at=now + timedelta(seconds=offset),
-                ))
-            session.add(OutputAssembly(
-                session_id=session_id, generation_run_id=runs[6].id, status="completed",
-                settings_json={}, created_at=now,
-            ))
+                session.add(
+                    OutputAssembly(
+                        session_id=session_id,
+                        generation_run_id=root.id,
+                        status="completed",
+                        settings_json=settings,
+                        created_at=now + timedelta(seconds=offset),
+                    )
+                )
+            session.add(
+                OutputAssembly(
+                    session_id=session_id,
+                    generation_run_id=runs[6].id,
+                    status="completed",
+                    settings_json={},
+                    created_at=now,
+                )
+            )
             runs[4].audio_version_json = {
-                "version": 1, "kind": "recast",
+                "version": 1,
+                "kind": "recast",
                 "selectors": [{"key": "voice", "label": "Voice"}],
-                "target_segment_ids": ["s1", "s2"], "before_take_ids": {"s1": "t1"},
-                "after_take_ids": {"s1": "t1"}, "generated_take_ids": {"s1": "t2"},
-                "applied_take_ids": {}, "applied_take_revisions": {}, "undone": False,
+                "target_segment_ids": ["s1", "s2"],
+                "before_take_ids": {"s1": "t1"},
+                "after_take_ids": {"s1": "t1"},
+                "generated_take_ids": {"s1": "t2"},
+                "applied_take_ids": {},
+                "applied_take_revisions": {},
+                "undone": False,
             }
             for offset, side in enumerate(("before", "after", "before")):
-                session.add(OutputAssembly(
-                    session_id=session_id, generation_run_id=runs[4].id, status="completed",
-                    settings_json={"audio_version_side": side, **pad},
-                    created_at=now + timedelta(seconds=offset),
-                ))
+                session.add(
+                    OutputAssembly(
+                        session_id=session_id,
+                        generation_run_id=runs[4].id,
+                        status="completed",
+                        settings_json={"audio_version_side": side, **pad},
+                        created_at=now + timedelta(seconds=offset),
+                    )
+                )
             # An explicit null side is keyed None in the versions map, unlike
             # an absent side, which is keyed "after".
-            session.add(OutputAssembly(
-                session_id=session_id, generation_run_id=runs[3].id, status="completed",
-                settings_json={"audio_version_side": None, **pad}, created_at=now,
-            ))
+            session.add(
+                OutputAssembly(
+                    session_id=session_id,
+                    generation_run_id=runs[3].id,
+                    status="completed",
+                    settings_json={"audio_version_side": None, **pad},
+                    created_at=now,
+                )
+            )
             runs[3].audio_version_json = dict(runs[4].audio_version_json)
         return session_id
 
     def _compact_voiceover_fixtures(self):
         """Voiceover sessions in which every compact snapshot key decides an output."""
+
         def voiceover(count):
             session_id, run_ids = self._run_history_fixture(
                 count, run_status="running", job_status="running"
@@ -969,25 +1146,35 @@ class SessionViewPerformanceTests(unittest.TestCase):
             root, child = runs[0], runs[4]
             base = session.get(GenerationPlanRevision, root.plan_revision_id)
             root.settings_snapshot_json = {
-                "tts": {"voice": "root-voice", **early}, "rvc": {"model": "m"}, **pad,
+                "tts": {"voice": "root-voice", **early},
+                "rvc": {"model": "m"},
+                **pad,
             }
             # Audio or the override can each turn the second pass off.
             runs[1].settings_snapshot_json = {
-                "tts": {"voice": "v1", **early}, "audio": {"performance_enabled": True}, **pad,
+                "tts": {"voice": "v1", **early},
+                "audio": {"performance_enabled": True},
+                **pad,
             }
             runs[2].settings_snapshot_json = {
                 "tts": {"voice": "v2", **early},
-                "selected_segment_override": {"tts": {"casting_enabled": True}}, **pad,
+                "selected_segment_override": {"tts": {"casting_enabled": True}},
+                **pad,
             }
             runs[3].operation = "rvc"
             runs[3].settings_snapshot_json = {
-                "tts": {"voice": "v3"}, "rvc": {"model": "rvc-model"}, **pad,
+                "tts": {"voice": "v3"},
+                "rvc": {"model": "rvc-model"},
+                **pad,
             }
             revision = GenerationPlanRevision(
-                plan_id=base.plan_id, revision_number=base.revision_number + 1,
-                content_hash="compact-voiceover-revision", settings_json={},
+                plan_id=base.plan_id,
+                revision_number=base.revision_number + 1,
+                content_hash="compact-voiceover-revision",
+                settings_json={},
                 operation_json={
-                    "reason": "early_timing_repair", "source_generation_run_id": root.id,
+                    "reason": "early_timing_repair",
+                    "source_generation_run_id": root.id,
                     "repair_status": "applied",
                 },
             )
@@ -996,7 +1183,9 @@ class SessionViewPerformanceTests(unittest.TestCase):
             child.plan_revision_id = revision.id
             child.source_generation_run_id = root.id
             child.settings_snapshot_json = {
-                "tts": {"voice": "child"}, "early_repair_parent_run_id": root.id, **pad,
+                "tts": {"voice": "child"},
+                "early_repair_parent_run_id": root.id,
+                **pad,
             }
         sessions = [mixed_id]
         # Audio or the override can each select the second pass on their own.
@@ -1007,8 +1196,10 @@ class SessionViewPerformanceTests(unittest.TestCase):
                 run.settings_snapshot_json = {"tts": {"voice": "solo"}, **enabling, **pad}
                 ownership = job_creation_ownership(session, session_id=session_id)
                 repair_job = Job(
-                    session_id=session_id, kind="generation.repair-existing",
-                    status="succeeded", payload_json={"generation_run_id": run_id},
+                    session_id=session_id,
+                    kind="generation.repair-existing",
+                    status="succeeded",
+                    payload_json={"generation_run_id": run_id},
                 )
                 repair_job.workspace_id = ownership.workspace_id
                 repair_job.project_id = ownership.project_id
@@ -1042,7 +1233,9 @@ class SessionViewPerformanceTests(unittest.TestCase):
                 actual = [
                     project_generation_run(item, view="compact")
                     for item in reader.list_runs(
-                        session_id, include_repairs=include_repairs, limit=limit,
+                        session_id,
+                        include_repairs=include_repairs,
+                        limit=limit,
                         view="compact",
                     )
                 ]
@@ -1066,9 +1259,7 @@ class SessionViewPerformanceTests(unittest.TestCase):
         items = reader.list_runs(sessions[0], view="compact")
         self.assertTrue(any(item["early_repair_parent_run_id"] for item in items))
         self.assertTrue(any(item.get("audio_version") for item in items))
-        self.assertTrue(any(
-            None in (item.get("audio_version_assemblies") or {}) for item in items
-        ))
+        self.assertTrue(any(None in (item.get("audio_version_assemblies") or {}) for item in items))
         second_passes = [
             item["second_pass"]
             for session_id in sessions[1:]
@@ -1118,6 +1309,54 @@ class SessionViewPerformanceTests(unittest.TestCase):
             items,
         )
 
+    def test_thirty_regenerations_stay_in_the_run_window_with_the_whole_cost(self):
+        from tests.web_test_support import usage_summary
+
+        session_id, run_ids = self._run_history_fixture(
+            31, run_status="completed", job_status="succeeded"
+        )
+        root_id = run_ids[0]
+        with self.database.session() as session:
+            root = session.get(GenerationRun, root_id)
+            root.operation = "generate"
+            for sequence, run_id in enumerate(run_ids[1:], start=2):
+                run = session.get(GenerationRun, run_id)
+                run.operation = "regenerate"
+                run.sequence_number = sequence
+                run.source_generation_run_id = root_id
+                run.output_generation_run_id = root_id
+            events = []
+            for _index in range(31):
+                event = UsageEvent(
+                    session_id=session_id,
+                    generation_run_id=root_id,
+                    stage="tts_generation",
+                    provider_key="paid",
+                    model_id="tts-1",
+                    input_tokens=20,
+                    cached_input_tokens=0,
+                    output_tokens=0,
+                    cost_usd=0.01,
+                    raw_usage_json={"commercial": True, "estimated": True},
+                )
+                bind_usage_ownership(session, event)
+                events.append(event)
+            session.add_all(events)
+            session.flush()
+            expected_cost = usage_summary(events)["total_cost_usd"]
+
+        items = self.client.get(
+            f"/api/v1/sessions/{session_id}/generation-runs?limit=25&view=compact",
+            headers=self.headers,
+        ).get_json()["items"]
+        root = next(item for item in items if item["id"] == root_id)
+        self.assertIsNone(root["output_generation_run_id"])
+        self.assertEqual(
+            30, sum(1 for item in items if item["output_generation_run_id"] == root_id)
+        )
+        self.assertAlmostEqual(expected_cost, root["usage"]["total_cost_usd"], delta=1e-9)
+        self.assertEqual(31, root["usage"]["event_count"])
+
     def test_run_window_pages_follow_root_ordinals_without_overlap(self):
         session_id, run_ids = self._run_history_fixture(
             60, run_status="completed", job_status="succeeded"
@@ -1137,10 +1376,12 @@ class SessionViewPerformanceTests(unittest.TestCase):
         children = [item for item in first if item.get("output_generation_run_id")]
         self.assertEqual(25, len(roots))
         self.assertEqual(25, len(children))
-        self.assertEqual({item["output_generation_run_id"] for item in children},
-                         {item["id"] for item in roots})
+        self.assertEqual(
+            {item["output_generation_run_id"] for item in children}, {item["id"] for item in roots}
+        )
         older_roots = [
-            item for item in self.generation.list_runs(session_id, view="compact")
+            item
+            for item in self.generation.list_runs(session_id, view="compact")
             if not item.get("output_generation_run_id")
             and item["id"] not in {root["id"] for root in roots}
         ]
@@ -1150,9 +1391,7 @@ class SessionViewPerformanceTests(unittest.TestCase):
     def test_early_repair_children_stay_in_the_window(self):
         repair_session_id = self._compact_history_fixture()
         repair_items = self.generation.list_runs(repair_session_id, limit=5, view="compact")
-        repair_children = [
-            item for item in repair_items if item.get("early_repair_parent_run_id")
-        ]
+        repair_children = [item for item in repair_items if item.get("early_repair_parent_run_id")]
         self.assertEqual(9, len(repair_items))
         self.assertEqual(4, len(repair_children))
         self.assertEqual(1, len({item["early_repair_parent_run_id"] for item in repair_children}))
@@ -1338,11 +1577,13 @@ class SessionViewPerformanceTests(unittest.TestCase):
         """
         session_id = self._compact_history_fixture()
         with self.database.session() as session:
-            runs = list(session.scalars(
-                select(GenerationRun)
-                .where(GenerationRun.session_id == session_id)
-                .order_by(GenerationRun.sequence_number)
-            ))
+            runs = list(
+                session.scalars(
+                    select(GenerationRun)
+                    .where(GenerationRun.session_id == session_id)
+                    .order_by(GenerationRun.sequence_number)
+                )
+            )
             source = runs[1]
             job = Job(session_id=session_id, kind="generation", status="succeeded")
             ownership = job_creation_ownership(session, session_id=session_id)
@@ -1382,15 +1623,12 @@ class SessionViewPerformanceTests(unittest.TestCase):
             }
             # The kinds this history proves, so a thinner fixture cannot make
             # the parity check pass vacuously.
-            self.assertTrue(any(
-                run.operation == "regenerate" and run.output_generation_run_id
-                for run in runs
-            ))
+            self.assertTrue(
+                any(run.operation == "regenerate" and run.output_generation_run_id for run in runs)
+            )
             self.assertTrue(any(run.audio_version_json for run in runs))
             self.assertTrue(full["assemblies_by_run_id"])
-            self.assertTrue(any(
-                full["histories"][run.id].is_repair_child(run.id) for run in runs
-            ))
+            self.assertTrue(any(full["histories"][run.id].is_repair_child(run.id) for run in runs))
             self.assertIn("passage_regroup", reasons)
             self.assertTrue(any(run.status == "queued" for run in runs))
         for run_id in run_ids:
@@ -1414,17 +1652,14 @@ class SessionViewPerformanceTests(unittest.TestCase):
 
             def read(selected=selected):
                 with self.database.session() as session:
-                    return reader._run_payload(
-                        session, session.get(GenerationRun, selected)
-                    )
+                    return reader._run_payload(session, session.get(GenerationRun, selected))
 
             payload, seen, statements = self._record_settings_loads(read)
             self.assertEqual(selected, payload["id"])
-            whole_runs = [
-                entry for entry in seen if entry[0] == "run" and entry[1]
-            ]
+            whole_runs = [entry for entry in seen if entry[0] == "run" and entry[1]]
             run_statements = [
-                statement for statement in statements
+                statement
+                for statement in statements
                 if "generation_runs.settings_snapshot_json" in statement
             ]
             loaded[earlier] = (len(whole_runs), len(run_statements))
@@ -1436,22 +1671,22 @@ class SessionViewPerformanceTests(unittest.TestCase):
         self.assertLessEqual(loaded[2][1], 2)
 
     def test_queued_run_selects_earliest_live_same_session_blocker(self):
-        session_id, run_ids = self._run_history_fixture(
-            1, run_status="queued", job_status="queued"
-        )
+        session_id, run_ids = self._run_history_fixture(1, run_status="queued", job_status="queued")
         other_session_id = self._create_session("Other blocker session")
         now = utcnow()
         with self.database.session() as session:
             candidates = []
-            for index, (owner, status, lease) in enumerate((
-                (other_session_id, "running", now + timedelta(hours=1)),
-                (session_id, "running", now - timedelta(seconds=1)),
-                (session_id, "running", None),
-                (session_id, "succeeded", now + timedelta(hours=1)),
-                (session_id, "running", now + timedelta(hours=1)),
-                (session_id, "running", now + timedelta(hours=1)),
-                (session_id, "running", now + timedelta(hours=1)),
-            )):
+            for index, (owner, status, lease) in enumerate(
+                (
+                    (other_session_id, "running", now + timedelta(hours=1)),
+                    (session_id, "running", now - timedelta(seconds=1)),
+                    (session_id, "running", None),
+                    (session_id, "succeeded", now + timedelta(hours=1)),
+                    (session_id, "running", now + timedelta(hours=1)),
+                    (session_id, "running", now + timedelta(hours=1)),
+                    (session_id, "running", now + timedelta(hours=1)),
+                )
+            ):
                 candidate = Job(
                     session_id=owner,
                     kind=f"blocker-{index}",
@@ -1476,9 +1711,7 @@ class SessionViewPerformanceTests(unittest.TestCase):
         self.assertEqual(1, len(self._history_selects(log)[1]))
         with self.database.session() as session:
             context = self.generation._run_history_context(session, session_id)
-            self.assertEqual(
-                candidates[4:6], [job.id for job in context["blocking_jobs"]]
-            )
+            self.assertEqual(candidates[4:6], [job.id for job in context["blocking_jobs"]])
             run = context["runs_by_id"][run_ids[0]]
             # Simulate a queued Job becoming a running candidate between the
             # batch job read and blocker query: identity still excludes itself.
@@ -1523,8 +1756,8 @@ class SessionViewPerformanceTests(unittest.TestCase):
             }
         }
 
-    def test_revision_history_has_no_per_segment_queries_with_casting(self):
-        from pandrator.web.generation_controls import save_generation_controls
+    def test_revision_detail_has_no_per_segment_queries_with_casting(self):
+        from pandrator.web.cast.generation_controls import save_generation_controls
 
         session_id = self._create_session()
         first = self._plan(session_id, 40)
@@ -1548,19 +1781,16 @@ class SessionViewPerformanceTests(unittest.TestCase):
         self.assertEqual(200, changed.status_code, changed.get_json())
 
         log = self._statement_log()
-        result = revision_history(self.database, session_id, limit=10)
+        revision_detail(self.database, session_id, first["active_revision_id"])
         segment_selects = [item for item in log if "FROM generation_segments" in item]
         take_selects = [item for item in log if "FROM audio_takes" in item]
         artifact_selects = [item for item in log if "FROM artifacts" in item]
-        # Statement budget scales with visible revisions (per-revision freeze
-        # reads), never with segments: 40 segments must not add ~40 queries.
-        revisions = len(result["items"])
-        self.assertGreater(revisions, 0)
+        # Statement budget scales with the single inspected revision, never
+        # with segments: 40 segments must not add ~40 queries.
         self.assertLessEqual(
             len(segment_selects),
-            6 + 3 * revisions,
-            f"{len(segment_selects)} generation_segments SELECTs for "
-            f"{revisions} revisions in {len(log)} statements",
+            6,
+            f"{len(segment_selects)} generation_segments SELECTs in {len(log)} statements",
         )
         self.assertLessEqual(len(take_selects), 4)
         # Settings resolution issues one artifact lookup per role (~14);
@@ -1574,11 +1804,13 @@ class SessionViewPerformanceTests(unittest.TestCase):
         plan = self._plan(session_id, 60)
         self._seed_reusable_takes(session_id, plan["active_revision_id"], self._override())
         with patch.object(
-            tts_service_catalogue, "_default_service_config_templates", wraps=tts_service_catalogue._default_service_config_templates
+            tts_service_catalogue,
+            "_default_service_config_templates",
+            wraps=tts_service_catalogue._default_service_config_templates,
         ) as builds:
-            revision_history(self.database, session_id, limit=10)
+            revision_detail(self.database, session_id, plan["active_revision_id"])
             first_call = builds.call_count
-            revision_history(self.database, session_id, limit=10)
+            revision_detail(self.database, session_id, plan["active_revision_id"])
             second_call = builds.call_count - first_call
         # Bounded by distinct catalogue inputs (3 voice combos share one
         # snapshot catalogue), not by the 60 segments.
@@ -1591,10 +1823,8 @@ class SessionViewPerformanceTests(unittest.TestCase):
         session_id = self._create_session()
         plan = self._plan(session_id, 4, voices=("v-a",))
         revision_id = plan["active_revision_id"]
-        segment_ids = self._seed_reusable_takes(
-            session_id, revision_id, self._override()
-        )
-        # revision_history inspects current session settings, so persist the
+        segment_ids = self._seed_reusable_takes(session_id, revision_id, self._override())
+        # revision_detail inspects current session settings, so persist the
         # override the takes were seeded with before counting reuse.
         current = self.client.get(
             f"/api/v1/sessions/{session_id}/settings/tts", headers=self.headers
@@ -1638,8 +1868,7 @@ class SessionViewPerformanceTests(unittest.TestCase):
             # identity loop skips it exactly like the removed filter.
             removed = plan_blocks.block_by_id(session, segment_ids[3])
             removed.removed = True
-        result = revision_history(self.database, session_id, limit=10)
-        item = next(row for row in result["items"] if row["id"] == revision_id)
+        item = revision_detail(self.database, session_id, revision_id)["revision"]
         self.assertEqual(4, item["segment_count"])
         self.assertEqual(3, item["active_segment_count"])
         self.assertEqual(3, item["reusable_segment_count"])
@@ -1655,9 +1884,7 @@ class SessionViewPerformanceTests(unittest.TestCase):
 
         with self.database.session() as session:
             current_segment = session.scalar(
-                select(GenerationSegment).where(
-                    GenerationSegment.plan_revision_id == revision_id
-                )
+                select(GenerationSegment).where(GenerationSegment.plan_revision_id == revision_id)
             )
             current_segment.status = "ready"
             session.add_all(
@@ -1686,8 +1913,7 @@ class SessionViewPerformanceTests(unittest.TestCase):
             )
             other_segment = session.scalar(
                 select(GenerationSegment).where(
-                    GenerationSegment.plan_revision_id
-                    == other_plan["active_revision_id"]
+                    GenerationSegment.plan_revision_id == other_plan["active_revision_id"]
                 )
             )
             other_segment.status = "completed"
@@ -1726,8 +1952,7 @@ class SessionViewPerformanceTests(unittest.TestCase):
         with self.database.engine.connect() as connection:
             self.assertIsNone(
                 connection.exec_driver_sql(
-                    "SELECT name FROM sqlite_master "
-                    "WHERE type = 'table' AND name = 'sqlite_stat1'"
+                    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_stat1'"
                 ).scalar_one_or_none()
             )
             query_plan = connection.exec_driver_sql(
@@ -1748,7 +1973,7 @@ class SessionViewPerformanceTests(unittest.TestCase):
         )
 
     def test_repair_state_hash_is_deterministic(self):
-        from pandrator.web import repair_batches as batches
+        from pandrator.web.repair import repair_batches as batches
 
         session_id = self._create_session()
         plan = self._plan(session_id, 6)

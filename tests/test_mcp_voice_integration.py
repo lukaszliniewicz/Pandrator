@@ -14,10 +14,10 @@ from unittest.mock import patch
 from mcp import Client
 from werkzeug.serving import make_server
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.jobs import Worker
-from pandrator.web.models import Artifact, SessionRecord, Voice
+from pandrator.web.db.models import Artifact, SessionRecord, Voice
+from pandrator.web.jobs.jobs import Worker
 from pandrator_mcp.clients.application import ApplicationClient
 from pandrator_mcp.clients.manager_gateway import ManagerUnavailableGateway
 from pandrator_mcp.context import McpRuntime
@@ -116,9 +116,7 @@ def _error_code(result: Any) -> str:
     return str(payload["code"])
 
 
-async def _call(
-    client: Any, name: str, arguments: dict[str, Any] | None = None
-) -> dict[str, Any]:
+async def _call(client: Any, name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
     result = await client.call_tool(name, arguments or {})
     assert not result.is_error, f"{name}: {result.content}"
     assert result.structured_content == json.loads(result.content[0].text)
@@ -144,9 +142,7 @@ def test_mcp_voice_and_session_lifecycle_reaches_native_http_routes():
     with _running_runtime() as (runtime, app, paths):
 
         async def exercise() -> None:
-            async with Client(
-                build_server(runtime), mode="auto", raise_exceptions=True
-            ) as client:
+            async with Client(build_server(runtime), mode="auto", raise_exceptions=True) as client:
                 registered = {tool.name for tool in (await client.list_tools()).tools}
                 assert {
                     "pandrator_get_voice_capabilities",
@@ -173,9 +169,7 @@ def test_mcp_voice_and_session_lifecycle_reaches_native_http_routes():
                 )
                 assert capabilities["markup"]["format"] == "speech_xml"
                 model = next(
-                    item
-                    for item in capabilities["models"]
-                    if item["model"] == "fixture-model"
+                    item for item in capabilities["models"] if item["model"] == "fixture-model"
                 )
                 assert model["modes"]["prebuilt"] is True
 
@@ -232,9 +226,7 @@ def test_mcp_voice_and_session_lifecycle_reaches_native_http_routes():
                 assert updated_collection["members"][0]["reference"] == member_reference
                 collections = await _call(client, "pandrator_list_voice_collections")
                 listed_collection = next(
-                    item
-                    for item in collections["items"]
-                    if item["id"] == collection["id"]
+                    item for item in collections["items"] if item["id"] == collection["id"]
                 )
                 assert listed_collection["members"][0]["reference"] == member_reference
                 collection_catalog = await _call(
@@ -242,9 +234,7 @@ def test_mcp_voice_and_session_lifecycle_reaches_native_http_routes():
                     "pandrator_get_voice_catalog",
                     {"collection_id": collection["id"]},
                 )
-                assert [item["id"] for item in collection_catalog["items"]] == [
-                    voice["id"]
-                ]
+                assert [item["id"] for item in collection_catalog["items"]] == [voice["id"]]
 
                 session = await _call(
                     client,
@@ -304,9 +294,7 @@ def test_mcp_voice_and_session_lifecycle_reaches_native_http_routes():
                     {"voice_id": voice["id"]},
                 )
                 sample = next(
-                    item
-                    for item in samples["items"]
-                    if item["artifact_id"] != reference.id
+                    item for item in samples["items"] if item["artifact_id"] != reference.id
                 )
                 assert sample["available"] is True
                 assert sample["file_status"] == "ready"
@@ -339,10 +327,7 @@ def test_mcp_voice_and_session_lifecycle_reaches_native_http_routes():
                     },
                 )
                 assert controls_update["cast"]["narrator"]["voice_id"] == voice["id"]
-                assert (
-                    controls_update["cast"]["characters"]["scrooge"]["voice_id"]
-                    == voice["id"]
-                )
+                assert controls_update["cast"]["characters"]["scrooge"]["voice_id"] == voice["id"]
                 refreshed_controls = await _call(
                     client,
                     "pandrator_get_generation_controls",
@@ -375,9 +360,7 @@ def test_mcp_voice_and_session_lifecycle_reaches_native_http_routes():
                     },
                 )
                 default_sessions = await _call(client, "pandrator_list_sessions")
-                assert session_id not in {
-                    item["id"] for item in default_sessions["items"]
-                }
+                assert session_id not in {item["id"] for item in default_sessions["items"]}
                 trashed_sessions = await _call(
                     client,
                     "pandrator_list_sessions",
@@ -449,8 +432,14 @@ def test_mcp_voice_and_session_lifecycle_reaches_native_http_routes():
                 assert _error_code(protected_source) == "state_conflict"
                 assert source_path.exists()
 
-        with patch(
-            "pandrator.web.tts_providers.TtsCatalogueService.snapshot",
-            return_value=(provider_catalog, 1),
+        with (
+            patch(
+                "pandrator.web.providers.tts_providers.TtsCatalogueService.snapshot",
+                return_value=(provider_catalog, 1),
+            ),
+            patch(
+                "pandrator.web.providers.tts_providers.TtsCatalogueService.internal_catalog",
+                return_value=(provider_catalog, 1),
+            ),
         ):
             asyncio.run(exercise())

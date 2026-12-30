@@ -21,12 +21,12 @@ from pandrator.logic.dubbing.video_muxing import (
     build_video_tail_extension_command,
     video_tail_extension_seconds,
 )
-from pandrator.web.settings_policy import validate_output_settings
-from pandrator.web.soundtrack_export import (
+from pandrator.web.exports.soundtrack_export import (
     VideoTailExtensionRequired,
     probe_soundtrack_media,
     resolve_video_tail_extension_ms,
 )
+from pandrator.web.settings.settings_policy import validate_output_settings
 
 
 def decode_audio_tail(path, seconds=0.25, rate=48000):
@@ -133,9 +133,7 @@ class TailCommandTests(unittest.TestCase):
     def test_replace_command_is_never_shortest(self):
         command = build_replace_video_audio_command("v.mp4", "a.wav", "o.mp4")
         self.assertNotIn("-shortest", command)
-        padded = build_replace_video_audio_command(
-            "v.mp4", "a.wav", "o.mp4", duration_seconds=42.5
-        )
+        padded = build_replace_video_audio_command("v.mp4", "a.wav", "o.mp4", duration_seconds=42.5)
         self.assertNotIn("-shortest", padded)
         self.assertEqual("42.500000", padded[padded.index("-t") + 1])
 
@@ -188,13 +186,11 @@ class TailExportTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
+        from pandrator.web.accounts.auth import BootstrapTokenStore
         from pandrator.web.api import create_app
-        from pandrator.web.auth import BootstrapTokenStore
 
         bootstrap = BootstrapTokenStore()
-        self.app = create_app(
-            data_root=self.temp.name, testing=True, bootstrap_tokens=bootstrap
-        )
+        self.app = create_app(data_root=self.temp.name, testing=True, bootstrap_tokens=bootstrap)
         self.addCleanup(self.app.extensions["pandrator"]["database"].dispose)
         self.client = self.app.test_client()
         # Start the token lifetime after potentially slow app setup.
@@ -313,7 +309,7 @@ class TailExportTests(unittest.TestCase):
         )
         self.assertEqual(len(result["artifact_ids"]), 1)
         with self.services.database.session() as session:
-            from pandrator.web.models import Artifact
+            from pandrator.web.db.models import Artifact
 
             artifact = session.get(Artifact, result["artifact_ids"][0])
             metadata = dict(artifact.metadata_json or {})
@@ -344,7 +340,7 @@ class TailExportTests(unittest.TestCase):
     def test_small_overrun_fallback_full_transcode_when_fast_rejected(self):
         self.register_speech("speech-fallback.wav", 3.4, 3.2)
         with mock.patch(
-            "pandrator.web.export_video.try_fast_video_tail", return_value=False
+            "pandrator.web.exports.export_video.try_fast_video_tail", return_value=False
         ):
             output, metadata = self.run_export(self.base_settings())
         self.assertEqual(metadata["tail_extension_ms"], 440)
@@ -408,7 +404,7 @@ class TailExportTests(unittest.TestCase):
         with self.services.database.session() as session:
             from sqlalchemy import select
 
-            from pandrator.web.models import Artifact
+            from pandrator.web.db.models import Artifact
 
             self.assertIsNone(
                 session.scalar(
@@ -442,7 +438,7 @@ class TailExportTests(unittest.TestCase):
         self.assertLess(mean_abs_diff(source_last, output_last), 12.0)
 
     def test_resolve_reports_comparable_assembly_digest(self):
-        from pandrator.web.workspace import output_assembly_settings_hash
+        from pandrator.web.exports.output_assembly import output_assembly_settings_hash
 
         response = self.client.post(
             f"/api/v1/sessions/{self.sid}/settings/resolve",

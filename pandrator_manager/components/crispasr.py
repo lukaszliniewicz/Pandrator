@@ -111,23 +111,13 @@ def resolve_asset(
     system = context.system.strip().lower()
     architecture = normalized_architecture(context.architecture)
     effective = (
-        resolve_auto_compute(context, definition)
-        if requested == ComputeVariant.AUTO
-        else requested
+        resolve_auto_compute(context, definition) if requested == ComputeVariant.AUTO else requested
     )
-    availability = {
-        item["value"]: item
-        for item in compute_choices(context, definition)
-    }
+    availability = {item["value"]: item for item in compute_choices(context, definition)}
     selected = availability.get(effective.value)
     if selected is not None and not selected["available"]:
-        raise ValueError(
-            f"CrispASR cannot use {effective.value.upper()}: {selected['reason']}"
-        )
+        raise ValueError(f"CrispASR cannot use {effective.value.upper()}: {selected['reason']}")
     asset = ASSETS.get((system, architecture, effective))
     if asset is None:
-        raise ValueError(
-            f"CrispASR has no {effective.value} release for "
-            f"{system}/{architecture}."
-        )
+        raise ValueError(f"CrispASR has no {effective.value} release for {system}/{architecture}.")
     return asset, effective

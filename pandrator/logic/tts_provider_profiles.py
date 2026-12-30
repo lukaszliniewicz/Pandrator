@@ -136,13 +136,12 @@ for _audio_cpp_model in AUDIO_CPP_MODEL_CATALOG:
     )
 
 AUDIO_CPP_VOICE_DESIGN_MODELS = tuple(
-    item["id"] for item in AUDIO_CPP_MODEL_CATALOG
+    item["id"]
+    for item in AUDIO_CPP_MODEL_CATALOG
     if item.get("pandrator_features", {}).get("voice_design") == "documented"
 )
 
-AUDIO_CPP_MODEL_VOICE_MODES = {
-    item["id"]: item["voice_mode"] for item in AUDIO_CPP_MODEL_CATALOG
-}
+AUDIO_CPP_MODEL_VOICE_MODES = {item["id"]: item["voice_mode"] for item in AUDIO_CPP_MODEL_CATALOG}
 AUDIO_CPP_PREBUILT_VOICES = [
     "Aiden",
     "Dylan",
@@ -181,8 +180,10 @@ def _audio_cpp_model_preset(model: dict) -> list[str] | None:
         if model_id.endswith("_safetensors"):
             package = next((row for row in inventory()["packages"] if row["id"] == model_id), {})
             return [
-                Path(name).stem for name in package.get("files", [])
-                if name.startswith("languages/english/embeddings/") and name.endswith(".safetensors")
+                Path(name).stem
+                for name in package.get("files", [])
+                if name.startswith("languages/english/embeddings/")
+                and name.endswith(".safetensors")
             ]
         return ["alba"]
     if family == "pocket_tts" and "pocket_tts_french_" in model_id:
@@ -190,18 +191,24 @@ def _audio_cpp_model_preset(model: dict) -> list[str] | None:
     if family == "supertonic":
         return [f"{gender}{number}" for gender in ("F", "M") for number in range(1, 6)]
     if family == "lfm2_audio":
-        return (
-            []
-            if "_jp_" in model_id
-            else ["us_male", "us_female", "uk_male", "uk_female"]
-        )
+        return [] if "_jp_" in model_id else ["us_male", "us_female", "uk_male", "uk_female"]
     if family == "lfm3_audio":
         return list(LFM3_AUDIO_VOICES)
     if family == "pocket_tts_small":
         return ["alba"]
     if family in {
-        "kitten_tts2", "kugelaudio", "m5_tts", "neutts", "plapre", "tiny_voca",
-        "voxtral_tts", "ming3_tts", "ming3_audio", "libra_tts", "reverb", "gigaedge_tts",
+        "kitten_tts2",
+        "kugelaudio",
+        "m5_tts",
+        "neutts",
+        "plapre",
+        "tiny_voca",
+        "voxtral_tts",
+        "ming3_tts",
+        "ming3_audio",
+        "libra_tts",
+        "reverb",
+        "gigaedge_tts",
     }:
         options = family_metadata(family).get("options", {}).get("request", [])
         return next(
@@ -229,13 +236,22 @@ for _audio_cpp_model in AUDIO_CPP_MODEL_CATALOG:
         continue
     _audio_cpp_default_voice = _audio_cpp_model_presets[0]
     _native_voice_default = next(
-        (option.get("default") for option in family_metadata(str(_audio_cpp_model.get("family") or ""))
-         .get("options", {}).get("request", []) if option.get("name") == "voice_id"),
+        (
+            option.get("default")
+            for option in family_metadata(str(_audio_cpp_model.get("family") or ""))
+            .get("options", {})
+            .get("request", [])
+            if option.get("name") == "voice_id"
+        ),
         None,
     )
     if isinstance(_native_voice_default, str):
         _audio_cpp_default_voice = next(
-            (voice for voice in _audio_cpp_model_presets if voice.lower() == _native_voice_default.lower()),
+            (
+                voice
+                for voice in _audio_cpp_model_presets
+                if voice.lower() == _native_voice_default.lower()
+            ),
             _audio_cpp_default_voice,
         )
     if str(_audio_cpp_model.get("family") or "") == "kokoro_tts":
@@ -259,9 +275,7 @@ for _audio_cpp_model in AUDIO_CPP_MODEL_CATALOG:
     AUDIO_CPP_MODEL_DEFAULT_VOICES[_audio_cpp_model_id] = _audio_cpp_default_voice
 
 
-_AZURE_MAI_VOICE_CATALOGUE_PATH = Path(__file__).with_name(
-    "azure_mai_voice_catalogue.json"
-)
+_AZURE_MAI_VOICE_CATALOGUE_PATH = Path(__file__).with_name("azure_mai_voice_catalogue.json")
 with _AZURE_MAI_VOICE_CATALOGUE_PATH.open(encoding="utf-8") as _azure_catalogue_file:
     _AZURE_MAI_VOICE_CATALOGUE = json.load(_azure_catalogue_file)
 
@@ -286,9 +300,7 @@ AZURE_SPEECH_VOICE_CATALOGUES = {
     for model in AZURE_SPEECH_MODELS
 }
 AZURE_SPEECH_VOICES = [
-    voice
-    for model in AZURE_SPEECH_MODELS
-    for voice in AZURE_SPEECH_VOICE_CATALOGUES[model]
+    voice for model in AZURE_SPEECH_MODELS for voice in AZURE_SPEECH_VOICE_CATALOGUES[model]
 ]
 AZURE_SPEECH_VOICE_METADATA = {
     f"{model}:{voice_id}": {
@@ -307,6 +319,7 @@ AZURE_SPEECH_VOICE_METADATA = {
     if model in row["supported_models"]
     for voice_id in [f"{row['voice_id']}:{model}"]
 }
+
 
 def _openai_profile(
     profile_id: str,
@@ -470,7 +483,14 @@ def _elevenlabs_profile() -> dict:
             "format": "",
         },
         "request_defaults": {"output_format": "mp3_44100_128"},
-        "models": ["eleven_v4", "eleven_v4_turbo", "eleven_v3", "eleven_multilingual_v2", "eleven_flash_v2_5", "eleven_turbo_v2_5"],
+        "models": [
+            "eleven_v4",
+            "eleven_v4_turbo",
+            "eleven_v3",
+            "eleven_multilingual_v2",
+            "eleven_flash_v2_5",
+            "eleven_turbo_v2_5",
+        ],
         "generation_prompt_models": ["eleven_v4", "eleven_v4_turbo", "eleven_v3"],
         "voices": [],
         "supports_prebuilt_voices": True,
@@ -503,9 +523,7 @@ def _azure_speech_profile() -> dict:
         "id": "azure-speech-mai-voice-2",
         "profile_id": "azure-speech-mai-voice-2",
         "name": "Azure Speech · MAI Voice 2.1",
-        "description": (
-            "Native Azure Speech SSML endpoint for the prebuilt MAI Voice 2.1 models."
-        ),
+        "description": ("Native Azure Speech SSML endpoint for the prebuilt MAI Voice 2.1 models."),
         "source_url": AZURE_SPEECH_SOURCE_URL,
         "api_base": "https://YOUR-REGION.tts.speech.microsoft.com",
         "provider": "azure",
@@ -531,8 +549,7 @@ def _azure_speech_profile() -> dict:
         "voices": list(AZURE_SPEECH_VOICES),
         "default_voice": AZURE_SPEECH_DEFAULT_VOICE,
         "voice_catalogues": {
-            model: list(voices)
-            for model, voices in AZURE_SPEECH_VOICE_CATALOGUES.items()
+            model: list(voices) for model, voices in AZURE_SPEECH_VOICE_CATALOGUES.items()
         },
         "default_voices": {
             AZURE_SPEECH_MODELS[0]: AZURE_SPEECH_DEFAULT_VOICE,

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pandrator-mcp"
-version = "0.9.16"
+version = "0.9.17"
 description = "Secure local MCP sidecar for Pandrator guidance and automation"
 readme = "README.md"
 requires-python = ">=3.11,<3.13"
@@ -12,7 +12,7 @@ license = "MIT"
 license-files = ["LICENSE"]
 dependencies = [
   "authlib>=1.9.1,<2",
-  "mcp==2.2.0",
+  "mcp==2.4.1",
   "pydantic>=2.12,<3",
   "requests>=2.32,<3",
   "starlette>=1,<2",

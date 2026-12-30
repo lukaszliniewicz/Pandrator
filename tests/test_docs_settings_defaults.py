@@ -5,17 +5,13 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from pandrator.web.settings_policy import BUILTIN_DEFAULTS
+from pandrator.web.settings.settings_policy import BUILTIN_DEFAULTS
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def _defaults() -> dict[str, object]:
-    return {
-        name: value
-        for values in BUILTIN_DEFAULTS.values()
-        for name, value in values.items()
-    }
+    return {name: value for values in BUILTIN_DEFAULTS.values() for name, value in values.items()}
 
 
 def _parse_default(cell: str) -> tuple[bool, object]:
@@ -52,11 +48,7 @@ def test_setting_default_tables_match_builtin_defaults() -> None:
             continue
         lines = page.read_text(encoding="utf-8").splitlines()
         for index, line in enumerate(lines):
-            if not (
-                line.startswith("|")
-                and "Setting" in line
-                and "Default" in line
-            ):
+            if not (line.startswith("|") and "Setting" in line and "Default" in line):
                 continue
             for row in lines[index + 2 :]:
                 if not row.startswith("|"):

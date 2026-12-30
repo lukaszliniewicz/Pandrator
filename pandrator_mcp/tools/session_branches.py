@@ -123,8 +123,7 @@ def _branch_summary(branch: dict[str, Any]) -> dict[str, Any]:
     generation = readiness_blocks.get("generation")
     generation = generation if isinstance(generation, dict) else {}
     current_ids = {
-        "subtitle_artifact_id": branch.get("translation_artifact_id")
-        or review.get("artifact_id"),
+        "subtitle_artifact_id": branch.get("translation_artifact_id") or review.get("artifact_id"),
         "active_translation_run_id": branch.get("active_translation_run_id"),
         "speech_plan_revision_id": speech_plan.get("revision_id"),
         "generation_run_id": generation.get("generation_run_id"),
@@ -177,9 +176,7 @@ def get_translation_project(
     payload = runtime.require_application().get_translation_project(arguments.session_id)
     if arguments.view == "full":
         return ToolOutcome(result={"schema_version": "1", **payload})
-    return ToolOutcome(
-        result={"schema_version": "1", **_translation_project_summary(payload)}
-    )
+    return ToolOutcome(result={"schema_version": "1", **_translation_project_summary(payload)})
 
 
 def create_translation_project(
@@ -204,8 +201,14 @@ def create_translation_project(
         result={"schema_version": "1", **job},
         work=work,
         next_actions=[
-            follow_work(work_id, wait_seconds=bounded_suggestion(runtime, None), reason=("Poll the durable creation until it succeeds; forking every "
-                    "language session can take a minute or more.")),
+            follow_work(
+                work_id,
+                wait_seconds=bounded_suggestion(runtime, None),
+                reason=(
+                    "Poll the durable creation until it succeeds; forking every "
+                    "language session can take a minute or more."
+                ),
+            ),
             NextAction(
                 tool="pandrator_get_translation_project",
                 arguments={"session_id": arguments.session_id},
@@ -240,9 +243,7 @@ def preview_translation_project_operation(
         export_kind=arguments.export_kind,
         expected_translation_artifact_ids=arguments.expected_translation_artifact_ids,
         outputs=(
-            [str(value) for value in arguments.outputs]
-            if arguments.outputs is not None
-            else None
+            [str(value) for value in arguments.outputs] if arguments.outputs is not None else None
         ),
         override_hold_ids=arguments.override_hold_ids,
         override_note=arguments.override_note,
@@ -256,9 +257,7 @@ def get_translation_project_operation(
     runtime: McpRuntime,
     arguments: GetTranslationProjectOperationInput,
 ) -> ToolOutcome:
-    result = runtime.require_application().get_translation_project_operation(
-        arguments.operation_id
-    )
+    result = runtime.require_application().get_translation_project_operation(arguments.operation_id)
     return ToolOutcome(result={"schema_version": "1", **result})
 
 

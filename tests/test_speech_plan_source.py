@@ -8,19 +8,19 @@ from types import SimpleNamespace
 
 import pytest
 
-from pandrator.web import models as m
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.settings_policy import RevisionConflict
-from pandrator.web.speech_plan_source import (
+from pandrator.web.db import models as m
+from pandrator.web.generation.workflow_generation_start import (
+    GenerationStartContext,
+    run_reviewable_generation,
+)
+from pandrator.web.plans.speech_plan_source import (
     plan_source_compatibility,
     source_plan_settings,
     source_signatures,
 )
-from pandrator.web.workflow_generation_start import (
-    GenerationStartContext,
-    run_reviewable_generation,
-)
+from pandrator.web.settings.settings_policy import RevisionConflict
 
 SRT = (
     "1\n00:00:01,000 --> 00:00:03,000\nHello, world.\n\n"
@@ -283,18 +283,14 @@ def test_same_artifact_and_hash_is_exact():
 
 def test_same_text_and_timing_in_another_artifact_is_exact():
     assert (
-        plan_source_compatibility(
-            _settings(), _current(), {"text": "text", "timing": "timing"}
-        )
+        plan_source_compatibility(_settings(), _current(), {"text": "text", "timing": "timing"})
         == "exact"
     )
 
 
 def test_same_text_with_different_timing_is_timing_only():
     assert (
-        plan_source_compatibility(
-            _settings(), _current(), {"text": "text", "timing": "retimed"}
-        )
+        plan_source_compatibility(_settings(), _current(), {"text": "text", "timing": "retimed"})
         == "timing_only"
     )
 
@@ -305,9 +301,7 @@ def test_old_revision_without_signatures_falls_back_to_identity():
         "_source_content_hash": "hash-1",
     }
     assert (
-        plan_source_compatibility(
-            without_signatures, _current("artifact-1", "hash-1"), None
-        )
+        plan_source_compatibility(without_signatures, _current("artifact-1", "hash-1"), None)
         == "exact"
     )
     assert (
@@ -317,9 +311,7 @@ def test_old_revision_without_signatures_falls_back_to_identity():
         == "incompatible"
     )
     assert (
-        plan_source_compatibility(
-            without_signatures, _current("artifact-1", "changed"), None
-        )
+        plan_source_compatibility(without_signatures, _current("artifact-1", "changed"), None)
         == "incompatible"
     )
 
@@ -327,10 +319,7 @@ def test_old_revision_without_signatures_falls_back_to_identity():
 def test_revision_without_a_source_artifact_stays_compatible():
     assert plan_source_compatibility({}, _current(), None) == "exact"
     assert (
-        plan_source_compatibility(
-            {"_source_content_hash": "hash-1"}, _current(), None
-        )
-        == "exact"
+        plan_source_compatibility({"_source_content_hash": "hash-1"}, _current(), None) == "exact"
     )
 
 

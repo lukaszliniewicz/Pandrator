@@ -53,9 +53,7 @@ def test_voice_setup_client_routes_and_sends_only_api_fields():
     client._request_json = Mock(return_value={"mode": "single_voice"})
 
     client.get_voice_setup("session/a")
-    assert client._request_json.call_args.args == (
-        "/api/v1/sessions/session%2Fa/voice-setup",
-    )
+    assert client._request_json.call_args.args == ("/api/v1/sessions/session%2Fa/voice-setup",)
 
     client.configure_voice_setup(
         "session/a",
@@ -69,7 +67,6 @@ def test_voice_setup_client_routes_and_sends_only_api_fields():
         "method": "PATCH",
         "body": {"expected_revision": "b" * 64, "mode": "multi_voice"},
         "idempotency_key": "voice-mode-123",
-        "maximum_body_bytes": 4096,
     }
 
 

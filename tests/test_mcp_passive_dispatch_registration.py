@@ -192,8 +192,11 @@ CASES = [
     Case(
         "pandrator_claim_speech_optimization_dispatch_batch",
         "claim_speech_optimization_dispatch_batch",
-        {"run_id": "run-1", "idempotency_key": "registration:dispatch:1",
-         "packet_format": "standard"},
+        {
+            "run_id": "run-1",
+            "idempotency_key": "registration:dispatch:1",
+            "packet_format": "standard",
+        },
         ("run-1",),
         {"lease_seconds": 900, "idempotency_key": "registration:dispatch:1"},
     ),
@@ -237,14 +240,16 @@ CASES = [
             "lease_token": "fixture-lease",
             "result": {
                 "kind": "speech_optimization",
-                "items": [{
-                    "unit_id": 1,
-                    "text": "Fixture",
-                    "speech_xml": None,
-                    "annotations": None,
-                    "source_sha256": None,
-                    "boundary_after": None,
-                }],
+                "items": [
+                    {
+                        "unit_id": 1,
+                        "text": "Fixture",
+                        "speech_xml": None,
+                        "annotations": None,
+                        "source_sha256": None,
+                        "boundary_after": None,
+                    }
+                ],
             },
             "context_delta": {
                 "terminology": {},
@@ -479,8 +484,7 @@ async def invoke_case(
 
 def assert_stdio(capsys: pytest.CaptureFixture[str], count: int) -> None:
     captured = capsys.readouterr()
-    assert captured.out == ""
-    assert captured.err.count(SENTINEL) == count
+    assert captured.out.count(SENTINEL) == count
 
 
 @pytest.mark.parametrize("case", CASES, ids=lambda case: case.name)

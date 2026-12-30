@@ -21,6 +21,7 @@ from pandrator_mcp.targets import (
     LocalSourceRoot,
     TargetIdentityExpectation,
     TargetProfile,
+    TargetRegistry,
     TargetStore,
 )
 
@@ -55,19 +56,47 @@ class TargetStoreTests(unittest.TestCase):
             )
             updated = store.configure_local_paths(
                 "local",
-                source_roots=(
-                    LocalSourceRoot(name="downloads", path=str(base / "inputs")),
-                ),
+                source_roots=(LocalSourceRoot(name="downloads", path=str(base / "inputs")),),
                 output_root=str(base / "outputs"),
             )
             self.assertEqual("downloads", updated.local_source_roots[0].name)
             loaded = store.load(missing_ok=False)[0]
-            self.assertEqual(
-                str((base / "inputs").resolve()), loaded.local_source_roots[0].path
+            self.assertEqual(str((base / "inputs").resolve()), loaded.local_source_roots[0].path)
+            self.assertEqual(str((base / "outputs").resolve()), loaded.local_output_root)
+
+    def test_configure_local_paths_still_refuses_unabsolute_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "targets.json"
+            store = TargetStore(path)
+            store.put(
+                TargetProfile(
+                    name="local",
+                    mode=TargetMode.LOCAL_MANAGED,
+                    workspace=str(Path(directory)),
+                )
             )
-            self.assertEqual(
-                str((base / "outputs").resolve()), loaded.local_output_root
-            )
+            with self.assertRaises(ValueError):
+                store.configure_local_paths("local", output_root="some/rel")
+            with self.assertRaises(ValueError):
+                store.configure_local_paths(
+                    "local",
+                    source_roots=(LocalSourceRoot.model_construct(name="bad", path="some/rel"),),
+                )
+            self.assertEqual(store.load(missing_ok=False)[0].local_output_root, None)
+            self.assertEqual(store.load(missing_ok=False)[0].local_source_roots, ())
+
+    def test_from_file_refuses_duplicate_target_names(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "targets.json"
+            payload = {
+                "targets": [
+                    {"name": "local", "mode": "local-managed", "workspace": directory},
+                    {"name": "local", "mode": "local-managed", "workspace": directory},
+                ]
+            }
+            path.write_text(json.dumps(payload), encoding="utf-8")
+            with self.assertRaises(TargetResolutionError):
+                TargetRegistry.from_file(path)
 
     def test_atomic_store_round_trip_update_and_remove(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -418,9 +447,7 @@ class TargetCliTests(unittest.TestCase):
             payload = json.loads(Path(config).read_text(encoding="utf-8"))
             payload["targets"][0]["workspace"] = "some/rel"
             Path(config).write_text(json.dumps(payload), encoding="utf-8")
-            self.assertEqual(
-                "some/rel", TargetStore(config).load(missing_ok=False)[0].workspace
-            )
+            self.assertEqual("some/rel", TargetStore(config).load(missing_ok=False)[0].workspace)
 
     def test_logout_of_environment_credential_forgets_reference_and_names_variable(self):
         with tempfile.TemporaryDirectory() as directory:

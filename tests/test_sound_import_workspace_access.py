@@ -8,9 +8,9 @@ from typing import Any
 import pytest
 from sqlalchemy import func, select
 
-from pandrator.web import audio_import_routes as routes
-from pandrator.web import models as m
 from pandrator.web.accounts.identity import initial_personal_workspace
+from pandrator.web.db import models as m
+from pandrator.web.voices import audio_import_routes as routes
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_collaboration_authentication import enable, new_account
 from tests.test_evidence_access_routes import body
@@ -19,30 +19,43 @@ from tests.test_voice_crud_workspace_access import no_network as no_network  # n
 from tests.test_voice_lifecycle_idempotency import silent_wav
 
 
-def upload(client, csrf, *, method="PUT", key="owned-sound-import", query=None, stream=None,
-           target="sound"):
+def upload(
+    client, csrf, *, method="PUT", key="owned-sound-import", query=None, stream=None, target="sound"
+):
     path = "/api/v1/sounds/import" if target == "sound" else "/api/v1/voices/reference-audio/import"
     headers = {**csrf, "Idempotency-Key": key, "X-Audio-Filename": "sound.wav"}
     data = silent_wav()
     if method == "POST":
         return client.post(
-            path, query_string=query,
+            path,
+            query_string=query,
             data={"file": (io.BytesIO(data), "sound.wav")},
-            headers=headers, content_type="multipart/form-data",
+            headers=headers,
+            content_type="multipart/form-data",
         )
-    options = {"data": data} if stream is None else {
-        "input_stream": stream, "content_length": len(data),
-    }
+    options = (
+        {"data": data}
+        if stream is None
+        else {
+            "input_stream": stream,
+            "content_length": len(data),
+        }
+    )
     return client.put(
-        path, query_string=query,
-        headers=headers, content_type="application/octet-stream", **options,
+        path,
+        query_string=query,
+        headers=headers,
+        content_type="application/octet-stream",
+        **options,
     )
 
 
 def counts(case) -> tuple[int | None, ...]:
     with case.database.snapshot_session() as session:
-        return tuple(session.scalar(select(func.count()).select_from(model))
-                     for model in (m.Artifact, m.SoundVariant, m.ApiIdempotency))
+        return tuple(
+            session.scalar(select(func.count()).select_from(model))
+            for model in (m.Artifact, m.SoundVariant, m.ApiIdempotency)
+        )
 
 
 def forbidden(*_args: Any, **_kwargs: Any) -> None:
@@ -110,10 +123,14 @@ def test_invalid_sound_scope_is_rejected_without_inspection(case, monkeypatch, q
 @pytest.mark.parametrize("phase", ["stream", "prepared"])
 @pytest.mark.parametrize("target", ["sound", "voice_reference"])
 def test_current_token_revocation_stops_publication_and_cleans_owned_staging(
-    case, monkeypatch, phase, target,
+    case,
+    monkeypatch,
+    phase,
+    target,
 ):
     token, raw = case.auth.create_api_token(
-        "revocable-sound-import", scopes=("app.read", "app.write"),
+        "revocable-sound-import",
+        scopes=("app.read", "app.write"),
     )
     original = routes.prepare_audio_import
     calls = []
@@ -145,7 +162,8 @@ def test_current_token_revocation_stops_publication_and_cleans_owned_staging(
 
     monkeypatch.setattr(routes, "prepare_audio_import", prepare)
     response = upload(
-        case.app.test_client(), {"Authorization": f"Bearer {raw}"},
+        case.app.test_client(),
+        {"Authorization": f"Bearer {raw}"},
         stream=RevokingStream(silent_wav()) if phase == "stream" else None,
         target=target,
     )

@@ -15,8 +15,8 @@ from pandrator.web.accounts.workspace_commands import WorkspaceCommands
 from pandrator.web.accounts.workspace_contracts import WorkspaceCommandError
 from pandrator.web.accounts.workspace_models import WorkspaceInvitation
 from pandrator.web.accounts.workspace_queries import WorkspaceQueries
-from pandrator.web.model_base import new_id
-from pandrator.web.models import ApiToken, AppSetting, AutomationClient
+from pandrator.web.db.model_base import new_id
+from pandrator.web.db.models import ApiToken, AppSetting, AutomationClient
 from tests.test_workspace_policy import SCOPES, CoreCase, audit, present, revision, token
 from tests.test_workspace_policy import core as core
 

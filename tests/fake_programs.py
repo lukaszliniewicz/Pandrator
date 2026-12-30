@@ -22,9 +22,7 @@ def fake_program(path: Path, *, stdout: str = "", stderr: str = "", exit_code: i
     )
     if os.name == "nt":
         program = path.with_name(f"{path.name}.cmd")
-        program.write_text(
-            f'@echo off\n"{sys.executable}" "{script}" %*\n', encoding="utf-8"
-        )
+        program.write_text(f'@echo off\n"{sys.executable}" "{script}" %*\n', encoding="utf-8")
         return program
     path.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n', encoding="utf-8")
     path.chmod(0o755)

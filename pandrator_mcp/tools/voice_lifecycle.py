@@ -38,9 +38,7 @@ _TERMINAL_STATES = frozenset({"succeeded", "failed", "cancelled", "canceled"})
 _SAFE_PROFILE_MAX_BYTES = 64 * 1024
 _PROFILE_MAX_ITEMS = 100
 _PROFILE_TEXT_MAX = 400
-_TRAIT_EVIDENCE_SOURCES = frozenset(
-    {"user", "provider", "design_request", "audition_review"}
-)
+_TRAIT_EVIDENCE_SOURCES = frozenset({"user", "provider", "design_request", "audition_review"})
 _TRAIT_EVIDENCE_STATUSES = frozenset({"requested", "described", "reviewed"})
 
 
@@ -209,9 +207,7 @@ def safe_voice_projection(
                     result[key] = profile["evidence"]
             elif key == "safe_artifact_id":
                 if "safe_artifact_id" in item or "preview_artifact_id" in item:
-                    result[key] = item.get("safe_artifact_id") or item.get(
-                        "preview_artifact_id"
-                    )
+                    result[key] = item.get("safe_artifact_id") or item.get("preview_artifact_id")
             elif key in item:
                 result[key] = item.get(key)
         return result
@@ -417,7 +413,9 @@ def _job_outcome(
     ):
         actions.insert(
             0,
-            follow_work(job_id, reason="Poll the durable voice operation until it reaches a terminal state."),
+            follow_work(
+                job_id, reason="Poll the durable voice operation until it reaches a terminal state."
+            ),
         )
     return ToolOutcome(
         result={"schema_version": "1", **_safe_job(payload)},
@@ -443,6 +441,7 @@ def voice_catalog(runtime: McpRuntime, arguments: VoiceCatalogInput) -> dict[str
             "catalog_revision",
             "total",
             "next_cursor",
+            "cursor_reset",
         )
         + envelope_fields
         if key in payload
@@ -737,7 +736,10 @@ def transcribe_voice_sample(
         runtime,
         result,
         next_actions=[
-            follow_work(_job_id(result), reason="Read the bounded transcript and artifact IDs when transcription completes."),
+            follow_work(
+                _job_id(result),
+                reason="Read the bounded transcript and artifact IDs when transcription completes.",
+            ),
             NextAction(
                 tool="pandrator_get_voice_samples",
                 arguments=sample_arguments,

@@ -80,9 +80,7 @@ def _configure_tray_logging(layout: WorkspaceLayout) -> None:
         )
     except OSError:
         return
-    handler.setFormatter(
-        logging.Formatter("%(asctime)s %(levelname)s %(message)s")
-    )
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
     root.addHandler(handler)
     if root.level == logging.NOTSET or root.level > logging.INFO:
         root.setLevel(logging.INFO)
@@ -92,9 +90,7 @@ def desktop_session_available() -> bool:
     """Whether this computer has a graphical session the tray can use."""
 
     if sys.platform.startswith("linux"):
-        return bool(
-            os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
-        )
+        return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
     return True
 
 
@@ -315,11 +311,7 @@ class TrayApplication:
         _item=None,
     ) -> None:
         label = next(
-            (
-                item.label
-                for item in self._engine_snapshot.items
-                if item.service_id == service_id
-            ),
+            (item.label for item in self._engine_snapshot.items if item.service_id == service_id),
             service_id,
         )
         self._in_background(
@@ -465,9 +457,7 @@ class TrayApplication:
             self._open_recovery_now()
             return
         open_desktop_url(
-            self._with_reconnect(
-                lambda client: client.launch(idempotency_key=idempotency_key)
-            )
+            self._with_reconnect(lambda client: client.launch(idempotency_key=idempotency_key))
         )
 
     def _in_background(
@@ -493,9 +483,7 @@ class TrayApplication:
                 try:
                     self._open_recovery_now()
                 except Exception as recovery_error:
-                    _LOGGER.warning(
-                        "Desktop tray could not open the Manager: %s", recovery_error
-                    )
+                    _LOGGER.warning("Desktop tray could not open the Manager: %s", recovery_error)
             finally:
                 with self._busy_guard:
                     self._busy.discard(service)
@@ -518,9 +506,7 @@ class TrayApplication:
                 self.icon.notify(message, title)
                 return
             except Exception as error:
-                _LOGGER.warning(
-                    "Desktop tray could not show a notification: %s", error
-                )
+                _LOGGER.warning("Desktop tray could not show a notification: %s", error)
         notify_desktop(title, message)
 
     def open_recovery(self, _icon=None, _item=None) -> None:
@@ -534,9 +520,7 @@ class TrayApplication:
         idempotency_key = str(uuid.uuid4())
         open_desktop_url(
             self._with_reconnect(
-                lambda client: client.recovery_url(
-                    idempotency_key=idempotency_key
-                )
+                lambda client: client.recovery_url(idempotency_key=idempotency_key)
             )
         )
 
@@ -588,6 +572,7 @@ class TrayApplication:
             menu=pystray.Menu(self._pystray_menu_items),
         )
         self.icon.run(setup=self._refresh_pystray_menu)
+
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="pandrator-tray")

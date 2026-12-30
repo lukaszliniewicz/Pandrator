@@ -4,7 +4,7 @@ from copy import deepcopy
 
 import pytest
 
-from pandrator.web.projects.copy_outputs import (
+from pandrator.web.project_copy.copy_outputs import (
     COPIED_OUTPUT_KEY,
     SAVED_SPEECH_ROLE,
     SOUND_MIX_ROLE,
@@ -37,7 +37,8 @@ def test_mix_projection_discards_private_history_and_uses_actual_frame_duration(
         "duration_ms": 2000,
         "format": "wav",
         "metadata": {
-            key: value for key, value in source["metadata_json"]["metadata"].items()
+            key: value
+            for key, value in source["metadata_json"]["metadata"].items()
             if key != "private_provider"
         },
     }
@@ -57,26 +58,35 @@ def test_mix_recopy_and_graph_validation_require_explicit_new_format_support():
         freeze_saved_speech_output(copied)
     with pytest.raises(ValueError):
         validate_output_copy_graph({"artifacts": [copied], "artifact_edges": []})
-    validate_output_copy_graph(
-        {"artifacts": [copied], "artifact_edges": []}, allow_sound_mix=True)
+    validate_output_copy_graph({"artifacts": [copied], "artifact_edges": []}, allow_sound_mix=True)
     recopied = freeze_saved_speech_output(copied, allow_sound_mix=True)
     assert recopied == before and recopied is not copied
     assert recopied["metadata_json"] is not copied["metadata_json"]
     with pytest.raises(ValueError):
-        validate_output_copy_graph({"artifacts": [copied], "artifact_edges": [
-            {"parent_artifact_id": "old private input", "child_artifact_id": copied["id"]}
-        ]}, allow_sound_mix=True)
+        validate_output_copy_graph(
+            {
+                "artifacts": [copied],
+                "artifact_edges": [
+                    {"parent_artifact_id": "old private input", "child_artifact_id": copied["id"]}
+                ],
+            },
+            allow_sound_mix=True,
+        )
     with pytest.raises(ValueError):
         validate_output_copy_graph(
-            {"artifacts": [source], "artifact_edges": []}, allow_sound_mix=True)
+            {"artifacts": [source], "artifact_edges": []}, allow_sound_mix=True
+        )
 
 
-@pytest.mark.parametrize("timeline", [
-    {"sample_rate_hz": True, "total_frames": 48000},
-    {"sample_rate_hz": 24000, "total_frames": 0},
-    {"sample_rate_hz": 0, "total_frames": 1},
-    {"sample_rate_hz": 1, "total_frames": 2**53},
-])
+@pytest.mark.parametrize(
+    "timeline",
+    [
+        {"sample_rate_hz": True, "total_frames": 48000},
+        {"sample_rate_hz": 24000, "total_frames": 0},
+        {"sample_rate_hz": 0, "total_frames": 1},
+        {"sample_rate_hz": 1, "total_frames": 2**53},
+    ],
+)
 def test_invalid_selected_mix_timing_is_rejected(timeline):
     source = mixed_output()
     source["metadata_json"]["audio_timeline"] = timeline

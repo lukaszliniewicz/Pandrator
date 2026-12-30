@@ -48,10 +48,7 @@ def checksum_manifest(artifacts: Iterable[Path]) -> str:
     names = [path.name for path in selected]
     if len(names) != len(set(names)):
         raise ValueError("Release artifact basenames must be unique.")
-    return "".join(
-        f"{sha256_file(path)}  {path.name}\n"
-        for path in selected
-    )
+    return "".join(f"{sha256_file(path)}  {path.name}\n" for path in selected)
 
 
 def write_checksum_manifest(
@@ -98,9 +95,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     if bool(args.artifacts) == bool(args.directory):
-        raise ValueError(
-            "Provide either explicit artifacts or --directory, but not both."
-        )
+        raise ValueError("Provide either explicit artifacts or --directory, but not both.")
     if args.directory:
         directory = args.directory.expanduser().resolve(strict=True)
         artifacts = release_assets(directory)

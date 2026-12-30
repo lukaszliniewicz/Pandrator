@@ -18,7 +18,7 @@ from typing import Any
 
 from pandrator.runtime import DataPaths
 from pandrator.web.application_services import ApplicationServices
-from pandrator.web.database import SCHEMA_HEAD
+from pandrator.web.db.database import SCHEMA_HEAD
 
 FIXTURE = Path(__file__).parent / "fixtures" / "release-0.13.0-rich"
 WHEEL_SHA256 = "e5794a13bd5736c5e1336a19ddc4d17cf287f97f7c7ef6b85cde89603fb22042"

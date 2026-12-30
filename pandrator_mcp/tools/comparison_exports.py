@@ -56,7 +56,10 @@ def create_comparison_export(
     )
     next_actions = (
         [
-            follow_work(work.id, reason="Inspect this comparison-export job and its published audio and manifest artifacts.")
+            follow_work(
+                work.id,
+                reason="Inspect this comparison-export job and its published audio and manifest artifacts.",
+            )
         ]
         if work is not None and work.id
         else []
@@ -94,9 +97,7 @@ def register_comparison_export_tools(
                 field_name,
                 inspect.Parameter.KEYWORD_ONLY,
                 annotation=field_annotation,
-                default=(
-                    inspect.Parameter.empty if field.is_required() else field.default
-                ),
+                default=(inspect.Parameter.empty if field.is_required() else field.default),
             )
         )
     response_annotation = Literal["standard", "structured"]
@@ -110,13 +111,9 @@ def register_comparison_export_tools(
         )
     )
     invoke.__name__ = "pandrator_create_comparison_export"
-    invoke.__doc__ = (
-        "Queue a reusable speech-take comparison from canonical clips or two ordered runs and selected segments."
-    )
+    invoke.__doc__ = "Queue a reusable speech-take comparison from canonical clips or two ordered runs and selected segments."
     invoke.__annotations__ = annotations_map
-    invoke.__signature__ = inspect.Signature(
-        parameters, return_annotation=dict[str, Any]
-    )
+    invoke.__signature__ = inspect.Signature(parameters, return_annotation=dict[str, Any])
     server.tool(
         name="pandrator_create_comparison_export",
         title="Create a speech-take comparison export",

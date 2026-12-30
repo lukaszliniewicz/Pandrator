@@ -16,6 +16,7 @@ from pandrator.web.accounts.administration import (
     PRIVILEGED_JOB_SCOPES,
     require_administrator_actor,
 )
+from pandrator.web.accounts.auth import Principal
 from pandrator.web.accounts.auth_contracts import ALL_SCOPES
 from pandrator.web.accounts.auth_models import UserCredential
 from pandrator.web.accounts.execution_actor import (
@@ -24,10 +25,9 @@ from pandrator.web.accounts.execution_actor import (
     execution_actor_scope,
 )
 from pandrator.web.accounts.models import User, Workspace, WorkspaceMembership
-from pandrator.web.auth import Principal
-from pandrator.web.database import Database
-from pandrator.web.model_base import Base, utcnow
-from pandrator.web.models import ApiToken, AutomationClient
+from pandrator.web.db.database import Database
+from pandrator.web.db.model_base import Base, utcnow
+from pandrator.web.db.models import ApiToken, AutomationClient
 
 _SAFE_DENIAL = "An active Administrator credential with the required scopes is required."
 

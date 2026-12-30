@@ -8,12 +8,13 @@ import google.auth
 import pytest
 from sqlalchemy import event, select
 
-from pandrator.web import models as m
-from pandrator.web import performance_entries, tts_catalogue_service
-from pandrator.web import performance_plans as plans
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.performance_read_projections import capability_profile_id
+from pandrator.web.db import models as m
+from pandrator.web.plans import performance_entries
+from pandrator.web.plans import performance_plans as plans
+from pandrator.web.plans.performance_read_projections import capability_profile_id
+from pandrator.web.providers import tts_catalogue_service
 from pandrator_mcp.schemas.performance import (
     GetPerformancePlanInput,
     ListPerformancePlansInput,
@@ -28,9 +29,9 @@ def read_case(tmp_path):
     app = create_app(data_root=tmp_path, testing=True, bootstrap_tokens=bootstrap)
     client = app.test_client()
     headers = {
-        "X-CSRF-Token": client.post(
-            "/api/v1/auth/bootstrap", json={"token": token}
-        ).get_json()["csrf_token"]
+        "X-CSRF-Token": client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
+            "csrf_token"
+        ]
     }
     services = app.extensions["pandrator"]
     response = client.post(
@@ -93,17 +94,15 @@ def get_plan(case, plan_id, query=""):
 def test_api_default_full_view_preserves_legacy_payload(read_case):
     plan = create_plan(read_case, annotation_format="xml")
     default = get_plan(read_case, plan["id"]).get_json()
-    explicit = get_plan(
-        read_case, plan["id"], "?view=full&include_units=true"
-    ).get_json()
+    explicit = get_plan(read_case, plan["id"], "?view=full&include_units=true").get_json()
 
     assert default == explicit
     assert "base_signature" in default
     assert "character_dictionary" in default["settings"]
     assert default["items"][0]["speech_xml"]
-    assert default["items"][0]["speech_structure"]["transcript"] == default[
-        "items"
-    ][0]["spoken_text"]
+    assert (
+        default["items"][0]["speech_structure"]["transcript"] == default["items"][0]["spoken_text"]
+    )
     assert default["items"][0]["text"] == default["items"][0]["spoken_text"]
 
 
@@ -140,9 +139,7 @@ def test_summary_skips_markup_parsing_and_limits_settings(read_case, monkeypatch
     assert "general_direction" not in result["settings"]
     assert "character_dictionary" not in result["settings"]
     assert result["capabilities"]
-    assert result["capability_profile_id"] == capability_profile_id(
-        result["capabilities"]
-    )
+    assert result["capability_profile_id"] == capability_profile_id(result["capabilities"])
 
 
 @pytest.mark.parametrize("view", ["summary", "annotations", "full"])
@@ -154,9 +151,7 @@ def test_include_units_false_skips_unit_projection(read_case, monkeypatch, view)
 
     monkeypatch.setattr(plans, "_public_unit", unexpected_projection)
     monkeypatch.setattr(plans, "annotation_unit", unexpected_projection)
-    response = get_plan(
-        read_case, plan["id"], f"?view={view}&include_units=false"
-    )
+    response = get_plan(read_case, plan["id"], f"?view={view}&include_units=false")
 
     assert response.status_code == 200, response.get_json()
     assert "items" not in response.get_json()
@@ -231,9 +226,7 @@ def test_targeted_ids_filter_before_pagination_and_reject_unknown(read_case):
     assert response.get_json()["filtered_total"] == 2
     assert [item["id"] for item in response.get_json()["items"]] == [ids[0]]
 
-    unknown = get_plan(
-        read_case, plan["id"], "?view=annotations&segment_ids=missing-segment"
-    )
+    unknown = get_plan(read_case, plan["id"], "?view=annotations&segment_ids=missing-segment")
     duplicate = get_plan(
         read_case,
         plan["id"],
@@ -247,9 +240,7 @@ def test_targeted_ids_filter_before_pagination_and_reject_unknown(read_case):
     assert unknown.status_code == duplicate.status_code == too_many.status_code == 422
 
 
-def test_unit_parse_work_is_page_bounded_and_queries_are_page_constant(
-    read_case, monkeypatch
-):
+def test_unit_parse_work_is_page_bounded_and_queries_are_page_constant(read_case, monkeypatch):
     plan = create_plan(read_case, annotation_format="xml")
     original_parse = plans.parse_speech_markup
     parse_count = 0
@@ -284,9 +275,7 @@ def test_unit_parse_work_is_page_bounded_and_queries_are_page_constant(
     assert first_parses == 1
     assert second_parses == 2
     assert first_statements == second_statements
-    assert [item["id"] for item in second.get_json()["items"]] == read_case[
-        "segment_ids"
-    ][1:]
+    assert [item["id"] for item in second.get_json()["items"]] == read_case["segment_ids"][1:]
 
 
 def test_read_projection_reads_only_the_pages_records(read_case, monkeypatch):
@@ -325,7 +314,7 @@ def test_structural_filter_parses_each_candidate_once(read_case, monkeypatch):
         units = [dict(unit) for unit in performance_entries.units(session, row)]
         units[0]["speech_xml"] = (
             f'<segment id="{first_id}"><dialogue id="d">'
-            f'{units[0]["spoken_text"]}'
+            f"{units[0]['spoken_text']}"
             "</dialogue></segment>"
         )
         performance_entries.set_units(session, row, units)
@@ -366,9 +355,7 @@ def test_list_compacts_frozen_capabilities_internally(read_case):
     items = {item["id"]: item for item in result["items"]}
     assert items[first["id"]]["capability_profile_id"] == capability_profile_id(frozen[0])
     assert items[second["id"]]["capability_profile_id"] == capability_profile_id(frozen[1])
-    assert result["capability_profiles"] == {
-        capability_profile_id(item): item for item in frozen
-    }
+    assert result["capability_profiles"] == {capability_profile_id(item): item for item in frozen}
     assert all("capabilities" not in item for item in result["items"])
     assert all("instructions" not in item["settings"] for item in result["items"])
     assert all("character_dictionary" not in item["settings"] for item in result["items"])
@@ -442,7 +429,7 @@ def test_edit_next_action_reads_only_affected_annotation_units():
     }
 
 
-def test_preview_metadata_uses_cached_catalogue_without_refresh(read_case, monkeypatch):
+def test_a_preview_asks_neither_the_catalogue_nor_a_credential(read_case, monkeypatch):
     plan = create_plan(read_case)
     catalogue = read_case["services"]["tts_catalogue"]
     snapshot = Mock(wraps=catalogue.snapshot)
@@ -466,27 +453,22 @@ def test_preview_metadata_uses_cached_catalogue_without_refresh(read_case, monke
     )
 
     assert response.status_code == 200, response.get_json()
-    snapshot.assert_called_once()
-    with read_case["services"]["database"].snapshot_session() as session:
-        record = session.get_one(m.SessionRecord, read_case["session_id"])
-        workspace_id = session.get_one(m.Project, record.project_id).workspace_id
-    options = snapshot.call_args.kwargs
-    assert options["workspace_id"] == workspace_id
-    assert options["approved_only"] is True and options["allow_host_adc"] is False
-    assert options["refresh"] is False and options["include_profiles"] is False
-    assert options["view"] == "compact"
-    assert len(options["settings_snapshot"]) == 4
+    snapshot.assert_not_called()
     credential_effect.assert_not_called()
+    assert response.get_json()["readiness"] == {
+        "compilation_only": True,
+        "acoustic_compliance": "not_tested",
+    }
 
 
 def test_project_only_viewer_can_preview_without_workspace_or_host_credentials(
     read_case, monkeypatch
 ):
+    from pandrator.web.accounts.auth import ALL_SCOPES
     from pandrator.web.accounts.commands import AccountActor
     from pandrator.web.accounts.credential_resources import CredentialResources
     from pandrator.web.accounts.models import WorkspaceMembership
     from pandrator.web.accounts.resource_grant_models import ApiTokenWorkspaceGrant
-    from pandrator.web.auth import ALL_SCOPES
     from pandrator.web.projects.models import ProjectMembership
     from tests.test_collaboration_authentication import enable, new_account
 

@@ -243,7 +243,8 @@ for _package in _INVENTORY_PACKAGES:
         MODEL_PACKAGES[_package.id] = _package
 
 SUPPORTED_MODEL_IDS = MANUAL_MODEL_IDS + tuple(
-    package.id for package in _INVENTORY_PACKAGES
+    package.id
+    for package in _INVENTORY_PACKAGES
     if package.role == "model" and package.id not in MANUAL_MODEL_IDS
 )
 
@@ -395,8 +396,7 @@ def backend_has_device(payload: Mapping[str, Any] | None, backend: str) -> bool:
         return False
     wanted = str(backend or "").strip().casefold()
     return any(
-        isinstance(item, Mapping)
-        and str(item.get("backend") or "").strip().casefold() == wanted
+        isinstance(item, Mapping) and str(item.get("backend") or "").strip().casefold() == wanted
         for item in devices
     )
 
@@ -493,8 +493,7 @@ def tools_missing(context: ManagerContext, active: Path) -> bool:
     if not tools or not all(host_runs_tools(asset) for asset in tools):
         return False
     return not any(
-        (folder / "audiocpp_cli").is_file()
-        for folder in (active, active / TOOLS_DIRECTORY)
+        (folder / "audiocpp_cli").is_file() for folder in (active, active / TOOLS_DIRECTORY)
     )
 
 

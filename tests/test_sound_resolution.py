@@ -17,12 +17,11 @@ from sqlalchemy import event, func, select
 from pandrator.logic.book_timing import AlignedBookText, BookWord
 from pandrator.logic.dubbing.caption_alignment import SpeechSpan
 from pandrator.runtime import DataPaths
-from pandrator.web import plan_blocks
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database, upgrade_database
-from pandrator.web.job_execution import current_job_lease
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db.database import Database, upgrade_database
+from pandrator.web.db.job_execution import current_job_lease
+from pandrator.web.db.models import (
     Artifact,
     AudioTake,
     GenerationPlan,
@@ -34,16 +33,17 @@ from pandrator.web.models import (
     SoundVariant,
     utcnow,
 )
+from pandrator.web.jobs.jobs import JobQueue
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
 from pandrator.web.projects.identity import create_session_project
-from pandrator.web.settings_policy import RevisionConflict
-from pandrator.web.sound_project_commands import write_version
-from pandrator.web.sound_project_models import ProjectSoundCue, ProjectSoundPlan
-from pandrator.web.sound_project_service import ProjectSoundService
-from pandrator.web.sound_resolution_audio import _wav_window, resolve_boundary
-from pandrator.web.sound_resolution_service import SoundResolutionService
-from pandrator.web.sound_resolution_snapshot import WorkItem
-from pandrator.web.workspace_settings import WorkspaceSettingsService
+from pandrator.web.settings.settings_policy import RevisionConflict
+from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
+from pandrator.web.sounds.sound_project_commands import write_version
+from pandrator.web.sounds.sound_project_models import ProjectSoundCue, ProjectSoundPlan
+from pandrator.web.sounds.sound_project_service import ProjectSoundService
+from pandrator.web.sounds.sound_resolution_audio import _wav_window, resolve_boundary
+from pandrator.web.sounds.sound_resolution_service import SoundResolutionService
+from pandrator.web.sounds.sound_resolution_snapshot import WorkItem
 
 
 def _wav(path: Path, *, quiet: bool = True) -> None:
@@ -130,7 +130,9 @@ def setup(tmp_path, monkeypatch):
         )
         variant = SoundVariant(
             workspace_id=variant_artifact.workspace_id,
-            artifact_id=variant_artifact.id, state="ready", duration_seconds=1.0
+            artifact_id=variant_artifact.id,
+            state="ready",
+            duration_seconds=1.0,
         )
         session.add_all([take, variant])
         session.flush()
@@ -191,20 +193,21 @@ def _native(monkeypatch, *, quiet=True):
             {"duration_ms": 2000, "identity": item.identity},
         )
 
-    monkeypatch.setattr("pandrator.web.sound_resolution_worker.align_take", align)
+    monkeypatch.setattr("pandrator.web.sounds.sound_resolution_worker.align_take", align)
     monkeypatch.setattr(
-        "pandrator.web.sound_resolution_worker.normalize_take",
+        "pandrator.web.sounds.sound_resolution_worker.normalize_take",
         lambda item, path, *_: _wav(path, quiet=quiet),
     )
     monkeypatch.setattr(
-        "pandrator.web.sound_resolution_audio.native_audio_cpp_guard", lambda *_args: nullcontext()
+        "pandrator.web.sounds.sound_resolution_audio.native_audio_cpp_guard",
+        lambda *_args: nullcontext(),
     )
     monkeypatch.setattr(
-        "pandrator.web.sound_resolution_audio.crispasr.run_vad_export",
+        "pandrator.web.sounds.sound_resolution_audio.crispasr.run_vad_export",
         lambda _source, target, *_args, **_kw: target,
     )
     monkeypatch.setattr(
-        "pandrator.web.sound_resolution_audio.parse_vad_export",
+        "pandrator.web.sounds.sound_resolution_audio.parse_vad_export",
         lambda *_args, **_kw: (
             (SpeechSpan(0, 300), SpeechSpan(500, 800)) if quiet else (SpeechSpan(0, 1500),)
         ),
@@ -264,11 +267,11 @@ def test_cache_reuse_and_overlay_alignment_only(setup, monkeypatch):
     _cue(service, ids, mode="overlay")
     calls = _native(monkeypatch, quiet=False)
     monkeypatch.setattr(
-        "pandrator.web.sound_resolution_audio.crispasr.run_vad_export",
+        "pandrator.web.sounds.sound_resolution_audio.crispasr.run_vad_export",
         lambda *_args, **_kw: pytest.fail("after_word overlay must not run VAD"),
     )
     monkeypatch.setattr(
-        "pandrator.web.sound_resolution_worker.normalize_take",
+        "pandrator.web.sounds.sound_resolution_worker.normalize_take",
         lambda *_args: pytest.fail("after_word overlay must not normalize cached audio"),
     )
     first = service.prepare(ids[0], expected_revision=1)
@@ -409,7 +412,7 @@ def test_cache_publication_rolls_back_with_plan_write(setup, monkeypatch):
     monkeypatch.setattr(service.database, "immediate_session", tracked_writer)
     monkeypatch.setattr(service.artifacts, "prepare_registration", checked_registration)
     monkeypatch.setattr(
-        "pandrator.web.sound_resolution_worker.write_version",
+        "pandrator.web.sounds.sound_resolution_worker.write_version",
         lambda *_args: (_ for _ in ()).throw(RuntimeError("fixture rollback")),
     )
     with pytest.raises(RuntimeError, match="fixture rollback"):
@@ -443,18 +446,19 @@ def test_repeated_decomposed_grapheme_owns_second_word(tmp_path, monkeypatch):
         {"duration_ms": 2000},
     )
     monkeypatch.setattr(
-        "pandrator.web.sound_resolution_audio.native_audio_cpp_guard", lambda *_args: nullcontext()
+        "pandrator.web.sounds.sound_resolution_audio.native_audio_cpp_guard",
+        lambda *_args: nullcontext(),
     )
     monkeypatch.setattr(
-        "pandrator.web.sound_resolution_audio.crispasr.resolve_executable",
+        "pandrator.web.sounds.sound_resolution_audio.crispasr.resolve_executable",
         lambda *_args: str(tmp_path / "fake-crispasr"),
     )
     monkeypatch.setattr(
-        "pandrator.web.sound_resolution_audio.crispasr.run_vad_export",
+        "pandrator.web.sounds.sound_resolution_audio.crispasr.run_vad_export",
         lambda *_args, **_kw: pytest.fail("after_word overlay must not run VAD"),
     )
     monkeypatch.setattr(
-        "pandrator.web.sound_resolution_audio.parse_vad_export",
+        "pandrator.web.sounds.sound_resolution_audio.parse_vad_export",
         lambda *_args, **_kw: (SpeechSpan(0, 2000),),
     )
     item = WorkItem(
@@ -476,11 +480,11 @@ def test_repeated_decomposed_grapheme_owns_second_word(tmp_path, monkeypatch):
     assert result["take_frame"] == 19200
     assert result["evidence"] == {"alignment_only_overlay": True}
     monkeypatch.setattr(
-        "pandrator.web.sound_resolution_audio.crispasr.run_vad_export",
+        "pandrator.web.sounds.sound_resolution_audio.crispasr.run_vad_export",
         lambda _source, target, *_args, **_kw: target,
     )
     monkeypatch.setattr(
-        "pandrator.web.sound_resolution_audio.parse_vad_export", lambda *_args, **_kw: ()
+        "pandrator.web.sounds.sound_resolution_audio.parse_vad_export", lambda *_args, **_kw: ()
     )
     insert = WorkItem(
         "cue",
@@ -532,7 +536,7 @@ def test_wav_analysis_reads_only_bounded_window(tmp_path, monkeypatch):
         reader = original_open(filename, mode)
         return ObservedWave(reader) if mode == "rb" and Path(filename) == path else reader
 
-    monkeypatch.setattr("pandrator.web.sound_resolution_audio.wave.open", observed_open)
+    monkeypatch.setattr("pandrator.web.sounds.sound_resolution_audio.wave.open", observed_open)
     first, samples, rate, total = _wav_window(path, 10 * 16000)
     assert (first, rate, total) == (round(9.7 * 16000), 16000, 120 * 16000)
     assert len(samples) == round(2.8 * 16000)
@@ -595,7 +599,9 @@ def test_replaced_active_take_reselects_ready_cue_and_pins_new_artifact(setup, m
         )
         replacement_ownership = resolve_artifact_ownership(session, session_id=ids[0])
         replacement = Artifact(
-            session_id=ids[0], kind="audio", role="generation.take",
+            session_id=ids[0],
+            kind="audio",
+            role="generation.take",
             workspace_id=replacement_ownership.workspace_id,
             project_id=replacement_ownership.project_id,
             relative_path="replacement-take.wav",
@@ -606,8 +612,10 @@ def test_replaced_active_take_reselects_ready_cue_and_pins_new_artifact(setup, m
         session.flush()
         session.get(AudioTake, ids[3]).is_active = False
         take = AudioTake(
-            generation_segment_id=ids[1], artifact_id=replacement.id,
-            status="completed", is_active=True,
+            generation_segment_id=ids[1],
+            artifact_id=replacement.id,
+            status="completed",
+            is_active=True,
         )
         session.add(take)
         session.flush()
@@ -630,19 +638,35 @@ def test_legacy_ready_resolution_without_artifact_id_refreshes_once(setup, monke
     _native(monkeypatch)
     cue_id = str(uuid.uuid4())
     with service.database.immediate_session() as session:
-        write_version(session, ids[0], None, plan_blocks.block_by_id(session, ids[1]).plan_revision_id, [{
-            "logical_id": cue_id, "variant_id": ids[2],
-            "anchor_json": {
-                "kind": "after_word", "segment_id": ids[1], "quote": "Héllo", "occurrence": 1,
-                "resolution": {
-                    "status": "ready", "take_id": ids[3],
-                    "take_content_hash": session.get(Artifact, ids[4]).content_hash,
-                    "transcript_hash": hashlib.sha256("Héllo world".encode("utf-8")).hexdigest(),
-                },
-            },
-            "playback_json": {"mode": "insert", "offset_ms": 0},
-            "included": True, "placement_status": "ready",
-        }])
+        write_version(
+            session,
+            ids[0],
+            None,
+            plan_blocks.block_by_id(session, ids[1]).plan_revision_id,
+            [
+                {
+                    "logical_id": cue_id,
+                    "variant_id": ids[2],
+                    "anchor_json": {
+                        "kind": "after_word",
+                        "segment_id": ids[1],
+                        "quote": "Héllo",
+                        "occurrence": 1,
+                        "resolution": {
+                            "status": "ready",
+                            "take_id": ids[3],
+                            "take_content_hash": session.get(Artifact, ids[4]).content_hash,
+                            "transcript_hash": hashlib.sha256(
+                                "Héllo world".encode("utf-8")
+                            ).hexdigest(),
+                        },
+                    },
+                    "playback_json": {"mode": "insert", "offset_ms": 0},
+                    "included": True,
+                    "placement_status": "ready",
+                }
+            ],
+        )
     prepared = service.prepare(ids[0], expected_revision=1)
     assert prepared.snapshot.cue_ids == (cue_id,)
     _run(service, prepared, _activate(service, prepared))
@@ -661,19 +685,25 @@ def test_current_ready_cues_do_not_starve_later_pending_and_lookup_is_batched(se
         cues = []
         for cue_id in [*ready_ids, pending_id]:
             pending = cue_id == pending_id
-            anchor = {"kind": "after_word", "segment_id": ids[1],
-                      "quote": "Héllo", "occurrence": 1}
+            anchor = {"kind": "after_word", "segment_id": ids[1], "quote": "Héllo", "occurrence": 1}
             if not pending:
                 anchor["resolution"] = {
-                    "status": "ready", "take_id": ids[3], "artifact_id": ids[4],
-                    "take_content_hash": source_hash, "transcript_hash": transcript_hash,
+                    "status": "ready",
+                    "take_id": ids[3],
+                    "artifact_id": ids[4],
+                    "take_content_hash": source_hash,
+                    "transcript_hash": transcript_hash,
                 }
-            cues.append({
-                "logical_id": cue_id, "variant_id": ids[2], "anchor_json": anchor,
-                "playback_json": {"mode": "insert", "offset_ms": 0},
-                "included": True,
-                "placement_status": "needs_placement" if pending else "ready",
-            })
+            cues.append(
+                {
+                    "logical_id": cue_id,
+                    "variant_id": ids[2],
+                    "anchor_json": anchor,
+                    "playback_json": {"mode": "insert", "offset_ms": 0},
+                    "included": True,
+                    "placement_status": "needs_placement" if pending else "ready",
+                }
+            )
         write_version(session, ids[0], None, revision_id, cues)
     take_selects = []
 
@@ -696,13 +726,16 @@ def test_current_ready_cues_do_not_starve_later_pending_and_lookup_is_batched(se
     assert stale.snapshot.remaining_count == 6
 
 
-@pytest.mark.parametrize(("failure", "reason"), [
-    ("missing", "missing_active_take"),
-    ("ambiguous", "ambiguous_active_take"),
-    ("failed", "active_take_unavailable"),
-    ("artifact", "active_take_unavailable"),
-    ("transcript", "spoken_transcript_mismatch"),
-])
+@pytest.mark.parametrize(
+    ("failure", "reason"),
+    [
+        ("missing", "missing_active_take"),
+        ("ambiguous", "ambiguous_active_take"),
+        ("failed", "active_take_unavailable"),
+        ("artifact", "active_take_unavailable"),
+        ("transcript", "spoken_transcript_mismatch"),
+    ],
+)
 def test_stale_ready_cue_is_selected_then_reports_existing_reason(
     setup, monkeypatch, failure, reason
 ):
@@ -717,10 +750,14 @@ def test_stale_ready_cue_is_selected_then_reports_existing_reason(
         if failure == "missing":
             take.is_active = False
         elif failure == "ambiguous":
-            session.add(AudioTake(
-                generation_segment_id=ids[1], artifact_id=ids[4],
-                status="completed", is_active=True,
-            ))
+            session.add(
+                AudioTake(
+                    generation_segment_id=ids[1],
+                    artifact_id=ids[4],
+                    status="completed",
+                    is_active=True,
+                )
+            )
         elif failure == "failed":
             take.status = "failed"
         elif failure == "artifact":

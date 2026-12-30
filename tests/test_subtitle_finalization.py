@@ -55,30 +55,53 @@ class SubtitleFinalizationTests(unittest.TestCase):
 
     def test_public_timing_view_preserves_long_cjk_phrase_and_overlapping_speakers(self):
         phrase = "これは長い日本語の文章です"
-        transcript = NormalizedTranscript((
-            TimedSegment(phrase, 0, 10000, speaker="Alice", words=(
-                TimedWord(phrase, 0, 10000),
-            )),
-            TimedSegment("Overlap", 500, 800, speaker="Bob", words=(
-                TimedWord("Overlap", 500, 800),
-            )),
-        ), source_format="fixture")
+        transcript = NormalizedTranscript(
+            (
+                TimedSegment(
+                    phrase, 0, 10000, speaker="Alice", words=(TimedWord(phrase, 0, 10000),)
+                ),
+                TimedSegment(
+                    "Overlap", 500, 800, speaker="Bob", words=(TimedWord("Overlap", 500, 800),)
+                ),
+            ),
+            source_format="fixture",
+        )
         view = subtitle_timing_words(transcript)
-        self.assertEqual([(0, 10000, "Alice"), (500, 800, "Bob")], [
-            (word.start_ms, word.end_ms, word.speaker) for word in view
-        ])
+        self.assertEqual(
+            [(0, 10000, "Alice"), (500, 800, "Bob")],
+            [(word.start_ms, word.end_ms, word.speaker) for word in view],
+        )
 
     def test_public_timing_view_delegates_repairs_and_preserves_original_occurrences(self):
-        transcript = NormalizedTranscript((
-            TimedSegment("Later", 600, 7000, speaker="Bob", words=(
-                TimedWord("Later", 600, 7000, confidence=0.6, metadata={"identity": "later"}),
-            )),
-            TimedSegment("Early", 0, 300, speaker="Alice", words=(
-                TimedWord("Early", 0, 300, confidence=0.9, metadata={"identity": "early"}),
-            )),
-        ), source_format="fixture")
+        transcript = NormalizedTranscript(
+            (
+                TimedSegment(
+                    "Later",
+                    600,
+                    7000,
+                    speaker="Bob",
+                    words=(
+                        TimedWord(
+                            "Later", 600, 7000, confidence=0.6, metadata={"identity": "later"}
+                        ),
+                    ),
+                ),
+                TimedSegment(
+                    "Early",
+                    0,
+                    300,
+                    speaker="Alice",
+                    words=(
+                        TimedWord("Early", 0, 300, confidence=0.9, metadata={"identity": "early"}),
+                    ),
+                ),
+            ),
+            source_format="fixture",
+        )
         baseline = deepcopy(transcript.to_dict())
-        with patch.object(subtitle_finalization, "_timed_words", wraps=subtitle_finalization._timed_words) as processor:
+        with patch.object(
+            subtitle_finalization, "_timed_words", wraps=subtitle_finalization._timed_words
+        ) as processor:
             derived = subtitle_timing_words(transcript)
         processor.assert_called_once_with(transcript)
         expected = subtitle_finalization._timed_words(transcript)
@@ -107,7 +130,9 @@ class SubtitleFinalizationTests(unittest.TestCase):
         self.assertEqual(config.max_chars_per_line, 60)
 
     def test_balanced_wrap_prefers_punctuation_and_never_exceeds_two_lines(self):
-        text = "This is the first complete phrase, and this is the second part of the meeting update."
+        text = (
+            "This is the first complete phrase, and this is the second part of the meeting update."
+        )
         wrapped = wrap_subtitle_text(text, SubtitleFinalizationConfig(max_chars_per_line=50))
         lines = wrapped.splitlines()
         self.assertEqual(len(lines), 2)
@@ -123,22 +148,26 @@ This is a deliberately long meeting subtitle containing enough words to require 
         segments = parse_srt(finalized)
         self.assertGreater(len(segments), 1)
         self.assertTrue(all(len(item.text.splitlines()) <= 2 for item in segments))
-        self.assertTrue(all(len(line) <= 40 for item in segments for line in item.text.splitlines()))
+        self.assertTrue(
+            all(len(line) <= 40 for item in segments for line in item.text.splitlines())
+        )
         self.assertIn("deliberately long meeting", source)
 
     def test_word_timestamps_drive_cue_boundaries_and_minimum_duration(self):
         payload = {
-            "transcription": [{
-                "offsets": {"from": 0, "to": 2500},
-                "text": "Hello everyone. Next topic now.",
-                "words": [
-                    {"text": "Hello", "offsets": {"from": 0, "to": 300}},
-                    {"text": "everyone.", "offsets": {"from": 320, "to": 650}},
-                    {"text": "Next", "offsets": {"from": 1200, "to": 1500}},
-                    {"text": "topic", "offsets": {"from": 1520, "to": 1800}},
-                    {"text": "now.", "offsets": {"from": 1820, "to": 2100}},
-                ],
-            }],
+            "transcription": [
+                {
+                    "offsets": {"from": 0, "to": 2500},
+                    "text": "Hello everyone. Next topic now.",
+                    "words": [
+                        {"text": "Hello", "offsets": {"from": 0, "to": 300}},
+                        {"text": "everyone.", "offsets": {"from": 320, "to": 650}},
+                        {"text": "Next", "offsets": {"from": 1200, "to": 1500}},
+                        {"text": "topic", "offsets": {"from": 1520, "to": 1800}},
+                        {"text": "now.", "offsets": {"from": 1820, "to": 2100}},
+                    ],
+                }
+            ],
         }
         with tempfile.TemporaryDirectory() as temp_dir:
             path = Path(temp_dir) / "words.json"
@@ -149,7 +178,9 @@ This is a deliberately long meeting subtitle containing enough words to require 
                     {"subtitle_phrase_gap_ms": 500},
                 )
             )
-        self.assertEqual([segment.text for segment in segments], ["Hello everyone.", "Next topic now."])
+        self.assertEqual(
+            [segment.text for segment in segments], ["Hello everyone.", "Next topic now."]
+        )
         self.assertTrue(all(segment.end_ms - segment.start_ms >= 833 for segment in segments))
 
     def test_reading_speed_extends_a_cue_when_the_timeline_has_room(self):
@@ -174,14 +205,31 @@ This cue contains forty readable characters.
         self.assertEqual([cue.speaker for cue in result], ["A", "B"])
 
     def test_word_cleanup_preserves_an_overlapping_speaker_interjection(self):
-        payload = {"segments": [
-            {"start_ms": 11320, "end_ms": 12760, "text": "Co-chair.", "speaker": "A",
-             "words": [{"text": "Co-chair.", "start_ms": 11320, "end_ms": 12760}]},
-            {"start_ms": 11360, "end_ms": 13000, "text": "Yes, welcome.", "speaker": "B",
-             "words": [{"text": "Yes,", "start_ms": 11360, "end_ms": 12000},
-                       {"text": "welcome.", "start_ms": 12100, "end_ms": 13000}]},
-        ]}
-        with patch("pandrator.logic.dubbing.subtitle_finalization.sentence_segmenter.predict_boundaries", return_value=None):
+        payload = {
+            "segments": [
+                {
+                    "start_ms": 11320,
+                    "end_ms": 12760,
+                    "text": "Co-chair.",
+                    "speaker": "A",
+                    "words": [{"text": "Co-chair.", "start_ms": 11320, "end_ms": 12760}],
+                },
+                {
+                    "start_ms": 11360,
+                    "end_ms": 13000,
+                    "text": "Yes, welcome.",
+                    "speaker": "B",
+                    "words": [
+                        {"text": "Yes,", "start_ms": 11360, "end_ms": 12000},
+                        {"text": "welcome.", "start_ms": 12100, "end_ms": 13000},
+                    ],
+                },
+            ]
+        }
+        with patch(
+            "pandrator.logic.dubbing.subtitle_finalization.sentence_segmenter.predict_boundaries",
+            return_value=None,
+        ):
             result = compose_transcript_segments_with_ownership(payload).segments
 
         self.assertEqual((result[0].start_ms, result[0].end_ms), (11320, 12760))
@@ -191,10 +239,12 @@ This cue contains forty readable characters.
     def test_word_cleanup_does_not_cap_plausible_sustained_words_to_fast_speech_median(self):
         word = subtitle_finalization._TimedWord
         words = [word(i, "short", i * 200, i * 200 + 80, "B") for i in range(10)]
-        words.extend([
-            word(10, "Co-chair.", 11320, 12760, "A"),
-            word(11, "Yes.", 11360, 12080, "B"),
-        ])
+        words.extend(
+            [
+                word(10, "Co-chair.", 11320, 12760, "A"),
+                word(11, "Yes.", 11360, 12080, "B"),
+            ]
+        )
         result = subtitle_finalization._sanitize_timed_words(words)
 
         self.assertEqual(result[10].end_ms, 12760)
@@ -208,14 +258,18 @@ This cue contains forty readable characters.
         ]
         result = subtitle_finalization._adjust_durations(cues, SubtitleFinalizationConfig())
 
-        self.assertEqual([(cue.start_ms, cue.end_ms) for cue in result], [(1000, 3500), (2000, 6000)])
+        self.assertEqual(
+            [(cue.start_ms, cue.end_ms) for cue in result], [(1000, 3500), (2000, 6000)]
+        )
         self.assertEqual([cue.speaker for cue in result], ["B", "A"])
 
     def test_composer_does_not_treat_untimed_display_extension_as_source_overlap(self):
-        payload = {"segments": [
-            {"start_ms": 0, "end_ms": 500, "text": "First reply.", "speaker": "A"},
-            {"start_ms": 600, "end_ms": 1200, "text": "Second reply.", "speaker": "B"},
-        ]}
+        payload = {
+            "segments": [
+                {"start_ms": 0, "end_ms": 500, "text": "First reply.", "speaker": "A"},
+                {"start_ms": 600, "end_ms": 1200, "text": "Second reply.", "speaker": "B"},
+            ]
+        }
         result = compose_transcript_segments_with_ownership(payload).segments
 
         self.assertEqual(result[0].end_ms, 520)
@@ -341,9 +395,7 @@ This cue contains forty readable characters.
         )
         self.assertEqual(["John", "Lucie"], [item.speaker for item in result.segments])
         self.assertEqual([1000, 1000], [item.start_ms for item in result.segments])
-        self.assertTrue(
-            subtitle_text_integrity(source, compose_srt(result.segments))["matches"]
-        )
+        self.assertTrue(subtitle_text_integrity(source, compose_srt(result.segments))["matches"])
 
     def test_text_difference_names_the_first_diverging_cues(self):
         source = (
@@ -370,8 +422,7 @@ This cue contains forty readable characters.
             "3\n00:00:02,000 --> 00:00:03,000\n正确\n"
         )
         cjk_final = (
-            "1\n00:00:00,000 --> 00:00:02,000\n你好世界\n\n"
-            "2\n00:00:02,000 --> 00:00:03,000\n错误\n"
+            "1\n00:00:00,000 --> 00:00:02,000\n你好世界\n\n2\n00:00:02,000 --> 00:00:03,000\n错误\n"
         )
         self.assertEqual(
             "source cue 3 '正确' differs from finalized cue 2 '错误'",
@@ -427,7 +478,10 @@ This cue contains forty readable characters.
                     "end_ms": 500,
                     "speaker": "P",
                     "text": "Timed before.",
-                    "words": [{"text": "Timed", "start_ms": 0, "end_ms": 250}, {"text": "before.", "start_ms": 280, "end_ms": 500}],
+                    "words": [
+                        {"text": "Timed", "start_ms": 0, "end_ms": 250},
+                        {"text": "before.", "start_ms": 280, "end_ms": 500},
+                    ],
                 },
                 {
                     "id": "untimed",
@@ -442,7 +496,10 @@ This cue contains forty readable characters.
                     "end_ms": 1400,
                     "speaker": "P",
                     "text": "Timed after.",
-                    "words": [{"text": "Timed", "start_ms": 980, "end_ms": 1150}, {"text": "after.", "start_ms": 1180, "end_ms": 1400}],
+                    "words": [
+                        {"text": "Timed", "start_ms": 980, "end_ms": 1150},
+                        {"text": "after.", "start_ms": 1180, "end_ms": 1400},
+                    ],
                 },
             ],
         }
@@ -452,10 +509,10 @@ This cue contains forty readable characters.
         ):
             segments = compose_transcript_segments_with_ownership(payload).segments
 
-        self.assertEqual(["Timed before.", "Untimed cue.", "Timed after."], [item.text for item in segments])
-        self.assertTrue(
-            all(left.end_ms <= right.start_ms for left, right in pairwise(segments))
+        self.assertEqual(
+            ["Timed before.", "Untimed cue.", "Timed after."], [item.text for item in segments]
         )
+        self.assertTrue(all(left.end_ms <= right.start_ms for left, right in pairwise(segments)))
 
     def test_word_ownership_preserves_overlapping_speaker_cues(self):
         payload = {
@@ -582,9 +639,7 @@ This cue contains forty readable characters.
                 ],
             }
         )
-        self.assertEqual(
-            ["early", "Wordless.", "late"], [cue.text for cue in result.segments]
-        )
+        self.assertEqual(["early", "Wordless.", "late"], [cue.text for cue in result.segments])
         self.assertEqual({0: 0, 1: 2}, result.word_segment_ordinals)
 
     def test_word_ownership_omits_deduplicated_moss_words(self):
@@ -634,10 +689,13 @@ This cue contains forty readable characters.
         self.assertEqual({0: 0, 2: 0, 4: 0, 6: 0, 7: 0}, result.word_segment_ordinals)
         transcript = normalize_transcript(payload)
         view = subtitle_timing_words(transcript)
-        self.assertEqual(["asleep", "when", "you're", "under", "anesthesia"], [word.text for word in view])
-        self.assertEqual(["moss-a", "moss-b", "moss-b", "moss-b", "moss-b"], [
-            word.metadata["moss_segment_id"] for word in view
-        ])
+        self.assertEqual(
+            ["asleep", "when", "you're", "under", "anesthesia"], [word.text for word in view]
+        )
+        self.assertEqual(
+            ["moss-a", "moss-b", "moss-b", "moss-b", "moss-b"],
+            [word.metadata["moss_segment_id"] for word in view],
+        )
         self.assertEqual(8, len(transcript.words))
 
     def test_composer_trims_every_overlapping_cue_end_to_the_minimum_gap(self):
@@ -702,27 +760,32 @@ This cue contains forty readable characters.
 
         # 160, 480 and 1040 ms of overlap become the default 80 ms minimum gap.
         self.assertEqual([0, 2840, 4720, 5960], [cue.start_ms for cue in result.segments])
-        self.assertEqual(
-            [2760, 4640, 5880, 8200], [cue.end_ms for cue in result.segments]
-        )
+        self.assertEqual([2760, 4640, 5880, 8200], [cue.end_ms for cue in result.segments])
         for previous, following in pairwise(result.segments):
             self.assertGreaterEqual(following.start_ms - previous.end_ms, 80)
         self.assertEqual(3, result.overlaps_clamped)
         self.assertEqual(0, result.overlaps_unresolved)
         self.assertEqual(
             [
-                (0, 900), (950, 1800), (1850, 3000), (2840, 3600),
-                (3650, 4300), (4350, 5200), (4720, 5350), (5370, 5700),
-                (5720, 7000), (5960, 6600), (6650, 7300), (7350, 8200),
+                (0, 900),
+                (950, 1800),
+                (1850, 3000),
+                (2840, 3600),
+                (3650, 4300),
+                (4350, 5200),
+                (4720, 5350),
+                (5370, 5700),
+                (5720, 7000),
+                (5960, 6600),
+                (6650, 7300),
+                (7350, 8200),
             ],
             [
                 (word.start_ms, word.end_ms)
                 for word in subtitle_timing_words(normalize_transcript(payload))
             ],
         )
-        self.assertEqual(
-            0, diagnose_srt_content(compose_srt(result.segments))["overlapping_cues"]
-        )
+        self.assertEqual(0, diagnose_srt_content(compose_srt(result.segments))["overlapping_cues"])
 
     def test_composer_counts_an_untrimmable_overlap_and_keeps_the_cue(self):
         payload = {
@@ -774,7 +837,10 @@ This cue contains forty readable characters.
         payload = {
             "transcription": [
                 {"speaker": "0", "words": [{"text": "Hello.", "offsets": {"from": 0, "to": 500}}]},
-                {"speaker": "1", "words": [{"text": "Welcome.", "offsets": {"from": 700, "to": 1200}}]},
+                {
+                    "speaker": "1",
+                    "words": [{"text": "Welcome.", "offsets": {"from": 700, "to": 1200}}],
+                },
             ]
         }
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -788,16 +854,22 @@ This cue contains forty readable characters.
         self.assertNotIn("[SPEAKER_", content)
 
     def test_long_silence_is_a_hard_boundary_without_punctuation(self):
-        payload = {"transcription": [{"words": [
-            {"text": "First", "offsets": {"from": 0, "to": 250}},
-            {"text": "complete", "offsets": {"from": 270, "to": 600}},
-            {"text": "thought", "offsets": {"from": 620, "to": 900}},
-            {"text": "here", "offsets": {"from": 920, "to": 1150}},
-            {"text": "another", "offsets": {"from": 3000, "to": 3300}},
-            {"text": "complete", "offsets": {"from": 3320, "to": 3620}},
-            {"text": "thought", "offsets": {"from": 3640, "to": 3900}},
-            {"text": "follows", "offsets": {"from": 3920, "to": 4200}},
-        ]}]}
+        payload = {
+            "transcription": [
+                {
+                    "words": [
+                        {"text": "First", "offsets": {"from": 0, "to": 250}},
+                        {"text": "complete", "offsets": {"from": 270, "to": 600}},
+                        {"text": "thought", "offsets": {"from": 620, "to": 900}},
+                        {"text": "here", "offsets": {"from": 920, "to": 1150}},
+                        {"text": "another", "offsets": {"from": 3000, "to": 3300}},
+                        {"text": "complete", "offsets": {"from": 3320, "to": 3620}},
+                        {"text": "thought", "offsets": {"from": 3640, "to": 3900}},
+                        {"text": "follows", "offsets": {"from": 3920, "to": 4200}},
+                    ]
+                }
+            ]
+        }
 
         segments = self._compose_payload(payload)
 
@@ -807,27 +879,50 @@ This cue contains forty readable characters.
         )
 
     def test_short_pause_is_soft_evidence_and_does_not_force_a_split(self):
-        payload = {"transcription": [{"words": [
-            {"text": "A", "offsets": {"from": 0, "to": 150}},
-            {"text": "brief", "offsets": {"from": 170, "to": 400}},
-            {"text": "pause", "offsets": {"from": 420, "to": 650}},
-            {"text": "inside", "offsets": {"from": 850, "to": 1100}},
-            {"text": "one", "offsets": {"from": 1120, "to": 1300}},
-            {"text": "thought", "offsets": {"from": 1320, "to": 1600}},
-            {"text": "is", "offsets": {"from": 1620, "to": 1740}},
-            {"text": "natural.", "offsets": {"from": 1760, "to": 2100}},
-        ]}]}
+        payload = {
+            "transcription": [
+                {
+                    "words": [
+                        {"text": "A", "offsets": {"from": 0, "to": 150}},
+                        {"text": "brief", "offsets": {"from": 170, "to": 400}},
+                        {"text": "pause", "offsets": {"from": 420, "to": 650}},
+                        {"text": "inside", "offsets": {"from": 850, "to": 1100}},
+                        {"text": "one", "offsets": {"from": 1120, "to": 1300}},
+                        {"text": "thought", "offsets": {"from": 1320, "to": 1600}},
+                        {"text": "is", "offsets": {"from": 1620, "to": 1740}},
+                        {"text": "natural.", "offsets": {"from": 1760, "to": 2100}},
+                    ]
+                }
+            ]
+        }
 
         segments = self._compose_payload(payload)
 
         self.assertEqual(len(segments), 1)
 
     def test_capacity_split_does_not_leave_a_dangling_final_word(self):
-        tokens = ["This", "carefully", "constructed", "sentence", "has", "an", "unavoidable", "final", "word", "too."]
-        payload = {"transcription": [{"words": [
-            {"text": token, "offsets": {"from": index * 320, "to": index * 320 + 280}}
-            for index, token in enumerate(tokens)
-        ]}]}
+        tokens = [
+            "This",
+            "carefully",
+            "constructed",
+            "sentence",
+            "has",
+            "an",
+            "unavoidable",
+            "final",
+            "word",
+            "too.",
+        ]
+        payload = {
+            "transcription": [
+                {
+                    "words": [
+                        {"text": token, "offsets": {"from": index * 320, "to": index * 320 + 280}}
+                        for index, token in enumerate(tokens)
+                    ]
+                }
+            ]
+        }
 
         segments = self._compose_payload(
             payload,
@@ -895,14 +990,9 @@ This cue contains forty readable characters.
         self.assertGreaterEqual(len(segments), 2)
         self.assertEqual(0, segments[0].start_ms)
         self.assertEqual(20_000, segments[-1].end_ms)
+        self.assertTrue(all(segment.end_ms - segment.start_ms <= 12_000 for segment in segments))
         self.assertTrue(
-            all(segment.end_ms - segment.start_ms <= 12_000 for segment in segments)
-        )
-        self.assertTrue(
-            all(
-                right.start_ms - left.end_ms == 80
-                for left, right in pairwise(segments)
-            )
+            all(right.start_ms - left.end_ms == 80 for left, right in pairwise(segments))
         )
 
     def test_split_segment_keeps_infeasible_short_interval_bounded(self):
@@ -912,7 +1002,9 @@ This cue contains forty readable characters.
         )
 
         self.assertTrue(all(segment.end_ms > segment.start_ms for segment in segments))
-        self.assertTrue(all(segment.start_ms >= 0 and segment.end_ms <= 240 for segment in segments))
+        self.assertTrue(
+            all(segment.start_ms >= 0 and segment.end_ms <= 240 for segment in segments)
+        )
         self.assertEqual(["Yes."], [segment.text for segment in segments])
 
     def test_split_segment_keeps_layout_and_reading_limits_when_interval_allows(self):
@@ -934,11 +1026,7 @@ This cue contains forty readable characters.
 
         self.assertEqual(text.split(), " ".join(segment.text for segment in segments).split())
         self.assertTrue(
-            all(
-                len(line) <= 40
-                for segment in segments
-                for line in segment.text.splitlines()
-            )
+            all(len(line) <= 40 for segment in segments for line in segment.text.splitlines())
         )
         self.assertTrue(
             all(
@@ -952,11 +1040,29 @@ This cue contains forty readable characters.
         )
 
     def test_sat_probability_can_select_an_unpunctuated_semantic_boundary(self):
-        tokens = ["We", "carefully", "reviewed", "the", "report", "today", "everyone", "approved", "the", "final", "version."]
-        payload = {"transcription": [{"words": [
-            {"text": token, "offsets": {"from": index * 330, "to": index * 330 + 290}}
-            for index, token in enumerate(tokens)
-        ]}]}
+        tokens = [
+            "We",
+            "carefully",
+            "reviewed",
+            "the",
+            "report",
+            "today",
+            "everyone",
+            "approved",
+            "the",
+            "final",
+            "version.",
+        ]
+        payload = {
+            "transcription": [
+                {
+                    "words": [
+                        {"text": token, "offsets": {"from": index * 330, "to": index * 330 + 290}}
+                        for index, token in enumerate(tokens)
+                    ]
+                }
+            ]
+        }
         source_text = " ".join(tokens)
         probabilities = [0.0] * len(source_text)
         probabilities[source_text.index("today") + len("today") - 1] = 0.98
@@ -976,11 +1082,29 @@ This cue contains forty readable characters.
         self.assertTrue(segments[1].text.startswith("everyone"))
 
     def test_sentence_boundary_threshold_actually_gates_sat_evidence(self):
-        tokens = ["We", "carefully", "reviewed", "the", "report", "today", "everyone", "approved", "the", "final", "version"]
-        payload = {"transcription": [{"words": [
-            {"text": token, "offsets": {"from": index * 330, "to": index * 330 + 290}}
-            for index, token in enumerate(tokens)
-        ]}]}
+        tokens = [
+            "We",
+            "carefully",
+            "reviewed",
+            "the",
+            "report",
+            "today",
+            "everyone",
+            "approved",
+            "the",
+            "final",
+            "version",
+        ]
+        payload = {
+            "transcription": [
+                {
+                    "words": [
+                        {"text": token, "offsets": {"from": index * 330, "to": index * 330 + 290}}
+                        for index, token in enumerate(tokens)
+                    ]
+                }
+            ]
+        }
         source_text = " ".join(tokens)
         probabilities = [0.0] * len(source_text)
         probabilities[source_text.index("today") + len("today") - 1] = 0.98
@@ -1016,14 +1140,20 @@ This cue contains forty readable characters.
         self.assertEqual(1, len(conservative))
 
     def test_implausible_word_span_is_sanitized_and_all_words_are_preserved_once(self):
-        payload = {"transcription": [{"words": [
-            {"text": "This", "offsets": {"from": 0, "to": 240}},
-            {"text": "ends", "offsets": {"from": 260, "to": 500}},
-            {"text": "too.", "offsets": {"from": 520, "to": 16840}},
-            {"text": "Another", "offsets": {"from": 17000, "to": 17300}},
-            {"text": "thought", "offsets": {"from": 17320, "to": 17620}},
-            {"text": "follows.", "offsets": {"from": 17640, "to": 18000}},
-        ]}]}
+        payload = {
+            "transcription": [
+                {
+                    "words": [
+                        {"text": "This", "offsets": {"from": 0, "to": 240}},
+                        {"text": "ends", "offsets": {"from": 260, "to": 500}},
+                        {"text": "too.", "offsets": {"from": 520, "to": 16840}},
+                        {"text": "Another", "offsets": {"from": 17000, "to": 17300}},
+                        {"text": "thought", "offsets": {"from": 17320, "to": 17620}},
+                        {"text": "follows.", "offsets": {"from": 17640, "to": 18000}},
+                    ]
+                }
+            ]
+        }
 
         segments = self._compose_payload(payload)
         flattened = " ".join(segment.text.replace("\n", " ") for segment in segments)

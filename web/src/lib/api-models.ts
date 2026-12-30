@@ -655,6 +655,12 @@ export type ArtifactCandidate = {
   speaker?: string | null;
 };
 
+/** With a project asked for, how many files it has beside its single recordings. */
+export type ArtifactPage = ItemPage<ArtifactRecord> & {
+  total?: number;
+  single_recordings?: number;
+};
+
 export type ArtifactCandidatesPage = {
   items: ArtifactCandidate[];
   total: number;
@@ -1752,7 +1758,6 @@ export type OutputAssembly = {
   progress_detail?: string | null;
   settings_hash?: string | null;
   error_message?: string | null;
-  settings?: Record<string, unknown>;
   created_at?: string;
   updated_at?: string;
 };

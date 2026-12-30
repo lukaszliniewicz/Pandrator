@@ -66,19 +66,13 @@ def test_blanket_coordinators_never_license_a_cut():
 
 def test_conjunction_tiers_separate_authored_breath_marks_from_bare():
     assert (
-        conjunction_tiers("The clause stands alone, because it continues", "en")[25]
-        == "comma_led"
+        conjunction_tiers("The clause stands alone, because it continues", "en")[25] == "comma_led"
     )
     assert (
-        conjunction_tiers(
-            "The results were unclear although the data was complete", "en"
-        )[25]
+        conjunction_tiers("The results were unclear although the data was complete", "en")[25]
         == "bare"
     )
-    assert (
-        conjunction_tiers("Er kommt heute nicht, weil er krank ist", "de")[22]
-        == "comma_led"
-    )
+    assert conjunction_tiers("Er kommt heute nicht, weil er krank ist", "de")[22] == "comma_led"
 
 
 def test_overlapping_conjunctions_keep_the_longest_match():
@@ -88,9 +82,7 @@ def test_overlapping_conjunctions_keep_the_longest_match():
 
 
 def test_safe_conjunction_openings_and_boundary_ranks():
-    assert starts_with_safe_conjunction(
-        "Because the story continues", language_code="en"
-    )
+    assert starts_with_safe_conjunction("Because the story continues", language_code="en")
     assert starts_with_safe_conjunction("weil die Geschichte weitergeht", "de")
     assert not starts_with_safe_conjunction("And the story continues", "en")
     assert not starts_with_safe_conjunction("The story continues", "en")
@@ -101,13 +93,8 @@ def test_safe_conjunction_openings_and_boundary_ranks():
     assert classify_boundary("Ends here.", "Next", language_code="en") == 0
     assert classify_boundary("Pause here;", "Next", language_code="en") == 1
     assert classify_boundary("No terminal", "Next", language_code="en") is None
-    assert (
-        classify_boundary("No terminal", "because reasons follow", language_code="en")
-        == 3
-    )
-    assert classify_boundary("No terminal", "and more follows", language_code="en") is (
-        None
-    )
+    assert classify_boundary("No terminal", "because reasons follow", language_code="en") == 3
+    assert classify_boundary("No terminal", "and more follows", language_code="en") is (None)
 
 
 def test_decimal_and_abbreviation_periods_are_not_boundaries():
@@ -152,17 +139,13 @@ def test_single_token_beyond_cap_raises_actionable_error():
 def test_unspaced_script_without_punctuation_raises_instead_of_char_cut():
     content = _srt([("00:00:00,000", "00:00:05,000", "汉" * 120)])
     with pytest.raises(UnsplittableSpeechBlockError):
-        create_speech_blocks(
-            content, target_language="zh-cn", min_chars=10, max_chars=100
-        )
+        create_speech_blocks(content, target_language="zh-cn", min_chars=10, max_chars=100)
 
 
 def test_cjk_punctuation_is_a_valid_split_point():
     sentence = "这是第一个分句，这是第二个分句，这是第三个分句，还有补充说明"
     content = _srt([("00:00:00,000", "00:00:05,000", sentence)])
-    blocks = create_speech_blocks(
-        content, target_language="zh-cn", min_chars=5, max_chars=20
-    )
+    blocks = create_speech_blocks(content, target_language="zh-cn", min_chars=5, max_chars=20)
     assert len(blocks) > 1
     assert all(len(block["text"]) <= 20 for block in blocks)
 
@@ -173,14 +156,11 @@ def test_comma_led_conjunction_beats_plain_whitespace_balance():
             (
                 "00:00:00,000",
                 "00:00:05,000",
-                "We will meet at the end of the day, "
-                "and the next session starts at dawn.",
+                "We will meet at the end of the day, and the next session starts at dawn.",
             )
         ]
     )
-    blocks = create_speech_blocks(
-        content, target_language="en", min_chars=10, max_chars=45
-    )
+    blocks = create_speech_blocks(content, target_language="en", min_chars=10, max_chars=45)
     assert len(blocks) == 2
     assert blocks[1]["text"].startswith("and ")
     assert blocks[0]["provenance"]["risk_flags"] == []
@@ -190,28 +170,27 @@ def test_comma_led_conjunction_beats_plain_whitespace_balance():
 def test_safe_conjunction_bonus_is_tiered_and_conservative():
     # A comma-led safe onset earns the full breath bonus.
     led_text = "Dinner is served, although guests arrive"
-    assert _break_cost(
-        led_text, 18, set(), frozenset({18}), 2.0, frozenset({18})
-    ) == _break_cost(led_text, 18, set(), frozenset({18})) - 8.0
+    assert (
+        _break_cost(led_text, 18, set(), frozenset({18}), 2.0, frozenset({18}))
+        == _break_cost(led_text, 18, set(), frozenset({18})) - 8.0
+    )
     # A bare safe onset with a tiny prefix earns nothing beyond the
     # recognition that an onset is not a mid-word cut.
-    assert _break_cost(
-        "Go although rain falls", 3, set(), frozenset({3})
-    ) == _break_cost("Go although rain falls", 3, set()) - 18.0
+    assert (
+        _break_cost("Go although rain falls", 3, set(), frozenset({3}))
+        == _break_cost("Go although rain falls", 3, set()) - 18.0
+    )
     # A bare safe onset with a substantial prefix earns only the small bonus.
     long_text = "Dinner was served late although guests arrived early"
-    assert _break_cost(
-        long_text, 24, set(), frozenset({24})
-    ) == _break_cost(long_text, 24, set()) - 21.0  # 18 onset + 3 bare
+    assert (
+        _break_cost(long_text, 24, set(), frozenset({24}))
+        == _break_cost(long_text, 24, set()) - 21.0
+    )  # 18 onset + 3 bare
 
 
 def test_partition_avoids_tiny_fragments_when_a_natural_option_exists():
-    content = _srt(
-        [("00:00:00,000", "00:00:05,000", "First sentence ends. Second carries on.")]
-    )
-    blocks = create_speech_blocks(
-        content, target_language="en", min_chars=10, max_chars=40
-    )
+    content = _srt([("00:00:00,000", "00:00:05,000", "First sentence ends. Second carries on.")])
+    blocks = create_speech_blocks(content, target_language="en", min_chars=10, max_chars=40)
     assert all(len(block["text"]) >= 10 for block in blocks)
     # Already inside the cap: do not manufacture extra requests merely
     # because the utterance contains two sentences.
@@ -255,11 +234,14 @@ def test_hindi_safe_conjunctions_are_recognized():
     assert len(positions) == 1  # only क्योंकि; और is not a safe opener
 
 
-@pytest.mark.parametrize("text", [
-    "This deliberately unpunctuated thought contains many ordinary words but no safe clause boundary at which to cut it.",
-    "The collection contains many beautifully illustrated books and numerous carefully handwritten letters from the nineteenth century.",
-    "The meeting was cancelled because of the exceptionally severe weather conditions throughout the entire surrounding region.",
-])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "This deliberately unpunctuated thought contains many ordinary words but no safe clause boundary at which to cut it.",
+        "The collection contains many beautifully illustrated books and numerous carefully handwritten letters from the nineteenth century.",
+        "The meeting was cancelled because of the exceptionally severe weather conditions throughout the entire surrounding region.",
+    ],
+)
 def test_words_are_not_a_fallback_for_an_unsplittable_utterance(text):
     content = _srt([("00:00:00,000", "00:00:20,000", text)])
     with pytest.raises(
@@ -269,13 +251,16 @@ def test_words_are_not_a_fallback_for_an_unsplittable_utterance(text):
         create_speech_blocks(content, target_language="en", max_chars=40)
 
 
-@pytest.mark.parametrize("left,right,language", [
-    ("The total is 1,", "234 units", "en"),
-    ("Wir beginnen um 12:", "30 Uhr", "de"),
-    ("The number is 3.", "14159", "en"),
-    ("We have preserved the collection", "since 1944", "en"),
-    ("Wir sprechen über diese Sammlung", "während des Besuchs", "de"),
-])
+@pytest.mark.parametrize(
+    "left,right,language",
+    [
+        ("The total is 1,", "234 units", "en"),
+        ("Wir beginnen um 12:", "30 Uhr", "de"),
+        ("The number is 3.", "14159", "en"),
+        ("We have preserved the collection", "since 1944", "en"),
+        ("Wir sprechen über diese Sammlung", "während des Besuchs", "de"),
+    ],
+)
 def test_numeric_and_prepositional_seams_are_not_clauses(left, right, language):
     assert classify_boundary(left, right, language_code=language) is None
 
@@ -294,13 +279,18 @@ def test_ellipsis_and_east_asian_closing_quote_stay_with_the_left_fragment():
 
 
 def test_reviewed_atomic_passages_do_not_get_repartitioned_at_internal_commas():
-    content = _srt([
-        ("00:00:00,000", "00:00:04,000", "An opening clause, followed by detail,"),
-        ("00:00:04,100", "00:00:08,000", "and its continuation, with context."),
-    ])
+    content = _srt(
+        [
+            ("00:00:00,000", "00:00:04,000", "An opening clause, followed by detail,"),
+            ("00:00:04,100", "00:00:08,000", "and its continuation, with context."),
+        ]
+    )
     blocks = create_speech_blocks(
-        content, target_language="en", max_chars=45,
-        speech_srt_content=content, preserve_source_boundaries=True,
+        content,
+        target_language="en",
+        max_chars=45,
+        speech_srt_content=content,
+        preserve_source_boundaries=True,
     )
     assert [block["subtitles"] for block in blocks] == [[1], [2]]
     assert [block["_optimized_text"] for block in blocks] == [
@@ -319,18 +309,14 @@ from tests.test_dubbing_early_repair import (  # noqa: E402
 
 def test_repair_rejects_non_string_language_code():
     text, spoken, provenance, duration = _two_cue_input()
-    assert (
-        find_repair_boundary(text, spoken, provenance, duration, language_code=7)
-        is None
-    )
+    assert find_repair_boundary(text, spoken, provenance, duration, language_code=7) is None
 
 
 def test_repair_accepts_explicit_language_code():
     text, spoken, provenance, duration = _two_cue_input()
-    assert (
-        find_repair_boundary(text, spoken, provenance, duration, language_code="en")
-        == find_repair_boundary(text, spoken, provenance, duration)
-    )
+    assert find_repair_boundary(
+        text, spoken, provenance, duration, language_code="en"
+    ) == find_repair_boundary(text, spoken, provenance, duration)
 
 
 def test_repair_rejects_fragments_below_natural_floor():
@@ -371,9 +357,7 @@ def test_repair_accepts_safe_conjunction_seam_without_punctuation():
     assert result is not None
     assert result.boundary_ms == 2200
     # Cursors only: the authored wording is preserved verbatim.
-    assert text == (
-        "The reason is still unclear because the data was incomplete"
-    )
+    assert text == ("The reason is still unclear because the data was incomplete")
 
 
 def test_repair_rejects_blanket_coordinator_seam_without_punctuation():
@@ -407,10 +391,12 @@ def test_repair_prefers_safe_conjunction_continuation_on_tie():
 @pytest.mark.parametrize("quotation", ["「もう行きます」", "『もう行きます』"])
 def test_a_japanese_quotation_followed_by_a_pause_ends_its_sentence(quotation):
     def blocks(second_start):
-        content = _srt([
-            ("00:00:00,000", "00:00:02,000", quotation),
-            (second_start, "00:00:05,000", "と彼は言いました。"),
-        ])
+        content = _srt(
+            [
+                ("00:00:00,000", "00:00:02,000", quotation),
+                (second_start, "00:00:05,000", "と彼は言いました。"),
+            ]
+        )
         return create_speech_blocks(content, target_language="ja", max_chars=100)
 
     assert len(blocks("00:00:02,400")) == 2

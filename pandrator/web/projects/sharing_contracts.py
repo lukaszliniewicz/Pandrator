@@ -27,9 +27,7 @@ _ERRORS = {
 }
 
 
-def project_sharing_error(
-    code: str, *, message: str | None = None
-) -> ProjectSharingError:
+def project_sharing_error(code: str, *, message: str | None = None) -> ProjectSharingError:
     default_message, status_code = _ERRORS[code]
     return ProjectSharingError(code, message or default_message, status_code)
 

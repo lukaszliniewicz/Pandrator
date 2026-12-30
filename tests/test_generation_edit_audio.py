@@ -1,4 +1,5 @@
 """Editing and regenerating during an immutable run must not lose audio."""
+
 import threading
 from unittest.mock import patch
 
@@ -7,17 +8,9 @@ from pydub import AudioSegment
 from sqlalchemy import event, func, insert, select, text, update
 
 from pandrator.logic.tts_retry import TtsNoAudioError
-from pandrator.web import plan_blocks
-from pandrator.web.comparison_exports import (
-    prepare_comparison_export,
-    revalidate_comparison_export_in_session,
-)
-from pandrator.web.generation_edit_audio import capture_selection_guards
-from pandrator.web.generation_operations import get_generation_run_coverage
-from pandrator.web.generation_run_selection import resolve_generation_run_take_ids
-from pandrator.web.jobs import Worker
-from pandrator.web.model_base import new_id
-from pandrator.web.models import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db.model_base import new_id
+from pandrator.web.db.models import (
     Artifact,
     AudioTake,
     GenerationPlanRevision,
@@ -28,8 +21,17 @@ from pandrator.web.models import (
     generation_blocks_table,
     generation_revision_blocks_table,
 )
+from pandrator.web.exports.comparison_exports import (
+    prepare_comparison_export,
+    revalidate_comparison_export_in_session,
+)
+from pandrator.web.generation.generation_operations import get_generation_run_coverage
+from pandrator.web.generation.generation_run_selection import resolve_generation_run_take_ids
+from pandrator.web.generation.workflow_generation_finalization import finalize_generation_run
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.plans.generation_edit_audio import capture_selection_guards
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
-from pandrator.web.workflow_generation_finalization import finalize_generation_run
+from tests.web_test_support import assemblies_of
 
 
 @pytest.fixture
@@ -64,11 +66,14 @@ def edit(case, ordinal, text):
 def execute(case, run, ids=None, operation=None):
     calls = []
     with case._fake_tts(calls, [], batch_size=1) as handlers:
-        result = case._run_job(handlers, {
-            "generation_run_id": run["id"],
-            "segment_ids": ids or [],
-            "operation": operation or run["operation"],
-        })
+        result = case._run_job(
+            handlers,
+            {
+                "generation_run_id": run["id"],
+                "segment_ids": ids or [],
+                "operation": operation or run["operation"],
+            },
+        )
     with case.database.session() as session:
         session.get(Job, run["job_id"]).status = "succeeded"
     return result, calls
@@ -94,24 +99,34 @@ def test_capture_selection_guards_uses_narrow_take_queries(case):
         )
         session.add_all((active_artifact, inactive_artifact))
         session.flush()
-        session.add_all((
-            AudioTake(
-                generation_segment_id=case.segment_ids[0],
-                artifact_id=active_artifact.id, is_active=True, revision=7,
-            ),
-            AudioTake(
-                generation_segment_id=case.segment_ids[0],
-                artifact_id=inactive_artifact.id, is_active=False, revision=3,
-            ),
-            AudioTake(
-                generation_segment_id=case.segment_ids[2],
-                artifact_id=inactive_artifact.id, is_active=True, revision=9,
-            ),
-            AudioTake(
-                generation_segment_id=foreign_ids[0],
-                artifact_id=inactive_artifact.id, is_active=True, revision=11,
-            ),
-        ))
+        session.add_all(
+            (
+                AudioTake(
+                    generation_segment_id=case.segment_ids[0],
+                    artifact_id=active_artifact.id,
+                    is_active=True,
+                    revision=7,
+                ),
+                AudioTake(
+                    generation_segment_id=case.segment_ids[0],
+                    artifact_id=inactive_artifact.id,
+                    is_active=False,
+                    revision=3,
+                ),
+                AudioTake(
+                    generation_segment_id=case.segment_ids[2],
+                    artifact_id=inactive_artifact.id,
+                    is_active=True,
+                    revision=9,
+                ),
+                AudioTake(
+                    generation_segment_id=foreign_ids[0],
+                    artifact_id=inactive_artifact.id,
+                    is_active=True,
+                    revision=11,
+                ),
+            )
+        )
 
     statements = []
 
@@ -151,8 +166,11 @@ def test_repeated_edits_keep_stale_take_and_late_regeneration(case):
     first_page = page(case)
     assert first["id"] != case.segment_ids[0]
     assert first_page["items"][0]["takes"][0]["status"] == "stale"
-    replacement = case._start(operation="regenerate", segment_ids=[first["id"]],
-                              speech_plan_revision_id=first_page["plan_revision_id"])
+    replacement = case._start(
+        operation="regenerate",
+        segment_ids=[first["id"]],
+        speech_plan_revision_id=first_page["plan_revision_id"],
+    )
     edit(case, 1, "Edited two")
     current = page(case)
     first_current = current["items"][0]
@@ -199,11 +217,13 @@ def test_standalone_regeneration_can_be_regenerated_again(case):
     execute(case, original)
     edited = edit(case, 0, "New words")
     revision = page(case)["plan_revision_id"]
-    first = case._start(operation="regenerate", segment_ids=[edited["id"]],
-                        speech_plan_revision_id=revision)
+    first = case._start(
+        operation="regenerate", segment_ids=[edited["id"]], speech_plan_revision_id=revision
+    )
     execute(case, first, [edited["id"]], "regenerate")
-    again = case._start(operation="regenerate", segment_ids=[edited["id"]],
-                        speech_plan_revision_id=revision)
+    again = case._start(
+        operation="regenerate", segment_ids=[edited["id"]], speech_plan_revision_id=revision
+    )
     assert again["plan_revision_id"] == revision
     result, calls = execute(case, again, [edited["id"]], "regenerate")
     assert result["generated"] == 1
@@ -220,8 +240,11 @@ def test_cross_revision_regeneration_yields_and_resumes_original_run(case):
         nonlocal child, selected
         if text == "One":
             selected = edit(case, 0, "Replacement one")
-            child = case._start(operation="regenerate", segment_ids=[selected["id"]],
-                                speech_plan_revision_id=page(case)["plan_revision_id"])
+            child = case._start(
+                operation="regenerate",
+                segment_ids=[selected["id"]],
+                speech_plan_revision_id=page(case)["plan_revision_id"],
+            )
         return AudioSegment.silent(duration=20)
 
     with patch.object(handlers.tts_providers, "synthesize", side_effect=synth):
@@ -250,21 +273,30 @@ def test_cross_revision_regeneration_yields_and_resumes_original_run(case):
 def test_explicit_pause_revokes_cross_revision_auto_resume(case):
     original = case._start()
     edited = edit(case, 0, "Edited words")
-    child = case._start(operation="regenerate", segment_ids=[edited["id"]],
-                        speech_plan_revision_id=page(case)["plan_revision_id"])
+    child = case._start(
+        operation="regenerate",
+        segment_ids=[edited["id"]],
+        speech_plan_revision_id=page(case)["plan_revision_id"],
+    )
     generation = case.app.extensions["pandrator"]["generation"]
     generation.request_pause(original["id"])
     with case.database.session() as session:
         assert not session.get(GenerationRun, child["id"]).resume_source_on_completion
-        assert "auto_resume_source_generation_run_id" not in session.get(Job, child["job_id"]).payload_json
+        assert (
+            "auto_resume_source_generation_run_id"
+            not in session.get(Job, child["job_id"]).payload_json
+        )
 
 
 def test_a_later_text_edit_cannot_be_marked_current_by_an_older_request(case):
     original = case._start()
     execute(case, original)
     changed = edit(case, 0, "First correction")
-    child = case._start(operation="regenerate", segment_ids=[changed["id"]],
-                        speech_plan_revision_id=page(case)["plan_revision_id"])
+    child = case._start(
+        operation="regenerate",
+        segment_ids=[changed["id"]],
+        speech_plan_revision_id=page(case)["plan_revision_id"],
+    )
     edit(case, 0, "Second correction")
     execute(case, child, [changed["id"]], "regenerate")
     row = page(case)["items"][0]
@@ -279,8 +311,11 @@ def test_regeneration_follows_an_unrelated_edit_and_selects_the_new_take(case):
     edit(case, 1, "Changed second sentence")
     row = page(case)["items"][0]
     old_artifact = next(take for take in row["takes"] if take["is_active"])["artifact_id"]
-    child = case._start(operation="regenerate", segment_ids=[row["id"]],
-                        speech_plan_revision_id=page(case)["plan_revision_id"])
+    child = case._start(
+        operation="regenerate",
+        segment_ids=[row["id"]],
+        speech_plan_revision_id=page(case)["plan_revision_id"],
+    )
     edit(case, 2, "Changed third sentence")
     execute(case, child, [row["id"]], "regenerate")
     row = page(case)["items"][0]
@@ -294,8 +329,11 @@ def test_manual_take_selection_after_queuing_is_not_overwritten(case):
     execute(case, original)
     edit(case, 1, "Changed second sentence")
     row = page(case)["items"][0]
-    child = case._start(operation="regenerate", segment_ids=[row["id"]],
-                        speech_plan_revision_id=page(case)["plan_revision_id"])
+    child = case._start(
+        operation="regenerate",
+        segment_ids=[row["id"]],
+        speech_plan_revision_id=page(case)["plan_revision_id"],
+    )
     edit(case, 2, "Changed third sentence")
     current = page(case)["items"][0]
     old = next(take for take in current["takes"] if take["is_active"])
@@ -311,7 +349,7 @@ def test_manual_take_selection_after_queuing_is_not_overwritten(case):
 
 
 def test_inheritance_is_idempotent_and_does_not_cross_real_restore(case):
-    from pandrator.web.generation_edit_audio import inherit_edit_copy_audio
+    from pandrator.web.plans.generation_edit_audio import inherit_edit_copy_audio
 
     original = case._start()
     execute(case, original)
@@ -327,8 +365,11 @@ def test_inheritance_is_idempotent_and_does_not_cross_real_restore(case):
 def test_cancel_queued_replacement_releases_temporary_pause(case):
     original = case._start()
     edited = edit(case, 0, "Replacement")
-    child = case._start(operation="regenerate", segment_ids=[edited["id"]],
-                        speech_plan_revision_id=page(case)["plan_revision_id"])
+    child = case._start(
+        operation="regenerate",
+        segment_ids=[edited["id"]],
+        speech_plan_revision_id=page(case)["plan_revision_id"],
+    )
     generation = case.app.extensions["pandrator"]["generation"]
     result = generation.cancel(child["id"])
     assert result["status"] == "canceled"
@@ -348,8 +389,11 @@ def test_cancel_queued_replacement_releases_temporary_pause(case):
 def test_cancel_of_a_paused_replacement_releases_the_run_it_paused(case, by_the_person):
     original = case._start()
     edited = edit(case, 0, "Replacement")
-    child = case._start(operation="regenerate", segment_ids=[edited["id"]],
-                        speech_plan_revision_id=page(case)["plan_revision_id"])
+    child = case._start(
+        operation="regenerate",
+        segment_ids=[edited["id"]],
+        speech_plan_revision_id=page(case)["plan_revision_id"],
+    )
     generation = case.app.extensions["pandrator"]["generation"]
     # Both runs stopped at a pause, and the queue finished their jobs.
     with case.database.session() as session:
@@ -370,10 +414,12 @@ def test_cancel_last_replacement_transfers_resume_to_waiting_sibling(case):
     original = case._start()
     edited = edit(case, 0, "Replacement")
     revision = page(case)["plan_revision_id"]
-    first = case._start(operation="regenerate", segment_ids=[edited["id"]],
-                        speech_plan_revision_id=revision)
-    second = case._start(operation="regenerate", segment_ids=[edited["id"]],
-                         speech_plan_revision_id=revision)
+    first = case._start(
+        operation="regenerate", segment_ids=[edited["id"]], speech_plan_revision_id=revision
+    )
+    second = case._start(
+        operation="regenerate", segment_ids=[edited["id"]], speech_plan_revision_id=revision
+    )
     generation = case.app.extensions["pandrator"]["generation"]
     generation.cancel(second["id"])
     case.app.extensions["pandrator"]["jobs"].reconcile()
@@ -394,8 +440,9 @@ def test_terminal_replacement_waits_for_resumed_sibling(
     original = case._start()
     selected_id = edit(case, 0, "Replacement")["id"] if edited_plan else case.segment_ids[0]
     revision = page(case)["plan_revision_id"]
-    first = case._start(operation="regenerate", segment_ids=[selected_id],
-                        speech_plan_revision_id=revision)
+    first = case._start(
+        operation="regenerate", segment_ids=[selected_id], speech_plan_revision_id=revision
+    )
     services = case.app.extensions["pandrator"]
     generation = services["generation"]
     handlers = services["workflow_handlers"]
@@ -407,14 +454,16 @@ def test_terminal_replacement_waits_for_resumed_sibling(
         assert worker.run_once()
         generation.request_pause(first["id"])
         assert worker.run_once()
-    second = case._start(operation="regenerate", segment_ids=[selected_id],
-                         speech_plan_revision_id=revision)
+    second = case._start(
+        operation="regenerate", segment_ids=[selected_id], speech_plan_revision_id=revision
+    )
     resumed_first = case._resume_run(first["id"])
     if explicit_pause:
         generation.request_pause(original["id"])
     if terminal == "failed":
-        with patch.object(handlers.tts_providers, "synthesize",
-                          side_effect=RuntimeError("S1 synthesis failure")):
+        with patch.object(
+            handlers.tts_providers, "synthesize", side_effect=RuntimeError("S1 synthesis failure")
+        ):
             assert worker.run_once()
     elif terminal == "canceled":
         generation.cancel(second["id"])
@@ -432,9 +481,10 @@ def test_terminal_replacement_waits_for_resumed_sibling(
         )
         assert finished.status == terminal
         assert not finished.resume_source_on_completion
-        assert "auto_resume_source_generation_run_id" not in session.get(
-            Job, second["job_id"]
-        ).payload_json
+        assert (
+            "auto_resume_source_generation_run_id"
+            not in session.get(Job, second["job_id"]).payload_json
+        )
         assert root.status == "paused"
         assert root.pause_requested
         assert root.job_id == original["job_id"]
@@ -460,9 +510,10 @@ def test_terminal_replacement_waits_for_resumed_sibling(
         assert root.status == ("paused" if explicit_pause else "queued")
         assert root.pause_requested is explicit_pause
         assert not session.get(GenerationRun, first["id"]).resume_source_on_completion
-        assert "auto_resume_source_generation_run_id" not in session.get(
-            Job, resumed_first["job_id"]
-        ).payload_json
+        assert (
+            "auto_resume_source_generation_run_id"
+            not in session.get(Job, resumed_first["job_id"]).payload_json
+        )
         assert session.get(Job, root.job_id).payload_json["segment_ids"] == []
         root_job_id = root.job_id
 
@@ -470,9 +521,13 @@ def test_terminal_replacement_waits_for_resumed_sibling(
     for child in (second, first):
         assert handlers._resume_generation_after_regeneration(child["id"], original["id"]) is None
     with case.database.session() as session:
-        root_jobs = list(session.scalars(select(Job).where(
-            Job.payload_json["generation_run_id"].as_string() == original["id"]
-        )))
+        root_jobs = list(
+            session.scalars(
+                select(Job).where(
+                    Job.payload_json["generation_run_id"].as_string() == original["id"]
+                )
+            )
+        )
         assert len(root_jobs) == (1 if explicit_pause else 2)
         assert session.get(GenerationRun, original["id"]).job_id == root_job_id
     with case._fake_tts([], [], batch_size=1):
@@ -485,14 +540,18 @@ def test_terminal_replacement_waits_for_resumed_sibling(
 
 @pytest.mark.parametrize("edited_plan", [False, True])
 @pytest.mark.parametrize("explicit_pause", [False, True])
-def test_running_sibling_consumes_permission_transferred_after_claim(case, edited_plan, explicit_pause):
+def test_running_sibling_consumes_permission_transferred_after_claim(
+    case, edited_plan, explicit_pause
+):
     original = case._start()
     selected_id = edit(case, 0, "Replacement")["id"] if edited_plan else case.segment_ids[0]
     revision = page(case)["plan_revision_id"]
-    first = case._start(operation="regenerate", segment_ids=[selected_id],
-                        speech_plan_revision_id=revision)
-    second = case._start(operation="regenerate", segment_ids=[selected_id],
-                         speech_plan_revision_id=revision)
+    first = case._start(
+        operation="regenerate", segment_ids=[selected_id], speech_plan_revision_id=revision
+    )
+    second = case._start(
+        operation="regenerate", segment_ids=[selected_id], speech_plan_revision_id=revision
+    )
     services = case.app.extensions["pandrator"]
     generation = services["generation"]
     handlers = services["workflow_handlers"]
@@ -504,16 +563,20 @@ def test_running_sibling_consumes_permission_transferred_after_claim(case, edite
         # The worker has already loaded a payload without resume permission.
         with case.database.session() as session:
             assert session.get(Job, first["job_id"]).status == "running"
-            assert "auto_resume_source_generation_run_id" not in session.get(
-                Job, first["job_id"]
-            ).payload_json
+            assert (
+                "auto_resume_source_generation_run_id"
+                not in session.get(Job, first["job_id"]).payload_json
+            )
         generation.cancel(second["id"])
         handlers.jobs.reconcile()
         with case.database.session() as session:
             assert session.get(GenerationRun, first["id"]).resume_source_on_completion
-            assert session.get(Job, first["job_id"]).payload_json[
-                "auto_resume_source_generation_run_id"
-            ] == original["id"]
+            assert (
+                session.get(Job, first["job_id"]).payload_json[
+                    "auto_resume_source_generation_run_id"
+                ]
+                == original["id"]
+            )
         if explicit_pause:
             generation.request_pause(original["id"])
         return AudioSegment.silent(duration=20)
@@ -525,9 +588,10 @@ def test_running_sibling_consumes_permission_transferred_after_claim(case, edite
         assert root.status == ("paused" if explicit_pause else "queued")
         assert root.pause_requested is explicit_pause
         assert not session.get(GenerationRun, first["id"]).resume_source_on_completion
-        assert "auto_resume_source_generation_run_id" not in session.get(
-            Job, first["job_id"]
-        ).payload_json
+        assert (
+            "auto_resume_source_generation_run_id"
+            not in session.get(Job, first["job_id"]).payload_json
+        )
         assert session.get(Job, root.job_id).payload_json["segment_ids"] == []
     assert handlers._resume_generation_after_regeneration(first["id"], original["id"]) is None
 
@@ -537,10 +601,12 @@ def test_nested_revocation_clears_marker_even_when_it_names_another_ancestor(cas
     original = case._start()
     selected_id = case.segment_ids[0] if legacy_chain else edit(case, 0, "Replacement")["id"]
     revision = page(case)["plan_revision_id"]
-    first = case._start(operation="regenerate", segment_ids=[selected_id],
-                        speech_plan_revision_id=revision)
-    second = case._start(operation="regenerate", segment_ids=[selected_id],
-                         speech_plan_revision_id=revision)
+    first = case._start(
+        operation="regenerate", segment_ids=[selected_id], speech_plan_revision_id=revision
+    )
+    second = case._start(
+        operation="regenerate", segment_ids=[selected_id], speech_plan_revision_id=revision
+    )
     if legacy_chain:
         # Persisted shape from versions that chained regeneration children:
         # root <- first <- second, each child temporarily interrupting its parent.
@@ -564,7 +630,8 @@ def test_nested_revocation_clears_marker_even_when_it_names_another_ancestor(cas
             child.source_generation_run_id = first["id"]
             child.output_generation_run_id = first["id"]
             child.settings_snapshot_json = {
-                key: value for key, value in child.settings_snapshot_json.items()
+                key: value
+                for key, value in child.settings_snapshot_json.items()
                 if key != "interrupted_generation_run_id"
             }
             child_job = session.get(Job, second["job_id"])
@@ -582,16 +649,20 @@ def test_nested_revocation_clears_marker_even_when_it_names_another_ancestor(cas
         job_ids = set(session.scalars(select(Job.id)))
     services["generation"].request_pause(pause_id)
     # Even a worker holding the old payload cannot undo explicit revocation.
-    assert services["workflow_handlers"]._resume_generation_after_regeneration(
-        second["id"], stale_payload["auto_resume_source_generation_run_id"]
-    ) is None
+    assert (
+        services["workflow_handlers"]._resume_generation_after_regeneration(
+            second["id"], stale_payload["auto_resume_source_generation_run_id"]
+        )
+        is None
+    )
     with case.database.session() as session:
         assert not session.get(GenerationRun, second["id"]).resume_source_on_completion
         assert session.get(GenerationRun, pause_id).pause_requested
         assert set(session.scalars(select(Job.id))) == job_ids
-        assert "auto_resume_source_generation_run_id" not in session.get(
-            Job, second["job_id"]
-        ).payload_json
+        assert (
+            "auto_resume_source_generation_run_id"
+            not in session.get(Job, second["job_id"]).payload_json
+        )
 
 
 def test_failed_replacement_resumes_parent_and_keeps_stale_audio(case):
@@ -603,8 +674,11 @@ def test_failed_replacement_resumes_parent_and_keeps_stale_audio(case):
         nonlocal child
         if text == "One":
             selected = edit(case, 0, "Replacement one")
-            child = case._start(operation="regenerate", segment_ids=[selected["id"]],
-                                speech_plan_revision_id=page(case)["plan_revision_id"])
+            child = case._start(
+                operation="regenerate",
+                segment_ids=[selected["id"]],
+                speech_plan_revision_id=page(case)["plan_revision_id"],
+            )
         return AudioSegment.silent(duration=20)
 
     with patch.object(handlers.tts_providers, "synthesize", side_effect=synth):
@@ -613,7 +687,9 @@ def test_failed_replacement_resumes_parent_and_keeps_stale_audio(case):
     before = page(case)["items"][0]["takes"][0]["artifact_id"]
     with case.database.session() as session:
         payload = dict(session.get(Job, child["job_id"]).payload_json)
-    with patch.object(handlers.tts_providers, "synthesize", side_effect=RuntimeError("test failed synthesis")):
+    with patch.object(
+        handlers.tts_providers, "synthesize", side_effect=RuntimeError("test failed synthesis")
+    ):
         with pytest.raises(RuntimeError, match="test failed synthesis"):
             case._run_job(handlers, payload)
     with case.database.session() as session:
@@ -626,8 +702,11 @@ def test_failed_replacement_resumes_parent_and_keeps_stale_audio(case):
 def test_cancel_replacement_does_not_undo_explicit_pause(case):
     original = case._start()
     edited = edit(case, 0, "Replacement")
-    child = case._start(operation="regenerate", segment_ids=[edited["id"]],
-                        speech_plan_revision_id=page(case)["plan_revision_id"])
+    child = case._start(
+        operation="regenerate",
+        segment_ids=[edited["id"]],
+        speech_plan_revision_id=page(case)["plan_revision_id"],
+    )
     generation = case.app.extensions["pandrator"]["generation"]
     generation.request_pause(original["id"])
     generation.cancel(child["id"])
@@ -640,8 +719,11 @@ def test_cancel_replacement_does_not_undo_explicit_pause(case):
 def test_paused_replacement_retains_parent_resume_permission(case, edited_plan, fails):
     original = case._start()
     selected_id = edit(case, 0, "Replacement")["id"] if edited_plan else case.segment_ids[0]
-    child = case._start(operation="regenerate", segment_ids=[selected_id],
-                        speech_plan_revision_id=page(case)["plan_revision_id"])
+    child = case._start(
+        operation="regenerate",
+        segment_ids=[selected_id],
+        speech_plan_revision_id=page(case)["plan_revision_id"],
+    )
     result, _ = execute(case, original)
     assert result["status"] == "paused"
     generation = case.app.extensions["pandrator"]["generation"]
@@ -656,7 +738,9 @@ def test_paused_replacement_retains_parent_resume_permission(case, edited_plan, 
     assert payload.get("auto_resume_source_generation_run_id") == original["id"]
     handlers = case.app.extensions["pandrator"]["workflow_handlers"]
     if fails:
-        with patch.object(handlers.tts_providers, "synthesize", side_effect=RuntimeError("test failure")):
+        with patch.object(
+            handlers.tts_providers, "synthesize", side_effect=RuntimeError("test failure")
+        ):
             with pytest.raises(RuntimeError, match="test failure"):
                 case._run_job(handlers, payload)
     else:
@@ -672,8 +756,11 @@ def test_paused_replacement_retains_parent_resume_permission(case, edited_plan, 
 def test_resuming_replacement_does_not_restore_revoked_parent_permission(case):
     original = case._start()
     selected_id = edit(case, 0, "Replacement")["id"]
-    child = case._start(operation="regenerate", segment_ids=[selected_id],
-                        speech_plan_revision_id=page(case)["plan_revision_id"])
+    child = case._start(
+        operation="regenerate",
+        segment_ids=[selected_id],
+        speech_plan_revision_id=page(case)["plan_revision_id"],
+    )
     assert execute(case, original)[0]["status"] == "paused"
     generation = case.app.extensions["pandrator"]["generation"]
     generation.request_pause(child["id"])
@@ -698,16 +785,22 @@ def test_interrupting_a_targeted_output_does_not_expand_resume_to_full_plan(case
     edit(case, 0, "Edited one")
     current = page(case)
     requested = [row["id"] for row in current["items"][:2]]
-    targeted = case._start(operation="regenerate", segment_ids=requested,
-                          speech_plan_revision_id=current["plan_revision_id"])
+    targeted = case._start(
+        operation="regenerate",
+        segment_ids=requested,
+        speech_plan_revision_id=current["plan_revision_id"],
+    )
     handlers = case.app.extensions["pandrator"]["workflow_handlers"]
     child = None
 
     def synth(text, *_args, **_kwargs):
         nonlocal child
         if child is None:
-            child = case._start(operation="regenerate", segment_ids=[requested[0]],
-                                speech_plan_revision_id=current["plan_revision_id"])
+            child = case._start(
+                operation="regenerate",
+                segment_ids=[requested[0]],
+                speech_plan_revision_id=current["plan_revision_id"],
+            )
         return AudioSegment.silent(duration=20)
 
     with case.database.session() as session:
@@ -748,9 +841,7 @@ def test_standalone_partial_run_pins_guarded_audio_through_later_selection(case)
     with case.database.session() as session:
         selected_run = session.get(GenerationRun, partial["id"])
         selected_take_ids = resolve_generation_run_take_ids(session, selected_run)
-        requested_ids = selected_run.settings_snapshot_json[
-            "generation_request_segment_ids"
-        ]
+        requested_ids = selected_run.settings_snapshot_json["generation_request_segment_ids"]
         guards = selected_run.settings_snapshot_json["generation_selection_guards"]
         assert set(selected_take_ids) == set(current_row["id"] for current_row in current["items"])
         assert set(requested_ids) == {edited["id"]}
@@ -761,9 +852,7 @@ def test_standalone_partial_run_pins_guarded_audio_through_later_selection(case)
             )
         )
 
-        untouched_id = next(
-            row["id"] for row in current["items"] if row["id"] != edited["id"]
-        )
+        untouched_id = next(row["id"] for row in current["items"] if row["id"] != edited["id"])
         guard_artifact_id = guards[untouched_id]["artifact_id"]
         # The edit copy lists the same block, so the guarded audio is the take
         # itself rather than a clone of it.
@@ -822,13 +911,11 @@ def test_standalone_partial_run_pins_guarded_audio_through_later_selection(case)
         if item["effective_take"] is not None
     }
     assert effective_ids == frozen_ids
-    untouched_item = next(
-        item for item in selected_page["items"] if item["id"] == untouched_id
-    )
+    untouched_item = next(item for item in selected_page["items"] if item["id"] == untouched_id)
     assert untouched_item["active_take_id"] == later_take_id
     assert untouched_item["history_take_id"] == frozen_ids[untouched_id]
 
-    queued = generation.create_assembly(
+    queued = assemblies_of(generation).create(
         case.session_id,
         generation_run_id=partial["id"],
         run_override={"output": {"format": "wav"}},
@@ -843,8 +930,7 @@ def test_standalone_partial_run_pins_guarded_audio_through_later_selection(case)
         assembly = session.get(OutputAssembly, queued["id"])
         assert assembly.status == "completed"
         manifest_ids = {
-            entry["segment_id"]: entry["take_id"]
-            for entry in assembly.settings_json["takes"]
+            entry["segment_id"]: entry["take_id"] for entry in assembly.settings_json["takes"]
         }
     assert manifest_ids == frozen_ids
 
@@ -853,7 +939,7 @@ def _assemble(case, run_id):
     """Assemble one run through the real queue and handler; return its manifest."""
     generation = case.app.extensions["pandrator"]["generation"]
     handlers = case.app.extensions["pandrator"]["workflow_handlers"]
-    queued = generation.create_assembly(
+    queued = assemblies_of(generation).create(
         case.session_id,
         generation_run_id=run_id,
         run_override={"output": {"format": "wav"}},
@@ -865,10 +951,7 @@ def _assemble(case, run_id):
     with case.database.session() as session:
         assembly = session.get(OutputAssembly, queued["id"])
         assert assembly.status == "completed"
-        return {
-            entry["segment_id"]: entry["take_id"]
-            for entry in assembly.settings_json["takes"]
-        }
+        return {entry["segment_id"]: entry["take_id"] for entry in assembly.settings_json["takes"]}
 
 
 def _standalone_after_an_edit(case):
@@ -928,9 +1011,7 @@ def test_a_writers_coverage_and_page_agree_with_its_output_runs_selection(case):
     execute(case, second, [other], "regenerate")
     generation = case.app.extensions["pandrator"]["generation"]
     with case.database.session() as session:
-        expected = resolve_generation_run_take_ids(
-            session, session.get(GenerationRun, first["id"])
-        )
+        expected = resolve_generation_run_take_ids(session, session.get(GenerationRun, first["id"]))
 
     for run in (first, second):
         coverage = get_generation_run_coverage(case.database, run["id"])
@@ -984,10 +1065,8 @@ def test_a_failed_writers_block_still_makes_the_pair_partial(case):
 
     generation = case.app.extensions["pandrator"]["generation"]
     for run in (first, second):
-        with pytest.raises(
-            ValueError, match="Only a completed generation run can be assembled"
-        ):
-            generation.create_assembly(
+        with pytest.raises(ValueError, match="Only a completed generation run can be assembled"):
+            assemblies_of(generation).create(
                 case.session_id,
                 generation_run_id=run["id"],
                 run_override={"output": {"format": "wav"}},
@@ -1005,7 +1084,7 @@ def test_a_regenerate_written_into_a_full_run_still_finalizes_by_its_list(case):
     )
     assert regenerate["output_generation_run_id"] == original["id"]
     with patch(
-        "pandrator.web.workflow_generation_finalization.resolve_generation_run_take_ids"
+        "pandrator.web.generation.workflow_generation_finalization.resolve_generation_run_take_ids"
     ) as resolver:
         result, calls = execute(case, regenerate, [row["id"]], "regenerate")
     assert resolver.call_count == 0
@@ -1161,9 +1240,7 @@ def test_failed_requested_regeneration_is_missing_and_finalizes_partial(case):
         assert guards[requested_id]["artifact_id"]
         selected = resolve_generation_run_take_ids(session, run)
         assert requested_id not in selected
-        assert set(selected) == {
-            row["id"] for row in current["items"] if row["id"] != requested_id
-        }
+        assert set(selected) == {row["id"] for row in current["items"] if row["id"] != requested_id}
         for segment_id in selected:
             plan_blocks.block_by_id(session, segment_id).status = "completed"
         plan_blocks.block_by_id(session, requested_id).status = "completed"
@@ -1196,9 +1273,7 @@ def test_partial_run_ignores_cross_plan_and_unguarded_clones(case):
         snapshot = dict(run.settings_snapshot_json)
         guards = dict(snapshot["generation_selection_guards"])
         requested_id = snapshot["generation_request_segment_ids"][0]
-        untouched_ids = [
-            row["id"] for row in current["items"] if row["id"] != requested_id
-        ]
+        untouched_ids = [row["id"] for row in current["items"] if row["id"] != requested_id]
         cross_plan_target, unguarded_target = untouched_ids
         ownership = resolve_artifact_ownership(session, session_id=foreign_session_id)
         foreign_artifact = Artifact(
@@ -1231,7 +1306,7 @@ def test_partial_run_ignores_cross_plan_and_unguarded_clones(case):
 
 def _reference_inherit_edit_copy_audio(session, revision_id):
     """The reconcile as it was before candidates were selected in SQL."""
-    from pandrator.web.generation_edit_audio import _copy_take, edit_copy_ancestors
+    from pandrator.web.plans.generation_edit_audio import _copy_take, edit_copy_ancestors
 
     revision = session.get(GenerationPlanRevision, revision_id)
     if revision is None:
@@ -1239,28 +1314,36 @@ def _reference_inherit_edit_copy_audio(session, revision_id):
     ancestors = edit_copy_ancestors(session, revision)
     if not ancestors:
         return 0
-    targets = {row.ordinal: row for row in session.scalars(
-        select(GenerationSegment).where(GenerationSegment.plan_revision_id == revision_id)
-    )}
+    targets = {
+        row.ordinal: row
+        for row in session.scalars(
+            select(GenerationSegment).where(GenerationSegment.plan_revision_id == revision_id)
+        )
+    }
     existing_by_id = {}
-    for take in session.scalars(select(AudioTake).join(
-        GenerationSegment, GenerationSegment.id == AudioTake.generation_segment_id
-    ).where(GenerationSegment.plan_revision_id == revision_id)):
+    for take in session.scalars(
+        select(AudioTake)
+        .join(GenerationSegment, GenerationSegment.id == AudioTake.generation_segment_id)
+        .where(GenerationSegment.plan_revision_id == revision_id)
+    ):
         existing_by_id.setdefault(take.generation_segment_id, []).append(take)
     rows = session.execute(
         select(GenerationSegment, AudioTake, Artifact)
         .join(AudioTake, AudioTake.generation_segment_id == GenerationSegment.id)
         .join(Artifact, Artifact.id == AudioTake.artifact_id)
-        .where(GenerationSegment.plan_revision_id.in_(ancestors),
-               AudioTake.status.in_(("completed", "stale")))
+        .where(
+            GenerationSegment.plan_revision_id.in_(ancestors),
+            AudioTake.status.in_(("completed", "stale")),
+        )
         .order_by(AudioTake.created_at.desc(), AudioTake.id)
     ).all()
     changed = 0
     for source, take, artifact in rows:
         target = targets.get(source.ordinal)
         if target is not None:
-            changed += _copy_take(session, source, target, take, artifact,
-                                  existing_by_id.setdefault(target.id, []))
+            changed += _copy_take(
+                session, source, target, take, artifact, existing_by_id.setdefault(target.id, [])
+            )
     if changed:
         session.flush()
     return changed
@@ -1275,7 +1358,8 @@ def _build_edit_copy_with_two_ancestors(case, count=10, *, declined_targets=True
     from datetime import datetime, timedelta
 
     created = case.client.post(
-        "/api/v1/sessions", json={"name": "Reconcile", "workflow_kind": "audiobook"},
+        "/api/v1/sessions",
+        json={"name": "Reconcile", "workflow_kind": "audiobook"},
         headers=case.headers,
     )
     case.session_id = created.get_json()["id"]
@@ -1291,21 +1375,22 @@ def _build_edit_copy_with_two_ancestors(case, count=10, *, declined_targets=True
     second = case._start()
     edit(case, 1, "Edited one")
     with case.database.session() as session:
-        ancestors = [session.get(GenerationRun, value["id"]).plan_revision_id
-                     for value in (first, second)]
+        ancestors = [
+            session.get(GenerationRun, value["id"]).plan_revision_id for value in (first, second)
+        ]
         final = page(case)["plan_revision_id"]
         assert final not in ancestors
         # An edit copy now lists the same blocks as its parent, so the reconcile
         # has nothing to fill. Give it its own block rows, as an edit copy was
         # made before, to keep testing what the reconcile does.
-        for row in list(session.scalars(select(GenerationSegment).where(
-            GenerationSegment.plan_revision_id == final
-        ))):
+        for row in list(
+            session.scalars(
+                select(GenerationSegment).where(GenerationSegment.plan_revision_id == final)
+            )
+        ):
             (content,) = plan_blocks.content_rows(session, [row.id])
             copy_id = new_id()
-            session.execute(
-                insert(generation_blocks_table), [{**content, "id": copy_id}]
-            )
+            session.execute(insert(generation_blocks_table), [{**content, "id": copy_id}])
             session.execute(
                 update(generation_revision_blocks_table)
                 .where(
@@ -1318,24 +1403,26 @@ def _build_edit_copy_with_two_ancestors(case, count=10, *, declined_targets=True
         ownership = resolve_artifact_ownership(session)
         segments = {}
         for revision_id in (*ancestors, final):
-            for row in session.scalars(select(GenerationSegment).where(
-                GenerationSegment.plan_revision_id == revision_id
-            )):
+            for row in session.scalars(
+                select(GenerationSegment).where(GenerationSegment.plan_revision_id == revision_id)
+            ):
                 segments[revision_id, row.ordinal] = row
         segment_ids = [row.id for row in segments.values()]
         # Start from revisions whose audio the reconcile has to discover.
-        session.query(AudioTake).filter(
-            AudioTake.generation_segment_id.in_(segment_ids)
-        ).update({"parent_take_id": None}, synchronize_session=False)
-        session.query(AudioTake).filter(
-            AudioTake.generation_segment_id.in_(segment_ids)
-        ).delete(synchronize_session=False)
+        session.query(AudioTake).filter(AudioTake.generation_segment_id.in_(segment_ids)).update(
+            {"parent_take_id": None}, synchronize_session=False
+        )
+        session.query(AudioTake).filter(AudioTake.generation_segment_id.in_(segment_ids)).delete(
+            synchronize_session=False
+        )
 
         def artifact(name, ordinal):
             target = segments[final, ordinal]
             row = Artifact(
-                workspace_id=ownership.workspace_id, project_id=ownership.project_id,
-                kind="audio", relative_path=f"reconcile-{name}.wav",
+                workspace_id=ownership.workspace_id,
+                project_id=ownership.project_id,
+                kind="audio",
+                relative_path=f"reconcile-{name}.wav",
                 metadata_json={"synthesized_text": target.optimized_text or target.text},
             )
             session.add(row)
@@ -1345,7 +1432,10 @@ def _build_edit_copy_with_two_ancestors(case, count=10, *, declined_targets=True
         def take(revision_id, ordinal, row, status="completed", active=False, stamp=0):
             value = AudioTake(
                 generation_segment_id=segments[revision_id, ordinal].id,
-                artifact_id=row.id, status=status, is_active=active, revision=2,
+                artifact_id=row.id,
+                status=status,
+                is_active=active,
+                revision=2,
                 created_at=datetime(2026, 1, 1) + timedelta(minutes=stamp),
             )
             session.add(value)
@@ -1388,8 +1478,10 @@ def _build_edit_copy_with_two_ancestors(case, count=10, *, declined_targets=True
         orphan = GenerationSegment(plan_revision_id=old, ordinal=count, text="Orphan")
         session.add(orphan)
         orphan_audio = Artifact(
-            workspace_id=ownership.workspace_id, project_id=ownership.project_id,
-            kind="audio", relative_path="reconcile-orphan.wav",
+            workspace_id=ownership.workspace_id,
+            project_id=ownership.project_id,
+            kind="audio",
+            relative_path="reconcile-orphan.wav",
             metadata_json={"synthesized_text": "Orphan"},
         )
         session.add(orphan_audio)
@@ -1404,23 +1496,40 @@ def _reconcile_outcome(case, reconcile, revision_id, *, keep=False):
     try:
         with case.database.immediate_session() as session:
             outcome["changed"] = reconcile(session, revision_id)
-            ordinals = {row.id: row.ordinal for row in session.scalars(
-                select(GenerationSegment).where(
-                    GenerationSegment.plan_revision_id == revision_id)
-            )}
+            ordinals = {
+                row.id: row.ordinal
+                for row in session.scalars(
+                    select(GenerationSegment).where(
+                        GenerationSegment.plan_revision_id == revision_id
+                    )
+                )
+            }
             outcome["takes"] = [
-                (ordinals[value.generation_segment_id], value.artifact_id,
-                 value.parent_take_id, value.kind, value.status, value.settings_hash,
-                 value.duration_ms, value.is_active, value.revision, value.generation_run_id)
+                (
+                    ordinals[value.generation_segment_id],
+                    value.artifact_id,
+                    value.parent_take_id,
+                    value.kind,
+                    value.status,
+                    value.settings_hash,
+                    value.duration_ms,
+                    value.is_active,
+                    value.revision,
+                    value.generation_run_id,
+                )
                 for value in session.scalars(
-                    select(AudioTake).where(AudioTake.generation_segment_id.in_(ordinals))
+                    select(AudioTake)
+                    .where(AudioTake.generation_segment_id.in_(ordinals))
                     .order_by(text("audio_takes.rowid"))
                 )
             ]
             outcome["segments"] = {
                 ordinals[row.id]: (row.status, row.removed)
-                for row in session.scalars(select(GenerationSegment).where(
-                    GenerationSegment.plan_revision_id == revision_id))
+                for row in session.scalars(
+                    select(GenerationSegment).where(
+                        GenerationSegment.plan_revision_id == revision_id
+                    )
+                )
             }
             if not keep:
                 raise _Rollback
@@ -1431,8 +1540,8 @@ def _reconcile_outcome(case, reconcile, revision_id, *, keep=False):
 
 @pytest.mark.usefixtures("host_execution_actor")
 def test_reconcile_copies_the_same_takes_as_the_full_scan(case, monkeypatch):
-    from pandrator.web import generation_edit_audio
-    from pandrator.web.generation_edit_audio import inherit_edit_copy_audio
+    from pandrator.web.plans import generation_edit_audio
+    from pandrator.web.plans.generation_edit_audio import inherit_edit_copy_audio
 
     revision_id = _build_edit_copy_with_two_ancestors(case)
     expected = _reconcile_outcome(case, _reference_inherit_edit_copy_audio, revision_id)
@@ -1453,8 +1562,8 @@ def test_reconcile_copies_the_same_takes_as_the_full_scan(case, monkeypatch):
 
 @pytest.mark.usefixtures("host_execution_actor")
 def test_a_reconcile_after_the_run_ended_keeps_its_pronunciation_setting(case):
-    from pandrator.web.generation_edit_audio import inherit_edit_copy_audio
-    from pandrator.web.pronunciations import PronunciationLibrary
+    from pandrator.web.plans.generation_edit_audio import inherit_edit_copy_audio
+    from pandrator.web.voices.pronunciations import PronunciationLibrary
 
     revision_id = _build_edit_copy_with_two_ancestors(case)
     with case.database.immediate_session() as session:
@@ -1476,7 +1585,7 @@ def test_a_reconcile_after_the_run_ended_keeps_its_pronunciation_setting(case):
 
 @pytest.mark.usefixtures("host_execution_actor")
 def test_reconcile_candidate_query_avoids_the_global_status_index(case):
-    from pandrator.web.generation_edit_audio import inherit_edit_copy_audio
+    from pandrator.web.plans.generation_edit_audio import inherit_edit_copy_audio
 
     revision_id = _build_edit_copy_with_two_ancestors(case)
     captured = []
@@ -1493,7 +1602,7 @@ def test_reconcile_candidate_query_avoids_the_global_status_index(case):
     finally:
         event.remove(case.database.engine, "before_cursor_execute", capture_sql)
 
-    (statement, parameters), = captured
+    ((statement, parameters),) = captured
     with case.database.engine.connect() as connection:
         plan = connection.exec_driver_sql(f"EXPLAIN QUERY PLAN {statement}", parameters).all()
     details = [str(row[3]).upper() for row in plan]
@@ -1501,15 +1610,20 @@ def test_reconcile_candidate_query_avoids_the_global_status_index(case):
     # revision's segments instead. This holds on any SQLite version, with or without
     # statistics: comparing `status || ''` leaves no status index usable for the filter.
     # A full scan of the takes would cost the same, so it is rejected too.
-    assert not any("IX_AUDIO_TAKES_STATUS" in detail
-                   or "IDX_AUDIO_TAKES_ACTIVE_STATUS_SEGMENT_CREATED" in detail
-                   or detail.startswith(("SCAN AUDIO_TAKES", "SCAN TABLE AUDIO_TAKES"))
-                   for detail in details), details
+    assert not any(
+        "IX_AUDIO_TAKES_STATUS" in detail
+        or "IDX_AUDIO_TAKES_ACTIVE_STATUS_SEGMENT_CREATED" in detail
+        or detail.startswith(("SCAN AUDIO_TAKES", "SCAN TABLE AUDIO_TAKES"))
+        for detail in details
+    ), details
 
 
 @pytest.mark.usefixtures("host_execution_actor")
 def test_reconcile_with_nothing_to_copy_hydrates_no_segment_or_take(case):
-    from pandrator.web.generation_edit_audio import edit_copy_ancestors, inherit_edit_copy_audio
+    from pandrator.web.plans.generation_edit_audio import (
+        edit_copy_ancestors,
+        inherit_edit_copy_audio,
+    )
 
     revision_id = _build_edit_copy_with_two_ancestors(case, declined_targets=False)
     assert _reconcile_outcome(case, inherit_edit_copy_audio, revision_id, keep=True)["changed"] == 9
@@ -1549,7 +1663,7 @@ def test_resume_reports_every_kept_block_from_the_first_estimate(case):
     The kept blocks used to be counted as the loop reached them, so the first
     estimate divided by blocks the attempt had not synthesised yet.
     """
-    from pandrator.web import generation_progress
+    from pandrator.web.jobs import generation_progress
 
     created = case.client.post(
         "/api/v1/sessions",
@@ -1597,9 +1711,10 @@ def test_resume_reports_every_kept_block_from_the_first_estimate(case):
         return original_set_blocks(self, done, total, kept=kept)
 
     calls = []
-    with patch.object(
-        generation_progress.JobProgressState, "set_blocks", record_blocks
-    ), case._fake_tts(calls, [], batch_size=1) as handlers:
+    with (
+        patch.object(generation_progress.JobProgressState, "set_blocks", record_blocks),
+        case._fake_tts(calls, [], batch_size=1) as handlers,
+    ):
         result = case._run_job(
             handlers,
             {

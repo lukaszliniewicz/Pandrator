@@ -8,18 +8,18 @@ from pathlib import Path
 
 from sqlalchemy import event, func, select
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.models import (
     Artifact,
     OutcomePlan,
     OutcomePlanHistory,
     SessionSource,
     SourceAsset,
 )
-from pandrator.web.outcome_plans import OutcomePlanService
-from pandrator.web.settings_policy import RevisionConflict
+from pandrator.web.settings.outcome_plans import OutcomePlanService
+from pandrator.web.settings.settings_policy import RevisionConflict
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -33,9 +33,9 @@ class SessionSourcePathTests(unittest.TestCase):
             data_root=self.temporary.name, testing=True, bootstrap_tokens=bootstrap
         )
         self.client = self.app.test_client()
-        csrf = self.client.post(
-            "/api/v1/auth/bootstrap", json={"token": token}
-        ).get_json()["csrf_token"]
+        csrf = self.client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
+            "csrf_token"
+        ]
         response = self.client.post(
             "/api/v1/sessions",
             json={"name": "Source paths", "workflow_kind": "audiobook"},
@@ -46,9 +46,7 @@ class SessionSourcePathTests(unittest.TestCase):
         self.extension = self.app.extensions["pandrator"]
         self.path = Path(self.temporary.name) / "Zażółć źródło (1).txt"
         self.path.write_text("A managed source file.", encoding="utf-8")
-        artifact = ArtifactService(
-            self.extension["database"], self.extension["paths"]
-        ).register(
+        artifact = ArtifactService(self.extension["database"], self.extension["paths"]).register(
             self.path,
             kind="source",
             role="upload",
@@ -66,9 +64,7 @@ class SessionSourcePathTests(unittest.TestCase):
         self.temporary.cleanup()
 
     def source(self):
-        response = self.client.get(
-            f"/api/v1/sessions/{self.session_id}/sources"
-        )
+        response = self.client.get(f"/api/v1/sessions/{self.session_id}/sources")
         self.assertEqual(200, response.status_code, response.get_json())
         return response.get_json()["items"][0]
 
@@ -76,7 +72,10 @@ class SessionSourcePathTests(unittest.TestCase):
         path = Path(self.temporary.name) / name
         path.write_text(name, encoding="utf-8")
         return ArtifactService(self.extension["database"], self.extension["paths"]).register(
-            path, kind="txt", role="upload", session_id=self.session_id,
+            path,
+            kind="txt",
+            role="upload",
+            session_id=self.session_id,
         )
 
     def _new_asset(self, name):
@@ -91,7 +90,9 @@ class SessionSourcePathTests(unittest.TestCase):
         results = {}
 
         def before_write(_connection, _cursor, statement, _parameters, _context, _many):
-            if threading.current_thread().name == "lifecycle-first" and statement.startswith(statement_prefix):
+            if threading.current_thread().name == "lifecycle-first" and statement.startswith(
+                statement_prefix
+            ):
                 first_writing.set()
                 if not second_started.wait(30):
                     raise AssertionError("The competing writer did not start.")
@@ -113,14 +114,18 @@ class SessionSourcePathTests(unittest.TestCase):
                     second_finished.set()
 
         first = threading.Thread(target=run, args=("first", first_action), name="lifecycle-first")
-        second = threading.Thread(target=run, args=("second", second_action), name="lifecycle-second")
+        second = threading.Thread(
+            target=run, args=("second", second_action), name="lifecycle-second"
+        )
         event.listen(database.engine, "before_cursor_execute", before_write)
         try:
             first.start()
             second.start()
             first.join(30)
             second.join(30)
-            self.assertFalse(first.is_alive() or second.is_alive(), "Lifecycle writers did not finish.")
+            self.assertFalse(
+                first.is_alive() or second.is_alive(), "Lifecycle writers did not finish."
+            )
         finally:
             event.remove(database.engine, "before_cursor_execute", before_write)
         self.assertTrue(first_writing.is_set())
@@ -141,9 +146,13 @@ class SessionSourcePathTests(unittest.TestCase):
         self.assertIsInstance(results["second"], RevisionConflict)
         self.assertEqual(first, service.get(self.session_id)["value"])
         with self.extension["database"].session() as session:
-            history = list(session.scalars(select(OutcomePlanHistory).where(
-                OutcomePlanHistory.session_id == self.session_id,
-            )))
+            history = list(
+                session.scalars(
+                    select(OutcomePlanHistory).where(
+                        OutcomePlanHistory.session_id == self.session_id,
+                    )
+                )
+            )
             self.assertEqual(1, len(history))
             self.assertEqual(initial["value"], history[0].value_json)
 
@@ -190,9 +199,16 @@ class SessionSourcePathTests(unittest.TestCase):
         self.assertIsInstance(results["second"], SourceAsset)
         self.assertEqual(results["first"].id, results["second"].id)
         with self.extension["database"].session() as session:
-            self.assertEqual(1, session.scalar(select(func.count()).select_from(SourceAsset).where(
-                SourceAsset.artifact_id == artifact.id,
-            )))
+            self.assertEqual(
+                1,
+                session.scalar(
+                    select(func.count())
+                    .select_from(SourceAsset)
+                    .where(
+                        SourceAsset.artifact_id == artifact.id,
+                    )
+                ),
+            )
 
     def test_competing_source_attachments_leave_one_current_primary(self):
         first, second = self._new_asset("first.txt"), self._new_asset("second.txt")
@@ -204,7 +220,11 @@ class SessionSourcePathTests(unittest.TestCase):
         )
         self.assertIsInstance(results["first"], dict)
         self.assertIsInstance(results["second"], dict)
-        current = [item for item in service.list(session_id=self.session_id) if item["attachment"]["is_current"]]
+        current = [
+            item
+            for item in service.list(session_id=self.session_id)
+            if item["attachment"]["is_current"]
+        ]
         self.assertEqual([second.id], [item["id"] for item in current])
         self.assertTrue(self.path.is_file())
 
@@ -241,15 +261,24 @@ class SessionSourcePathTests(unittest.TestCase):
         self.assertIsInstance(results["second"], ValueError)
         with self.extension["database"].session() as session:
             self.assertEqual("trashed", session.get(SourceAsset, asset.id).state)
-            self.assertEqual(0, session.scalar(select(func.count()).select_from(SessionSource).where(
-                SessionSource.source_asset_id == asset.id,
-            )))
+            self.assertEqual(
+                0,
+                session.scalar(
+                    select(func.count())
+                    .select_from(SessionSource)
+                    .where(
+                        SessionSource.source_asset_id == asset.id,
+                    )
+                ),
+            )
 
     def test_detach_and_reattach_preserve_the_new_current_attachment(self):
         service = self.extension["source_library"]
         other = self._new_asset("other.txt")
         service.attach(self.session_id, other.id)
-        old = next(item for item in service.list(session_id=self.session_id) if item["id"] == self.asset_id)["attachment"]
+        old = next(
+            item for item in service.list(session_id=self.session_id) if item["id"] == self.asset_id
+        )["attachment"]
         self.assertFalse(old["is_current"])
         results = self._compete(
             lambda: service.detach(self.session_id, old["id"], old["revision"]),
@@ -258,7 +287,11 @@ class SessionSourcePathTests(unittest.TestCase):
         )
         self.assertIsNone(results["first"])
         self.assertIsInstance(results["second"], dict)
-        current = [item for item in service.list(session_id=self.session_id) if item["attachment"]["is_current"]]
+        current = [
+            item
+            for item in service.list(session_id=self.session_id)
+            if item["attachment"]["is_current"]
+        ]
         self.assertEqual([self.asset_id], [item["id"] for item in current])
 
     def _assert_missing_subtitle_artifact_is_rejected(self, method):

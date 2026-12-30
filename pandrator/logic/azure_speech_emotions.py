@@ -23,9 +23,7 @@ _MODELS_BY_CASEFOLD = {model.casefold(): model for model in _MODELS}
 def canonical_azure_speech_model(model: str) -> str:
     """Return a current MAI model ID for an exact current or legacy selector."""
     normalized = str(model or "").strip().casefold()
-    return _MODELS_BY_CASEFOLD.get(
-        normalized, _LEGACY_MODEL_ALIASES.get(normalized, "")
-    )
+    return _MODELS_BY_CASEFOLD.get(normalized, _LEGACY_MODEL_ALIASES.get(normalized, ""))
 
 
 def canonical_azure_speech_voice(model: str, voice: str) -> str:
@@ -43,9 +41,7 @@ def canonical_azure_speech_voice(model: str, voice: str) -> str:
     return f"{row['voice_id']}:{canonical_model}"
 
 
-def azure_speech_emotion_profile(
-    model: str, voice: str = ""
-) -> dict[str, Any] | None:
+def azure_speech_emotion_profile(model: str, voice: str = "") -> dict[str, Any] | None:
     """Return literal documented style tags, narrowed to a selected voice."""
     if model not in _MODELS:
         return None
@@ -57,23 +53,18 @@ def azure_speech_emotion_profile(
             (
                 row
                 for row in rows
-                if canonical_voice
-                and f"{row['voice_id']}:{model}" == canonical_voice
+                if canonical_voice and f"{row['voice_id']}:{model}" == canonical_voice
             ),
             None,
         )
         tags = list(selected["supported_styles"]) if selected is not None else []
     else:
-        tags = sorted(
-            {style for row in rows for style in row["supported_styles"]}
-        )
+        tags = sorted({style for row in rows for style in row["supported_styles"]})
 
     return {"mode": "enum", "tags": tags, "voice_dependent": True}
 
 
-def normalize_azure_speech_emotion(
-    emotion: str, model: str, voice: str = ""
-) -> str | None:
+def normalize_azure_speech_emotion(emotion: str, model: str, voice: str = "") -> str | None:
     """Trim and case-fold a literal style; return None when it is unsupported."""
     normalized = str(emotion or "").strip().casefold()
     if not normalized:

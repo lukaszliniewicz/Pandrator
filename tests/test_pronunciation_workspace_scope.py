@@ -17,13 +17,13 @@ from sqlalchemy import select, update
 
 from pandrator.runtime import DataPaths
 from pandrator.web.accounts.identity import initial_personal_workspace
-from pandrator.web.database import Database, sqlite_url
-from pandrator.web.models import Project, PronunciationEntry, SessionRecord, Workspace, utcnow
+from pandrator.web.db.database import Database, sqlite_url
+from pandrator.web.db.models import Project, PronunciationEntry, SessionRecord, Workspace, utcnow
+from pandrator.web.ownership.pronunciation_identity import pronunciation_ownership
 from pandrator.web.projects.identity import create_session_project
-from pandrator.web.pronunciation_identity import pronunciation_ownership
-from pandrator.web.pronunciations import PronunciationLibrary
-from pandrator.web.session_purge import SessionPurgeService
-from pandrator.web.sessions import SessionService
+from pandrator.web.sessions.session_purge import SessionPurgeService
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.voices.pronunciations import PronunciationLibrary
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -311,7 +311,9 @@ def test_current_sql_rejects_a_retargeted_session_after_orm_preload(
     )
     # A session can only be retargeted on the genuine pre-immutability schema.
     config = Config()
-    config.set_main_option("script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations"))
+    config.set_main_option(
+        "script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations")
+    )
     config.set_main_option("sqlalchemy.url", sqlite_url(case.database.path))
     command.downgrade(config, "0075_mandatory_ownership")
     with case.database.immediate_session() as session:
@@ -334,7 +336,9 @@ def test_corrupt_stored_owner_is_not_projected_or_repaired(dictionary_case: Dict
     result = case.create("alpha", scoped=True)
     # Keep the legacy corrupt-row defense without bypassing the new scope guards.
     config = Config()
-    config.set_main_option("script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations"))
+    config.set_main_option(
+        "script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations")
+    )
     config.set_main_option("sqlalchemy.url", sqlite_url(case.database.path))
     command.downgrade(config, "0079_execution_scope_consistency")
     with case.database.immediate_session() as session:

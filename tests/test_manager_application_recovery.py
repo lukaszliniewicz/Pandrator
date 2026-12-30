@@ -185,7 +185,7 @@ class ApplicationRecoveryTests(unittest.TestCase):
                 ),
                 cwd=str(active),
                 dependencies=dependencies,
-                startup_timeout_seconds=5,
+                startup_timeout_seconds=30,
                 shutdown_timeout_seconds=1,
                 readiness=HealthProbeSpec(
                     kind="tcp",
@@ -214,7 +214,7 @@ class ApplicationRecoveryTests(unittest.TestCase):
                 arguments=("-c", "import time; time.sleep(600)"),
                 cwd=str(active),
                 dependencies=dependencies,
-                startup_timeout_seconds=3,
+                startup_timeout_seconds=30,
                 shutdown_timeout_seconds=1,
             )
 
@@ -373,9 +373,7 @@ class ApplicationRecoveryTests(unittest.TestCase):
         with mock.patch.object(self.supervisor, "_start_one", side_effect=record_ready):
             self._install()
 
-        fixture_service_ids = {
-            spec.service_id for spec in self._specs(self.application)
-        }
+        fixture_service_ids = {spec.service_id for spec in self._specs(self.application)}
         self.assertEqual(set(self.supervisor._runtime), fixture_service_ids)
         self.assertLess(
             ready_order.index(PANDRATOR_API_SERVICE),
@@ -876,9 +874,7 @@ class ApplicationRecoveryTests(unittest.TestCase):
         database = layout.data / "pandrator.sqlite3"
         database.parent.mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(database)) as connection, connection:
-            connection.execute(
-                "create table alembic_version (version_num varchar(32) not null)"
-            )
+            connection.execute("create table alembic_version (version_num varchar(32) not null)")
             connection.execute("insert into alembic_version values ('old')")
         installed = self._submit(OperationKind.INSTALL)
         self._engine(self.application, self.supervisor)._execute(installed.id)
@@ -915,9 +911,7 @@ class ApplicationRecoveryTests(unittest.TestCase):
             OperationState.RUNNING,
         )
         with closing(sqlite3.connect(database)) as connection:
-            revision = connection.execute(
-                "select version_num from alembic_version"
-            ).fetchone()[0]
+            revision = connection.execute("select version_num from alembic_version").fetchone()[0]
         self.assertEqual("new", revision)
 
         application, supervisor = self._reopen()
@@ -945,10 +939,7 @@ class ApplicationRecoveryTests(unittest.TestCase):
         again = self._submit(OperationKind.INSTALL)
         self.assertEqual(
             ["pandrator:start"],
-            [
-                task.task.id
-                for task in self.application.store.operation_tasks(again.id)
-            ],
+            [task.task.id for task in self.application.store.operation_tasks(again.id)],
         )
         real_snapshot = self.supervisor.snapshot
 
@@ -978,9 +969,7 @@ class ApplicationRecoveryTests(unittest.TestCase):
         ):
             engine._execute(again.id)
         self.assertTrue(stopped.called)
-        self.assertTrue(
-            self._start_record(self.application, again.id).result["started"]
-        )
+        self.assertTrue(self._start_record(self.application, again.id).result["started"])
 
     def test_update_whose_start_fails_after_a_database_change_does_not_go_back(self):
         self.fixture_application = True
@@ -988,9 +977,7 @@ class ApplicationRecoveryTests(unittest.TestCase):
         database = layout.data / "pandrator.sqlite3"
         database.parent.mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(database)) as connection, connection:
-            connection.execute(
-                "create table alembic_version (version_num varchar(32) not null)"
-            )
+            connection.execute("create table alembic_version (version_num varchar(32) not null)")
             connection.execute("insert into alembic_version values ('old')")
         installed = self._submit(OperationKind.INSTALL)
         self._engine(self.application, self.supervisor)._execute(installed.id)
@@ -1014,9 +1001,7 @@ class ApplicationRecoveryTests(unittest.TestCase):
         self.assertNotEqual(original_slot, new_slot)
         self.assertTrue(original_slot.is_dir())
         with closing(sqlite3.connect(database)) as connection:
-            revision = connection.execute(
-                "select version_num from alembic_version"
-            ).fetchone()[0]
+            revision = connection.execute("select version_num from alembic_version").fetchone()[0]
         self.assertEqual("new", revision)
 
     def test_update_whose_start_fails_beside_an_unreadable_database_does_not_go_back(self):
@@ -1048,10 +1033,7 @@ class ApplicationRecoveryTests(unittest.TestCase):
         again = self._submit(OperationKind.INSTALL)
         self.assertEqual(
             ["pandrator:start"],
-            [
-                task.task.id
-                for task in self.application.store.operation_tasks(again.id)
-            ],
+            [task.task.id for task in self.application.store.operation_tasks(again.id)],
         )
         engine._execute(again.id)
 

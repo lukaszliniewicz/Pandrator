@@ -13,11 +13,9 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from pandrator.runtime import DataPaths
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.bundles import SessionBundleService
-from pandrator.web.database import Database
-from pandrator.web.legacy_migration import import_legacy_data
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     Artifact,
     Project,
     ProjectFolder,
@@ -27,25 +25,28 @@ from pandrator.web.models import (
     TranslationProject,
     TranslationProjectBranch,
     UploadSessionRecord,
+    UsageEvent,
     User,
     Workspace,
     utcnow,
 )
-from pandrator.web.project_folders import (
+from pandrator.web.languages.translation_projects import (
+    create_branches_in_session,
+    create_project_in_session,
+    rename_project_in_session,
+)
+from pandrator.web.legacy_migration import import_legacy_data
+from pandrator.web.ownership.upload_identity import upload_ownership
+from pandrator.web.projects.project_folders import (
     create_project_folder,
     replace_folder_projects,
     set_session_project_folders,
     update_project_folder,
 )
-from pandrator.web.session_forks import SessionForkService
-from pandrator.web.session_purge import PurgeBlocked, SessionPurgeService
-from pandrator.web.sessions import SessionService
-from pandrator.web.translation_projects import (
-    create_branches_in_session,
-    create_project_in_session,
-    rename_project_in_session,
-)
-from pandrator.web.upload_identity import upload_ownership
+from pandrator.web.sessions.bundles import SessionBundleService
+from pandrator.web.sessions.session_forks import SessionForkService
+from pandrator.web.sessions.session_purge import PurgeBlocked, SessionPurgeService
+from pandrator.web.sessions.sessions import SessionService
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -343,7 +344,7 @@ def test_branch_purge_retains_checkpoint_used_by_a_surviving_branch(harness: Har
     assert _project_rows(harness) == before_preview
     with pytest.raises(IntegrityError):
         with harness.database.immediate_session() as db:
-            purge._preflight_delete(db, removed.id, set())
+            purge._delete_session_rows(db, removed.id)
     assert _project_rows(harness) == before_preview
     with pytest.raises(PurgeBlocked):
         purge.purge(removed.id, preview["revision"], preview["impact_token"])
@@ -398,12 +399,28 @@ def test_purge_preflight_checks_project_cleanup_before_removing_files(harness: H
     before_preview = _project_rows(harness)
     preview = purge.preview(record.id)
     assert not preview["can_purge"]
-    assert "delete_constraint:IntegrityError" in preview["blockers"]
+    assert "delete_constraint:upload_sessions.project_id" in preview["blockers"]
     assert _project_rows(harness) == before_preview
     with pytest.raises(PurgeBlocked):
         purge.purge(record.id, preview["revision"], preview["impact_token"])
     assert _project_rows(harness) == before_preview
     assert hashlib.sha256(path.read_bytes()).hexdigest() == source_hash
+    # What the project cost is kept, and with it the project: nothing waits for the upload.
+    with harness.database.immediate_session() as db:
+        project = db.get(Project, record.project_id)
+        assert project is not None
+        cost = UsageEvent(
+            workspace_id=project.workspace_id,
+            project_id=project.id,
+            provider_key="local",
+            model_id="stand-in",
+        )
+        db.add(cost)
+        db.flush()
+        cost_id = cost.id
+    assert purge.preview(record.id)["can_purge"]
+    with harness.database.immediate_session() as db:
+        db.delete(db.get_one(UsageEvent, cost_id))
     with harness.database.immediate_session() as db:
         assert db.get(SessionPurge, record.id) is None
         upload = db.get(UploadSessionRecord, upload_id)

@@ -12,9 +12,7 @@ from pandrator.logic.audio_evidence import (
 
 
 class AudioEvidenceTests(unittest.TestCase):
-    def _audio_file(
-        self, directory: str, suffix: str = ".wav", data: bytes = b"audio"
-    ) -> Path:
+    def _audio_file(self, directory: str, suffix: str = ".wav", data: bytes = b"audio") -> Path:
         path = Path(directory) / f"sample{suffix}"
         path.write_bytes(data)
         return path
@@ -64,9 +62,7 @@ class AudioEvidenceTests(unittest.TestCase):
             ],
             messages,
         )
-        self.assertFalse(
-            messages[0]["content"][1]["input_audio"]["data"].startswith("data:")
-        )
+        self.assertFalse(messages[0]["content"][1]["input_audio"]["data"].startswith("data:"))
 
     def test_mp3_format_and_provider_wire_mappings(self):
         cases = (
@@ -95,9 +91,9 @@ class AudioEvidenceTests(unittest.TestCase):
 
                     self.assertEqual(
                         "mp3",
-                        complete.call_args.kwargs["messages"][0]["content"][1][
-                            "input_audio"
-                        ]["format"],
+                        complete.call_args.kwargs["messages"][0]["content"][1]["input_audio"][
+                            "format"
+                        ],
                     )
                     self.assertEqual(
                         expected_mapping,
@@ -180,17 +176,13 @@ class AudioEvidenceTests(unittest.TestCase):
                         return_value=completion,
                     ):
                         if expected == "zero":
-                            with self.assertRaisesRegex(
-                                RuntimeError, "zero audio tokens"
-                            ):
-                                transcribe_audio_evidence(
-                                    path, "Prompt", "openai/model"
-                                )
+                            with self.assertRaisesRegex(RuntimeError, "zero audio tokens"):
+                                transcribe_audio_evidence(path, "Prompt", "openai/model")
                         else:
-                            result = transcribe_audio_evidence(
-                                path, "Prompt", "openai/model"
+                            result = transcribe_audio_evidence(path, "Prompt", "openai/model")
+                            self.assertEqual(
+                                expected, result.transport_metadata["audio_consumption"]
                             )
-                            self.assertEqual(expected, result.transport_metadata["audio_consumption"])
 
     def test_rejects_empty_provider_content(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -222,9 +214,7 @@ class AudioEvidenceTests(unittest.TestCase):
                 )
 
         metadata_text = repr(result.transport_metadata)
-        self.assertNotIn(
-            base64.b64encode(b"secret-audio").decode("ascii"), metadata_text
-        )
+        self.assertNotIn(base64.b64encode(b"secret-audio").decode("ascii"), metadata_text)
         self.assertNotIn("secret-model", metadata_text)
         self.assertNotIn("secret", metadata_text)
         self.assertEqual(

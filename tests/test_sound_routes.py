@@ -11,10 +11,10 @@ from sqlalchemy import func, select
 
 from pandrator.logic import audio_cpp_sfx
 from pandrator.logic.audio_cpp_generation_models import get_model as get_audio_cpp_generation_model
-from pandrator.web import audio_import_routes
 from pandrator.web.api import create_app
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import Artifact, Job, SoundVariant
+from pandrator.web.db.models import Artifact, Job, SoundVariant
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.voices import audio_import_routes
 
 
 @pytest.fixture(scope="session")
@@ -494,7 +494,8 @@ def test_music_admission_provenance_roundtrips_through_candidate_and_item_http_g
 def test_generation_replay_avoids_runtime_and_pinned_seed_reuses_candidate(case, monkeypatch):
     seeds = iter((123, 456))
     monkeypatch.setattr(
-        "pandrator.web.sound_generation_admission.secrets.randbits", lambda _bits: next(seeds)
+        "pandrator.web.sounds.sound_generation_admission.secrets.randbits",
+        lambda _bits: next(seeds),
     )
     identity = {
         "provider": "audio_cpp",
@@ -704,14 +705,16 @@ def test_sound_reads_do_not_hash_or_probe_managed_audio(case, monkeypatch):
     assert saved.status_code == 200, saved.get_json()
     item_id = saved.get_json()["item_id"]
     monkeypatch.setattr(
-        "pandrator.web.audio_imports.probe_audio_stream",
+        "pandrator.web.voices.audio_imports.probe_audio_stream",
         lambda *_: pytest.fail("read probed audio"),
     )
     monkeypatch.setattr(
-        "pandrator.web.audio_imports._copy_and_hash", lambda *_: pytest.fail("read hashed audio")
+        "pandrator.web.voices.audio_imports._copy_and_hash",
+        lambda *_: pytest.fail("read hashed audio"),
     )
     monkeypatch.setattr(
-        "pandrator.web.artifacts.sha256_file", lambda *_: pytest.fail("read hashed artifact")
+        "pandrator.web.artifacts.artifacts.sha256_file",
+        lambda *_: pytest.fail("read hashed artifact"),
     )
     client, headers = case["client"], case["headers"]("read")
     assert client.get("/api/v1/sounds", headers=headers).status_code == 200

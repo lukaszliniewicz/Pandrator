@@ -39,24 +39,48 @@ def _change(segment_id: str = "segment-1", **extra: Any) -> dict[str, Any]:
 
 
 @pytest.mark.parametrize("mode", ["standard", "structured"])
-@pytest.mark.parametrize("tool,method,arguments,payload", [
-    ("pandrator_preview_session_deletion", "admit_session_purge_inspection",
-     {"session_id": "session-1", "idempotency_key": "native-purge-inspection"},
-     {"job_id": "job-1", "status": "queued"}),
-    ("pandrator_preview_speech_selection_batch", "preview_speech_selection_batch",
-     {"session_id": "session-1", "changes": [_change(speaker="narrator")]},
-     {"preview_revision": "a" * 64, "affected_segment_ids": ["segment-1"]}),
-    ("pandrator_apply_speech_selection_batch", "apply_speech_selection_batch",
-     {"session_id": "session-1", "changes": [_change(speaker="narrator")],
-      "expected_preview_revision": "a" * 64, "idempotency_key": "native-batch"},
-     {"affected_segment_ids": ["segment-1"], "performance_plan": {"id": "plan-1"}}),
-    ("pandrator_create_comparison_export", "create_comparison_export",
-     {"session_id": "session-1", "generation_run_ids": ["run-1", "run-2"],
-      "segment_ids": ["segment-1"], "idempotency_key": "native-comparison"},
-     {"job_id": "job-1", "status": "queued"}),
-])
-def test_native_sdk_new_tools_use_one_structured_body(tmp_path, mode, tool, method,
-                                                     arguments, payload):
+@pytest.mark.parametrize(
+    "tool,method,arguments,payload",
+    [
+        (
+            "pandrator_preview_session_deletion",
+            "admit_session_purge_inspection",
+            {"session_id": "session-1", "idempotency_key": "native-purge-inspection"},
+            {"job_id": "job-1", "status": "queued"},
+        ),
+        (
+            "pandrator_preview_speech_selection_batch",
+            "preview_speech_selection_batch",
+            {"session_id": "session-1", "changes": [_change(speaker="narrator")]},
+            {"preview_revision": "a" * 64, "affected_segment_ids": ["segment-1"]},
+        ),
+        (
+            "pandrator_apply_speech_selection_batch",
+            "apply_speech_selection_batch",
+            {
+                "session_id": "session-1",
+                "changes": [_change(speaker="narrator")],
+                "expected_preview_revision": "a" * 64,
+                "idempotency_key": "native-batch",
+            },
+            {"affected_segment_ids": ["segment-1"], "performance_plan": {"id": "plan-1"}},
+        ),
+        (
+            "pandrator_create_comparison_export",
+            "create_comparison_export",
+            {
+                "session_id": "session-1",
+                "generation_run_ids": ["run-1", "run-2"],
+                "segment_ids": ["segment-1"],
+                "idempotency_key": "native-comparison",
+            },
+            {"job_id": "job-1", "status": "queued"},
+        ),
+    ],
+)
+def test_native_sdk_new_tools_use_one_structured_body(
+    tmp_path, mode, tool, method, arguments, payload
+):
     runtime, _, application = fixture_runtime(tmp_path)
     getattr(application, method).return_value = payload
 
@@ -67,15 +91,23 @@ def test_native_sdk_new_tools_use_one_structured_body(tmp_path, mode, tool, meth
     result = asyncio.run(invoke())
     assert not result.is_error, result
     structured = result.structured_content
-    assert structured["result"] == {**payload,
-                                    **({"idempotency_key": arguments["idempotency_key"]}
-                                       if tool == "pandrator_preview_session_deletion" else {})}
+    assert structured["result"] == {
+        **payload,
+        **(
+            {"idempotency_key": arguments["idempotency_key"]}
+            if tool == "pandrator_preview_session_deletion"
+            else {}
+        ),
+    }
     block = next(item for item in result.content if isinstance(item, TextContent))
     text = json.loads(block.text)
     if mode == "structured":
-        assert text == {"schema_version": "1", "request_id": structured["request_id"],
-                        "data": "structuredContent",
-                        **({"status": payload["status"]} if payload.get("status") else {})}
+        assert text == {
+            "schema_version": "1",
+            "request_id": structured["request_id"],
+            "data": "structuredContent",
+            **({"status": payload["status"]} if payload.get("status") else {}),
+        }
         assert len(block.text.encode("utf-8")) < 180
     else:
         assert text == structured
@@ -188,7 +220,10 @@ def test_comparison_export_input_validates_canonical_and_convenience_forms() -> 
         {"generation_run_ids": ["run-a", "run-a"], "segment_ids": ["segment-1"]},
         {"generation_run_ids": ["run-a", "run-b"], "segment_ids": ["segment-1", "segment-1"]},
         {"clips": [], "generation_run_ids": ["run-a", "run-b"], "segment_ids": ["segment-1"]},
-        {"clips": [{"generation_run_id": "run-a", "segment_id": "segment-1"}], "segment_ids": ["segment-1"]},
+        {
+            "clips": [{"generation_run_id": "run-a", "segment_id": "segment-1"}],
+            "segment_ids": ["segment-1"],
+        },
         {"generation_run_ids": ["run-a", "run-b"], "segment_ids": ["segment-1"], "gap_ms": 10_001},
     ],
 )
@@ -223,7 +258,8 @@ def test_application_editor_client_uses_exact_encoded_paths_and_read_semantics()
 
     client.preview_speech_selection_batch("session/a", body=body)
     client.apply_speech_selection_batch(
-        "session/a", body={**body, "expected_preview_revision": "a" * 64},
+        "session/a",
+        body={**body, "expected_preview_revision": "a" * 64},
         idempotency_key="selection-key-1",
     )
     client.create_comparison_export(
@@ -314,9 +350,7 @@ def _tool_harness():
         return {
             "result": outcome.result,
             "work": outcome.work.model_dump(mode="json") if outcome.work else None,
-            "next_actions": [
-                action.model_dump(mode="json") for action in outcome.next_actions
-            ],
+            "next_actions": [action.model_dump(mode="json") for action in outcome.next_actions],
         }
 
     def response(envelope, response_mode):
@@ -324,8 +358,12 @@ def _tool_harness():
         return {"response_mode": response_mode, "envelope": envelope}
 
     register_speech_editor_tools(
-        server, runtime, validated_call, response,
-        read_only="read-only", write_action="write",
+        server,
+        runtime,
+        validated_call,
+        response,
+        read_only="read-only",
+        write_action="write",
     )
     register_comparison_export_tools(
         server, runtime, validated_call, response, execute_action="execute"
@@ -342,9 +380,7 @@ def test_registered_speech_tools_preserve_body_and_offer_targeted_actions() -> N
         _change("segment-2", start=8, end=10),
     ]
 
-    preview = preview_tool(
-        session_id="session-1", changes=changes, response_mode="structured"
-    )
+    preview = preview_tool(session_id="session-1", changes=changes, response_mode="structured")
     assert len(application.calls) == 1
     assert application.calls[0] == (
         "preview",
@@ -388,9 +424,7 @@ def test_registered_speech_tools_preserve_body_and_offer_targeted_actions() -> N
     assert "session_id" not in applied_request["body"]
     assert "idempotency_key" not in applied_request["body"]
     assert applied_request["body"]["changes"][0]["voice"] is None
-    assert applied_request["body"]["changes"][0]["delivery"] == {
-        "emotion": None, "pace": "brisk"
-    }
+    assert applied_request["body"]["changes"][0]["delivery"] == {"emotion": None, "pace": "brisk"}
     generation = apply["envelope"]["next_actions"][0]
     assert generation["tool"] == "pandrator_regenerate_segments"
     assert generation["arguments"]["segment_ids"] == ["segment-2", "segment-1"]
@@ -423,10 +457,26 @@ def test_registered_comparison_tool_expands_order_and_returns_work_once() -> Non
             "session_id": "session-1",
             "body": {
                 "clips": [
-                    {"generation_run_id": "run-a", "segment_id": "segment-1", "audio_version_side": "after"},
-                    {"generation_run_id": "run-a", "segment_id": "segment-2", "audio_version_side": "after"},
-                    {"generation_run_id": "run-b", "segment_id": "segment-1", "audio_version_side": "after"},
-                    {"generation_run_id": "run-b", "segment_id": "segment-2", "audio_version_side": "after"},
+                    {
+                        "generation_run_id": "run-a",
+                        "segment_id": "segment-1",
+                        "audio_version_side": "after",
+                    },
+                    {
+                        "generation_run_id": "run-a",
+                        "segment_id": "segment-2",
+                        "audio_version_side": "after",
+                    },
+                    {
+                        "generation_run_id": "run-b",
+                        "segment_id": "segment-1",
+                        "audio_version_side": "after",
+                    },
+                    {
+                        "generation_run_id": "run-b",
+                        "segment_id": "segment-2",
+                        "audio_version_side": "after",
+                    },
                 ],
                 "gap_ms": 350,
                 "output_format": "wav",

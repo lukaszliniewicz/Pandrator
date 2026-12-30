@@ -60,12 +60,8 @@ class DubbingSettingsTests(unittest.TestCase):
             providers,
         )
 
-        self.assertEqual(
-            migrated["translation_model"], "custom:local-openai/local-model"
-        )
-        self.assertEqual(
-            migrated["correction_model"], "custom:local-openai/local-model"
-        )
+        self.assertEqual(migrated["translation_model"], "custom:local-openai/local-model")
+        self.assertEqual(migrated["correction_model"], "custom:local-openai/local-model")
 
     def test_deepl_translation_keeps_correction_on_global_default(self):
         migrated = settings.migrate_dubbing_payload(
@@ -146,9 +142,7 @@ class DubbingSettingsTests(unittest.TestCase):
         translation = llm_config.resolve_dubbing_llm_settings(base, stage="translation")
 
         self.assertEqual(correction.model_name, "default")
-        self.assertEqual(
-            correction.llm_settings["default_model"], "openai/gpt-5.4-mini"
-        )
+        self.assertEqual(correction.llm_settings["default_model"], "openai/gpt-5.4-mini")
         self.assertEqual(translation.model_name, "gemini/gemini-3-flash-preview")
 
 

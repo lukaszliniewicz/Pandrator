@@ -283,7 +283,3 @@ class ExecuteWorkflowPlanInput(ToolInput):
         max_length=20,
     )
     idempotency_key: IdempotencyKey
-
-
-# Compatibility for integrations that imported the Phase-1 placeholder.
-RunWorkflowInput = ExecuteWorkflowPlanInput

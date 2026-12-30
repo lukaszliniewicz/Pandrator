@@ -74,7 +74,7 @@ def pytest_runtest_setup(item: pytest.Item) -> None:
     module or class are copies too. A test marked ``fresh_database`` builds
     its own, and so does every test with PANDRATOR_TEST_FRESH_DATABASES=1.
     """
-    module = sys.modules.get("pandrator.web.database")
+    module = sys.modules.get("pandrator.web.db.database")
     if module is None:
         return
     fresh = (
@@ -135,7 +135,9 @@ def _room_for_the_manager(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
-def home_without_models(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+def home_without_models(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """CrispASR's own cache may hold models on the computer that runs the tests."""
     home = tmp_path_factory.mktemp("home")
     monkeypatch.setattr(Path, "home", classmethod(lambda _cls: home))

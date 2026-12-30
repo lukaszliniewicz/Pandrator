@@ -35,7 +35,11 @@ def _cue(index: int) -> dict:
         "text": f"Spoken line number {index}.",
         "words": [
             {"text": "Spoken", "start_ms": index * 1_000, "end_ms": index * 1_000 + 300},
-            {"text": f"line{index}", "start_ms": index * 1_000 + 300, "end_ms": index * 1_000 + 900},
+            {
+                "text": f"line{index}",
+                "start_ms": index * 1_000 + 300,
+                "end_ms": index * 1_000 + 900,
+            },
         ],
     }
 
@@ -51,7 +55,11 @@ def _media_edit_state(cue_count: int, range_count: int) -> dict:
             "evidence": {"alignment_coverage": 1.0},
             "instructions": "Remove housekeeping.",
             "keep_ranges": [
-                {"id": f"keep-{index:06d}", "start_ms": index * 1_000, "end_ms": index * 1_000 + 400}
+                {
+                    "id": f"keep-{index:06d}",
+                    "start_ms": index * 1_000,
+                    "end_ms": index * 1_000 + 400,
+                }
                 for index in range(range_count)
             ],
             "timing_diagnostics": {"cue_count": cue_count},
@@ -85,7 +93,9 @@ class _Application:
         self.calls.append(("plan", kwargs))
         return self.plan
 
-    def execute_workflow_plan(self, plan_id, *, plan_digest, accepted_confirmations, idempotency_key):
+    def execute_workflow_plan(
+        self, plan_id, *, plan_digest, accepted_confirmations, idempotency_key
+    ):
         self.calls.append(
             ("execute", (plan_id, plan_digest, list(accepted_confirmations), idempotency_key))
         )
@@ -163,7 +173,11 @@ class _Application:
                         "settings": {"tts": {"effective": {"voice": "B"}}},
                         "readiness": {
                             "translation": {"status": "completed", "reasons": [], "progress": 1.0},
-                            "review": {"status": "completed", "reasons": [], "artifact_id": "artifact-de"},
+                            "review": {
+                                "status": "completed",
+                                "reasons": [],
+                                "artifact_id": "artifact-de",
+                            },
                             "speech_plan": {
                                 "status": "completed",
                                 "reasons": [],
@@ -223,9 +237,7 @@ class MediaEditSummaryTests(unittest.TestCase):
     def test_get_summary_keeps_counts_and_says_what_it_left_out(self):
         from pandrator_mcp.schemas.media_edit import GetMediaEditArguments
 
-        summary = get_media_edit(
-            self.runtime, GetMediaEditArguments(session_id="session-1")
-        )
+        summary = get_media_edit(self.runtime, GetMediaEditArguments(session_id="session-1"))
 
         self.assertEqual("summary", summary["view"])
         self.assertEqual(300, summary["plan"]["cue_count"])
@@ -291,8 +303,8 @@ class MediaEditClaimTests(unittest.TestCase):
         self.assertNotIn("words", projected["batch"]["cues"][0])
 
     def test_backend_claim_evidence_omits_word_arrays(self):
-        from pandrator.web.media_edit_dispatch import MediaEditDispatchRunService
-        from pandrator.web.models import MediaEditPlanRevision
+        from pandrator.web.db.models import MediaEditPlanRevision
+        from pandrator.web.dispatch.media_edit_dispatch import MediaEditDispatchRunService
 
         row = MediaEditPlanRevision(
             plan_id="plan-1",
@@ -368,9 +380,39 @@ class RevisionReceiptSummaryTests(unittest.TestCase):
         )
 
         self.assertEqual(10, len(outcome.result["lineage"]))
-        self.assertEqual(
-            ["segment-10-left", "segment-10-right"], outcome.result["segment_ids"]
+        self.assertEqual(["segment-10-left", "segment-10-right"], outcome.result["segment_ids"])
+
+    def test_compact_server_receipt_is_passed_through_with_changed_entries(self):
+        compact = {
+            "id": "plan-1",
+            "plan_revision_id": "revision-4",
+            "changed_entries": {"segment-10": ["segment-10-left", "segment-10-right"]},
+            "changed_entry_count": 1,
+            "unchanged_count": 9,
+            "segment_count": 11,
+            "affected_segment_ids": ["segment-10-left", "segment-10-right"],
+            "operation_json": {"action": "split"},
+            "review_required": {"performance": False, "changed_audio": 2},
+        }
+        self.application.revise_generation_plan_topology = lambda *_args, **_kwargs: compact
+        outcome = revise_speech_block_plan(
+            self.runtime,
+            ReviseSpeechBlockPlanInput(
+                session_id="session-1",
+                expected_revision_id="revision-3",
+                action="split",
+                segment_id="segment-10",
+                cursor=4,
+                text_layer="display",
+                idempotency_key="topology:compact:split",
+            ),
         )
+        receipt = outcome.result
+        self.assertEqual(compact["changed_entries"], receipt["changed_entries"])
+        self.assertEqual(1, receipt["changed_entry_count"])
+        self.assertEqual("summary", receipt["view"])
+        self.assertNotIn("lineage", receipt)
+        self.assertNotIn("unchanged_segment_ids", receipt)
 
     def test_batch_receipt_keeps_named_result_references(self):
         outcome = revise_speech_block_plan_batch(
@@ -442,9 +484,7 @@ class WorkflowPlanSummaryTests(unittest.TestCase):
         self.assertEqual("a" * 64, plan["plan_digest"])
         self.assertEqual("plan-1", plan["plan_id"])
         self.assertNotIn("resolved_snapshot", plan["settings"])
-        self.assertEqual(
-            {"export_mode": {"effective": "subtitles"}}, plan["settings"]["effective"]
-        )
+        self.assertEqual({"export_mode": {"effective": "subtitles"}}, plan["settings"]["effective"])
         self.assertEqual(1, len(plan["ordered_steps"]))
         self.assertEqual(["provider"], plan["required_confirmations"])
         self.assertEqual("2026-11-18T12:00:00+00:00", plan["expires_at"])
@@ -458,30 +498,22 @@ class WorkflowPlanSummaryTests(unittest.TestCase):
             ["run-3", "run-2"],
             [item["generation_run_id"] for item in plan["export_audio"]["candidates"]],
         )
-        self.assertEqual(
-            "pandrator_execute_workflow_plan", outcome.next_actions[0].tool
-        )
+        self.assertEqual("pandrator_execute_workflow_plan", outcome.next_actions[0].tool)
 
     def test_plan_export_variant_passes_export_audio_through(self):
         for view in ("summary", "full"):
             with self.subTest(view=view):
                 outcome = plan_export_variant(
                     self.runtime,
-                    PlanExportVariantInput(
-                        session_id="session-1", export_mode="audio", view=view
-                    ),
+                    PlanExportVariantInput(session_id="session-1", export_mode="audio", view=view),
                 )
                 self.assertEqual("ambiguous", outcome.result["export_audio"]["status"])
-                self.assertEqual(
-                    2, len(outcome.result["export_audio"]["candidates"])
-                )
+                self.assertEqual(2, len(outcome.result["export_audio"]["candidates"]))
 
     def test_full_view_keeps_the_snapshot(self):
         outcome = plan_export_variant(
             self.runtime,
-            PlanExportVariantInput(
-                session_id="session-1", export_mode="subtitles", view="full"
-            ),
+            PlanExportVariantInput(session_id="session-1", export_mode="subtitles", view="full"),
         )
         self.assertIn("resolved_snapshot", outcome.result["settings"])
         self.assertEqual("a" * 64, outcome.next_actions[0].arguments["plan_digest"])

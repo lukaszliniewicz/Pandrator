@@ -7,11 +7,11 @@ from copy import deepcopy
 import pytest
 from sqlalchemy import select
 
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database
-from pandrator.web.models import Artifact, SessionStageSelection
-from pandrator.web.outcome_plans import OutcomePlanService
-from pandrator.web.sessions import SessionService
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import Artifact, SessionStageSelection
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.settings.outcome_plans import OutcomePlanService
 from tests.web_test_support import prepare_web_test_data_root
 
 

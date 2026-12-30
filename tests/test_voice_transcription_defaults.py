@@ -8,14 +8,14 @@ from unittest import mock
 from uuid import uuid4
 
 from pandrator.logic.dubbing.crispasr import CrispASRTranscriptionResult
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.execution_actor import HostActor, execution_actor_scope
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.models import Artifact, Voice, VoiceSample
-from pandrator.web.sessions import SessionService
-from pandrator.web.voice_library import resolve_voice_sample_transcription_settings
-from pandrator.web.workflow_handlers import WorkflowHandlers
+from pandrator.web.db.models import Artifact, Voice, VoiceSample
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.voices.voice_library import resolve_voice_sample_transcription_settings
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -41,9 +41,9 @@ class VoiceTranscriptionDefaultTests(unittest.TestCase):
             bootstrap_tokens=bootstrap,
         )
         self.client = self.app.test_client()
-        self.csrf = self.client.post(
-            "/api/v1/auth/bootstrap", json={"token": token}
-        ).get_json()["csrf_token"]
+        self.csrf = self.client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
+            "csrf_token"
+        ]
 
     def tearDown(self):
         self.app.extensions["pandrator"]["database"].dispose()
@@ -203,11 +203,32 @@ class VoiceTranscriptionDefaultTests(unittest.TestCase):
         srt = paths.voices / "routing-fixture.srt"
         words = paths.voices / "routing-fixture.json"
         srt.write_text("1\n00:00:00,000 --> 00:00:01,000\nCześć\n", encoding="utf-8")
-        routing = {"requested_engine": "auto", "requested_language": "auto", "resolved_language": "pl", "language_source": "detected", "engine": "parakeet"}
-        words.write_text(json.dumps({
-            "schema": "pandrator.transcript.v1", "language": "pl", "metadata": {"stt_routing": routing},
-            "segments": [{"id": "1", "start_ms": 0, "end_ms": 1000, "text": "Cześć", "words": [{"text": "Cześć", "start_ms": 0, "end_ms": 1000}]}],
-        }), encoding="utf-8")
+        routing = {
+            "requested_engine": "auto",
+            "requested_language": "auto",
+            "resolved_language": "pl",
+            "language_source": "detected",
+            "engine": "parakeet",
+        }
+        words.write_text(
+            json.dumps(
+                {
+                    "schema": "pandrator.transcript.v1",
+                    "language": "pl",
+                    "metadata": {"stt_routing": routing},
+                    "segments": [
+                        {
+                            "id": "1",
+                            "start_ms": 0,
+                            "end_ms": 1000,
+                            "text": "Cześć",
+                            "words": [{"text": "Cześć", "start_ms": 0, "end_ms": 1000}],
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
         return CrispASRTranscriptionResult(str(srt), str(words), "parakeet", "cpu", "pl", routing)
 
     @execution_actor_scope(HostActor("pandrator-cli"))
@@ -216,10 +237,30 @@ class VoiceTranscriptionDefaultTests(unittest.TestCase):
         extension = self.app.extensions["pandrator"]
         handler = WorkflowHandlers(extension["database"], extension["paths"])
         result_stub = self._transcription_result()
-        requested = {"stt_engine": "auto", "stt_language": "auto", "provider_configs": [{"id": "fixture", "api_key": "routing-test-secret"}]}
-        expected_snapshot = {"stt_engine": "auto", "stt_language": "auto", "provider_configs": [{"id": "fixture"}]}
-        with mock.patch("pandrator.logic.dubbing.transcription.transcribe_source_file_with_metadata", return_value=result_stub):
-            result = handler.transcribe_voice({"voice_id": voice.id, "sample_id": sample.id, "sample_artifact_id": sample.artifact_id, "settings": requested}, lambda *_args: None, threading.Event())
+        requested = {
+            "stt_engine": "auto",
+            "stt_language": "auto",
+            "provider_configs": [{"id": "fixture", "api_key": "routing-test-secret"}],
+        }
+        expected_snapshot = {
+            "stt_engine": "auto",
+            "stt_language": "auto",
+            "provider_configs": [{"id": "fixture"}],
+        }
+        with mock.patch(
+            "pandrator.logic.dubbing.transcription.transcribe_source_file_with_metadata",
+            return_value=result_stub,
+        ):
+            result = handler.transcribe_voice(
+                {
+                    "voice_id": voice.id,
+                    "sample_id": sample.id,
+                    "sample_artifact_id": sample.artifact_id,
+                    "settings": requested,
+                },
+                lambda *_args: None,
+                threading.Event(),
+            )
         with extension["database"].session() as session:
             for key in ("artifact_id", "word_timestamps_artifact_id"):
                 artifact = session.get(Artifact, result[key])
@@ -240,18 +281,37 @@ class VoiceTranscriptionDefaultTests(unittest.TestCase):
         source_path = extension["paths"].sessions / record.storage_key / "source.wav"
         source_path.parent.mkdir(exist_ok=True)
         source_path.write_bytes(silent_wav())
-        source = extension["artifacts"].register(source_path, kind="audio", role="uploaded_media", session_id=record.id)
-        requested = {"stt_engine": "auto", "stt_language": "auto", "provider_configs": [{"id": "fixture", "api_key": "routing-test-secret"}]}
-        expected_snapshot = {"stt_engine": "auto", "stt_language": "auto", "provider_configs": [{"id": "fixture"}]}
+        source = extension["artifacts"].register(
+            source_path, kind="audio", role="uploaded_media", session_id=record.id
+        )
+        requested = {
+            "stt_engine": "auto",
+            "stt_language": "auto",
+            "provider_configs": [{"id": "fixture", "api_key": "routing-test-secret"}],
+        }
+        expected_snapshot = {
+            "stt_engine": "auto",
+            "stt_language": "auto",
+            "provider_configs": [{"id": "fixture"}],
+        }
         result_stub = self._transcription_result()
         with (
-            mock.patch("pandrator.logic.dubbing.transcription.transcribe_source_file_with_metadata", return_value=result_stub),
-            mock.patch.object(handler, "_current_media_edit_transcript", return_value=None),
-            mock.patch.object(handler, "_store_srt_document", return_value=("document", "revision")) as store,
-            mock.patch.object(handler, "_store_timed_words", return_value=1),
-            mock.patch.object(handler, "_subtitle_speaker_map", return_value={}),
+            mock.patch(
+                "pandrator.logic.dubbing.transcription.transcribe_source_file_with_metadata",
+                return_value=result_stub,
+            ),
+            mock.patch.object(handler.transcription, "_attached_captions", return_value=None),
+            mock.patch.object(
+                handler.subtitles, "store_srt_document", return_value=("document", "revision")
+            ) as store,
+            mock.patch.object(handler.subtitles, "store_timed_words", return_value=1),
+            mock.patch.object(handler.subtitles, "speaker_map", return_value={}),
         ):
-            result = handler.transcribe({"session_id": record.id, "source_artifact_id": source.id, "settings": requested}, lambda *_args: None, threading.Event())
+            result = handler.transcribe(
+                {"session_id": record.id, "source_artifact_id": source.id, "settings": requested},
+                lambda *_args: None,
+                threading.Event(),
+            )
         self.assertEqual("pl", store.call_args.kwargs["language"])
         with extension["database"].session() as session:
             for key in ("artifact_id", "word_timestamps_artifact_id"):

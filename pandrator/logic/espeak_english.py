@@ -85,9 +85,7 @@ _DIVISIONS = (
     "Type|Class|Title|Stage|Level|Psalm|Sonnet|Letter|Lesson|Lecture|Day|Episode|Season|War|"
     "Schedule|Symphony|Sonata|Movement"
 )
-_DIVISION = re.compile(
-    rf"\b((?i:{_DIVISIONS}))(\s+)({_ROMAN})(?![\w’'])(?=(\.?))", re.ASCII
-)
+_DIVISION = re.compile(rf"\b((?i:{_DIVISIONS}))(\s+)({_ROMAN})(?![\w’'])(?=(\.?))", re.ASCII)
 _REGNAL = (
     "Albert|Alexander|Alfonso|Amenhotep|Baldwin|Benedict|Boniface|Carl|Casimir|Catherine|Charles|"
     "Christian|Clement|Constantine|Darius|David|Edward|Elizabeth|Eugene|Ferdinand|Francis|"
@@ -96,7 +94,9 @@ _REGNAL = (
     "Paul|Pedro|Peter|Philip|Pius|Ptolemy|Ramses|Rameses|Richard|Robert|Rudolf|Selim|Sigismund|"
     "Sixtus|Stephen|Thutmose|Umberto|Urban|Victor|Wilhelm|William|Xerxes"
 )
-_RULER = re.compile(rf"\b({_REGNAL})\s+({_ROMAN})(?![\w’'])(?!\.\s*[A-Z])|\b({_REGNAL})\s+({_ROMAN})(?=[’']s\b)")
+_RULER = re.compile(
+    rf"\b({_REGNAL})\s+({_ROMAN})(?![\w’'])(?!\.\s*[A-Z])|\b({_REGNAL})\s+({_ROMAN})(?=[’']s\b)"
+)
 _LONE_ROMAN = re.compile(rf"(?<![\w’'.])((?=[IVX]{{2}}){_ROMAN})(?![\w’'])")
 _DRIP = re.compile(
     r"[\s-]+(?:access|antibiotics?|bags?|cannulas?|catheters?|drips?|drugs?|fed|fluids?|infusions?|"
@@ -240,7 +240,9 @@ def _ruler(match: re.Match[str]) -> str:
     if name == "Malcolm" and numeral == "X":
         return match[0]  # Malcolm X is a name, not a regnal numeral.
     following = match.string[match.end() :]
-    if numeral == "I" and not re.match(r"[,;:.!?)]|\s*$|\s+of\b|\s+and\b|\s+was\b|\s+had\b|[’']s\b", following):
+    if numeral == "I" and not re.match(
+        r"[,;:.!?)]|\s*$|\s+of\b|\s+and\b|\s+was\b|\s+had\b|[’']s\b", following
+    ):
         return match[0]
     value = _roman_value(numeral)
     if value >= len(_ORDINALS):
@@ -269,7 +271,9 @@ def _letters(match: re.Match[str]) -> str:
 def _initial(match: re.Match[str]) -> str:
     letter, space, word = match.groups()
     before = match.string[: match.start()].rstrip()
-    if word in _SENTENCE_STARTS or (before and not re.search(r"(?:[A-Z][\w’'-]*|[.,;:!?“\"(—–-]|\b[a-z]{1,4})$", before)):
+    if word in _SENTENCE_STARTS or (
+        before and not re.search(r"(?:[A-Z][\w’'-]*|[.,;:!?“\"(—–-]|\b[a-z]{1,4})$", before)
+    ):
         return match[0]
     return f"{letter}{space}{word}"
 

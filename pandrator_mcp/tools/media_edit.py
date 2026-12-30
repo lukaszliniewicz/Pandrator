@@ -61,9 +61,7 @@ def _job_outcome(
     job_id = _job_id(job)
     requested_seconds = requested_wait_seconds(timeout_seconds)
     effective_seconds = effective_wait_seconds(runtime, requested_seconds)
-    result = (
-        application.wait_for_job(job_id, timeout_seconds=effective_seconds) if wait else job
-    )
+    result = application.wait_for_job(job_id, timeout_seconds=effective_seconds) if wait else job
     receipt = wait_receipt(
         requested=requested_seconds,
         effective=effective_seconds if wait else 0,
@@ -86,7 +84,9 @@ def _job_outcome(
     )
 
 
-def _plan_summary(plan: dict[str, Any], *, include_keep_ranges: bool) -> tuple[dict[str, Any], list[str]]:
+def _plan_summary(
+    plan: dict[str, Any], *, include_keep_ranges: bool
+) -> tuple[dict[str, Any], list[str]]:
     """Project one media-edit plan without the cue or word evidence arrays.
 
     Returns the projected plan and the dotted keys this projection left out, so
@@ -94,13 +94,18 @@ def _plan_summary(plan: dict[str, Any], *, include_keep_ranges: bool) -> tuple[d
     """
 
     omitted = [f"plan.{key}" for key in _SUMMARY_PLAN_OMISSIONS if key in plan]
-    summary = {key: value for key, value in plan.items() if key not in {*_SUMMARY_PLAN_OMISSIONS, "keep_ranges"}}
+    summary = {
+        key: value
+        for key, value in plan.items()
+        if key not in {*_SUMMARY_PLAN_OMISSIONS, "keep_ranges"}
+    }
     summary["cue_count"] = len(plan.get("cues") or [])
     ranges = plan.get("keep_ranges") or []
     summary["keep_range_count"] = len(ranges)
     summary["kept_duration_ms"] = sum(
         max(0, int(item.get("end_ms") or 0) - int(item.get("start_ms") or 0))
-        for item in ranges if isinstance(item, dict)
+        for item in ranges
+        if isinstance(item, dict)
     )
     if include_keep_ranges and len(ranges) <= _SUMMARY_KEEP_RANGE_LIMIT:
         summary["keep_ranges"] = ranges
@@ -298,7 +303,10 @@ def _queue_job(
         if error.code != "application_response_timeout":
             raise
         error.next_actions = [
-            follow_work(_job_id(job), reason="Inspect the accepted media-edit job after its status request timed out."),
+            follow_work(
+                _job_id(job),
+                reason="Inspect the accepted media-edit job after its status request timed out.",
+            ),
         ]
         raise
 

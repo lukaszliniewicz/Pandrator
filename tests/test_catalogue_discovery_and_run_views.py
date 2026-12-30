@@ -9,12 +9,12 @@ import pytest
 from sqlalchemy import event, func, select
 
 from pandrator.logic import tts_handler
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.models import Artifact, GenerationRun, WorkspaceSetting
-from pandrator.web.tts_provider_contracts import TtsHealth, TtsProviderError
-from pandrator.web.voice_catalog import (
+from pandrator.web.db.models import Artifact, GenerationRun, WorkspaceSetting
+from pandrator.web.providers.tts_provider_contracts import TtsHealth, TtsProviderError
+from pandrator.web.voices.voice_catalog import (
     VoiceCatalogQuery,
     catalog_entries,
     model_modes,
@@ -33,10 +33,16 @@ def app_case(tmp_path, monkeypatch):
     bootstrap = BootstrapTokenStore()
     app = create_app(data_root=tmp_path, testing=True, bootstrap_tokens=bootstrap)
     client = app.test_client()
-    csrf = client.post("/api/v1/auth/bootstrap", json={"token": bootstrap.issue()}).get_json()["csrf_token"]
+    csrf = client.post("/api/v1/auth/bootstrap", json={"token": bootstrap.issue()}).get_json()[
+        "csrf_token"
+    ]
     services = app.extensions["pandrator"]
     services["tts_catalogue"].manager_bridge.descriptor_path = None
-    monkeypatch.setattr(services["tts_catalogue"].manager_bridge, "inventory", lambda: {"components": [], "services": []})
+    monkeypatch.setattr(
+        services["tts_catalogue"].manager_bridge,
+        "inventory",
+        lambda: {"components": [], "services": []},
+    )
     yield client, {"X-CSRF-Token": csrf}, services
     services["tts_catalogue"].close()
     services["tts_catalogue"].providers.close()
@@ -45,9 +51,13 @@ def app_case(tmp_path, monkeypatch):
 
 def configure_old_native(services, model="old_model", *, voices=()):
     config = {
-        "id": "audio_cpp", "adapter": "audio_cpp", "connection_mode": "external",
-        "api_base": "http://native.invalid:8060", "models": [model],
-        "model_catalog": [{"id": model}], "default_model": model,
+        "id": "audio_cpp",
+        "adapter": "audio_cpp",
+        "connection_mode": "external",
+        "api_base": "http://native.invalid:8060",
+        "models": [model],
+        "model_catalog": [{"id": model}],
+        "default_model": model,
     }
     if voices:
         config["voices"] = list(voices)
@@ -57,12 +67,14 @@ def configure_old_native(services, model="old_model", *, voices=()):
         row = session.get(WorkspaceSetting, (workspace_id, "services.tts"))
         value = {"provider_configs": [config]}
         if row is None:
-            session.add(WorkspaceSetting(
-                workspace_id=workspace_id,
-                key="services.tts",
-                value_json=value,
-                revision=1,
-            ))
+            session.add(
+                WorkspaceSetting(
+                    workspace_id=workspace_id,
+                    key="services.tts",
+                    value_json=value,
+                    revision=1,
+                )
+            )
         else:
             row.value_json = value
     return value
@@ -73,7 +85,7 @@ def test_native_discovery_survives_read_failure_expiry_and_config_changes(app_ca
     config = configure_old_native(services)
     catalogue = services["tts_catalogue"]
     clock = [100.0]
-    monkeypatch.setattr("pandrator.web.tts_catalogue_service.monotonic", lambda: clock[0])
+    monkeypatch.setattr("pandrator.web.providers.tts_catalogue_service.monotonic", lambda: clock[0])
     monkeypatch.setattr(catalogue.providers, "health", lambda _service: TtsHealth(True, True))
     models = Mock(return_value=[{"id": BREEZE, "task": "vdes", "loaded": False}])
     monkeypatch.setattr(tts_handler, "get_audio_cpp_model_catalog", models)
@@ -82,10 +94,16 @@ def test_native_discovery_survives_read_failure_expiry_and_config_changes(app_ca
     initial, _ = catalogue.snapshot(service_ids=["audio_cpp"], include_profiles=False)
     assert BREEZE not in initial["services"][0]["models"]
     assert initial["services"][0]["catalogue"] == {
-        "source": "configured", "scope": "service", "service_id": "audio_cpp",
-        "checked_at": None, "complete": False, "error": None,
+        "source": "configured",
+        "scope": "service",
+        "service_id": "audio_cpp",
+        "checked_at": None,
+        "complete": False,
+        "error": None,
     }
-    refreshed, _ = catalogue.snapshot(refresh=True, service_ids=["audio_cpp"], include_profiles=False)
+    refreshed, _ = catalogue.snapshot(
+        refresh=True, service_ids=["audio_cpp"], include_profiles=False
+    )
     native = refreshed["services"][0]
     assert native["models"] == [BREEZE]
     provenance = native["catalogue"]
@@ -97,7 +115,9 @@ def test_native_discovery_survives_read_failure_expiry_and_config_changes(app_ca
     native_mode = model_modes(native, native["model_catalog"][0])
 
     for _ in range(2):
-        capabilities = client.get(f"/api/v1/voice-catalog/capabilities?service_id=AUDIO_CPP&model={BREEZE.upper()}").get_json()
+        capabilities = client.get(
+            f"/api/v1/voice-catalog/capabilities?service_id=AUDIO_CPP&model={BREEZE.upper()}"
+        ).get_json()
         assert len(capabilities["models"]) == 1
         assert capabilities["models"][0]["model"] == BREEZE
         assert capabilities["models"][0]["listed"] is True
@@ -125,7 +145,9 @@ def test_native_discovery_survives_read_failure_expiry_and_config_changes(app_ca
     assert read["services"][0]["catalogue"]["complete"] is False
     assert "Native catalogue failed" in read["services"][0]["catalogue"]["error"]
     assert read["services"][0]["catalogue"]["checked_at"] == provenance["checked_at"]
-    monkeypatch.setattr(catalogue.providers, "health", lambda _service: TtsHealth(False, False, "offline"))
+    monkeypatch.setattr(
+        catalogue.providers, "health", lambda _service: TtsHealth(False, False, "offline")
+    )
     offline, _ = catalogue.snapshot(refresh=True, service_ids=["audio_cpp"], include_profiles=False)
     assert offline["services"][0]["models"] == [BREEZE]
     assert offline["services"][0]["available"] is False
@@ -139,13 +161,21 @@ def test_native_discovery_survives_read_failure_expiry_and_config_changes(app_ca
     assert expired["services"][0]["catalogue"]["complete"] is False
     assert not catalogue._native_discovery
 
-    monkeypatch.setattr(catalogue.providers, "enrich_catalog", lambda _service, **_kwargs: {
-        "models": [BREEZE], "model_catalog": [{"id": BREEZE}],
-    })
+    monkeypatch.setattr(
+        catalogue.providers,
+        "enrich_catalog",
+        lambda _service, **_kwargs: {
+            "models": [BREEZE],
+            "model_catalog": [{"id": BREEZE}],
+        },
+    )
     monkeypatch.setattr(catalogue.providers, "health", lambda _service: TtsHealth(True, True))
     catalogue.snapshot(refresh=True, service_ids=["audio_cpp"], include_profiles=False)
     original_config = deepcopy(config)
-    for field, value in (("api_base", "http://other.invalid:8060"), ("models", ["different_model"])):
+    for field, value in (
+        ("api_base", "http://other.invalid:8060"),
+        ("models", ["different_model"]),
+    ):
         config = deepcopy(original_config)
         config["provider_configs"][0][field] = value
         with services["database"].session() as session:
@@ -155,15 +185,25 @@ def test_native_discovery_survives_read_failure_expiry_and_config_changes(app_ca
         assert BREEZE not in changed["services"][0]["models"]
 
     for index in range(70):
-        catalogue._retain_native_discovery(str(index), {"models": [BREEZE], "model_catalog": [{"id": BREEZE}]})
+        catalogue._retain_native_discovery(
+            str(index), {"models": [BREEZE], "model_catalog": [{"id": BREEZE}]}
+        )
     assert len(catalogue._native_discovery) == 64
 
 
 @pytest.mark.parametrize("first_view,second_view", [("full", "compact"), ("compact", "full")])
-def test_admission_replay_projects_full_receipt_without_duplicate_run(app_case, first_view, second_view):
+def test_admission_replay_projects_full_receipt_without_duplicate_run(
+    app_case, first_view, second_view
+):
     client, headers, services = app_case
-    session_id = client.post("/api/v1/sessions", json={"name": "Run view", "workflow_kind": "audiobook"}, headers=headers).get_json()["id"]
-    plan = client.post(f"/api/v1/sessions/{session_id}/generation-plan", json={"segments": [{"text": "Hello there."}]}, headers=headers)
+    session_id = client.post(
+        "/api/v1/sessions", json={"name": "Run view", "workflow_kind": "audiobook"}, headers=headers
+    ).get_json()["id"]
+    plan = client.post(
+        f"/api/v1/sessions/{session_id}/generation-plan",
+        json={"segments": [{"text": "Hello there."}]},
+        headers=headers,
+    )
     assert plan.status_code == 201
     url = f"/api/v1/sessions/{session_id}/generation-runs"
     mutation_headers = {**headers, "Idempotency-Key": "run-view:replay:1"}
@@ -181,13 +221,23 @@ def test_admission_replay_projects_full_receipt_without_duplicate_run(app_case, 
     assert compact.pop("speech_settings").keys() == {"service", "model", "voice"}
     assert compact == {key: value for key, value in full.items() if key != "settings_snapshot"}
     with services["database"].session() as session:
-        assert session.scalar(select(func.count()).select_from(GenerationRun).where(GenerationRun.session_id == session_id)) == 1
+        assert (
+            session.scalar(
+                select(func.count())
+                .select_from(GenerationRun)
+                .where(GenerationRun.session_id == session_id)
+            )
+            == 1
+        )
     full_list = client.get(url).get_json()["items"]
     compact_list = client.get(f"{url}?view=compact").get_json()["items"]
     limited_full = client.get(f"{url}?limit=25").get_json()["items"]
     limited_compact = client.get(f"{url}?view=compact&limit=25").get_json()["items"]
     assert all(item.pop("speech_settings")["service"] for item in [*compact_list, *limited_compact])
-    assert compact_list == [{key: value for key, value in item.items() if key != "settings_snapshot"} for item in full_list]
+    assert compact_list == [
+        {key: value for key, value in item.items() if key != "settings_snapshot"}
+        for item in full_list
+    ]
     assert limited_compact == [
         {key: value for key, value in item.items() if key != "settings_snapshot"}
         for item in limited_full
@@ -197,19 +247,32 @@ def test_admission_replay_projects_full_receipt_without_duplicate_run(app_case, 
 
 def test_mcp_run_compact_preserves_error_progress_selection_and_repair_fields():
     item = {
-        "id": "run-1", "job_id": "job-1", "status": "failed", "error_message": "provider failure",
-        "phase": "repairing_timing", "progress": 0.4, "queued_segment_ids": ["segment-1"],
-        "source_generation_run_id": "source-1", "plan_revision_id": "plan-1",
-        "result_generation_run_id": "repair-1", "timing_repair": {"status": "failed"},
+        "id": "run-1",
+        "job_id": "job-1",
+        "status": "failed",
+        "error_message": "provider failure",
+        "phase": "repairing_timing",
+        "progress": 0.4,
+        "queued_segment_ids": ["segment-1"],
+        "source_generation_run_id": "source-1",
+        "plan_revision_id": "plan-1",
+        "result_generation_run_id": "repair-1",
+        "timing_repair": {"status": "failed"},
         "settings_snapshot": {"tts": {"provider_configs": [{"id": "heavy"}]}},
     }
     application = Mock()
     application.list_generation_runs.return_value = {"items": [item]}
     runtime = SimpleNamespace(require_application=lambda: application)
     compact = list_generation_runs(runtime, ListGenerationRunsInput(session_id="session-1"))
-    application.list_generation_runs.assert_called_once_with("session-1", limit=20, include_repairs=False, view="compact")
-    assert compact["items"] == [{key: value for key, value in item.items() if key != "settings_snapshot"}]
-    full = list_generation_runs(runtime, ListGenerationRunsInput(session_id="session-1", view="full"))
+    application.list_generation_runs.assert_called_once_with(
+        "session-1", limit=20, include_repairs=False, view="compact"
+    )
+    assert compact["items"] == [
+        {key: value for key, value in item.items() if key != "settings_snapshot"}
+    ]
+    full = list_generation_runs(
+        runtime, ListGenerationRunsInput(session_id="session-1", view="full")
+    )
     assert full["items"] == [item]
 
 
@@ -223,7 +286,23 @@ def test_preview_projection_retains_latest_file_and_catalog_cursor_semantics(app
             path = services["paths"].uploads / f"preview-{index}.wav"
             if voice != "missing":
                 path.write_bytes(b"fixture")
-            session.add(Artifact(id=f"preview-{index}", workspace_id=workspace_id, kind="audio", role="tts_voice_preview", relative_path=str(path.relative_to(services["paths"].root)), metadata_json={"service_id": "openai", "model": "tts-1", "voice": voice, "preview_text": f"Preview {index}", "huge_unused": "x" * 20000}, updated_at=now + timedelta(seconds=index)))
+            session.add(
+                Artifact(
+                    id=f"preview-{index}",
+                    workspace_id=workspace_id,
+                    kind="audio",
+                    role="tts_voice_preview",
+                    relative_path=str(path.relative_to(services["paths"].root)),
+                    metadata_json={
+                        "service_id": "openai",
+                        "model": "tts-1",
+                        "voice": voice,
+                        "preview_text": f"Preview {index}",
+                        "huge_unused": "x" * 20000,
+                    },
+                    updated_at=now + timedelta(seconds=index),
+                )
+            )
     loaded = []
 
     def record_load(artifact, _context):
@@ -235,22 +314,39 @@ def test_preview_projection_retains_latest_file_and_catalog_cursor_semantics(app
     finally:
         event.remove(Artifact, "load", record_load)
     assert not loaded  # No whole ORM artifacts or metadata dictionaries loaded.
-    assert [preview["artifact_id"] for preview in previews] == ["preview-2", "preview-1", "preview-0"]
+    assert [preview["artifact_id"] for preview in previews] == [
+        "preview-2",
+        "preview-1",
+        "preview-0",
+    ]
     assert all("huge_unused" not in preview for preview in previews)
-    catalog = {"services": [{"id": "openai", "models": ["tts-1"], "voices": ["alloy", "echo"]}], "previews": previews}
+    catalog = {
+        "services": [{"id": "openai", "models": ["tts-1"], "voices": ["alloy", "echo"]}],
+        "previews": previews,
+    }
     entries = catalog_entries([], catalog, [])
-    assert next(item for item in entries if item["id"] == "alloy")["preview_artifact_id"] == "preview-1"
+    assert (
+        next(item for item in entries if item["id"] == "alloy")["preview_artifact_id"]
+        == "preview-1"
+    )
     old_shape = deepcopy(catalog)
-    old_shape["previews"] = [*previews, {"service_id": "openai", "model": "tts-1", "voice": "alloy", "artifact_id": "older"}]
+    old_shape["previews"] = [
+        *previews,
+        {"service_id": "openai", "model": "tts-1", "voice": "alloy", "artifact_id": "older"},
+    ]
     assert entries == catalog_entries([], old_shape, [])
     page = query_catalog(entries, VoiceCatalogQuery(limit=1))
-    other = query_catalog(catalog_entries([], old_shape, []), VoiceCatalogQuery(limit=1, cursor=page["next_cursor"]))
+    other = query_catalog(
+        catalog_entries([], old_shape, []), VoiceCatalogQuery(limit=1, cursor=page["next_cursor"])
+    )
     assert other["catalog_revision"] == page["catalog_revision"]
     assert other["facets"] == page["facets"]
 
 
 @pytest.mark.parametrize("warning", [False, True])
-def test_discovery_failure_preserves_health_and_redacts_catalogue_error(app_case, monkeypatch, warning):
+def test_discovery_failure_preserves_health_and_redacts_catalogue_error(
+    app_case, monkeypatch, warning
+):
     _client, _headers, services = app_case
     config = configure_old_native(services)
     config["provider_configs"][0]["api_key_env"] = "PANDRATOR_TEST_CATALOGUE_KEY"
@@ -298,9 +394,7 @@ def test_optional_voice_discovery_warning_keeps_commercial_health_unknown(app_ca
         workspace_id = initial_personal_workspace(session).id
         session.get(WorkspaceSetting, (workspace_id, "services.tts")).value_json = config
     catalogue = services["tts_catalogue"]
-    monkeypatch.setattr(
-        catalogue.providers, "health", Mock(return_value=TtsHealth(None, None))
-    )
+    monkeypatch.setattr(catalogue.providers, "health", Mock(return_value=TtsHealth(None, None)))
     monkeypatch.setattr(
         catalogue.providers,
         "enrich_catalog",
@@ -323,21 +417,70 @@ def test_optional_voice_discovery_warning_keeps_commercial_health_unknown(app_ca
         ({"complete": False, "error": None}, True, "unknown"),
         ({"complete": True, "error": "Discovery failed"}, True, "unknown"),
         ({"complete": True, "error": None}, True, "unknown"),
-        ({"source": "runtime", "scope": "service", "service_id": "audio_cpp", "checked_at": "2026-10-15T00:00:00+00:00", "complete": True, "error": None}, True, "model_unavailable"),
-        ({"source": "cache", "scope": "service", "service_id": "audio_cpp", "checked_at": "2026-10-15T00:00:00+00:00", "complete": True, "error": None}, True, "model_unavailable"),
-        ({"source": "runtime", "scope": "model", "service_id": "audio_cpp", "checked_at": "2026-10-15T00:00:00+00:00", "complete": True, "error": None}, True, "unknown"),
-        ({"source": "runtime", "scope": "service", "service_id": "gemini", "checked_at": "2026-10-15T00:00:00+00:00", "complete": True, "error": None}, True, "unknown"),
+        (
+            {
+                "source": "runtime",
+                "scope": "service",
+                "service_id": "audio_cpp",
+                "checked_at": "2026-10-15T00:00:00+00:00",
+                "complete": True,
+                "error": None,
+            },
+            True,
+            "model_unavailable",
+        ),
+        (
+            {
+                "source": "cache",
+                "scope": "service",
+                "service_id": "audio_cpp",
+                "checked_at": "2026-10-15T00:00:00+00:00",
+                "complete": True,
+                "error": None,
+            },
+            True,
+            "model_unavailable",
+        ),
+        (
+            {
+                "source": "runtime",
+                "scope": "model",
+                "service_id": "audio_cpp",
+                "checked_at": "2026-10-15T00:00:00+00:00",
+                "complete": True,
+                "error": None,
+            },
+            True,
+            "unknown",
+        ),
+        (
+            {
+                "source": "runtime",
+                "scope": "service",
+                "service_id": "gemini",
+                "checked_at": "2026-10-15T00:00:00+00:00",
+                "complete": True,
+                "error": None,
+            },
+            True,
+            "unknown",
+        ),
         ({"complete": False, "error": "Discovery failed"}, False, "unavailable"),
     ],
 )
 def test_managed_absent_model_requires_complete_discovery(provenance, available, expected):
     service = {
-        "id": "audio_cpp", "models": ["listed"],
+        "id": "audio_cpp",
+        "models": ["listed"],
         "model_catalog": [{"id": "missing", "voice_mode": "cloning"}],
-        "available": available, "catalogue": provenance,
+        "available": available,
+        "catalogue": provenance,
     }
     voice = {
-        "id": "voice", "name": "Voice", "revision": 1, "available_sample_count": 1,
+        "id": "voice",
+        "name": "Voice",
+        "revision": 1,
+        "available_sample_count": 1,
         "metadata_json": {"providers": {"audio_cpp": {"status": "ready", "voice_id": "linked"}}},
     }
     entry = catalog_entries([voice], {"services": [service]}, [])[0]
@@ -346,7 +489,9 @@ def test_managed_absent_model_requires_complete_discovery(provenance, available,
     assert compatibility["catalogue"] == provenance
 
 
-def test_scoped_mcp_configuration_reaches_backend_without_unrelated_discovery(app_case, monkeypatch):
+def test_scoped_mcp_configuration_reaches_backend_without_unrelated_discovery(
+    app_case, monkeypatch
+):
     from pandrator_mcp.clients.application_voices import ApplicationVoiceMethods
     from pandrator_mcp.schemas.e2e import ConfigureTtsInput
     from pandrator_mcp.tools.e2e import configure_tts
@@ -384,10 +529,12 @@ def test_scoped_mcp_configuration_reaches_backend_without_unrelated_discovery(ap
     def enrich(service, **kwargs):
         assert service["id"] == "audio_cpp", "An unrelated provider was discovered"
         return {
-            "models": [BREEZE], "default_model": BREEZE,
+            "models": [BREEZE],
+            "default_model": BREEZE,
             "model_catalog": [{"id": BREEZE, "voice_mode": "prebuilt"}],
             "model_voice_modes": {BREEZE: "prebuilt"},
-            "voices": ["native"], "voice_catalogues": {BREEZE: ["native"]},
+            "voices": ["native"],
+            "voice_catalogues": {BREEZE: ["native"]},
         }
 
     health_probe = Mock(side_effect=health)
@@ -396,10 +543,16 @@ def test_scoped_mcp_configuration_reaches_backend_without_unrelated_discovery(ap
     monkeypatch.setattr(catalogue.providers, "enrich_catalog", discover)
     application = Application()
     runtime = SimpleNamespace(require_application=lambda: application)
-    result = configure_tts(runtime, ConfigureTtsInput(
-        session_id=session_id, service_id="AUDIO-CPP", model=BREEZE,
-        expected_revision=4, idempotency_key="scoped-configuration",
-    ))
+    result = configure_tts(
+        runtime,
+        ConfigureTtsInput(
+            session_id=session_id,
+            service_id="AUDIO-CPP",
+            model=BREEZE,
+            expected_revision=4,
+            idempotency_key="scoped-configuration",
+        ),
+    )
     assert requests == [{"session_id": session_id, "model": BREEZE}]
     assert health_probe.call_count == discover.call_count == 0
     assert result.result["selection"]["model"] == BREEZE
@@ -467,7 +620,10 @@ def configure_through_app(client, model):
 
     def tts_catalog(**kwargs):
         payload = client.get(f"/api/v1/services/tts/audio_cpp?model={kwargs['model']}").get_json()
-        return {**{k: v for k, v in payload.items() if k != "service"}, "services": [payload["service"]]}
+        return {
+            **{k: v for k, v in payload.items() if k != "service"},
+            "services": [payload["service"]],
+        }
 
     application.tts_catalog.side_effect = tts_catalog
     application.list_voices.return_value = {"items": []}
@@ -492,13 +648,13 @@ def configure_through_app(client, model):
 
 def test_installed_models_are_known_without_a_refresh(app_case, monkeypatch):
     client, _headers, services = app_case
-    catalogue = managed_audio_cpp(
-        services, monkeypatch, [*INSTALLED, MUSIC], default=INSTALLED[0]
-    )
+    catalogue = managed_audio_cpp(services, monkeypatch, [*INSTALLED, MUSIC], default=INSTALLED[0])
     monkeypatch.setattr(catalogue.providers, "enrich_catalog", Mock(side_effect=AssertionError))
 
     for view in ("full", "compact"):
-        snapshot, _ = catalogue.snapshot(service_ids=["audio_cpp"], include_profiles=False, view=view)
+        snapshot, _ = catalogue.snapshot(
+            service_ids=["audio_cpp"], include_profiles=False, view=view
+        )
         service = snapshot["services"][0]
         assert set(service["models"]) == set(INSTALLED)
         assert {row["id"] for row in service["model_catalog"]} >= set(INSTALLED)
@@ -513,7 +669,7 @@ def test_installed_models_decide_what_is_offered_after_a_refresh(app_case, monke
     installed = [INSTALLED[0]]
     catalogue = managed_audio_cpp(services, monkeypatch, installed, default=INSTALLED[0])
     clock = [100.0]
-    monkeypatch.setattr("pandrator.web.tts_catalogue_service.monotonic", lambda: clock[0])
+    monkeypatch.setattr("pandrator.web.providers.tts_catalogue_service.monotonic", lambda: clock[0])
     monkeypatch.setattr(catalogue.providers, "health", lambda _service: TtsHealth(True, True))
     monkeypatch.setattr(
         tts_handler,
@@ -540,12 +696,10 @@ def test_installed_models_decide_what_is_offered_after_a_refresh(app_case, monke
     assert BREEZE not in kept_service["models"]
 
     installed.append(INSTALLED[1])
-    full_service = catalogue.snapshot(
-        service_ids=["audio_cpp"], include_profiles=False
-    )[0]["services"][0]
-    live_row = next(
-        item for item in full_service["model_catalog"] if item["id"] == INSTALLED[1]
-    )
+    full_service = catalogue.snapshot(service_ids=["audio_cpp"], include_profiles=False)[0][
+        "services"
+    ][0]
+    live_row = next(item for item in full_service["model_catalog"] if item["id"] == INSTALLED[1])
     assert live_row.get("loaded") is True
     page = client.get(
         "/api/v1/services/tts",
@@ -564,9 +718,7 @@ def test_installed_models_decide_what_is_offered_after_a_refresh(app_case, monke
         "get_audio_cpp_model_catalog",
         Mock(return_value=[{"id": BREEZE, "task": "vdes", "loaded": False}]),
     )
-    shorter, _ = catalogue.snapshot(
-        refresh=True, service_ids=["audio_cpp"], include_profiles=False
-    )
+    shorter, _ = catalogue.snapshot(refresh=True, service_ids=["audio_cpp"], include_profiles=False)
     assert set(shorter["services"][0]["models"]) == set(INSTALLED)
     assert BREEZE not in shorter["services"][0]["models"]
 
@@ -583,7 +735,10 @@ def test_an_external_audio_cpp_ignores_the_manager_inventory(app_case, monkeypat
         "inventory",
         lambda: {
             "components": [
-                {"definition": {"id": "audio_cpp"}, "inspection": {"installed_model_ids": INSTALLED}}
+                {
+                    "definition": {"id": "audio_cpp"},
+                    "inspection": {"installed_model_ids": INSTALLED},
+                }
             ],
             "services": [],
         },

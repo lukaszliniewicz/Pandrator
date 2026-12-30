@@ -8,11 +8,11 @@ from pydantic import ValidationError
 
 from pandrator.logic.speech_annotation_spans import source_text_sha256
 from pandrator.logic.speech_markup import parse_speech_markup
-from pandrator.web.dispatch import DispatchError
-from pandrator.web.generation_controls import get_generation_controls
-from pandrator.web.models import SpeechOptimizationDispatchBatch
-from pandrator.web.schemas import SpeechOptimizationDispatchItem
-from pandrator.web.speech_optimization_dispatch import SpeechOptimizationDispatchRunService
+from pandrator.web.cast.generation_controls import get_generation_controls
+from pandrator.web.db.models import SpeechOptimizationDispatchBatch
+from pandrator.web.dispatch.dispatch import DispatchError
+from pandrator.web.dispatch.dispatch_schemas import SpeechOptimizationDispatchItem
+from pandrator.web.dispatch.speech_optimization_dispatch import SpeechOptimizationDispatchRunService
 from pandrator_mcp.schemas.speech_optimization_dispatch import (
     ClaimSpeechOptimizationDispatchBatchInput,
     SpeechOptimizationDispatchItemInput,

@@ -7,8 +7,8 @@ from typing import Literal
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..job_execution import current_job_lease
-from ..models import GenerationPlan, GenerationPlanRevision, GenerationRun, GenerationSegment
+from ..db.job_execution import current_job_lease
+from ..db.models import GenerationPlan, GenerationPlanRevision, GenerationRun, GenerationSegment
 from .contracts import ProjectAction
 from .current_session_policy import require_current_session_access
 from .session_policy import SessionNotFound

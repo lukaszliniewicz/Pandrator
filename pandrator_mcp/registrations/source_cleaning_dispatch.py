@@ -9,7 +9,6 @@ from pydantic import Field
 
 from ..context import McpRuntime
 from ..native_enums import NativeNullableEnum
-from ..native_text import NativeNullableString
 from ..schemas.common import IdempotencyKey
 from ..schemas.source_cleaning_dispatch import (
     ClaimSourceCleaningDispatchBatchInput,
@@ -56,7 +55,7 @@ def register_source_cleaning_dispatch_tools(
         session_id: str,
         idempotency_key: IdempotencyKey,
         source_artifact_id: Annotated[
-            NativeNullableString,
+            str | None,
             Field(min_length=1, max_length=80),
         ] = None,
         instructions: Annotated[str, Field(max_length=16_000)] = "",
@@ -65,7 +64,7 @@ def register_source_cleaning_dispatch_tools(
         filter_citations: bool | None = None,
         pdf_ocr_mode: NativeNullableEnum[Literal["auto", "off", "force"]] = None,
         pdf_ocr_language: Annotated[
-            NativeNullableString,
+            str | None,
             Field(min_length=2, max_length=80),
         ] = None,
         pdf_ocr_dpi: Annotated[int | None, Field(ge=120, le=400)] = None,
@@ -289,10 +288,10 @@ def register_source_cleaning_dispatch_tools(
     def source_cleaning_dispatch_terminate_tool(
         run_id: str,
         idempotency_key: IdempotencyKey,
-        expected_status: NativeNullableString = None,
+        expected_status: str | None = None,
         action: Literal["cancelled", "superseded"] = "cancelled",
         reason: str = "Cancelled.",
-        replacement_run_id: NativeNullableString = None,
+        replacement_run_id: str | None = None,
     ) -> dict[str, Any]:
         """Terminate an open source-cleaning run, releasing its leased phases."""
 
@@ -306,6 +305,10 @@ def register_source_cleaning_dispatch_tools(
                 **({"expected_status": expected_status} if expected_status is not None else {}),
                 **({"action": action} if action != "cancelled" else {}),
                 **({"reason": reason} if reason != "Cancelled." else {}),
-                **({"replacement_run_id": replacement_run_id} if replacement_run_id is not None else {}),
+                **(
+                    {"replacement_run_id": replacement_run_id}
+                    if replacement_run_id is not None
+                    else {}
+                ),
             },
         )

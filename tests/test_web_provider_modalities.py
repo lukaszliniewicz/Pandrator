@@ -9,9 +9,9 @@ from alembic.config import Config
 from sqlalchemy import create_engine, inspect, text
 
 from pandrator.logic.llm_handler import ModelDiscoveryResult
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.provider_settings import build_llm_settings
+from pandrator.web.providers.provider_settings import build_llm_settings
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -25,9 +25,9 @@ class ProviderModelModalitiesApiTests(unittest.TestCase):
             data_root=self.temporary.name, testing=True, bootstrap_tokens=bootstrap
         )
         self.client = self.app.test_client()
-        self.csrf = self.client.post(
-            "/api/v1/auth/bootstrap", json={"token": token}
-        ).get_json()["csrf_token"]
+        self.csrf = self.client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
+            "csrf_token"
+        ]
         self.headers = {"X-CSRF-Token": self.csrf}
 
     def tearDown(self):
@@ -65,9 +65,7 @@ class ProviderModelModalitiesApiTests(unittest.TestCase):
         self.assertNotIn("input_modalities_json", created)
         self.assertNotIn("output_modalities_json", created)
 
-        listed = self.client.get(
-            f"/api/v1/providers/{provider['id']}/models"
-        ).get_json()["items"]
+        listed = self.client.get(f"/api/v1/providers/{provider['id']}/models").get_json()["items"]
         self.assertEqual(created["input_modalities"], listed[0]["input_modalities"])
         self.assertEqual(created["output_modalities"], listed[0]["output_modalities"])
         self.assertTrue(listed[0]["supports_audio_input"])
@@ -126,9 +124,7 @@ class ProviderModelModalitiesApiTests(unittest.TestCase):
         )
         with mock.patch(
             "pandrator.logic.llm_handler.discover_provider_models",
-            return_value=ModelDiscoveryResult(
-                models=("manual", "discovered"), source="endpoint"
-            ),
+            return_value=ModelDiscoveryResult(models=("manual", "discovered"), source="endpoint"),
         ):
             response = self.client.post(
                 f"/api/v1/providers/{provider['id']}/models/refresh",
@@ -136,9 +132,7 @@ class ProviderModelModalitiesApiTests(unittest.TestCase):
                 headers=self.headers,
             )
         self.assertEqual(200, response.status_code, response.get_json())
-        records = self.client.get(
-            f"/api/v1/providers/{provider['id']}/models"
-        ).get_json()["items"]
+        records = self.client.get(f"/api/v1/providers/{provider['id']}/models").get_json()["items"]
         preserved = next(item for item in records if item["id"] == manual["id"])
         discovered = next(item for item in records if item["model_id"] == "discovered")
         self.assertEqual(["audio"], preserved["input_modalities"])
@@ -189,14 +183,10 @@ class ProviderModelModalitiesMigrationTests(unittest.TestCase):
                     )
                 )
                 connection.execute(
-                    text(
-                        "CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)"
-                    )
+                    text("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)")
                 )
                 connection.execute(
-                    text(
-                        "INSERT INTO alembic_version VALUES ('0036_subtitle_evidence')"
-                    )
+                    text("INSERT INTO alembic_version VALUES ('0036_subtitle_evidence')")
                 )
 
             config = Config()
@@ -207,16 +197,14 @@ class ProviderModelModalitiesMigrationTests(unittest.TestCase):
             command.upgrade(config, "0037_provider_model_modalities")
 
             columns = {
-                column["name"]: column
-                for column in inspect(engine).get_columns("provider_models")
+                column["name"]: column for column in inspect(engine).get_columns("provider_models")
             }
             self.assertFalse(columns["input_modalities_json"]["nullable"])
             self.assertFalse(columns["output_modalities_json"]["nullable"])
             with engine.connect() as connection:
                 row = connection.execute(
                     text(
-                        "SELECT input_modalities_json, output_modalities_json "
-                        "FROM provider_models"
+                        "SELECT input_modalities_json, output_modalities_json FROM provider_models"
                     )
                 ).one()
             self.assertEqual('["text"]', row[0])
@@ -224,8 +212,7 @@ class ProviderModelModalitiesMigrationTests(unittest.TestCase):
 
             command.downgrade(config, "0036_subtitle_evidence")
             remaining = {
-                column["name"]
-                for column in inspect(engine).get_columns("provider_models")
+                column["name"] for column in inspect(engine).get_columns("provider_models")
             }
             self.assertNotIn("input_modalities_json", remaining)
             self.assertNotIn("output_modalities_json", remaining)

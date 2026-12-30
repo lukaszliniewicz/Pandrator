@@ -14,23 +14,23 @@ from sqlalchemy.orm import Session
 from ..access.contracts import AccessContext, AccessDenied, ProjectAction
 from ..access.project_policy import require_project_access
 from ..accounts.actor_authorization import require_actor_in_session
+from ..accounts.audit import AuditService
+from ..accounts.auth import Principal
 from ..accounts.execution_actor import current_execution_actor
-from ..artifact_selection import selected_artifacts
-from ..audit import AuditService
-from ..auth import Principal
-from ..credentials import SecretRedactor
-from ..database import Database
-from ..idempotency import (
+from ..artifacts.artifact_selection import selected_artifacts
+from ..credentials.credentials import SecretRedactor
+from ..db.database import Database
+from ..db.model_base import utcnow
+from ..db.models import Artifact, Document, DocumentRevision, SessionRecord
+from ..http.idempotency import (
     IdempotencyConflict,
     IdempotencyInProgress,
     IdempotencyReservation,
     IdempotencyService,
 )
-from ..model_base import utcnow
-from ..models import Artifact, Document, DocumentRevision, SessionRecord
 from ..projects.models import Project
-from ..subtitle_review import SubtitleReviewService, cleanup_review_publications
-from ..workspace_settings import WorkspaceSettingsService
+from ..settings.workspace_settings import WorkspaceSettingsService
+from ..subtitles.subtitle_review import SubtitleReviewService, cleanup_review_publications
 from .authorization import aware, require_link_in_session, require_project_link_actor_in_session
 from .contracts import PublicLinkError
 from .models import ProjectLink, ProjectLinkSession, ProjectLinkSubmission
@@ -65,9 +65,7 @@ class PublicTranslationReviewService:
         self.database = database
         self.subtitle_review = subtitle_review
         self.audit = audit
-        self.idempotency = idempotency or IdempotencyService(
-            database, SecretRedactor(database)
-        )
+        self.idempotency = idempotency or IdempotencyService(database, SecretRedactor(database))
 
     @staticmethod
     def _ordinary(context: AccessContext) -> None:
@@ -339,8 +337,7 @@ class PublicTranslationReviewService:
             select(ProjectLinkSubmission).where(
                 ProjectLinkSubmission.id == submission_id,
                 ProjectLinkSubmission.link_id == link_id,
-                ProjectLinkSubmission.browser_session_id
-                == context.actor.browser_session_id,
+                ProjectLinkSubmission.browser_session_id == context.actor.browser_session_id,
             )
         )
         if row is None:
@@ -364,16 +361,13 @@ class PublicTranslationReviewService:
         try:
             column = self._column(context, link)
             by_id = {
-                item["id"]: (index, item)
-                for index, item in enumerate(column["logical_passages"])
+                item["id"]: (index, item) for index, item in enumerate(column["logical_passages"])
             }
         except (KeyError, ValueError, PublicLinkError):
             by_id = {}
         with self.database.snapshot_session() as session:
             self._own_submission(session, context, link_id, submission_id)
-        source_unavailable = any(
-            change["segment_id"] not in by_id for change in changes_json
-        )
+        source_unavailable = any(change["segment_id"] not in by_id for change in changes_json)
         changes = []
         for change in changes_json[offset : offset + limit]:
             ordinal, original = (
@@ -876,9 +870,7 @@ class PublicTranslationReviewService:
                 )
                 if self._decision(row, "accepted", expected_revision):
                     response = self._summary(row, link)
-                    return self._complete_idempotency(
-                        session, reservation, response, row.id
-                    )
+                    return self._complete_idempotency(session, reservation, response, row.id)
                 self._source(session, link)
                 token = current_execution_actor.set(context.actor)
                 try:
@@ -897,9 +889,7 @@ class PublicTranslationReviewService:
                 row.revision += 1
                 self._audit(session, context, row)
                 response = self._summary(row, link)
-                canonical = self._complete_idempotency(
-                    session, reservation, response, row.id
-                )
+                canonical = self._complete_idempotency(session, reservation, response, row.id)
             return canonical
         except BaseException:
             # A context manager may raise after a successful commit. Never unlink
@@ -941,9 +931,7 @@ class PublicTranslationReviewService:
                 return reservation.response[0]
             if self._decision(row, "rejected", expected_revision):
                 response = self._summary(row, link)
-                return self._complete_idempotency(
-                    session, reservation, response, row.id
-                )
+                return self._complete_idempotency(session, reservation, response, row.id)
             row.status = "rejected"
             row.rejection_note = rejection_note
             row.reviewed_at = utcnow()

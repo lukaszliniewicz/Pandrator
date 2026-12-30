@@ -16,7 +16,6 @@ import time
 import unittest
 import zipfile
 from contextlib import closing
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -41,34 +40,15 @@ from pandrator_manager.desktop import HOST_TEMP_MARKER
 from pandrator_manager.environments.temporary import platform_temp_variables
 from pandrator_manager.errors import ConflictError, ManagerError
 from pandrator_manager.launcher_runtime import install_stable_launcher
-from pandrator_manager.legacy_data import reconcile_legacy_data
 from pandrator_manager.models import (
     ComponentState,
     ComputeVariant,
     ConnectionDescriptor,
-    HealthResult,
-    HealthState,
-    ManagedService,
     OperationState,
-    ProcessIdentity,
     TaskState,
 )
-from pandrator_manager.network import (
-    AccessMode,
-    EndpointExposure,
-    NetworkConfiguration,
-    load_network_configuration,
-    save_network_configuration,
-)
-from pandrator_manager.operations import (
-    FilesystemTaskHandler,
-    OperationEngine,
-    OperationTaskContext,
-)
-from pandrator_manager.operations import release_tasks as release_tasks_module
-from pandrator_manager.operations.release_tasks import ReleaseTasks
+from pandrator_manager.operations import OperationEngine
 from pandrator_manager.releases import (
-    ReleaseSlotManager,
     ReleaseTrustNotProvisioned,
     TrustStore,
     canonical_json,
@@ -78,10 +58,7 @@ from pandrator_manager.releases.handoff import (
     pending_handoffs,
     read_handoff,
 )
-from pandrator_manager.releases.models import ReleaseArtifact
-from pandrator_manager.runtime_specs import pandrator_runtime_specs
 from pandrator_manager.state import ManagerStore
-from pandrator_manager.supervisor import ProcessSupervisor
 
 
 def _public(private: Ed25519PrivateKey) -> str:
@@ -167,108 +144,6 @@ def _release_bundle(
     return hashlib.sha256(payload).hexdigest(), len(payload)
 
 
-class _ReleaseSupervisor(ProcessSupervisor):
-    def __init__(
-        self,
-        specs,
-        database: Path,
-        *,
-        fail_new_health: bool = False,
-        fail_start_service: str | None = None,
-    ):
-        self.specs = {spec.service_id: spec for spec in specs}
-        self.running = set(self.specs)
-        self.desired = set(self.specs)
-        self.database = database
-        self.fail_new_health = fail_new_health
-        self.fail_start_service = fail_start_service
-
-    def snapshot(self, *, wait_seconds=-1):
-        return [
-            ManagedService(
-                id=service_id,
-                component_id=self.specs[service_id].component_id,
-                service_key=service_id,
-                process=(
-                    ProcessIdentity(
-                        pid=999_999,
-                        create_time=1.0,
-                        executable="fixture-service",
-                        manager_instance_id="fixture-manager",
-                    )
-                    if service_id in self.running
-                    else None
-                ),
-                desired_running=service_id in self.desired,
-            )
-            for service_id in self.specs
-        ]
-
-    def spec(self, service_id):
-        selected = self.specs.get(service_id)
-        return selected.model_copy(deep=True) if selected is not None else None
-
-    def service_process_status(self, service_id):
-        if service_id in self.running:
-            return "running"
-        if service_id in self.desired:
-            return "restarting"
-        if service_id in self.specs:
-            return "ended"
-        return "unknown"
-
-    def stop(self, service_id):
-        self.running.discard(service_id)
-        self.desired.discard(service_id)
-        return ManagedService(
-            id=service_id,
-            component_id=self.specs[service_id].component_id,
-            service_key=service_id,
-        )
-
-    def start(self, service_id, **_options):
-        spec = self.specs[service_id]
-        expected = spec.readiness.expected_json.get("version")
-        if service_id == self.fail_start_service:
-            raise RuntimeError(f"{service_id} could not start.")
-        if service_id == "pandrator.api" and expected and self.fail_new_health:
-            with closing(sqlite3.connect(self.database)) as connection, connection:
-                connection.execute("UPDATE state SET value='migrated'")
-            raise RuntimeError("new application health failed")
-        self.running.add(service_id)
-        self.desired.add(service_id)
-        return ManagedService(
-            id=service_id,
-            component_id=spec.component_id,
-            service_key=service_id,
-            desired_running=True,
-            health=HealthResult(
-                state=HealthState.HEALTHY,
-                service_id=service_id,
-                details={"version": expected} if expected else {},
-            )
-        )
-
-    def replace_spec(self, spec, *, before_replace=None):
-        if spec.service_id in self.running:
-            raise RuntimeError("cannot replace a running service")
-        previous = self.specs.get(spec.service_id)
-        if before_replace is not None:
-            before_replace(previous.model_copy(deep=True) if previous is not None else None)
-        self.specs[spec.service_id] = spec
-        return previous
-
-    def unregister(self, service_id):
-        if service_id in self.running:
-            raise RuntimeError("cannot unregister a running service")
-        return self.specs.pop(service_id, None)
-
-    def register(self, spec):
-        if spec.service_id in self.specs:
-            raise ValueError("duplicate service")
-        self.specs[spec.service_id] = spec
-
-
 class _FakeLaunchedProcess:
     def __init__(self):
         self.returncode = None
@@ -288,33 +163,6 @@ class _FakeLaunchedProcess:
     def wait(self, timeout=None):
         del timeout
         return self.returncode
-
-
-def _start_health_server(responder):
-    """A loopback health endpoint for release activation tests."""
-
-    class Handler(BaseHTTPRequestHandler):
-        def do_GET(self):
-            body = json.dumps(responder()).encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-        def log_message(self, format, *args):
-            del format, args
-
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    return server, thread
-
-
-def _stop_health_server(server, thread):
-    server.shutdown()
-    server.server_close()
-    thread.join(timeout=30)
 
 
 class ReleaseTrustTests(unittest.TestCase):
@@ -689,417 +537,10 @@ class DurableApplicationReleaseTests(unittest.TestCase):
             connection.execute("CREATE TABLE state(value TEXT)")
             connection.execute("INSERT INTO state(value) VALUES ('old')")
 
-    def _plan(self):
-        manifest = self._prepare_manifest()
-        return self.application.release_plan(
-            manifest,
-            offline=True,
-            start_after_activation=True,
-        )
-
-    def _prepare_manifest(
-        self,
-        *,
-        private=None,
-        key_id="test",
-        version="1.0.0",
-        sequence=1,
-        rotation=None,
-        application_root="app",
-    ):
-        signing_key = private or self.private
-        fixture = self.layout.cache / f"release-fixture-{version}.zip"
-        digest, size = _release_bundle(
-            fixture, version=version, application_root=application_root
-        )
-        artifact = {
-            "filename": f"pandrator-{version}-host.zip",
-            "url": "https://releases.example.invalid/pandrator.zip",
-            "sha256": digest,
-            "size_bytes": size,
-            "kind": "zip",
-            "systems": [self.application.context.system],
-            "architectures": [self.application.context.architecture],
-            "python_tags": [],
-        }
-        manifest = _signed(
-            signing_key,
-            key_id=key_id,
-            version=version,
-            sequence=sequence,
-            rotation=rotation,
-            artifact=artifact,
-        )
-        selected_artifact = ReleaseArtifact.model_validate(artifact)
-        cached = release_cache_path(self.layout, selected_artifact)
-        cached.parent.mkdir(parents=True, exist_ok=True)
-        os.replace(fixture, cached)
-        return manifest
-
-    def _execute(self, *, fail_new_health: bool):
-        return self._execute_manifest(
-            self._prepare_manifest(),
-            fail_new_health=fail_new_health,
-            idempotency_key=f"release-{fail_new_health}",
-        )
-
-    def _execute_manifest(
-        self,
-        manifest,
-        *,
-        fail_new_health: bool,
-        idempotency_key: str,
-        task_handler: FilesystemTaskHandler | None = None,
-        fault_injector=None,
-        start_after_activation: bool = True,
-        initially_running: set[str] | None = None,
-        fail_start_service: str | None = None,
-        real_ready_wait: bool = False,
-    ):
-        old_specs = pandrator_runtime_specs(self.layout)
-        supervisor = _ReleaseSupervisor(
-            old_specs,
-            self.database,
-            fail_new_health=fail_new_health,
-            fail_start_service=fail_start_service,
-        )
-        if initially_running is not None:
-            supervisor.running = set(initially_running)
-            supervisor.desired = set(initially_running)
-        plan = self.application.release_plan(
-            manifest,
-            offline=True,
-            start_after_activation=start_after_activation,
-        )
-        operation, created = self.application.submit_operation(
-            plan_id=plan.id,
-            plan_digest=plan.digest,
-            accepted_confirmations=tuple(
-                confirmation.key for confirmation in plan.confirmations
-            ),
-            idempotency_key=idempotency_key,
-        )
-        self.assertTrue(created)
-        engine = OperationEngine(
-            self.application.context,
-            self.application.store,
-            self.application.registry,
-            supervisor=supervisor,
-            task_handler=task_handler,
-            fault_injector=fault_injector,
-            release_authority=self.application.release_authority,
-        )
-        real_wait = release_tasks_module.wait_for_application_ready
-        ready_patch = (
-            mock.patch.object(
-                release_tasks_module,
-                "wait_for_application_ready",
-                new=real_wait,
-            )
-            if real_ready_wait
-            else mock.patch.object(
-                release_tasks_module,
-                "wait_for_application_ready",
-                return_value=None,
-            )
-        )
-        with ready_patch:
-            engine._execute(operation.id)
-        return (
-            plan,
-            self.application.store.get_operation(operation.id),
-            supervisor,
-        )
-
-    @mock.patch.dict(os.environ, {"PANDRATOR_WORKER_COUNT": "2"})
-    def test_release_quiesces_both_workers_before_migration_and_restores_actual_set(self):
-        original_start = _ReleaseSupervisor.start
-        observed = []
-
-        def start(supervisor, service_id, **options):
-            if service_id == "pandrator.api":
-                observed.append(set(supervisor.running))
-                self.assertFalse({"pandrator.worker", "pandrator.worker.2"} & supervisor.running)
-            return original_start(supervisor, service_id, **options)
-
-        with mock.patch.object(_ReleaseSupervisor, "start", autospec=True, side_effect=start):
-            _plan, operation, supervisor = self._execute_manifest(
-                self._prepare_manifest(), fail_new_health=False, idempotency_key="actual-worker-set",
-                start_after_activation=False,
-                initially_running={"pandrator.api", "pandrator.worker.2"},
-            )
-        self.assertEqual(operation.state, OperationState.SUCCEEDED)
-        self.assertTrue(observed)
-        self.assertEqual(supervisor.running, {"pandrator.api", "pandrator.worker.2"})
-
-    @mock.patch.dict(os.environ, {"PANDRATOR_WORKER_COUNT": "2"})
-    def test_failed_release_restores_secondary_without_starting_stopped_primary(self):
-        _plan, operation, supervisor = self._execute_manifest(
-            self._prepare_manifest(), fail_new_health=True, idempotency_key="rollback-worker-set",
-            start_after_activation=False,
-            initially_running={"pandrator.api", "pandrator.worker.2"},
-        )
-        self.assertEqual(operation.state, OperationState.FAILED)
-        self.assertEqual(supervisor.running, {"pandrator.api", "pandrator.worker.2"})
-        self.assertEqual(self._database_value(self.database), "old")
-
-    @mock.patch.dict(os.environ, {"PANDRATOR_WORKER_COUNT": "2"})
-    def test_legacy_single_worker_factory_remains_compatible(self):
-        def single_worker(*args, **kwargs):
-            return tuple(spec for spec in pandrator_runtime_specs(*args, **kwargs)
-                         if spec.service_id != "pandrator.worker.2")
-
-        with mock.patch("pandrator_manager.operations.release_tasks.pandrator_runtime_specs",
-                        side_effect=single_worker):
-            _plan, operation, supervisor = self._execute(fail_new_health=False)
-        self.assertEqual(operation.state, OperationState.SUCCEEDED)
-        self.assertEqual(supervisor.running, {"pandrator.api", "pandrator.worker"})
-
-    def test_release_uses_worker_count_from_execution_context(self):
-        self.application.context = replace(
-            self.application.context, environment={"PANDRATOR_WORKER_COUNT": "1"}
-        )
-        with mock.patch.dict(os.environ, {"PANDRATOR_WORKER_COUNT": "2"}):
-            _plan, operation, supervisor = self._execute(fail_new_health=False)
-        self.assertEqual(operation.state, OperationState.SUCCEEDED)
-        self.assertEqual(supervisor.running, {"pandrator.api", "pandrator.worker"})
-
-    @mock.patch.dict(os.environ, {"PANDRATOR_WORKER_COUNT": "2"})
-    def test_release_reports_mcp_dependency_without_starting_stopped_primary(self):
-        original_factory = pandrator_runtime_specs
-
-        def with_mcp(*args, **kwargs):
-            return original_factory(*args, **{**kwargs, "mcp_supported": True})
-
-        with (
-            mock.patch(f"{__name__}.pandrator_runtime_specs", side_effect=with_mcp),
-            mock.patch("pandrator_manager.operations.release_tasks.pandrator_runtime_specs",
-                       side_effect=with_mcp),
-        ):
-            _plan, operation, supervisor = self._execute_manifest(
-                self._prepare_manifest(), fail_new_health=False, idempotency_key="mcp-dependency",
-                start_after_activation=False,
-                initially_running={"pandrator.api", "pandrator.worker.2", "pandrator.mcp"},
-            )
-        self.assertEqual(operation.state, OperationState.SUCCEEDED)
-        self.assertEqual(supervisor.running, {"pandrator.api", "pandrator.worker.2"})
-        activation = next(record for record in self.application.store.operation_tasks(operation.id)
-                          if record.task.kind == "activate_application_release")
-        self.assertIn("primary worker was stopped", activation.result["mcp_error"])
-
     @staticmethod
     def _database_value(path: Path) -> str:
         with closing(sqlite3.connect(path)) as connection:
             return connection.execute("SELECT value FROM state").fetchone()[0]
-
-    def test_release_handler_keeps_overrides_and_fresh_runtime_spec_binding(self):
-        prior_calls: list[str] = []
-
-        class ObservingHandler(FilesystemTaskHandler):
-            @staticmethod
-            def _prior(execution: OperationTaskContext, task_id: str) -> dict:
-                prior_calls.append(task_id)
-                return FilesystemTaskHandler._prior(execution, task_id)
-
-        handler = ObservingHandler()
-        for sequence, version in ((1, "1.0.0"), (2, "1.1.0")):
-            with self.subTest(version=version):
-                first_call = len(prior_calls)
-                manifest = self._prepare_manifest(version=version, sequence=sequence)
-                with mock.patch(
-                    "pandrator_manager.operations.release_tasks.pandrator_runtime_specs",
-                    wraps=pandrator_runtime_specs,
-                ) as runtime_specs:
-                    _plan, operation, _supervisor = self._execute_manifest(
-                        manifest,
-                        fail_new_health=False,
-                        idempotency_key=f"fresh-specs-{sequence}",
-                        task_handler=handler,
-                    )
-
-                self.assertEqual(operation.state, OperationState.SUCCEEDED)
-                runtime_specs.assert_called_once_with(
-                    self.layout,
-                    exposure=load_network_configuration(
-                        self.layout, environment=self.application.context.environment
-                    ).application,
-                    preferences={},
-                )
-                self.assertEqual(
-                    prior_calls[first_call:],
-                    ["release:download", "release:stage", "release:stop-application"],
-                )
-                accepted = self.application.store.accepted_release("pandrator")
-                assert accepted is not None
-                self.assertEqual(accepted["version"], version)
-                self.assertEqual(accepted["sequence"], sequence)
-
-    def test_signed_bundle_inspection_allows_backend_application_start(self):
-        for sequence, application_root in enumerate(("app", "."), start=1):
-            with self.subTest(application_root=application_root):
-                version = f"1.{sequence}.0"
-                manifest = self._prepare_manifest(
-                    version=version,
-                    sequence=sequence,
-                    application_root=application_root,
-                )
-                _plan, operation, supervisor = self._execute_manifest(
-                    manifest,
-                    fail_new_health=False,
-                    idempotency_key=f"inspection-{sequence}",
-                )
-                self.assertEqual(operation.state, OperationState.SUCCEEDED)
-                definition = self.application.registry.definition("pandrator")
-                inspection = self.application.registry.driver("pandrator").inspect(
-                    self.application.context, definition, None
-                )
-                self.assertEqual(inspection.state, ComponentState.PRESENT)
-                self.assertIsNone(inspection.installed_version)
-                self.assertEqual(inspection.installed_revision, version)
-                for service_id in tuple(supervisor.running):
-                    supervisor.stop(service_id)
-                secret = "s" * 43
-                client = create_api(
-                    self.application, supervisor, client_secret=secret
-                ).test_client()
-                response = client.post(
-                    "/v1/application/start",
-                    headers={
-                        "Authorization": f"Bearer {secret}",
-                        "Idempotency-Key": f"start-{sequence}",
-                    },
-                    json={},
-                )
-                self.assertEqual(response.status_code, 200, response.get_json())
-                self.assertTrue(response.get_json()["installed"])
-                self.assertEqual(response.get_json()["component_state"], "present")
-                self.assertIn("pandrator.worker", supervisor.running)
-
-    def test_release_activation_preserves_configured_application_exposure(self):
-        profiles = (
-            (EndpointExposure(port=8097), {}),
-            (EndpointExposure(port=18197), {}),
-            (
-                EndpointExposure(
-                    mode=AccessMode.HTTPS_PROXY,
-                    bind_host="0.0.0.0",
-                    port=18197,
-                    public_url="https://pandrator.example",
-                    trusted_hosts=("alias.example",),
-                    proxy_hops=1,
-                ),
-                {},
-            ),
-            (EndpointExposure(port=8097), {"PANDRATOR_PORT": "18197"}),
-        )
-        executions = []
-        for sequence, (exposure, environment) in enumerate(profiles, start=1):
-            with self.subTest(exposure=exposure, environment=environment):
-                save_network_configuration(
-                    self.layout, NetworkConfiguration(application=exposure)
-                )
-                saved = self.layout.network_configuration.read_bytes()
-                self.application.context = replace(
-                    self.application.context, environment=environment
-                )
-                manifest = self._prepare_manifest(
-                    version=f"1.{sequence}.0", sequence=sequence
-                )
-                plan, operation, supervisor = self._execute_manifest(
-                    manifest,
-                    fail_new_health=False,
-                    idempotency_key=f"exposure-{sequence}",
-                )
-                self.assertEqual(operation.state, OperationState.SUCCEEDED)
-                expected_exposure = load_network_configuration(
-                    self.layout, environment=environment
-                ).application
-                expected = pandrator_runtime_specs(
-                    self.layout, exposure=expected_exposure
-                )
-                api = next(spec for spec in expected if spec.service_id == "pandrator.api")
-                self.assertEqual(supervisor.specs[api.service_id], api)
-                execution = OperationTaskContext(
-                    context=self.application.context,
-                    store=self.application.store,
-                    registry=self.application.registry,
-                    supervisor=supervisor,
-                    operation=operation,
-                    plan=plan,
-                    prior_results={},
-                    cancellation=self.application.context.cancellation,
-                )
-                executions.append((execution, expected_exposure))
-                self.assertEqual(self.layout.network_configuration.read_bytes(), saved)
-        for execution, exposure in executions:
-            # Rebuild after the final activation so only network policy differs.
-            save_network_configuration(
-                self.layout, NetworkConfiguration(application=exposure)
-            )
-            saved = self.layout.network_configuration.read_bytes()
-            expected = pandrator_runtime_specs(self.layout, exposure=exposure)
-            self.assertEqual(ReleaseTasks._release_runtime_specs(execution), expected)
-            self.assertEqual(
-                FilesystemTaskHandler._application_runtime_specs(execution, {}), expected
-            )
-            self.assertEqual(self.layout.network_configuration.read_bytes(), saved)
-
-    def test_invalid_nested_bundle_metadata_does_not_use_foreign_markers(self):
-        manifest = self._prepare_manifest()
-        _plan, operation, _supervisor = self._execute_manifest(
-            manifest, fail_new_health=False, idempotency_key="invalid-nested"
-        )
-        self.assertEqual(operation.state, OperationState.SUCCEEDED)
-        slot = Path(json.loads(self.pointer.read_text(encoding="utf-8"))["path"])
-        metadata_path = slot / "pandrator-release.json"
-        valid_metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
-        foreign = self.layout.root / "foreign"
-        for marker in ("pyproject.toml", "pandrator/web/cli.py"):
-            path = foreign / marker
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("fixture", encoding="utf-8")
-        candidates = (
-            "{malformed",
-            json.dumps({**valid_metadata, "application_root": "../../../foreign"}),
-        )
-        definition = self.application.registry.definition("pandrator")
-        for metadata in candidates:
-            with self.subTest(metadata=metadata):
-                metadata_path.write_text(metadata, encoding="utf-8")
-                inspection = self.application.registry.driver("pandrator").inspect(
-                    self.application.context, definition, None
-                )
-                self.assertEqual(inspection.state, ComponentState.ABSENT)
-                self.assertEqual(inspection.evidence, ())
-
-    def test_nested_bundle_symlink_does_not_use_foreign_markers(self):
-        manifest = self._prepare_manifest()
-        _plan, operation, _supervisor = self._execute_manifest(
-            manifest, fail_new_health=False, idempotency_key="linked-nested"
-        )
-        self.assertEqual(operation.state, OperationState.SUCCEEDED)
-        slot = Path(json.loads(self.pointer.read_text(encoding="utf-8"))["path"])
-        foreign = self.layout.root / "foreign"
-        for marker in ("pyproject.toml", "pandrator/web/cli.py"):
-            path = foreign / marker
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("fixture", encoding="utf-8")
-        try:
-            (slot / "linked-app").symlink_to(foreign, target_is_directory=True)
-        except (OSError, NotImplementedError) as error:
-            if os.name != "nt":
-                raise
-            self.skipTest(f"Windows symbolic-link creation is unavailable: {error}")
-        metadata_path = slot / "pandrator-release.json"
-        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
-        metadata["application_root"] = "linked-app"
-        metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
-        definition = self.application.registry.definition("pandrator")
-        inspection = self.application.registry.driver("pandrator").inspect(
-            self.application.context, definition, None
-        )
-        self.assertEqual(inspection.state, ComponentState.ABSENT)
-        self.assertEqual(inspection.evidence, ())
 
     def test_source_slot_and_legacy_application_markers_remain_present(self):
         definition = self.application.registry.definition("pandrator")
@@ -1126,531 +567,63 @@ class DurableApplicationReleaseTests(unittest.TestCase):
         self.assertIsNone(inspection.installed_version)
         self.assertIsNone(inspection.installed_revision)
 
-    def test_success_atomically_accepts_release_slot_and_ownership(self):
-        plan, operation, supervisor = self._execute(fail_new_health=False)
-        self.assertEqual(operation.state, OperationState.SUCCEEDED)
-        release = self.application.store.accepted_release("pandrator")
-        assert release is not None
-        self.assertEqual(release["version"], "1.0.0")
-        self.assertEqual(release["sequence"], 1)
-        self.assertEqual(
-            release["manifest_digest"],
-            plan.impacts["release"]["manifest_digest"],
+    def _manager_manifest(self, version="1.0.0", sequence=1):
+        fixture = self.layout.cache / f"manager-release-{version}.zip"
+        digest, size = _release_bundle(
+            fixture,
+            version=version,
+            product="pandrator-manager",
         )
-        pointer = json.loads(self.pointer.read_text(encoding="utf-8"))
-        self.assertEqual(pointer["version"], "1.0.0")
-        active = [
-            slot
-            for slot in self.application.store.release_slots("pandrator")
-            if slot["active"]
-        ]
-        self.assertEqual(len(active), 1)
-        self.assertTrue(active[0]["healthy"])
-        ownership = self.application.store.owned_paths()
-        self.assertTrue(
-            any(
-                item["owner_kind"] == "release" and item["owner_id"] == "pandrator"
-                for item in ownership
-            )
-        )
-        self.assertEqual(
-            supervisor.specs["pandrator.api"].readiness.expected_json["version"],
-            "1.0.0",
+        return _signed(
+            self.private,
+            product="pandrator-manager",
+            version=version,
+            sequence=sequence,
+            artifact={
+                "filename": "pandrator-manager.zip",
+                "url": "https://releases.example.invalid/manager.zip",
+                "sha256": digest,
+                "size_bytes": size,
+                "kind": "zip",
+                "systems": [self.application.context.system],
+                "architectures": [self.application.context.architecture],
+                "python_tags": [],
+            },
         )
 
-    def test_application_release_reconciles_legacy_data_after_stopping_services(self):
-        legacy_output = self.layout.root / "Pandrator" / "Outputs" / "Legacy Book"
-        legacy_output.mkdir(parents=True)
-        (legacy_output / "chapter.wav").write_bytes(b"legacy audio")
-
-        plan, operation, _supervisor = self._execute(fail_new_health=False)
-
-        self.assertEqual(operation.state, OperationState.SUCCEEDED)
-        task_ids = [task.id for task in plan.tasks]
-        self.assertLess(
-            task_ids.index("release:stop-application"),
-            task_ids.index("release:legacy-data"),
-        )
-        self.assertLess(
-            task_ids.index("release:legacy-data"),
-            task_ids.index("release:activate"),
-        )
-        self.assertEqual(
-            (self.layout.data / "Outputs" / "Legacy Book" / "chapter.wav").read_bytes(),
-            b"legacy audio",
-        )
-        self.assertTrue((legacy_output / "chapter.wav").is_file())
-
-    def test_failed_new_health_restores_pointer_database_specs_and_services(self):
-        _plan, operation, supervisor = self._execute(fail_new_health=True)
-        self.assertEqual(operation.state, OperationState.FAILED)
-        pointer = json.loads(self.pointer.read_text(encoding="utf-8"))
-        self.assertEqual(pointer["version"], "0.9.0")
-        self.assertEqual(self._database_value(self.database), "old")
-        self.assertFalse((self.layout.app_versions / "1.0.0").exists())
-        self.assertIsNone(self.application.store.accepted_release("pandrator"))
-        self.assertEqual(
-            supervisor.specs["pandrator.api"].readiness.expected_json,
-            {},
-        )
-        self.assertEqual(
-            supervisor.running,
-            {"pandrator.api", "pandrator.worker"},
-        )
-
-    def _assert_activation_task_write_failure_rolls_back(self, *, fail_new_health):
-        old_pointer = json.loads(self.pointer.read_text())
-        old_source = (self.old_slot / "old.txt").read_bytes()
-        store = self.application.store
-        original_update = store.update_operation_task
-        target = TaskState.FAILED if fail_new_health else TaskState.SUCCEEDED
-        observed = []
-
-        def fail_activation_write(operation_id, task_id, **kwargs):
-            if task_id == "release:activate" and kwargs["state"] == target and not observed:
-                self.assertEqual(json.loads(self.pointer.read_text())["version"], "1.0.0")
-                journal = (
-                    self.layout.staging / operation_id / "release" / "pandrator-activation.json"
-                )
-                self.assertTrue(journal.is_file())
-                observed.append(operation_id)
-                raise sqlite3.OperationalError("injected activation task journal write failure")
-            return original_update(operation_id, task_id, **kwargs)
-
-        with mock.patch.object(store, "update_operation_task", side_effect=fail_activation_write):
-            _plan, operation, supervisor = self._execute(fail_new_health=fail_new_health)
-
-        self.assertEqual(observed, [operation.id])
-        self.assertEqual(operation.state, OperationState.FAILED)
-        activation = next(
-            task
-            for task in store.operation_tasks(operation.id)
-            if task.task.id == "release:activate"
-        )
-        self.assertEqual(activation.state, TaskState.ROLLED_BACK)
-        self.assertEqual(json.loads(self.pointer.read_text()), old_pointer)
-        self.assertEqual(self._database_value(self.database), "old")
-        self.assertEqual((self.old_slot / "old.txt").read_bytes(), old_source)
-        self.assertFalse((self.layout.app_versions / "1.0.0").exists())
-        self.assertIsNone(store.accepted_release("pandrator"))
-        self.assertEqual(store.configuration_revision(), 0)
-        self.assertEqual(store.owned_paths(), [])
-        self.assertEqual(operation.recovery["rollback_errors"], [])
-        self.assertEqual(supervisor.specs["pandrator.api"].readiness.expected_json, {})
-        self.assertEqual(supervisor.running, {"pandrator.api", "pandrator.worker"})
-
-    def test_successful_activation_task_write_failure_rolls_back(self):
-        self._assert_activation_task_write_failure_rolls_back(fail_new_health=False)
-
-    def test_failed_activation_task_write_failure_rolls_back(self):
-        self._assert_activation_task_write_failure_rolls_back(fail_new_health=True)
-
-    def test_failed_library_upgrade_restores_the_old_release(self):
-        server, thread = _start_health_server(
-            lambda: {
-                "status": "ok",
-                "ready": False,
-                "migration": "failed",
-                "startup": {
-                    "phase": "failed",
-                    "error": "The library could not be upgraded.",
-                },
-            }
-        )
-        self.addCleanup(_stop_health_server, server, thread)
-        save_network_configuration(
-            self.layout,
-            NetworkConfiguration(
-                application=EndpointExposure(port=server.server_port)
-            ),
-        )
-        with mock.patch.object(release_tasks_module, "READY_POLL_SECONDS", 0.01):
-            _plan, operation, supervisor = self._execute_manifest(
-                self._prepare_manifest(),
-                fail_new_health=False,
-                idempotency_key="failed-library-upgrade",
-                real_ready_wait=True,
-            )
-
-        self.assertEqual(operation.state, OperationState.FAILED)
-        self.assertIn("The library could not be upgraded.", operation.error_message or "")
-        self.assertEqual(json.loads(self.pointer.read_text())["version"], "0.9.0")
-        self.assertEqual(self._database_value(self.database), "old")
-        self.assertFalse((self.layout.app_versions / "1.0.0").exists())
-        self.assertIsNone(self.application.store.accepted_release("pandrator"))
-        self.assertEqual(supervisor.specs["pandrator.api"].readiness.expected_json, {})
-        self.assertEqual(supervisor.running, {"pandrator.api", "pandrator.worker"})
-
-    def test_failure_after_upgrade_is_reported_and_new_release_stays(self):
-        server, thread = _start_health_server(
-            lambda: {"status": "ok", "ready": True, "migration": "complete"}
-        )
-        self.addCleanup(_stop_health_server, server, thread)
-        save_network_configuration(
-            self.layout,
-            NetworkConfiguration(
-                application=EndpointExposure(port=server.server_port)
-            ),
-        )
-        with mock.patch.object(release_tasks_module, "READY_POLL_SECONDS", 0.01):
-            _plan, operation, _supervisor = self._execute_manifest(
-                self._prepare_manifest(),
-                fail_new_health=False,
-                idempotency_key="post-ready-failure",
-                fail_start_service="pandrator.worker",
-                real_ready_wait=True,
-            )
-
-        self.assertEqual(operation.state, OperationState.SUCCEEDED)
-        self.assertIsNotNone(self.application.store.accepted_release("pandrator"))
-        self.assertEqual(json.loads(self.pointer.read_text())["version"], "1.0.0")
-        self.assertTrue((self.layout.app_versions / "1.0.0").is_dir())
-        failed = operation.recovery.get("failed_start")
-        self.assertIsInstance(failed, dict)
-        self.assertIn("pandrator.worker could not start.", failed["message"])
-
-    def test_an_upgrade_longer_than_fifteen_minutes_succeeds(self):
-        polls = 0
-
-        def responder():
-            nonlocal polls
-            polls += 1
-            if polls <= 16:
-                return {
-                    "ready": False,
-                    "startup": {
-                        "phase": "migrating",
-                        "step": f"revision-{polls}",
-                        "step_index": polls,
-                        "step_count": 16,
-                    },
-                }
-            return {"ready": True}
-
-        server, thread = _start_health_server(responder)
-        self.addCleanup(_stop_health_server, server, thread)
-        now = [0.0]
-
-        def monotonic():
-            return now[0]
-
-        def sleep(seconds):
-            now[0] += seconds
-
-        reported = []
-        execution = SimpleNamespace(
-            check_cancelled=lambda: None,
-            report_progress=lambda fraction, detail: reported.append((fraction, detail)),
-        )
-        spec = SimpleNamespace(
-            readiness=SimpleNamespace(
-                url=f"http://127.0.0.1:{server.server_port}/api/v1/health"
-            )
-        )
-
-        release_tasks_module.wait_for_application_ready(
-            execution,
-            spec,
-            progress_timeout_seconds=30 * 60,
-            poll_seconds=60,
-            monotonic=monotonic,
-            sleep=sleep,
-        )
-
-        self.assertGreater(now[0], 15 * 60)
-        self.assertTrue(
-            any("step 1 of 16" in (detail or "") for _fraction, detail in reported)
-        )
-
-    def test_no_upgrade_progress_for_thirty_minutes_fails(self):
-        now = [0.0]
-
-        def monotonic():
-            return now[0]
-
-        def sleep(seconds):
-            now[0] += seconds
-
-        execution = SimpleNamespace(
-            check_cancelled=lambda: None,
-            report_progress=lambda _fraction, _detail: None,
-        )
-        spec = SimpleNamespace(readiness=SimpleNamespace(url="http://fixture/health"))
-        with self.assertRaisesRegex(RuntimeError, "stopped reporting progress"):
-            release_tasks_module.wait_for_application_ready(
-                execution,
-                spec,
-                progress_timeout_seconds=30 * 60,
-                poll_seconds=300,
-                monotonic=monotonic,
-                sleep=sleep,
-                fetch=lambda _url: {
-                    "ready": False,
-                    "startup": {"phase": "migrating", "step": "revision-1"},
-                },
-            )
-        self.assertGreaterEqual(now[0], 30 * 60)
-
-    def test_a_health_answer_without_startup_counts_as_ready(self):
-        clock = [0.0]
-        sleeps = []
-
-        def monotonic():
-            return clock[0]
-
-        def sleep(seconds):
-            sleeps.append(seconds)
-            clock[0] += seconds
-
-        execution = SimpleNamespace(
-            check_cancelled=lambda: None,
-            report_progress=lambda _fraction, _detail: None,
-        )
-        spec = SimpleNamespace(readiness=SimpleNamespace(url="http://fixture/health"))
-        release_tasks_module.wait_for_application_ready(
-            execution,
-            spec,
-            progress_timeout_seconds=30 * 60,
-            poll_seconds=60,
-            monotonic=monotonic,
-            sleep=sleep,
-            fetch=lambda _url: {"status": "ok", "version": "0.21.0"},
-        )
-        self.assertEqual(sleeps, [])
-
-    def test_rollback_activation_keeps_a_migrated_library(self):
-        with closing(sqlite3.connect(self.database)) as connection:
-            connection.execute("CREATE TABLE alembic_version (version_num TEXT)")
-            connection.execute(
-                "INSERT INTO alembic_version VALUES ('0099_old_revision')"
-            )
-            connection.commit()
-        manifest_document = self._prepare_manifest()
-        verified = self.application.release_authority.verify(manifest_document)
-        staged = self.layout.staging / "rollback-migrated" / "release" / "bundle"
-        staged.mkdir(parents=True)
-        (staged / "old.txt").write_text("release", encoding="utf-8")
-        slots = ReleaseSlotManager(self.layout, self.application.store)
-        journal = slots.prepare_activation(
-            verified.manifest,
-            staged,
-            operation_id="rollback-migrated",
-            database=self.database,
-        )
-        self.assertEqual(journal["database_revision"], "0099_old_revision")
-        with closing(sqlite3.connect(self.database)) as connection:
-            connection.execute(
-                "UPDATE alembic_version SET version_num = '0100_new_revision'"
-            )
-            connection.execute("UPDATE state SET value = 'migrated'")
-            connection.commit()
-        self.assertTrue(
-            slots.activation_keeps_upgrade(
-                operation_id="rollback-migrated",
-                product="pandrator",
-                result=journal,
-            )
-        )
-        self.assertFalse(
-            slots.rollback_activation(
-                operation_id="rollback-migrated",
-                product="pandrator",
-                result=journal,
-            )
-        )
-        self.assertEqual(json.loads(self.pointer.read_text())["version"], "1.0.0")
-        self.assertEqual(self._database_value(self.database), "migrated")
-        self.assertTrue((self.layout.app_versions / "1.0.0").is_dir())
-
-    def test_missing_database_after_a_recorded_revision_restores_the_snapshot(self):
-        with closing(sqlite3.connect(self.database)) as connection:
-            connection.execute("CREATE TABLE alembic_version (version_num TEXT)")
-            connection.execute(
-                "INSERT INTO alembic_version VALUES ('0099_old_revision')"
-            )
-            connection.commit()
-        manifest_document = self._prepare_manifest()
-        verified = self.application.release_authority.verify(manifest_document)
-        staged = self.layout.staging / "missing-database" / "release" / "bundle"
-        staged.mkdir(parents=True)
-        (staged / "old.txt").write_text("release", encoding="utf-8")
-        slots = ReleaseSlotManager(self.layout, self.application.store)
-        journal = slots.prepare_activation(
-            verified.manifest,
-            staged,
-            operation_id="missing-database",
-            database=self.database,
-        )
-        self.assertEqual(journal["database_revision"], "0099_old_revision")
-        self.database.unlink()
-
-        self.assertFalse(
-            slots.activation_keeps_upgrade(
-                operation_id="missing-database",
-                product="pandrator",
-                result=journal,
-            )
-        )
-        self.assertTrue(
-            slots.rollback_activation(
-                operation_id="missing-database",
-                product="pandrator",
-                result=journal,
-            )
-        )
-        self.assertEqual(self._database_value(self.database), "old")
-        self.assertEqual(json.loads(self.pointer.read_text())["version"], "0.9.0")
-        self.assertFalse((self.layout.app_versions / "1.0.0").exists())
-
-    def test_activation_not_started_does_not_replace_service_specs_during_rollback(self):
-        old_pointer = self.pointer.read_bytes()
-        original_event = OperationEngine._event
-        observed = []
-
-        def fail_before_handler(engine, operation, event_type, payload, **kwargs):
-            if event_type == "operation.task_started" and payload["task_id"] == "release:activate":
-                observed.append(operation.id)
-                raise sqlite3.OperationalError("injected task-start event failure")
-            return original_event(engine, operation, event_type, payload, **kwargs)
-
-        with (
-            mock.patch.object(
-                OperationEngine, "_event", autospec=True, side_effect=fail_before_handler
-            ),
-            mock.patch.object(_ReleaseSupervisor, "unregister", autospec=True) as unregister,
-            mock.patch.object(_ReleaseSupervisor, "register", autospec=True) as register,
-        ):
-            _plan, operation, supervisor = self._execute(fail_new_health=False)
-
-        self.assertEqual(observed, [operation.id])
-        self.assertEqual(operation.state, OperationState.FAILED)
-        unregister.assert_not_called()
-        register.assert_not_called()
-        self.assertEqual(self.pointer.read_bytes(), old_pointer)
-        self.assertEqual(self._database_value(self.database), "old")
-        self.assertFalse((self.layout.app_versions / "1.0.0").exists())
-        self.assertEqual(supervisor.specs["pandrator.api"].readiness.expected_json, {})
-        self.assertEqual(supervisor.running, {"pandrator.api", "pandrator.worker"})
-
-    def test_failed_activation_rollback_retains_usable_journal_and_backup(self):
-        old_pointer = json.loads(self.pointer.read_text())
-        old_source = (self.old_slot / "old.txt").read_bytes()
-        with mock.patch.object(
-            ReleaseSlotManager,
-            "rollback_activation",
-            side_effect=RuntimeError("injected activation rollback failure"),
-        ) as rollback:
-            _plan, operation, _supervisor = self._execute(fail_new_health=True)
-
-        rollback.assert_called_once()
-        self.assertEqual(operation.state, OperationState.RECOVERY_REQUIRED)
-        self.assertTrue(
-            any(
-                item["task_id"] == "release:activate"
-                for item in operation.recovery["rollback_errors"]
-            )
-        )
-        journal = self.layout.staging / operation.id / "release" / "pandrator-activation.json"
-        backup = self.layout.backups / operation.id / "release" / "database.sqlite3"
-        self.assertTrue(journal.is_file())
-        self.assertTrue(backup.is_file())
-        self.assertEqual(json.loads(journal.read_text())["previous_pointer"], old_pointer)
-        self.assertEqual(self._database_value(backup), "old")
-        self.assertEqual(self._database_value(self.database), "migrated")
-        self.assertEqual((self.old_slot / "old.txt").read_bytes(), old_source)
-        self.assertIsNone(self.application.store.accepted_release("pandrator"))
-        self.assertEqual(self.application.store.configuration_revision(), 0)
-
-        # Exercise the retained journal's real restoration path after the fault ends.
-        ReleaseSlotManager(self.layout, self.application.store).rollback_activation(
-            operation_id=operation.id,
+    def _pandrator_manifest(self, version="1.0.0", sequence=1):
+        fixture = self.layout.cache / f"pandrator-release-{version}.zip"
+        digest, size = _release_bundle(fixture, version=version)
+        return _signed(
+            self.private,
             product="pandrator",
-        )
-        self.assertEqual(json.loads(self.pointer.read_text()), old_pointer)
-        self.assertEqual(self._database_value(self.database), "old")
-        self.assertFalse((self.layout.app_versions / "1.0.0").exists())
-        self.assertTrue(journal.is_file())
-        self.assertTrue(backup.is_file())
-
-    def test_exact_signed_replay_is_a_no_mutation_plan(self):
-        plan, operation, _supervisor = self._execute(fail_new_health=False)
-        self.assertEqual(operation.state, OperationState.SUCCEEDED)
-        accepted = self.application.store.accepted_release("pandrator")
-        assert accepted is not None
-        envelope = accepted["envelope"]
-        replay = self.application.release_plan(
-            envelope,
-            expected_revision=self.application.store.configuration_revision(),
-            persist=False,
-        )
-        self.assertEqual(replay.tasks, ())
-        self.assertTrue(replay.impacts["release"]["exact_replay"])
-        self.assertEqual(
-            replay.impacts["release"]["manifest_digest"],
-            plan.impacts["release"]["manifest_digest"],
-        )
-
-    def test_persisted_signed_rotation_authorizes_the_next_release(self):
-        next_private = Ed25519PrivateKey.generate()
-        rotation = {
-            "activates_at_sequence": 2,
-            "threshold": 1,
-            "keys": [
-                {
-                    "key_id": "next",
-                    "algorithm": "ed25519",
-                    "public_key": _public(next_private),
-                }
-            ],
-        }
-        first_manifest = self._prepare_manifest(rotation=rotation)
-        _first_plan, first, _ = self._execute_manifest(
-            first_manifest,
-            fail_new_health=False,
-            idempotency_key="rotation-one",
-        )
-        self.assertEqual(first.state, OperationState.SUCCEEDED)
-
-        second_manifest = self._prepare_manifest(
-            private=next_private,
-            key_id="next",
-            version="1.1.0",
-            sequence=2,
-        )
-        second_plan, second, _ = self._execute_manifest(
-            second_manifest,
-            fail_new_health=False,
-            idempotency_key="rotation-two",
-        )
-        self.assertEqual(second.state, OperationState.SUCCEEDED)
-        accepted = self.application.store.accepted_releases("pandrator")
-        self.assertEqual(
-            [(item["sequence"], item["version"]) for item in accepted],
-            [(1, "1.0.0"), (2, "1.1.0")],
-        )
-        self.assertEqual(accepted[-1]["verified_key_ids"], ("next",))
-        self.assertEqual(
-            accepted[-1]["manifest_digest"],
-            second_plan.impacts["release"]["manifest_digest"],
+            version=version,
+            sequence=sequence,
+            artifact={
+                "filename": f"pandrator-{version}-host.zip",
+                "url": "https://releases.example.invalid/pandrator.zip",
+                "sha256": digest,
+                "size_bytes": size,
+                "kind": "zip",
+                "systems": [self.application.context.system],
+                "architectures": [self.application.context.architecture],
+                "python_tags": [],
+            },
         )
 
     def test_release_plan_api_is_authenticated_typed_and_idempotent(self):
-        manifest = self._prepare_manifest()
-        supervisor = _ReleaseSupervisor(
-            pandrator_runtime_specs(self.layout),
-            self.database,
-        )
+        self.application.release_planner._manager_is_native = lambda: True
+        manifest = self._manager_manifest()
         secret = "r" * 43
         self.application.instance_id = "release-api"
         client = create_api(
             self.application,
-            supervisor,
+            mock.Mock(),
             client_secret=secret,
         ).test_client()
         body = {
             "manifest": manifest,
-            "offline": True,
-            "start_after_activation": True,
+            "offline": False,
         }
         self.assertEqual(
             client.post("/v1/releases/plans", json=body).status_code,
@@ -1682,6 +655,162 @@ class DurableApplicationReleaseTests(unittest.TestCase):
         listed = client.get("/v1/releases", headers=headers)
         self.assertEqual(listed.status_code, 200)
         self.assertEqual(listed.get_json()["current"], {})
+
+    def test_a_signed_pandrator_release_is_refused_with_the_sentence(self):
+        manifest = self._pandrator_manifest()
+        sentence = (
+            "This release is not one of the Manager. Update Pandrator on the Maintenance page."
+        )
+        with self.assertRaises(ManagerError) as raised:
+            self.application.release_plan(manifest, persist=False)
+        error = raised.exception
+        self.assertEqual(error.code, "unsupported_release_product")
+        self.assertEqual(str(error), sentence)
+        self.assertEqual(error.http_status, 409)
+        self.assertEqual(
+            error.details,
+            {"product": "pandrator", "version": "1.0.0"},
+        )
+
+        secret = "p" * 43
+        self.application.instance_id = "pandrator-release-refusal"
+        client = create_api(
+            self.application,
+            mock.Mock(),
+            client_secret=secret,
+        ).test_client()
+        response = client.post(
+            "/v1/releases/plans",
+            headers={
+                "Authorization": f"Bearer {secret}",
+                "Idempotency-Key": "pandrator-release",
+            },
+            json={"manifest": manifest, "offline": False},
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(
+            response.get_json()["error"]["message"],
+            sentence,
+        )
+
+    def test_the_command_line_refuses_a_signed_pandrator_release(self):
+        from contextlib import redirect_stderr, redirect_stdout
+        from io import StringIO
+
+        from pandrator_manager import cli
+
+        manifest_path = self.layout.cache / "pandrator-manifest.json"
+        manifest_path.write_text(
+            json.dumps(self._pandrator_manifest()),
+            encoding="utf-8",
+        )
+        client = SimpleNamespace(
+            layout=self.layout,
+            create_release_plan=lambda manifest, **options: self.application.release_plan(
+                manifest,
+                offline=bool(options.get("offline")),
+                persist=False,
+            ),
+        )
+        output, errors = StringIO(), StringIO()
+        with (
+            redirect_stdout(output),
+            redirect_stderr(errors),
+            mock.patch(
+                "pandrator_manager.cli.ManagerClient.ensure_running",
+                return_value=client,
+            ),
+        ):
+            code = cli.main(
+                [
+                    "--workspace",
+                    str(self.layout.workspace),
+                    "release-plan",
+                    "--manifest",
+                    str(manifest_path),
+                ]
+            )
+        self.assertEqual(code, 2)
+        self.assertIn(
+            "This release is not one of the Manager. Update Pandrator on the Maintenance page.",
+            errors.getvalue(),
+        )
+
+    def test_a_store_with_a_pandrator_release_row_still_opens_and_shows(self):
+        with self.application.store.transaction(write=True) as connection:
+            connection.execute(
+                """
+                INSERT INTO release_slots(
+                    product, version, slot_path, manifest_digest,
+                    active, healthy, installed_at
+                ) VALUES (?, ?, ?, ?, 1, 1, 0)
+                """,
+                (
+                    "pandrator",
+                    "0.9.0",
+                    str(self.old_slot.resolve(strict=False)),
+                    "a" * 64,
+                ),
+            )
+            connection.execute(
+                """
+                INSERT INTO accepted_releases(
+                    product, channel, version, sequence, manifest_digest,
+                    envelope_json, artifact_json, verified_key_ids_json,
+                    accepted_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    "pandrator",
+                    "stable",
+                    "0.9.0",
+                    1,
+                    "a" * 64,
+                    "{}",
+                    "{}",
+                    "[]",
+                    0,
+                ),
+            )
+        reopened = create_application(
+            self.temporary.name,
+            release_trust_root=self.trust,
+        )
+        self.assertEqual(
+            reopened.store.accepted_release("pandrator")["version"],
+            "0.9.0",
+        )
+        slots = reopened.store.release_slots("pandrator")
+        self.assertEqual(len(slots), 1)
+        self.assertEqual(slots[0]["version"], "0.9.0")
+
+        secret = "s" * 43
+        reopened.instance_id = "old-store"
+        client = create_api(
+            reopened,
+            mock.Mock(),
+            client_secret=secret,
+        ).test_client()
+        response = client.get(
+            "/v1/releases",
+            headers={"Authorization": f"Bearer {secret}"},
+        )
+        self.assertEqual(response.status_code, 200)
+        payload = response.get_json()
+        self.assertEqual(payload["current"]["pandrator"]["version"], "0.9.0")
+        self.assertIn(
+            ("pandrator", "0.9.0"),
+            {(item["product"], item["version"]) for item in payload["items"]},
+        )
+        self.assertTrue(reopened.doctor().healthy)
+        self.assertEqual(
+            reopened.store.release_slots("pandrator")[0]["version"],
+            "0.9.0",
+        )
+        self.assertEqual(
+            reopened.store.accepted_release("pandrator")["manifest_digest"],
+            "a" * 64,
+        )
 
     def test_pypi_managed_manager_update_returns_external_commands(self):
         fixture = self.layout.cache / "manager-release.zip"
@@ -1760,9 +889,7 @@ class DurableApplicationReleaseTests(unittest.TestCase):
         operation, _created = self.application.submit_operation(
             plan_id=plan.id,
             plan_digest=plan.digest,
-            accepted_confirmations=tuple(
-                confirmation.key for confirmation in plan.confirmations
-            ),
+            accepted_confirmations=tuple(confirmation.key for confirmation in plan.confirmations),
             idempotency_key=f"manager-{plan.id}",
         )
         return operation
@@ -1830,9 +957,7 @@ class DurableApplicationReleaseTests(unittest.TestCase):
             self.application.registry,
             release_authority=self.application.release_authority,
             manager_handoff_callback=(
-                lambda execution, result: callbacks.append(
-                    (execution.operation.id, result)
-                )
+                lambda execution, result: callbacks.append((execution.operation.id, result))
             ),
         )
         engine._execute(operation.id)
@@ -2476,20 +1601,14 @@ class DurableApplicationReleaseTests(unittest.TestCase):
             mock.patch.object(handoff_module, "protect_path"),
             mock.patch.object(handoff_module, "_wait_for_old_manager"),
             mock.patch.object(handoff_module, "_probe_new_runtime"),
-            mock.patch.object(
-                handoff_module, "LaunchedManagerProcess", return_value=launched
-            ),
+            mock.patch.object(handoff_module, "LaunchedManagerProcess", return_value=launched),
             mock.patch.object(handoff_module, "_wait_for_new_manager"),
-            mock.patch.object(
-                handoff_module.subprocess, "Popen", return_value=process
-            ) as start,
+            mock.patch.object(handoff_module.subprocess, "Popen", return_value=process) as start,
         ):
-            descriptor = handoff_module.handoff_descriptor_path(
-                self.layout, operation.id
+            descriptor = handoff_module.handoff_descriptor_path(self.layout, operation.id)
+            handoff_module.ManagerHandoffCoordinator(self.layout, shutdown_callback=mock.Mock())(
+                None, {"handoff_descriptor": str(descriptor)}
             )
-            handoff_module.ManagerHandoffCoordinator(
-                self.layout, shutdown_callback=mock.Mock()
-            )(None, {"handoff_descriptor": str(descriptor)})
             handoff_module.run_handoff(self.layout.workspace, operation.id)
         helper, manager = (call.kwargs["env"] for call in start.call_args_list)
         for variable in variables:
@@ -2513,14 +1632,10 @@ class DurableApplicationReleaseTests(unittest.TestCase):
             mock.patch.object(daemon, "create_api", return_value=object()),
             mock.patch.object(daemon, "create_server", return_value=server),
             mock.patch.object(daemon, "pandrator_runtime_specs", return_value=()),
-            mock.patch.object(
-                daemon, "installed_component_runtime_specs", return_value=()
-            ),
+            mock.patch.object(daemon, "installed_component_runtime_specs", return_value=()),
             mock.patch.object(daemon.signal, "signal"),
             mock.patch.object(daemon.logging, "basicConfig"),
-            mock.patch.object(
-                daemon, "RotatingFileHandler", return_value=logging.NullHandler()
-            ),
+            mock.patch.object(daemon, "RotatingFileHandler", return_value=logging.NullHandler()),
             mock.patch.object(daemon, "_refresh_launcher_and_entry"),
             mock.patch.object(daemon, "cleanup_manager_helpers"),
             mock.patch.object(daemon, "autostart_adapter"),
@@ -2530,9 +1645,7 @@ class DurableApplicationReleaseTests(unittest.TestCase):
         if not real_application:
             contexts.extend(
                 [
-                    mock.patch.object(
-                        daemon, "create_application", return_value=self.application
-                    ),
+                    mock.patch.object(daemon, "create_application", return_value=self.application),
                     mock.patch.object(self.application.computer, "start"),
                 ]
             )
@@ -2562,9 +1675,7 @@ class DurableApplicationReleaseTests(unittest.TestCase):
         self.assertEqual(self._run_daemon_without_listening(), 0)
 
         self.assertEqual(pending_handoffs(self.layout), ())
-        set_aside = handoff_module.set_aside_handoff_descriptor(
-            self.layout, operation.id
-        )
+        set_aside = handoff_module.set_aside_handoff_descriptor(self.layout, operation.id)
         self.assertTrue(set_aside.is_file())
         reason = handoff_module.set_aside_handoff_reason(self.layout, operation.id)
         self.assertIn("state: running", reason.read_text(encoding="utf-8"))
@@ -2588,9 +1699,7 @@ class DurableApplicationReleaseTests(unittest.TestCase):
             mock.patch.object(handoff_module, "_wait_for_old_manager"),
             mock.patch.object(handoff_module, "_probe_new_runtime"),
             mock.patch.object(handoff_module.subprocess, "Popen", return_value=launched),
-            mock.patch.object(
-                handoff_module, "LaunchedManagerProcess", return_value=launched
-            ),
+            mock.patch.object(handoff_module, "LaunchedManagerProcess", return_value=launched),
             mock.patch.object(
                 handoff_module,
                 "_wait_for_new_manager",
@@ -2619,9 +1728,7 @@ class DurableApplicationReleaseTests(unittest.TestCase):
 
         self.assertEqual(pending_handoffs(self.layout), ())
         self.assertTrue(
-            handoff_module.set_aside_handoff_descriptor(
-                self.layout, operation.id
-            ).is_file()
+            handoff_module.set_aside_handoff_descriptor(self.layout, operation.id).is_file()
         )
         recovered = self.application.store.get_operation(operation.id)
         self.assertEqual(recovered.state, OperationState.RECOVERY_REQUIRED)
@@ -2640,9 +1747,7 @@ class DurableApplicationReleaseTests(unittest.TestCase):
             mock.patch.object(handoff_module, "_wait_for_old_manager"),
             mock.patch.object(handoff_module, "_probe_new_runtime"),
             mock.patch.object(handoff_module.subprocess, "Popen", return_value=launched),
-            mock.patch.object(
-                handoff_module, "LaunchedManagerProcess", return_value=launched
-            ),
+            mock.patch.object(handoff_module, "LaunchedManagerProcess", return_value=launched),
             mock.patch.object(
                 handoff_module,
                 "_wait_for_new_manager",
@@ -2653,9 +1758,7 @@ class DurableApplicationReleaseTests(unittest.TestCase):
                 "rmtree",
                 side_effect=PermissionError(13, "held by a scanner"),
             ),
-            mock.patch.object(
-                handoff_module, "_restart_previous_manager", restart
-            ),
+            mock.patch.object(handoff_module, "_restart_previous_manager", restart),
         ):
             result = handoff_module.run_handoff(self.layout.workspace, operation.id)
 
@@ -2695,9 +1798,7 @@ class DurableApplicationReleaseTests(unittest.TestCase):
             mock.patch.object(handoff_module, "_wait_for_old_manager"),
             mock.patch.object(handoff_module, "_probe_new_runtime"),
             mock.patch.object(handoff_module.subprocess, "Popen", return_value=launched),
-            mock.patch.object(
-                handoff_module, "LaunchedManagerProcess", return_value=launched
-            ),
+            mock.patch.object(handoff_module, "LaunchedManagerProcess", return_value=launched),
             mock.patch.object(
                 handoff_module, "_wait_for_new_manager", side_effect=migrate_then_fail
             ),
@@ -2715,9 +1816,7 @@ class DurableApplicationReleaseTests(unittest.TestCase):
         with closing(sqlite3.connect(self.layout.database)) as connection:
             tables = {
                 row[0]
-                for row in connection.execute(
-                    "SELECT name FROM sqlite_master WHERE type='table'"
-                )
+                for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")
             }
         self.assertNotIn("future_table", tables)
         self.assertEqual(pending_handoffs(self.layout), ())
@@ -2767,9 +1866,7 @@ class DurableApplicationReleaseTests(unittest.TestCase):
             connection.execute("INSERT INTO state VALUES ('live')")
             connection.commit()
         with self.assertRaises(FileNotFoundError):
-            slots_module._restore_sqlite(
-                self.layout.backups / "missing.sqlite3", live
-            )
+            slots_module._restore_sqlite(self.layout.backups / "missing.sqlite3", live)
         with closing(sqlite3.connect(live)) as connection:
             self.assertEqual(
                 connection.execute("SELECT value FROM state").fetchone(),
@@ -2800,9 +1897,7 @@ class DurableApplicationReleaseTests(unittest.TestCase):
             "pathlib.Path(sys.argv[2]).write_text('ready')\n"
             "time.sleep(60)\n"
         )
-        child = subprocess.Popen(
-            [sys.executable, "-c", script, str(source), str(marker)]
-        )
+        child = subprocess.Popen([sys.executable, "-c", script, str(source), str(marker)])
         try:
             deadline = time.monotonic() + 10
             while not marker.exists():
@@ -2832,9 +1927,7 @@ class DurableApplicationReleaseTests(unittest.TestCase):
         with self.assertRaises(sqlite3.DatabaseError):
             slots_module._snapshot_sqlite(source, destination)
         self.assertEqual(destination.read_bytes(), b"old snapshot")
-        self.assertFalse(
-            destination.with_name(f"{destination.name}.part").exists()
-        )
+        self.assertFalse(destination.with_name(f"{destination.name}.part").exists())
 
     def test_pending_handoff_with_nobody_alive_runs_the_helper_again(self):
         _plan, operation = self._prepare_pending_manager_handoff()
@@ -2845,13 +1938,11 @@ class DurableApplicationReleaseTests(unittest.TestCase):
 
     def test_pending_handoff_with_live_helper_runs_handoff_as_before(self):
         _plan, operation = self._prepare_pending_manager_handoff()
-        lock = handoff_module.handoff_descriptor_path(
-            self.layout, operation.id
-        ).with_suffix(".lock")
+        lock = handoff_module.handoff_descriptor_path(self.layout, operation.id).with_suffix(
+            ".lock"
+        )
         lock.write_text(
-            json.dumps(
-                {"pid": os.getpid(), "create_time": psutil.Process().create_time()}
-            ),
+            json.dumps({"pid": os.getpid(), "create_time": psutil.Process().create_time()}),
             encoding="ascii",
         )
         with mock.patch.object(daemon, "run_handoff", return_value=0) as helper:
@@ -2911,26 +2002,17 @@ class DurableApplicationReleaseTests(unittest.TestCase):
         self.assertEqual(pending_handoffs(self.layout), ())
         for operation in (first, second):
             self.assertTrue(
-                handoff_module.set_aside_handoff_descriptor(
-                    self.layout, operation.id
-                ).is_file()
+                handoff_module.set_aside_handoff_descriptor(self.layout, operation.id).is_file()
             )
-            reason = handoff_module.set_aside_handoff_reason(
-                self.layout, operation.id
-            ).read_text(encoding="utf-8")
+            reason = handoff_module.set_aside_handoff_reason(self.layout, operation.id).read_text(
+                encoding="utf-8"
+            )
             self.assertIn("state: failed", reason)
 
     def test_start_restores_old_manager_database_migrated_by_newer_manager(self):
         _plan, operation = self._prepare_pending_manager_handoff()
-        backup = (
-            self.layout.backups
-            / operation.id
-            / "manager-handoff"
-            / "manager.sqlite3"
-        )
-        self.assertTrue(
-            handoff_module._snapshot_sqlite(self.layout.database, backup)
-        )
+        backup = self.layout.backups / operation.id / "manager-handoff" / "manager.sqlite3"
+        self.assertTrue(handoff_module._snapshot_sqlite(self.layout.database, backup))
         with closing(sqlite3.connect(self.layout.database)) as connection:
             connection.execute(
                 "INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)",
@@ -2943,18 +2025,14 @@ class DurableApplicationReleaseTests(unittest.TestCase):
 
         self.assertEqual(pending_handoffs(self.layout), ())
         self.assertTrue(
-            handoff_module.set_aside_handoff_descriptor(
-                self.layout, operation.id
-            ).is_file()
+            handoff_module.set_aside_handoff_descriptor(self.layout, operation.id).is_file()
         )
         restored = ManagerStore(self.layout.database)
         self.assertEqual(restored.schema_version(), 6)
         with closing(sqlite3.connect(self.layout.database)) as connection:
             tables = {
                 row[0]
-                for row in connection.execute(
-                    "SELECT name FROM sqlite_master WHERE type='table'"
-                )
+                for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")
             }
         self.assertNotIn("future_table", tables)
         failed = restored.get_operation(operation.id)
@@ -2972,20 +2050,13 @@ class DurableApplicationReleaseTests(unittest.TestCase):
         envelope, descriptor = read_handoff(self.layout, operation.id)
         control_files_module.write_authenticated_json(
             descriptor,
-            envelope.payload.model_copy(
-                update={"previous_pointer": previous}
-            ).model_dump(mode="json"),
+            envelope.payload.model_copy(update={"previous_pointer": previous}).model_dump(
+                mode="json"
+            ),
             handoff_module.read_client_secret(self.layout.credential),
         )
-        backup = (
-            self.layout.backups
-            / operation.id
-            / "manager-handoff"
-            / "manager.sqlite3"
-        )
-        self.assertTrue(
-            handoff_module._snapshot_sqlite(self.layout.database, backup)
-        )
+        backup = self.layout.backups / operation.id / "manager-handoff" / "manager.sqlite3"
+        self.assertTrue(handoff_module._snapshot_sqlite(self.layout.database, backup))
         with closing(sqlite3.connect(self.layout.database)) as connection:
             connection.execute(
                 "INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)",
@@ -3006,19 +2077,15 @@ class DurableApplicationReleaseTests(unittest.TestCase):
 
     def test_dead_helper_lock_with_a_waiting_operation_runs_the_handoff(self):
         _plan, operation = self._prepare_pending_manager_handoff()
-        lock = handoff_module.handoff_descriptor_path(
-            self.layout, operation.id
-        ).with_suffix(".lock")
+        lock = handoff_module.handoff_descriptor_path(self.layout, operation.id).with_suffix(
+            ".lock"
+        )
         lock.write_text(
             json.dumps({"pid": 999_999, "create_time": 1.0}),
             encoding="ascii",
         )
-        self.assertFalse(
-            handoff_module._handoff_helper_alive(self.layout, operation.id)
-        )
-        self.assertTrue(
-            handoff_module.manager_handoff_is_waiting(self.layout, operation.id)
-        )
+        self.assertFalse(handoff_module._handoff_helper_alive(self.layout, operation.id))
+        self.assertTrue(handoff_module.manager_handoff_is_waiting(self.layout, operation.id))
         with mock.patch.object(daemon, "run_handoff", return_value=0) as helper:
             result = daemon._resolve_manager_handoff(self.layout, operation.id)
         self.assertEqual(result, 0)
@@ -3037,9 +2104,7 @@ class DurableApplicationReleaseTests(unittest.TestCase):
             process_create_time=psutil.Process().create_time(),
             executable=sys.executable,
         )
-        self.layout.descriptor.write_text(
-            descriptor.model_dump_json(), encoding="utf-8"
-        )
+        self.layout.descriptor.write_text(descriptor.model_dump_json(), encoding="utf-8")
         with mock.patch.object(daemon, "run_handoff", return_value=0) as helper:
             result = daemon._resolve_manager_handoff(self.layout, operation.id)
         self.assertEqual(result, 0)
@@ -3049,25 +2114,25 @@ class DurableApplicationReleaseTests(unittest.TestCase):
         _plan, operation = self._prepare_pending_manager_handoff()
         real_connect = sqlite3.connect
         with (
-            mock.patch.object(handoff_module, "ManagerStore", side_effect=AssertionError("must not open the store")),
+            mock.patch.object(
+                handoff_module,
+                "ManagerStore",
+                side_effect=AssertionError("must not open the store"),
+            ),
             mock.patch.object(
                 handoff_module.sqlite3,
                 "connect",
                 wraps=real_connect,
             ) as connect,
         ):
-            self.assertTrue(
-                handoff_module.handoff_operation_waiting(self.layout, operation.id)
-            )
+            self.assertTrue(handoff_module.handoff_operation_waiting(self.layout, operation.id))
             self.assertIn("mode=ro", connect.call_args.args[0])
             with (
                 mock.patch.object(client_module.subprocess, "Popen") as popen,
                 mock.patch.object(client_module.threading, "Thread"),
             ):
                 ManagerClient.start_daemon(self.layout.workspace)
-        self.assertIn(
-            "pandrator_manager.releases.handoff", popen.call_args.args[0]
-        )
+        self.assertIn("pandrator_manager.releases.handoff", popen.call_args.args[0])
 
     def test_unreadable_database_is_not_a_waiting_operation(self):
         with mock.patch.object(
@@ -3075,9 +2140,7 @@ class DurableApplicationReleaseTests(unittest.TestCase):
             "connect",
             side_effect=sqlite3.OperationalError("unable to open database file"),
         ):
-            self.assertFalse(
-                handoff_module.handoff_operation_waiting(self.layout, "operation-one")
-            )
+            self.assertFalse(handoff_module.handoff_operation_waiting(self.layout, "operation-one"))
 
     def test_desktop_start_uses_the_ordinary_daemon_for_a_failed_descriptor(self):
         _plan, operation = self._prepare_pending_manager_handoff()
@@ -3159,188 +2222,6 @@ class DurableApplicationReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "made by a newer Manager"):
             self._run_daemon_without_listening(real_application=True)
 
-    def test_wait_fails_at_once_when_the_service_process_ended_without_a_restart(self):
-        clock = [0.0]
-        execution = SimpleNamespace(
-            check_cancelled=lambda: None,
-            report_progress=lambda _fraction, _detail: None,
-            supervisor=SimpleNamespace(
-                service_process_status=lambda _service_id: "ended"
-            ),
-        )
-        spec = SimpleNamespace(
-            service_id="pandrator.api",
-            readiness=SimpleNamespace(url="http://fixture/health"),
-        )
-        with self.assertRaisesRegex(
-            RuntimeError, "process ended while it was upgrading"
-        ):
-            release_tasks_module.wait_for_application_ready(
-                execution,
-                spec,
-                progress_timeout_seconds=30 * 60,
-                poll_seconds=60,
-                monotonic=lambda: clock[0],
-                sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds),
-                fetch=lambda _url: None,
-            )
-        self.assertEqual(clock[0], 0.0)
-
-    def test_ended_process_from_snapshot_without_status_method_is_detected(self):
-        clock = [0.0]
-        execution = SimpleNamespace(
-            check_cancelled=lambda: None,
-            report_progress=lambda _fraction, _detail: None,
-            supervisor=SimpleNamespace(
-                snapshot=lambda: [
-                    ManagedService(
-                        id="pandrator.api",
-                        component_id="pandrator",
-                        service_key="pandrator.api",
-                        desired_running=True,
-                        process=None,
-                        health=HealthResult(
-                            state=HealthState.FAILED,
-                            service_id="pandrator.api",
-                        ),
-                    )
-                ]
-            ),
-        )
-        spec = SimpleNamespace(
-            service_id="pandrator.api",
-            readiness=SimpleNamespace(url="http://fixture/health"),
-        )
-        with self.assertRaisesRegex(
-            RuntimeError, "process ended while it was upgrading"
-        ):
-            release_tasks_module.wait_for_application_ready(
-                execution,
-                spec,
-                progress_timeout_seconds=30 * 60,
-                poll_seconds=60,
-                monotonic=lambda: clock[0],
-                sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds),
-                fetch=lambda _url: None,
-            )
-        self.assertEqual(clock[0], 0.0)
-
-    def test_an_unanswered_health_request_alone_does_not_fail_the_wait(self):
-        calls = [0]
-        clock = [0.0]
-
-        def fetch(_url):
-            calls[0] += 1
-            if calls[0] <= 3:
-                return None
-            return {"ready": True}
-
-        execution = SimpleNamespace(
-            check_cancelled=lambda: None,
-            report_progress=lambda _fraction, _detail: None,
-            supervisor=SimpleNamespace(
-                service_process_status=lambda _service_id: "running"
-            ),
-        )
-        spec = SimpleNamespace(
-            service_id="pandrator.api",
-            readiness=SimpleNamespace(url="http://fixture/health"),
-        )
-        release_tasks_module.wait_for_application_ready(
-            execution,
-            spec,
-            progress_timeout_seconds=30 * 60,
-            poll_seconds=60,
-            monotonic=lambda: clock[0],
-            sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds),
-            fetch=fetch,
-        )
-        self.assertEqual(calls[0], 4)
-        self.assertEqual(clock[0], 180.0)
-
-    def test_cancel_after_library_upgrade_is_ignored_and_operation_succeeds(self):
-        server, thread = _start_health_server(
-            lambda: {"status": "ok", "ready": True, "migration": "complete"}
-        )
-        self.addCleanup(_stop_health_server, server, thread)
-        save_network_configuration(
-            self.layout,
-            NetworkConfiguration(
-                application=EndpointExposure(port=server.server_port)
-            ),
-        )
-        original_start = _ReleaseSupervisor.start
-        cancelled = []
-
-        def start_and_cancel(supervisor, service_id, **options):
-            if service_id == "pandrator.worker":
-                for active in self.application.store.list_operations(
-                    active_only=True
-                ):
-                    self.application.store.request_cancellation(active.id)
-                    cancelled.append(active.id)
-            return original_start(supervisor, service_id, **options)
-
-        with (
-            mock.patch.object(
-                _ReleaseSupervisor,
-                "start",
-                autospec=True,
-                side_effect=start_and_cancel,
-            ),
-            mock.patch.object(release_tasks_module, "READY_POLL_SECONDS", 0.01),
-        ):
-            _plan, operation, _supervisor = self._execute_manifest(
-                self._prepare_manifest(),
-                fail_new_health=False,
-                idempotency_key="cancel-after-upgrade",
-                real_ready_wait=True,
-            )
-
-        self.assertTrue(cancelled)
-        self.assertEqual(operation.state, OperationState.SUCCEEDED)
-        self.assertIsNotNone(self.application.store.accepted_release("pandrator"))
-        self.assertEqual(json.loads(self.pointer.read_text())["version"], "1.0.0")
-
-    def test_cancel_during_library_upgrade_takes_effect(self):
-        requested = []
-
-        def responder():
-            if not requested:
-                for active in self.application.store.list_operations(
-                    active_only=True
-                ):
-                    self.application.store.request_cancellation(active.id)
-                    requested.append(active.id)
-            return {
-                "status": "ok",
-                "ready": False,
-                "migration": "running",
-                "startup": {"phase": "migrating", "step": "revision-1"},
-            }
-
-        server, thread = _start_health_server(responder)
-        self.addCleanup(_stop_health_server, server, thread)
-        save_network_configuration(
-            self.layout,
-            NetworkConfiguration(
-                application=EndpointExposure(port=server.server_port)
-            ),
-        )
-        with mock.patch.object(release_tasks_module, "READY_POLL_SECONDS", 0.01):
-            _plan, operation, _supervisor = self._execute_manifest(
-                self._prepare_manifest(),
-                fail_new_health=False,
-                idempotency_key="cancel-during-upgrade",
-                real_ready_wait=True,
-            )
-
-        self.assertTrue(requested)
-        self.assertEqual(operation.state, OperationState.CANCELLED)
-        self.assertEqual(json.loads(self.pointer.read_text())["version"], "0.9.0")
-        self.assertFalse((self.layout.app_versions / "1.0.0").exists())
-        self.assertIsNone(self.application.store.accepted_release("pandrator"))
-
     def test_packaged_manager_starts_its_update_helper_from_a_private_copy(self):
         _plan, operation = self._prepare_pending_manager_handoff()
         runtime_source = self.layout.root / "manager" / "versions" / "running-manager"
@@ -3355,13 +2236,9 @@ class DurableApplicationReleaseTests(unittest.TestCase):
                 "current_runtime_executable",
                 return_value=runtime_source,
             ),
-            mock.patch.object(
-                handoff_module.subprocess, "Popen", return_value=process
-            ) as launched,
+            mock.patch.object(handoff_module.subprocess, "Popen", return_value=process) as launched,
         ):
-            handoff_module.ManagerHandoffCoordinator(
-                self.layout, shutdown_callback=shutdown
-            )(
+            handoff_module.ManagerHandoffCoordinator(self.layout, shutdown_callback=shutdown)(
                 None,
                 {
                     "handoff_descriptor": str(
@@ -3411,16 +2288,10 @@ class DurableApplicationReleaseTests(unittest.TestCase):
                 "stage_cleanup_launcher",
                 side_effect=OSError("disk full"),
             ),
-            mock.patch.object(
-                handoff_module.subprocess, "Popen", return_value=process
-            ) as launched,
-            self.assertLogs(
-                "pandrator_manager.releases.handoff", level="WARNING"
-            ) as logged,
+            mock.patch.object(handoff_module.subprocess, "Popen", return_value=process) as launched,
+            self.assertLogs("pandrator_manager.releases.handoff", level="WARNING") as logged,
         ):
-            handoff_module.ManagerHandoffCoordinator(
-                self.layout, shutdown_callback=mock.Mock()
-            )(
+            handoff_module.ManagerHandoffCoordinator(self.layout, shutdown_callback=mock.Mock())(
                 None,
                 {
                     "handoff_descriptor": str(
@@ -3440,13 +2311,9 @@ class DurableApplicationReleaseTests(unittest.TestCase):
         process.poll.return_value = None
         with (
             mock.patch.object(handoff_module.sys, "frozen", False, create=True),
-            mock.patch.object(
-                handoff_module.subprocess, "Popen", return_value=process
-            ) as launched,
+            mock.patch.object(handoff_module.subprocess, "Popen", return_value=process) as launched,
         ):
-            handoff_module.ManagerHandoffCoordinator(
-                self.layout, shutdown_callback=mock.Mock()
-            )(
+            handoff_module.ManagerHandoffCoordinator(self.layout, shutdown_callback=mock.Mock())(
                 None,
                 {
                     "handoff_descriptor": str(
@@ -3498,87 +2365,6 @@ class DurableApplicationReleaseTests(unittest.TestCase):
             os.close(descriptor)
             lock.unlink(missing_ok=True)
 
-    def test_rollback_after_a_migrated_upgrade_keeps_reconciled_legacy_data(self):
-        legacy = self.layout.root / "Pandrator" / "Outputs" / "Legacy Book"
-        legacy.mkdir(parents=True)
-        (legacy / "chapter.wav").write_bytes(b"legacy audio")
-        with closing(sqlite3.connect(self.database)) as connection:
-            connection.execute("CREATE TABLE alembic_version (version_num TEXT)")
-            connection.execute(
-                "INSERT INTO alembic_version VALUES ('0099_old_revision')"
-            )
-            connection.commit()
-        copied = self.layout.data / "Outputs" / "Legacy Book" / "chapter.wav"
-
-        def migrate_on_activation(_operation, task, _result):
-            if task.kind == "activate_application_release":
-                with closing(sqlite3.connect(self.database)) as connection:
-                    connection.execute(
-                        "UPDATE alembic_version SET version_num = '0100_new_revision'"
-                    )
-                    connection.commit()
-
-        with mock.patch.object(
-            OperationEngine,
-            "_commit_success",
-            side_effect=RuntimeError("failure after activation"),
-        ):
-            _plan, operation, _supervisor = self._execute_manifest(
-                self._prepare_manifest(),
-                fail_new_health=False,
-                idempotency_key="keep-reconciled-data",
-                fault_injector=migrate_on_activation,
-            )
-
-        self.assertEqual(operation.state, OperationState.FAILED)
-        self.assertEqual(copied.read_bytes(), b"legacy audio")
-        self.assertEqual(json.loads(self.pointer.read_text())["version"], "1.0.0")
-        self.assertEqual(self._database_value(self.database), "old")
-        with closing(sqlite3.connect(self.database)) as connection:
-            self.assertEqual(
-                connection.execute("SELECT version_num FROM alembic_version").fetchone(),
-                ("0100_new_revision",),
-            )
-
-    def test_an_update_does_not_count_legacy_data_that_was_already_copied(self):
-        legacy = self.layout.root / "Pandrator" / "Outputs" / "Legacy Book"
-        legacy.mkdir(parents=True)
-        (legacy / "chapter.wav").write_bytes(b"legacy audio" * 100)
-        size = (legacy / "chapter.wav").stat().st_size
-        before = self._plan()
-        before_reconcile = next(
-            task for task in before.tasks if task.id == "release:legacy-data"
-        )
-        self.assertEqual(before_reconcile.estimated_disk_bytes, size)
-        reconcile_legacy_data(self.layout)
-        after = self._plan()
-        after_reconcile = next(
-            task for task in after.tasks if task.id == "release:legacy-data"
-        )
-        self.assertEqual(after_reconcile.estimated_disk_bytes, 0)
-        self.assertEqual(
-            after.estimated_disk_bytes,
-            before.estimated_disk_bytes - size,
-        )
-
-    def test_a_plan_counts_a_same_size_copy_without_reading_contents(self):
-        legacy = self.layout.root / "Pandrator" / "Outputs" / "Legacy Book"
-        legacy.mkdir(parents=True)
-        payload = b"legacy audio" * 100
-        (legacy / "chapter.wav").write_bytes(payload)
-        copy = self.layout.data / "Outputs" / "Legacy Book" / "chapter.wav"
-        copy.parent.mkdir(parents=True)
-        copy.write_bytes(b"x" * len(payload))
-        with mock.patch(
-            "pandrator_manager.legacy_data._digest",
-            side_effect=AssertionError("a plan read file contents"),
-        ):
-            plan = self._plan()
-        reconcile = next(
-            task for task in plan.tasks if task.id == "release:legacy-data"
-        )
-        self.assertEqual(0, reconcile.estimated_disk_bytes)
-
     def test_handoff_lock_closes_and_unlinks_after_owner_write_failures(self):
         for action in ("write", "fsync"):
             with self.subTest(action=action):
@@ -3609,8 +2395,11 @@ class DurableApplicationReleaseTests(unittest.TestCase):
                     self.send_error(401)
                     return
                 body = json.dumps(
-                    {"service": "pandrator-manager", "version": payload.version,
-                     "instance_id": instance_id}
+                    {
+                        "service": "pandrator-manager",
+                        "version": payload.version,
+                        "instance_id": instance_id,
+                    }
                 ).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
@@ -3644,7 +2433,9 @@ class DurableApplicationReleaseTests(unittest.TestCase):
         proxy_url = f"http://127.0.0.1:{proxy.server_port}"
         child = subprocess.Popen(
             [sys.executable, "-c", "import time; time.sleep(30)"],
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
         )
         owner = handoff_module.LaunchedManagerProcess(child)
         try:
@@ -3662,7 +2453,9 @@ class DurableApplicationReleaseTests(unittest.TestCase):
             )
             self.layout.descriptor.write_text(unrelated.model_dump_json(), encoding="utf-8")
             with self.assertRaisesRegex(TimeoutError, "process identity mismatch"):
-                handoff_module._wait_for_new_manager(self.layout, payload, secret, owner, timeout=0.1)
+                handoff_module._wait_for_new_manager(
+                    self.layout, payload, secret, owner, timeout=0.1
+                )
             self.assertEqual(received, [])
             self.layout.descriptor.write_text(descriptor.model_dump_json(), encoding="utf-8")
             with mock.patch.dict(

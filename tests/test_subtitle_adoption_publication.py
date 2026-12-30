@@ -13,9 +13,9 @@ from unittest.mock import Mock, patch
 from sqlalchemy import select
 from sqlalchemy.engine import Connection
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     Artifact,
     ArtifactEdge,
     Document,
@@ -28,8 +28,8 @@ from pandrator.web.models import (
     SourceRecord,
 )
 from pandrator.web.openapi import build_openapi_document
-from pandrator.web.source_management import _validate_source
-from pandrator.web.subtitle_sources import _write_new_file
+from pandrator.web.sources.source_management import _validate_source
+from pandrator.web.subtitles.subtitle_sources import _write_new_file
 from tests.web_test_support import prepare_web_test_data_root
 
 SOURCE = b"1\n00:00:01,000 --> 00:00:03,000\nHello, world.\n"
@@ -440,4 +440,3 @@ class SubtitleAdoptionPublicationTests(unittest.TestCase):
         with self.database.session() as session:
             accepted = _validate_source(services, session, asset_id, "primary")
             self.assertEqual(asset_id, accepted.id)
-

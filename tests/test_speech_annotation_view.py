@@ -3,7 +3,7 @@
 from types import SimpleNamespace
 from typing import Any, cast
 
-from pandrator.web.speech_annotation_view import (
+from pandrator.web.plans.speech_annotation_view import (
     annotation_view_by_segment,
     annotation_xml_by_segment,
 )
@@ -58,9 +58,7 @@ def test_frozen_xml_precedence_and_nested_wrapper_xml():
     }
     assert annotation_xml_by_segment(None, "revision-1", [row], run)[row.id] == nested_xml
 
-    snapshot["generation_control_snapshot"] = {
-        "segments": {row.id: {"speech_xml": control_xml}}
-    }
+    snapshot["generation_control_snapshot"] = {"segments": {row.id: {"speech_xml": control_xml}}}
     assert annotation_view_by_segment(None, "revision-1", [row], run)[row.id] == {
         "speech_annotation_xml": control_xml
     }

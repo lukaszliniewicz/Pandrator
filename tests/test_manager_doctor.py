@@ -57,7 +57,7 @@ class ManagerDoctorTests(unittest.TestCase):
         self.assertEqual(self.application.store.event_bounds(), events)
 
     def test_invalid_release_pointer_and_unsafe_ownership_are_errors(self):
-        slot = self.layout.app_versions / "1.0.0"
+        slot = self.layout.manager_versions / "1.0.0"
         slot.mkdir(parents=True)
         with self.application.store.transaction(write=True) as connection:
             connection.execute(
@@ -67,9 +67,9 @@ class ManagerDoctorTests(unittest.TestCase):
                     active, healthy, installed_at
                 ) VALUES (?, ?, ?, ?, 1, 1, 0)
                 """,
-                ("pandrator", "1.0.0", str(slot.resolve(strict=False)), "a" * 64),
+                ("pandrator-manager", "1.0.0", str(slot.resolve(strict=False)), "a" * 64),
             )
-        pointer = self.layout.root / "app" / "current.json"
+        pointer = self.layout.root / "manager" / "current.json"
         pointer.parent.mkdir(parents=True, exist_ok=True)
         pointer.write_text(
             json.dumps(
@@ -92,7 +92,7 @@ class ManagerDoctorTests(unittest.TestCase):
 
         self.assertFalse(report.healthy)
         self.assertEqual(
-            self.check(report, "release.pandrator.pointer").status,
+            self.check(report, "release.pandrator-manager.pointer").status,
             "error",
         )
         ownership = self.check(report, "ownership.manifest")
@@ -142,9 +142,7 @@ class ManagerDoctorTests(unittest.TestCase):
                 message="fixture failure",
             ),
         )
-        report = self.application.doctor(
-            supervisor=_DiagnosticSupervisor([service])
-        )
+        report = self.application.doctor(supervisor=_DiagnosticSupervisor([service]))
         check = self.check(report, "service.tts.fixture")
         self.assertEqual(check.status, "error")
         self.assertTrue(check.repairable)
@@ -158,9 +156,7 @@ class ManagerDoctorTests(unittest.TestCase):
             desired_running=True,
             health=HealthResult(state=HealthState.DEGRADED, service_id="tts.fixture"),
         )
-        report = self.application.doctor(
-            supervisor=_DiagnosticSupervisor([service])
-        )
+        report = self.application.doctor(supervisor=_DiagnosticSupervisor([service]))
         check = self.check(report, "service.tts.fixture")
         self.assertEqual(check.status, "warning")
         self.assertFalse(check.repairable)
@@ -218,7 +214,6 @@ class ManagerDoctorTests(unittest.TestCase):
         self.assertIn("healthy", payload)
         self.assertGreater(len(payload["checks"]), 1)
 
-
     def write_application_database(self):
         database = self.layout.data / "pandrator.sqlite3"
         database.parent.mkdir(parents=True, exist_ok=True)
@@ -235,22 +230,16 @@ class ManagerDoctorTests(unittest.TestCase):
         database = self.layout.data / "pandrator.sqlite3"
         stop = threading.Event()
         with patch.object(doctor_module, "_PROGRESS_STEP_COUNT", 100):
-            result = doctor_module._full_library_check(
-                database, stop=stop
-            )
+            result = doctor_module._full_library_check(database, stop=stop)
             self.assertEqual(result["status"], "ok")
             stop.set()
-            stopped = doctor_module._full_library_check(
-                database, stop=stop
-            )
+            stopped = doctor_module._full_library_check(database, stop=stop)
         self.assertEqual(stopped["status"], "stopped")
 
     def test_a_stopping_manager_abandons_the_state_database_check(self):
         # The state database is read in full too, and the scan stops with the
         # Manager: no later check group runs once it is shutting down.
-        self.assertEqual(
-            "pass", self.check(self.application.doctor(), "database.manager").status
-        )
+        self.assertEqual("pass", self.check(self.application.doctor(), "database.manager").status)
         stop = threading.Event()
         stop.set()
         with patch.object(doctor_module, "_STOP_CHECK_STEPS", 100):
@@ -342,9 +331,7 @@ class ManagerDoctorTests(unittest.TestCase):
             return_value={"status": "ok", "quick_check": ["ok"]},
         ):
             self.application.start_library_check()
-            self.assertTrue(
-                self.application._library_check_run.done.wait(10)
-            )
+            self.assertTrue(self.application._library_check_run.done.wait(10))
         fresh = create_application(self.temporary.name)
         check = self.check(fresh.doctor(), "database.pandrator.full_check")
         self.assertEqual(check.status, "pass")
@@ -501,14 +488,10 @@ class ManagerDoctorTests(unittest.TestCase):
             patch.object(self.application, "_library_check_lock", ObservingLock()),
         ):
             first = threading.Thread(
-                target=lambda: started_results.append(
-                    self.application.start_library_check()
-                )
+                target=lambda: started_results.append(self.application.start_library_check())
             )
             second = threading.Thread(
-                target=lambda: started_results.append(
-                    self.application.start_library_check()
-                )
+                target=lambda: started_results.append(self.application.start_library_check())
             )
             first.start()
             try:

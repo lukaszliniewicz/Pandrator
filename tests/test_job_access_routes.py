@@ -17,8 +17,7 @@ from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.accounts.models import User, Workspace, WorkspaceMembership
 from pandrator.web.accounts.resource_grant_models import ApiTokenWorkspaceGrant
 from pandrator.web.api import create_app
-from pandrator.web.generation_topology import GenerationTopologyService
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     ApiIdempotency,
     GenerationRun,
     Job,
@@ -26,6 +25,7 @@ from pandrator.web.models import (
     new_id,
     utcnow,
 )
+from pandrator.web.plans.generation_topology import GenerationTopologyService
 from pandrator.web.projects.models import ProjectMembership
 from tests.web_test_support import prepare_web_test_data_root
 
@@ -220,9 +220,7 @@ def test_generation_operation_and_coverage_match_hidden_with_missing(case):
     def ask(path):
         return editor.client.get(f"/api/v1/{path}", headers=editor.headers)
 
-    own, hidden = (
-        job(case, project=project, kind="generation.admit") for project in ("a", "b")
-    )
+    own, hidden = (job(case, project=project, kind="generation.admit") for project in ("a", "b"))
     assert ask(f"generation-operations/{own}").status_code == 200
     denied = ask(f"generation-operations/{hidden}")
     assert denied.status_code == 404

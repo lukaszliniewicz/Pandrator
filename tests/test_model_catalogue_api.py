@@ -2,8 +2,8 @@ import tempfile
 import unittest
 from unittest import mock
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -48,7 +48,7 @@ class ModelCatalogueApiTests(unittest.TestCase):
             "providers": [{"id": "azure", "name": "Azure", "kind": "commercial"}],
         }
         with mock.patch(
-            "pandrator.web.service_routes.model_catalogue_page",
+            "pandrator.web.providers.service_routes.model_catalogue_page",
             return_value=payload,
         ) as catalogue_page:
             response = self.client.get(
@@ -119,9 +119,7 @@ class ModelCatalogueApiTests(unittest.TestCase):
                     query_string=query_string,
                 )
                 self.assertEqual(422, response.status_code, response.get_json())
-                self.assertEqual(
-                    "validation_error", response.get_json()["error"]["code"]
-                )
+                self.assertEqual("validation_error", response.get_json()["error"]["code"])
 
     def test_openapi_declares_read_scope_and_query_bounds(self):
         document = self.client.get("/api/v1/openapi.json").get_json()

@@ -58,9 +58,9 @@ def _origin(value: object, *, https: bool = False) -> str:
     host = parsed.hostname.lower()
     if ":" in host and not host.startswith("["):
         host = f"[{host}]"
-    default_port = (
-        parsed.scheme == "https" and port == 443
-    ) or (parsed.scheme == "http" and port == 80)
+    default_port = (parsed.scheme == "https" and port == 443) or (
+        parsed.scheme == "http" and port == 80
+    )
     netloc = host if port is None or default_port else f"{host}:{port}"
     return urlunsplit((parsed.scheme.lower(), netloc, "", "", ""))
 
@@ -117,10 +117,7 @@ def _scopes(value: object) -> tuple[str, ...]:
         raise ValueError("At least one Manager automation scope is required.")
     unknown = set(selected) - MANAGER_AUTOMATION_SCOPES
     if unknown:
-        raise ValueError(
-            "Unknown Manager automation scope(s): "
-            + ", ".join(sorted(unknown))
-        )
+        raise ValueError("Unknown Manager automation scope(s): " + ", ".join(sorted(unknown)))
     return selected
 
 
@@ -176,9 +173,7 @@ class ManagerAutomationRateLimiter:
             if len(timestamps) >= self.maximum_requests:
                 return max(
                     1,
-                    math.ceil(
-                        timestamps[0] + self.window_seconds - now
-                    ),
+                    math.ceil(timestamps[0] + self.window_seconds - now),
                 )
             timestamps.append(now)
         return None
@@ -201,9 +196,7 @@ class ManagerAutomationService:
         self.store = store
         self.manager_instance_id = str(manager_instance_id or "")
         self.canonical_recovery_origin = (
-            _origin(canonical_recovery_origin, https=True)
-            if enabled
-            else ""
+            _origin(canonical_recovery_origin, https=True) if enabled else ""
         )
         self.enabled = bool(enabled and self.manager_instance_id)
         self.clock = clock
@@ -230,14 +223,10 @@ class ManagerAutomationService:
                 "pandrator_manager",
                 fromlist=["__version__"],
             ).__version__,
-            "canonical_recovery_origin": (
-                self.canonical_recovery_origin or None
-            ),
+            "canonical_recovery_origin": (self.canonical_recovery_origin or None),
             "automation_enabled": self.enabled,
             "maximum_scopes": sorted(MANAGER_AUTOMATION_SCOPES),
-            "maximum_credential_lifetime_seconds": (
-                self.maximum_token_ttl_seconds
-            ),
+            "maximum_credential_lifetime_seconds": (self.maximum_token_ttl_seconds),
         }
 
     def _validated_request(
@@ -245,32 +234,17 @@ class ManagerAutomationService:
         payload: Mapping[str, Any],
     ) -> dict[str, Any]:
         if not self.enabled:
-            raise PermissionError(
-                "Manager automation requires an HTTPS recovery origin."
-            )
-        client_name = " ".join(
-            str(payload.get("client_name") or "").split()
-        )[:120]
-        subject = " ".join(
-            str(payload.get("subject") or "").split()
-        )[:200]
-        application_instance_id = str(
-            payload.get("application_instance_id") or ""
-        ).strip()[:120]
-        code_challenge = str(
-            payload.get("code_challenge") or ""
-        ).strip()
+            raise PermissionError("Manager automation requires an HTTPS recovery origin.")
+        client_name = " ".join(str(payload.get("client_name") or "").split())[:120]
+        subject = " ".join(str(payload.get("subject") or "").split())[:200]
+        application_instance_id = str(payload.get("application_instance_id") or "").strip()[:120]
+        code_challenge = str(payload.get("code_challenge") or "").strip()
         if not client_name or not subject or not application_instance_id:
-            raise ValueError(
-                "Client, subject, and application identities are required."
-            )
+            raise ValueError("Client, subject, and application identities are required.")
         if (
             len(code_challenge) < 43
             or len(code_challenge) > 128
-            or not all(
-                character.isalnum() or character in "_-"
-                for character in code_challenge
-            )
+            or not all(character.isalnum() or character in "_-" for character in code_challenge)
             or payload.get("code_challenge_method") != "S256"
         ):
             raise ValueError("Manager automation requires S256 PKCE.")
@@ -282,9 +256,7 @@ class ManagerAutomationService:
             recovery_origin,
             self.canonical_recovery_origin,
         ):
-            raise ValueError(
-                "The requested recovery origin does not match this Manager."
-            )
+            raise ValueError("The requested recovery origin does not match this Manager.")
         expires_in_seconds = max(
             300,
             min(
@@ -297,9 +269,7 @@ class ManagerAutomationService:
             "client_name": client_name,
             "subject": subject,
             "application_instance_id": application_instance_id,
-            "canonical_application_origin": _origin(
-                payload.get("canonical_application_origin")
-            ),
+            "canonical_application_origin": _origin(payload.get("canonical_application_origin")),
             "canonical_recovery_origin": recovery_origin,
             "scopes": _scopes(payload.get("requested_scopes")),
             "expires_in_seconds": expires_in_seconds,
@@ -326,9 +296,7 @@ class ManagerAutomationService:
         )
         with self._lock:
             self._pending = {
-                key: item
-                for key, item in self._pending.items()
-                if item.expires_at > now
+                key: item for key, item in self._pending.items() if item.expires_at > now
             }
             self._pending[nonce] = pending
         return pending
@@ -338,23 +306,15 @@ class ManagerAutomationService:
         with self._lock:
             pending = self._pending.pop(str(nonce or ""), None)
         if pending is None or pending.expires_at <= now:
-            raise ValueError(
-                "The Manager automation authorization expired."
-            )
+            raise ValueError("The Manager automation authorization expired.")
         grant_code = self.create_grant(
             {
                 "client_id": pending.client_id,
                 "client_name": pending.client_name,
                 "subject": pending.subject,
-                "application_instance_id": (
-                    pending.application_instance_id
-                ),
-                "canonical_application_origin": (
-                    pending.canonical_application_origin
-                ),
-                "canonical_recovery_origin": (
-                    pending.canonical_recovery_origin
-                ),
+                "application_instance_id": (pending.application_instance_id),
+                "canonical_application_origin": (pending.canonical_application_origin),
+                "canonical_recovery_origin": (pending.canonical_recovery_origin),
                 "requested_scopes": pending.scopes,
                 "expires_in_seconds": pending.expires_in_seconds,
                 "code_challenge": pending.code_challenge,
@@ -398,13 +358,9 @@ class ManagerAutomationService:
         payload: Mapping[str, Any],
     ) -> dict[str, Any]:
         if not self.enabled:
-            raise PermissionError(
-                "Manager automation requires an HTTPS recovery origin."
-            )
+            raise PermissionError("Manager automation requires an HTTPS recovery origin.")
         client_id = _client_id(payload.get("client_id"))
-        manager_instance_id = str(
-            payload.get("manager_instance_id") or ""
-        )
+        manager_instance_id = str(payload.get("manager_instance_id") or "")
         if not hmac.compare_digest(
             manager_instance_id,
             self.manager_instance_id,
@@ -420,22 +376,17 @@ class ManagerAutomationService:
             now=now,
         )
         if grant is None:
-            raise ValueError(
-                "The Manager automation grant is invalid or expired."
-            )
-        challenge = base64.urlsafe_b64encode(
-            hashlib.sha256(verifier.encode("ascii")).digest()
-        ).rstrip(b"=").decode("ascii")
-        if (
-            not hmac.compare_digest(client_id, grant["client_id"])
-            or not hmac.compare_digest(
-                challenge,
-                grant["code_challenge"],
-            )
+            raise ValueError("The Manager automation grant is invalid or expired.")
+        challenge = (
+            base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest())
+            .rstrip(b"=")
+            .decode("ascii")
+        )
+        if not hmac.compare_digest(client_id, grant["client_id"]) or not hmac.compare_digest(
+            challenge,
+            grant["code_challenge"],
         ):
-            raise ValueError(
-                "The Manager automation grant could not be verified."
-            )
+            raise ValueError("The Manager automation grant could not be verified.")
         access_token = f"mrt_{secrets.token_urlsafe(32)}"
         token_id = str(uuid.uuid4())
         principal = {
@@ -521,19 +472,14 @@ class ManagerAutomationService:
         if principal is None:
             return None
         if (
-            principal["manager_instance_id"]
-            != self.manager_instance_id
-            or principal["canonical_recovery_origin"]
-            != self.canonical_recovery_origin
+            principal["manager_instance_id"] != self.manager_instance_id
+            or principal["canonical_recovery_origin"] != self.canonical_recovery_origin
         ):
             return None
         return principal
 
     def clients(self) -> list[dict[str, Any]]:
-        return [
-            self.project_principal(item)
-            for item in self.store.automation_clients()
-        ]
+        return [self.project_principal(item) for item in self.store.automation_clients()]
 
     def revoke(self, client_id: str) -> bool:
         return self.store.revoke_automation_client(

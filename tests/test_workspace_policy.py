@@ -27,9 +27,9 @@ from pandrator.web.accounts.resource_grant_models import (
 )
 from pandrator.web.accounts.workspace_commands import WorkspaceCommands
 from pandrator.web.accounts.workspace_queries import WorkspaceQueries
-from pandrator.web.database import Database
-from pandrator.web.model_base import new_id, utcnow
-from pandrator.web.models import ApiToken, AppSetting, Base
+from pandrator.web.db.database import Database
+from pandrator.web.db.model_base import new_id, utcnow
+from pandrator.web.db.models import ApiToken, AppSetting, Base
 from pandrator.web.projects.models import Project, ProjectMembership
 
 T = TypeVar("T")
@@ -328,9 +328,13 @@ def test_roster_projections_and_bounded_literal_search(core: CoreCase) -> None:
     with core.database.snapshot_session() as session:
         rows = WorkspaceQueries.members(session, core.contexts["manager"], core.team)
         assert all(
-            set(row) == {"user_id", "display_name", "login_name", "role", "is_active"} for row in rows
+            set(row) == {"user_id", "display_name", "login_name", "role", "is_active"}
+            for row in rows
         )
-        assert next(row for row in rows if row["user_id"] == core.users["member"])["is_active"] is False
+        assert (
+            next(row for row in rows if row["user_id"] == core.users["member"])["is_active"]
+            is False
+        )
         assert (
             WorkspaceQueries.search_users(session, core.contexts["manager"], core.team, "x") == []
         )

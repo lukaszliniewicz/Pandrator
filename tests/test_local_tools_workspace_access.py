@@ -16,8 +16,6 @@ from pydub import AudioSegment
 from sqlalchemy import event, func, select
 
 from pandrator.logic import rvc_handler
-from pandrator.web import models as m
-from pandrator.web import workflow_voice
 from pandrator.web.access.artifact_policy import ArtifactNotFound
 from pandrator.web.access.contracts import AccessDenied, WorkspaceNotFound
 from pandrator.web.access.local_tools_policy import (
@@ -27,6 +25,7 @@ from pandrator.web.access.local_tools_policy import (
     require_local_tool_inputs,
     require_local_tool_workspace,
 )
+from pandrator.web.accounts.auth import ALL_SCOPES
 from pandrator.web.accounts.execution_actor import (
     HostActor,
     actor_from_principal,
@@ -36,10 +35,11 @@ from pandrator.web.accounts.execution_actor import (
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.accounts.models import Workspace
 from pandrator.web.accounts.resource_grant_models import ApiTokenWorkspaceGrant
-from pandrator.web.auth import ALL_SCOPES
-from pandrator.web.job_execution import current_job_lease
-from pandrator.web.jobs import Worker
-from pandrator.web.model_base import new_id
+from pandrator.web.db import models as m
+from pandrator.web.db.job_execution import current_job_lease
+from pandrator.web.db.model_base import new_id
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.voices import workflow_voice
 from tests.test_account_authentication_integration import current_browser_principal
 from tests.test_collaboration_authentication import new_account
 from tests.test_evidence_access_routes import body, headers
@@ -433,9 +433,7 @@ def test_registered_owner_rvc_jobs_survive_browser_logout(tools, monkeypatch):
     with t.f.case.database.snapshot_session() as session:
         outputs = list(
             session.scalars(
-                select(m.Artifact).where(
-                    m.Artifact.role.in_(["rvc_model", "rvc_audio"])
-                )
+                select(m.Artifact).where(m.Artifact.role.in_(["rvc_model", "rvc_audio"]))
             )
         )
         assert len(outputs) == 2 and all(row.workspace_id == t.workspace for row in outputs)
@@ -621,10 +619,10 @@ def test_actorless_model_upload_denies_before_workspace_queries_or_effects(monke
 
     monkeypatch.setattr(policy, "initial_personal_workspace", owner)
     monkeypatch.setattr(policy, "voice_execution_workspace", roots)
-    monkeypatch.setattr(workflow_voice, "voice_execution_workspace", roots, raising=False)
     context = SimpleNamespace(
         database=SimpleNamespace(
             session=lambda: nullcontext(session),
+            snapshot_session=lambda: nullcontext(session),
             immediate_session=lambda: nullcontext(session),
         ),
         _resolve_input=resolve,
@@ -658,9 +656,9 @@ def test_actorless_model_upload_denies_before_workspace_queries_or_effects(monke
 def test_http_missing_resource_classes_are_opaque_and_unexpected_errors_still_raise(
     design, monkeypatch
 ):
-    from pandrator.web import api_routes
     from pandrator.web.access.contracts import ProjectNotFound
     from pandrator.web.access.session_policy import SessionNotFound
+    from pandrator.web.voices import rvc_routes
 
     monkeypatch.setattr(rvc_handler, "is_rvc_available", forbidden)
     monkeypatch.setattr(rvc_handler, "get_rvc_models", forbidden)
@@ -669,7 +667,7 @@ def test_http_missing_resource_classes_are_opaque_and_unexpected_errors_still_ra
         def missing(*_a, _error_type=error_type, **_k):
             raise _error_type()
 
-        monkeypatch.setattr(api_routes, "require_local_tool_workspace", missing)
+        monkeypatch.setattr(rvc_routes, "require_local_tool_workspace", missing)
         response = design.users.owner.get("/api/v1/rvc/models")
         assert response.status_code == 404
         assert response.get_json()["error"]["message"] == "Resource not found."
@@ -677,7 +675,7 @@ def test_http_missing_resource_classes_are_opaque_and_unexpected_errors_still_ra
     def unexpected(*_a, **_k):
         raise ValueError("Unexpected local-tool error")
 
-    monkeypatch.setattr(api_routes, "require_local_tool_workspace", unexpected)
+    monkeypatch.setattr(rvc_routes, "require_local_tool_workspace", unexpected)
     with pytest.raises(ValueError, match="Unexpected local-tool error"):
         design.users.owner.get("/api/v1/rvc/models")
 
@@ -701,7 +699,9 @@ def test_rvc_upload_job_names_the_model_from_the_original_filename(tools, monkey
     first_result = t.f.services.jobs.get(first.id)
     assert first_result.status == "succeeded", first_result.error_message
     assert first_result.result_json["model_name"] == "Алиса"
-    assert (t.f.services.paths.models / "rvc" / "Алиса" / "Алиса.pth").read_bytes() == b"synthetic weights"
+    assert (
+        t.f.services.paths.models / "rvc" / "Алиса" / "Алиса.pth"
+    ).read_bytes() == b"synthetic weights"
     assert not any("Алиса" in message and "Replacing" in message for message in messages if message)
     messages.clear()
     second = enqueue_rvc(t, "rvc.model.upload", t.owner)

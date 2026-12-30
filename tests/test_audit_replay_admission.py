@@ -14,9 +14,9 @@ from sqlalchemy import event, func, select
 from sqlalchemy.engine import Connection
 
 from pandrator.web.accounts.actor_models import AuditActorRecord
+from pandrator.web.accounts.audit import AUDIT_WRITE_TIMEOUT_MS
 from pandrator.web.accounts.execution_actor import UserActor, actor_from_storage
-from pandrator.web.audit import AUDIT_WRITE_TIMEOUT_MS
-from pandrator.web.models import AuditEvent
+from pandrator.web.db.models import AuditEvent
 from tests.test_actor_attribution_integration import (
     ActorCase,
     api_principal,
@@ -87,9 +87,9 @@ def test_record_commits_current_event_and_defers_busy_pending_replay(
     original_immediate_session = actor_case.database.immediate_session
     timeout_arguments: list[int | None] = []
 
-    def observe_immediate_session(*, busy_timeout_ms: int | None = None):
+    def observe_immediate_session(*, busy_timeout_ms: int | None = None, durable: bool = True):
         timeout_arguments.append(busy_timeout_ms)
-        return original_immediate_session(busy_timeout_ms=busy_timeout_ms)
+        return original_immediate_session(busy_timeout_ms=busy_timeout_ms, durable=durable)
 
     def drain_while_another_writer_holds_the_database(**kwargs: Any) -> None:
         with closing(sqlite3.connect(actor_case.database.path)) as writer:
@@ -190,9 +190,9 @@ def test_record_timeout_covers_connection_commit_and_cleanup_keeps_default(
     original_immediate_session = actor_case.database.immediate_session
     timeout_arguments: list[int | None] = []
 
-    def observe_immediate_session(*, busy_timeout_ms: int | None = None):
+    def observe_immediate_session(*, busy_timeout_ms: int | None = None, durable: bool = True):
         timeout_arguments.append(busy_timeout_ms)
-        return original_immediate_session(busy_timeout_ms=busy_timeout_ms)
+        return original_immediate_session(busy_timeout_ms=busy_timeout_ms, durable=durable)
 
     with patch.object(
         actor_case.database,

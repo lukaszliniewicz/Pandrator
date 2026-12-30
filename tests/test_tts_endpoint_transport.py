@@ -10,16 +10,14 @@ from pydub import AudioSegment
 
 from pandrator.logic import tts_handler
 from pandrator.logic.cancellable_process import ProcessCancelled
-from pandrator.web.tts_providers import (
+from pandrator.web.providers.tts_providers import (
     AudioCppAdapter,
 )
 
 
 @pytest.mark.parametrize("service", ["audio_cpp", "audio.cpp", "audio-cpp", "audiocpp"])
 @pytest.mark.parametrize("configured", [False, True])
-def test_single_pool_uses_actual_synthesis_endpoint(
-    monkeypatch, service, configured
-):
+def test_single_pool_uses_actual_synthesis_endpoint(monkeypatch, service, configured):
     original = {"service": service}
     configured_url = "http://203.0.113.20:8060"
     override_url = "http://203.0.113.21:8060"
@@ -75,10 +73,6 @@ def test_caller_owned_session_does_not_allocate_an_adapter_pool(monkeypatch):
     with requests.Session() as session:
         adapter.synthesize("One", settings, request_session=session)
         assert seen == [session]
-
-
-
-
 
 
 @pytest.mark.parametrize(
@@ -159,8 +153,6 @@ def test_native_endpoint_guard_reentrancy_and_failed_entry_release():
             with tts_handler.audio_cpp_endpoint_lock(settings, cancel):
                 pytest.fail("Precancelled guard must not enter")
         assert pool.submit(acquire_from_other_thread).result(timeout=30)
-
-
 
 
 def custom_endpoint_settings(base_url, speech_url):
@@ -247,8 +239,6 @@ def test_opposite_routes_acquire_servers_in_same_order_and_local_guards_first(mo
                 ("endpoint", a + "/"),
                 ("endpoint", b + "/"),
             ]
-
-
 
 
 def test_cancellation_on_second_server_releases_first_server(monkeypatch):

@@ -15,8 +15,8 @@ from sqlalchemy import Engine, event, text
 from sqlalchemy.exc import IntegrityError
 
 from pandrator.web.accounts.identity import initial_personal_workspace
-from pandrator.web.database import Database, create_database_engine, sqlite_url
-from pandrator.web.models import (
+from pandrator.web.db.database import Database, create_database_engine, sqlite_url
+from pandrator.web.db.models import (
     Artifact,
     ProjectFolder,
     SessionRecord,
@@ -25,14 +25,14 @@ from pandrator.web.models import (
     UsageEvent,
     Workspace,
 )
-from pandrator.web.project_folders import (
+from pandrator.web.projects.identity import create_session_project
+from pandrator.web.projects.models import Project
+from pandrator.web.projects.project_folders import (
     create_project_folder,
     delete_project_folder,
     replace_folder_projects,
     update_project_folder,
 )
-from pandrator.web.projects.identity import create_session_project
-from pandrator.web.projects.models import Project
 from tests.legacy_schema_support import insert_job
 
 MIGRATIONS = Path(__file__).parents[1] / "pandrator" / "web" / "migrations"

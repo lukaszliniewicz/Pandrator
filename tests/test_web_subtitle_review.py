@@ -6,10 +6,9 @@ from unittest.mock import patch
 
 from sqlalchemy import delete, event, select
 
-from pandrator.web import subtitle_media
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     Artifact,
     ArtifactEdge,
     Document,
@@ -18,10 +17,11 @@ from pandrator.web.models import (
     SegmentLineage,
     SubtitleEvidence,
 )
-from pandrator.web.schemas import SubtitleReviewRequest
-from pandrator.web.sessions import SessionService
-from pandrator.web.workflow_handlers import WorkflowHandlers
-from pandrator.web.workspace_settings import WorkspaceSettingsService
+from pandrator.web.http.schemas import SubtitleReviewRequest
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
+from pandrator.web.subtitles import subtitle_media
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import SubtitleReviewService, prepare_web_test_data_root
 
 
@@ -226,7 +226,7 @@ class SubtitleReviewTests(unittest.TestCase):
     def test_a_trimmed_cue_end_moves_the_speech_plan_timing_signature(self):
         # A speech plan is fitted to passage windows, so a saved cue retime must
         # move those windows, and with them the plan's timing signature.
-        from pandrator.web.speech_plan_source import (
+        from pandrator.web.plans.speech_plan_source import (
             plan_source_compatibility,
             source_plan_settings,
             source_signatures,
@@ -277,7 +277,7 @@ class SubtitleReviewTests(unittest.TestCase):
             session_id=self.session.id,
             parent_ids=[parent.id] if parent else [],
         )
-        self.handlers._store_srt_document(
+        self.handlers.subtitles.store_srt_document(
             self.session.id, artifact, role, parent_artifact=parent
         )
         return artifact
@@ -410,20 +410,24 @@ class SubtitleReviewTests(unittest.TestCase):
         )
         fallback_media = self._media("fallback.wav")
         first_fallback = self._artifact(
-            "first-fallback.srt", "correction",
+            "first-fallback.srt",
+            "correction",
             "1\n00:00:00,000 --> 00:00:02,000\nFirst fallback.\n",
         )
         second_fallback = self._artifact(
-            "second-fallback.srt", "correction",
+            "second-fallback.srt",
+            "correction",
             "1\n00:00:00,000 --> 00:00:02,000\nSecond fallback.\n",
         )
         explicit_source = self._artifact(
-            "explicit-source.srt", "correction",
+            "explicit-source.srt",
+            "correction",
             "1\n00:00:00,000 --> 00:00:02,000\nExplicit source.\n",
             parent=explicit_media,
         )
         cut_source = self._artifact(
-            "cached-cut-source.srt", "correction",
+            "cached-cut-source.srt",
+            "correction",
             "1\n00:00:00,000 --> 00:00:02,000\nCut source.\n",
             parent=cut,
         )
@@ -433,7 +437,8 @@ class SubtitleReviewTests(unittest.TestCase):
             name="unavailable-cut.srt",
         )
         invalid_cut_source = self._artifact(
-            "unavailable-cut-source.srt", "correction",
+            "unavailable-cut-source.srt",
+            "correction",
             "1\n00:00:00,000 --> 00:00:02,000\nUnavailable cut.\n",
             parent=invalid_cut,
         )
@@ -609,9 +614,7 @@ class SubtitleReviewTests(unittest.TestCase):
             )
         self.assertIsNone(document)
         self.assertIsNone(artifact)
-        self.assertFalse(
-            (self.session_dir / "reviewed_transcription_r1.srt").exists()
-        )
+        self.assertFalse((self.session_dir / "reviewed_transcription_r1.srt").exists())
 
     def test_comparison_groups_splits_and_saving_creates_reviewed_revision(self):
         source = self._artifact(
@@ -699,10 +702,7 @@ class SubtitleReviewTests(unittest.TestCase):
             ["Hello.", "Welcome."],
         )
         self.assertEqual(
-            [
-                item["speaker"]
-                for item in payload["stages"]["transcription"]["segments"]
-            ],
+            [item["speaker"] for item in payload["stages"]["transcription"]["segments"]],
             ["SPEAKER_0", "Speaker 1"],
         )
         self.assertEqual(
@@ -718,9 +718,7 @@ class SubtitleReviewTests(unittest.TestCase):
             "2\n00:00:01,100 --> 00:00:02,000\nWelcome.\n",
         )
         with self.database.session() as session:
-            revision_id = session.get(Artifact, artifact.id).metadata_json[
-                "revision_id"
-            ]
+            revision_id = session.get(Artifact, artifact.id).metadata_json["revision_id"]
         metadata_path = self.session_dir / "plain-transcription-words.json"
         metadata_path.write_text(
             json.dumps(
@@ -756,14 +754,11 @@ class SubtitleReviewTests(unittest.TestCase):
             encoding="utf-8",
         )
 
-        self.handlers._store_timed_words(revision_id, metadata_path)
+        self.handlers.subtitles.store_timed_words(revision_id, metadata_path)
         payload = self.service.documents(self.session.id)
 
         self.assertEqual(
-            [
-                item["speaker"]
-                for item in payload["stages"]["transcription"]["segments"]
-            ],
+            [item["speaker"] for item in payload["stages"]["transcription"]["segments"]],
             ["Speaker 0", "Speaker 1"],
         )
 
@@ -939,12 +934,8 @@ class SubtitleReviewTests(unittest.TestCase):
         payload = self.service.review(self.session.id, [first.id])
 
         self.assertEqual(first.id, payload["primary_artifact_id"])
-        self.assertEqual(
-            [first.id], [item["artifact_id"] for item in payload["columns"]]
-        )
-        self.assertEqual(
-            "First correction.", payload["columns"][0]["segments"][0]["text"]
-        )
+        self.assertEqual([first.id], [item["artifact_id"] for item in payload["columns"]])
+        self.assertEqual("First correction.", payload["columns"][0]["segments"][0]["text"])
         self.assertNotIn("Second correction.", json.dumps(payload))
 
     def test_a_translation_names_the_version_it_was_made_from(self):
@@ -953,9 +944,7 @@ class SubtitleReviewTests(unittest.TestCase):
         corrected = self._artifact(
             "corrected.srt", "correction", srt % "Good morning!", parent=source
         )
-        first = self._artifact(
-            "german.srt", "translation", srt % "Guten Morgen!", parent=corrected
-        )
+        first = self._artifact("german.srt", "translation", srt % "Guten Morgen!", parent=corrected)
         imported = self._artifact("french.srt", "translation", srt % "Bonjour !")
         saved = self.service.save_review(
             self.session.id,
@@ -999,9 +988,7 @@ class SubtitleReviewTests(unittest.TestCase):
         self.assertEqual("One.", payload["rows"][0]["cells"][first.id][0]["text"])
         self.assertEqual("Two.", payload["rows"][0]["cells"][second.id][0]["text"])
         with self.assertRaisesRegex(ValueError, "At most 4"):
-            self.service.review(
-                self.session.id, [source.id, first.id, second.id, "four", "five"]
-            )
+            self.service.review(self.session.id, [source.id, first.id, second.id, "four", "five"])
 
     def test_exact_review_compares_independent_transcription_revisions(self):
         first = self._artifact(
@@ -1017,9 +1004,7 @@ class SubtitleReviewTests(unittest.TestCase):
 
         catalog = self.service.catalog(self.session.id)
         transcription_ids = [
-            item["artifact_id"]
-            for item in catalog["items"]
-            if item["stage"] == "transcription"
+            item["artifact_id"] for item in catalog["items"] if item["stage"] == "transcription"
         ]
         payload = self.service.review(self.session.id, [first.id, second.id])
 
@@ -1028,9 +1013,7 @@ class SubtitleReviewTests(unittest.TestCase):
             ["transcription", "transcription"],
             [column["stage"] for column in payload["columns"]],
         )
-        self.assertEqual(
-            "First engine result.", payload["rows"][0]["cells"][first.id][0]["text"]
-        )
+        self.assertEqual("First engine result.", payload["rows"][0]["cells"][first.id][0]["text"])
         self.assertEqual(
             "Second engine result.",
             payload["rows"][0]["cells"][second.id][0]["text"],
@@ -1069,9 +1052,7 @@ class SubtitleReviewTests(unittest.TestCase):
             edge = session.get(ArtifactEdge, (correction.id, result["artifact_id"]))
             self.assertIsNotNone(edge)
             artifact = session.get(Artifact, result["artifact_id"])
-            self.assertEqual(
-                result["revision_id"], artifact.metadata_json["revision_id"]
-            )
+            self.assertEqual(result["revision_id"], artifact.metadata_json["revision_id"])
 
     def test_exact_review_uses_a_fixed_query_budget_independent_of_history(self):
         artifacts = [
@@ -1084,9 +1065,7 @@ class SubtitleReviewTests(unittest.TestCase):
         ]
         select_count = 0
 
-        def count_selects(
-            _connection, _cursor, statement, _parameters, _context, _executemany
-        ):
+        def count_selects(_connection, _cursor, statement, _parameters, _context, _executemany):
             nonlocal select_count
             if statement.lstrip().upper().startswith("SELECT"):
                 select_count += 1
@@ -1101,7 +1080,8 @@ class SubtitleReviewTests(unittest.TestCase):
         baseline_count = select_count
         for index in range(48):
             self._artifact(
-                f"larger-history-{index}.srt", "correction",
+                f"larger-history-{index}.srt",
+                "correction",
                 f"1\n00:00:00,000 --> 00:00:02,000\nLater {index}.\n",
             )
         select_count = 0

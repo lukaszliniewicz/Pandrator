@@ -10,13 +10,13 @@ from typing import Any
 
 import pytest
 
-from pandrator.web.generation_cast_runtime import cast_resolution_key
-from pandrator.web.generation_control_schemas import CastSettings
-from pandrator.web.project_speech_references import (
+from pandrator.web.cast.generation_cast_runtime import cast_resolution_key
+from pandrator.web.cast.generation_control_schemas import CastSettings
+from pandrator.web.cast.project_speech_references import (
     speech_reference_selector,
     speech_reference_selector_hash,
 )
-from pandrator.web.recorded_speech_contracts import (
+from pandrator.web.cast.recorded_speech_contracts import (
     project_recorded_snapshot,
     recorded_input_pins,
     recorded_provenance_version,
@@ -41,22 +41,36 @@ def segment_source(*, null=False, managed=True, legacy_mode=False):
     source = source_snapshot()
     frozen = source["generation_control_snapshot"]
     selector = speech_reference_selector(
-        {"voice_id": uid(3)} if managed else {"voice": "saved-alias", "model": MODEL, "service": "audio_cpp"}
+        {"voice_id": uid(3)}
+        if managed
+        else {"voice": "saved-alias", "model": MODEL, "service": "audio_cpp"}
     )
     frozen["segments"][uid(5)]["voice_binding"] = selector
-    binding = {"adapter": "audio_cpp", "model": MODEL, "voice": "saved-alias", "display_name": "Saved"}
+    binding = {
+        "adapter": "audio_cpp",
+        "model": MODEL,
+        "voice": "saved-alias",
+        "display_name": "Saved",
+    }
     pin = None if null else {"version": 1, "artifact_id": uid(24), "content_hash": "3" * 64}
     resolution = {
-        **selector, "voice": binding["voice"], PIN: pin, BINDING: binding,
+        **selector,
+        "voice": binding["voice"],
+        PIN: pin,
+        BINDING: binding,
         SELECTOR: speech_reference_selector_hash(selector),
         "_recast_reference_fingerprint": [] if pin is None else [pin["content_hash"]],
     }
     if pin is not None:
         resolution[SOURCE] = {
-            "version": 1, "pin": deepcopy(pin), "binding": deepcopy(binding),
+            "version": 1,
+            "pin": deepcopy(pin),
+            "binding": deepcopy(binding),
             "source_voice_reference_hash": "4" * 64,
         }
-    frozen["resolved_bindings"][cast_resolution_key(selector, f"segment:{uid(5)}", schema_version=2)] = resolution
+    frozen["resolved_bindings"][
+        cast_resolution_key(selector, f"segment:{uid(5)}", schema_version=2)
+    ] = resolution
     # Unused private base evidence must disappear before canonical validation.
     frozen["controls"]["_base_voice_settings"] = {"unrecognized_private_input": "unused"}
     if legacy_mode:
@@ -65,19 +79,33 @@ def segment_source(*, null=False, managed=True, legacy_mode=False):
 
 
 def project(source, *, segment_id=None):
-    return project_recorded_snapshot(source, entry_id=uid(5), segment_id=segment_id or uid(105),
-                                     revision_id=uid(104), text=TEXT, allow_saved_selections=True)
+    return project_recorded_snapshot(
+        source,
+        entry_id=uid(5),
+        segment_id=segment_id or uid(105),
+        revision_id=uid(104),
+        text=TEXT,
+        allow_saved_selections=True,
+    )
 
 
 def validate(value, **kwargs):
-    return validate_recorded_snapshot(value, segment_id=uid(105), revision_id=uid(104),
-                                      text=TEXT, allow_saved_selections=True, **kwargs)
+    return validate_recorded_snapshot(
+        value,
+        segment_id=uid(105),
+        revision_id=uid(104),
+        text=TEXT,
+        allow_saved_selections=True,
+        **kwargs,
+    )
 
 
 @pytest.mark.parametrize("null", [False, True])
 @pytest.mark.parametrize("managed", [False, True])
 @pytest.mark.parametrize("legacy_mode", [False, True])
-def test_segment_projection_maps_source_slots_prunes_unused_inputs_and_preserves_identity(null, managed, legacy_mode):
+def test_segment_projection_maps_source_slots_prunes_unused_inputs_and_preserves_identity(
+    null, managed, legacy_mode
+):
     source = segment_source(null=null, managed=managed, legacy_mode=legacy_mode)
     before = deepcopy(source)
     selected = project(source)
@@ -98,8 +126,14 @@ def test_segment_projection_maps_source_slots_prunes_unused_inputs_and_preserves
     pin = frozen["resolved_bindings"][key][PIN]
     assert recorded_input_pins(selected, allow_saved_selections=True) == ([] if null else [pin])
     selected_before = deepcopy(selected)
-    mapped = remap_recorded_snapshot(selected, {} if null else {uid(24): uid(124)},
-        segment_id=uid(205), revision_id=uid(204), text=TEXT, allow_saved_selections=True)
+    mapped = remap_recorded_snapshot(
+        selected,
+        {} if null else {uid(24): uid(124)},
+        segment_id=uid(205),
+        revision_id=uid(204),
+        text=TEXT,
+        allow_saved_selections=True,
+    )
     assert selected == selected_before
     mapped_frozen = mapped["generation_control_snapshot"]
     mapped_key = cast_resolution_key(selector, f"segment:{uid(205)}", schema_version=2)
@@ -135,24 +169,39 @@ def test_explicit_null_forms_are_opt_in_and_produce_no_pin(kind):
         resolution.pop(SOURCE)
         resolution["_recast_reference_fingerprint"] = []
         frozen["controls"]["cast"] = {"narrator": selector}
-        frozen["resolved_bindings"] = {cast_resolution_key(selector, "cast:narrator", schema_version=2): resolution}
+        frozen["resolved_bindings"] = {
+            cast_resolution_key(selector, "cast:narrator", schema_version=2): resolution
+        }
     else:
         source = fallback_source()
         base = source["generation_control_snapshot"]["controls"]["_base_voice_settings"]
         base[PIN] = None
         base[SOURCE] = None
         if kind == "plain":
-            source["tts"].update({key: value for key, value in base.items()
-                                  if key in {"voice", "speaker", "voice_id", PIN, BINDING, SELECTOR, SOURCE}})
+            source["tts"].update(
+                {
+                    key: value
+                    for key, value in base.items()
+                    if key in {"voice", "speaker", "voice_id", PIN, BINDING, SELECTOR, SOURCE}
+                }
+            )
             source["generation_control_snapshot"] = None
     selected = project(source)
     assert recorded_provenance_version(selected) == 2
     assert recorded_input_pins(selected, allow_saved_selections=True) == []
     assert validate(selected) == selected
-    assert remap_recorded_snapshot(selected, {}, segment_id=uid(205), revision_id=uid(204),
-        text=TEXT, allow_saved_selections=True)
+    assert remap_recorded_snapshot(
+        selected,
+        {},
+        segment_id=uid(205),
+        revision_id=uid(204),
+        text=TEXT,
+        allow_saved_selections=True,
+    )
     with pytest.raises(ValueError):
-        project_recorded_snapshot(source, entry_id=uid(5), segment_id=uid(105), revision_id=uid(104), text=TEXT)
+        project_recorded_snapshot(
+            source, entry_id=uid(5), segment_id=uid(105), revision_id=uid(104), text=TEXT
+        )
     with pytest.raises(ValueError):
         validate_recorded_snapshot(selected, segment_id=uid(105), revision_id=uid(104), text=TEXT)
     with pytest.raises(ValueError):
@@ -168,8 +217,23 @@ def test_strict_single_voice_inactive_override_is_rejected():
         project(source)
 
 
-@pytest.mark.parametrize("defect", ["selector", "hash", "model", "voice", "half_null", "null_source",
-                                    "fingerprint", "extra_resolution", "foreign_slot", "old_slot", "binding", "inactive"])
+@pytest.mark.parametrize(
+    "defect",
+    [
+        "selector",
+        "hash",
+        "model",
+        "voice",
+        "half_null",
+        "null_source",
+        "fingerprint",
+        "extra_resolution",
+        "foreign_slot",
+        "old_slot",
+        "binding",
+        "inactive",
+    ],
+)
 def test_expanded_validator_rejects_targeted_invalid_evidence(defect):
     selected = project(segment_source(null=True))
     frozen = selected["generation_control_snapshot"]
@@ -192,8 +256,13 @@ def test_expanded_validator_rejects_targeted_invalid_evidence(defect):
     elif defect == "extra_resolution":
         frozen["resolved_bindings"]["unexpected"] = deepcopy(resolution)
     elif defect in {"foreign_slot", "old_slot"}:
-        frozen["resolved_bindings"] = {cast_resolution_key(entry["voice_binding"],
-            f"segment:{uid(99) if defect == 'foreign_slot' else uid(5)}", schema_version=2): resolution}
+        frozen["resolved_bindings"] = {
+            cast_resolution_key(
+                entry["voice_binding"],
+                f"segment:{uid(99) if defect == 'foreign_slot' else uid(5)}",
+                schema_version=2,
+            ): resolution
+        }
     elif defect == "binding":
         entry["voice_binding"].pop("voice_description")
     elif defect == "inactive":
@@ -214,8 +283,13 @@ def test_projection_requires_resolution_in_source_coordinates(defect):
         resolution[SELECTOR] = "f" * 64
         frozen["resolved_bindings"][key] = resolution
     elif defect != "missing":
-        frozen["resolved_bindings"][cast_resolution_key(selector,
-            f"segment:{uid(105) if defect == 'target_in_source' else uid(99)}", schema_version=2)] = resolution
+        frozen["resolved_bindings"][
+            cast_resolution_key(
+                selector,
+                f"segment:{uid(105) if defect == 'target_in_source' else uid(99)}",
+                schema_version=2,
+            )
+        ] = resolution
     with pytest.raises(ValueError):
         project(source)
 
@@ -224,13 +298,25 @@ def test_missing_identity_and_invalid_source_fail_before_remap():
     selected = project(segment_source())
     before = deepcopy(selected)
     with pytest.raises(ValueError):
-        remap_recorded_snapshot(selected, {}, segment_id=uid(205), revision_id=uid(204), text=TEXT,
-                                allow_saved_selections=True)
+        remap_recorded_snapshot(
+            selected,
+            {},
+            segment_id=uid(205),
+            revision_id=uid(204),
+            text=TEXT,
+            allow_saved_selections=True,
+        )
     assert selected == before
     selected["generation_control_snapshot"]["resolved_bindings"]["extra"] = {}
     with pytest.raises(ValueError):
-        remap_recorded_snapshot(selected, {uid(24): uid(124)}, segment_id=uid(205), revision_id=uid(204),
-                                text=TEXT, allow_saved_selections=True)
+        remap_recorded_snapshot(
+            selected,
+            {uid(24): uid(124)},
+            segment_id=uid(205),
+            revision_id=uid(204),
+            text=TEXT,
+            allow_saved_selections=True,
+        )
 
 
 def test_null_projection_drops_only_an_empty_source_proof():
@@ -240,9 +326,15 @@ def test_null_projection_drops_only_an_empty_source_proof():
     resolution = source["generation_control_snapshot"]["resolved_bindings"][key]
     resolution[SOURCE] = None
     selected = project(source)
-    assert SOURCE not in next(iter(selected["generation_control_snapshot"]["resolved_bindings"].values()))
-    resolution[SOURCE] = {"version": 1, "pin": None, "binding": deepcopy(resolution[BINDING]),
-                          "source_voice_reference_hash": "4" * 64}
+    assert SOURCE not in next(
+        iter(selected["generation_control_snapshot"]["resolved_bindings"].values())
+    )
+    resolution[SOURCE] = {
+        "version": 1,
+        "pin": None,
+        "binding": deepcopy(resolution[BINDING]),
+        "source_voice_reference_hash": "4" * 64,
+    }
     with pytest.raises(ValueError):
         project(source)
 
@@ -252,7 +344,9 @@ def test_pin_collection_deduplicates_real_inputs_and_rejects_conflicting_hashes(
     resolutions = list(selected["generation_control_snapshot"]["resolved_bindings"].values())
     resolutions[1][PIN] = deepcopy(resolutions[0][PIN])
     resolutions[1][SOURCE]["pin"] = deepcopy(resolutions[0][PIN])
-    resolutions[1]["_recast_reference_fingerprint"] = deepcopy(resolutions[0]["_recast_reference_fingerprint"])
+    resolutions[1]["_recast_reference_fingerprint"] = deepcopy(
+        resolutions[0]["_recast_reference_fingerprint"]
+    )
     assert validate(selected) == selected
     assert recorded_input_pins(selected, allow_saved_selections=True) == [resolutions[0][PIN]]
     resolutions[1][PIN]["content_hash"] = "f" * 64
@@ -265,14 +359,24 @@ def test_pin_collection_deduplicates_real_inputs_and_rejects_conflicting_hashes(
 @pytest.mark.parametrize("source", [source_snapshot, fallback_source])
 def test_legacy_outputs_and_remap_are_unchanged_when_opted_in(source):
     raw = source()
-    kwargs: dict[str, Any] = {"entry_id": uid(5), "segment_id": uid(105), "revision_id": uid(104), "text": TEXT}
+    kwargs: dict[str, Any] = {
+        "entry_id": uid(5),
+        "segment_id": uid(105),
+        "revision_id": uid(104),
+        "text": TEXT,
+    }
     legacy = project_recorded_snapshot(raw, **kwargs)
     assert project_recorded_snapshot(raw, **kwargs, allow_saved_selections=True) == legacy
     assert recorded_provenance_version(legacy) == 1
     assert recorded_input_pins(legacy, allow_saved_selections=True) == recorded_input_pins(legacy)
-    identities = {pin["artifact_id"]: uid(200 + index) for index, pin in enumerate(recorded_input_pins(legacy))}
+    identities = {
+        pin["artifact_id"]: uid(200 + index)
+        for index, pin in enumerate(recorded_input_pins(legacy))
+    }
     kwargs = {"segment_id": uid(205), "revision_id": uid(204), "text": TEXT}
-    assert remap_recorded_snapshot(legacy, identities, **kwargs, allow_saved_selections=True) == remap_recorded_snapshot(legacy, identities, **kwargs)
+    assert remap_recorded_snapshot(
+        legacy, identities, **kwargs, allow_saved_selections=True
+    ) == remap_recorded_snapshot(legacy, identities, **kwargs)
 
 
 @pytest.mark.parametrize("defect", ["binding", "selector", "source", "model", "fingerprint"])
@@ -338,10 +442,17 @@ def test_codecs_need_no_files_or_network(monkeypatch):
         assert validate(selected) == selected
         assert recorded_input_pins(selected, allow_saved_selections=True) == []
         assert recorded_provenance_version(selected) == 2
-        mapped = remap_recorded_snapshot(selected, {}, segment_id=uid(205), revision_id=uid(204),
-                                        text=TEXT, allow_saved_selections=True)
-        assert validate_speech_provenance({"version": 2, "segments": {uid(205): mapped}},
-                                          allow_saved_selections=True)
+        mapped = remap_recorded_snapshot(
+            selected,
+            {},
+            segment_id=uid(205),
+            revision_id=uid(204),
+            text=TEXT,
+            allow_saved_selections=True,
+        )
+        assert validate_speech_provenance(
+            {"version": 2, "segments": {uid(205): mapped}}, allow_saved_selections=True
+        )
 
 
 def test_projection_accepts_a_scoped_cast_snapshot_for_the_block_it_froze():
@@ -353,7 +464,11 @@ def test_projection_accepts_a_scoped_cast_snapshot_for_the_block_it_froze():
     assert project(scoped) == uncut
     # The projection holds exactly one entry and never carries the scope.
     assert set(project(scoped)["generation_control_snapshot"]) == {
-        "schema_version", "plan_revision_id", "controls", "segments", "resolved_bindings"
+        "schema_version",
+        "plan_revision_id",
+        "controls",
+        "segments",
+        "resolved_bindings",
     }
     # A scope that leaves the asked-for entry out is not evidence of it.
     missing = deepcopy(source)
@@ -367,6 +482,12 @@ def test_projection_accepts_a_scoped_cast_snapshot_for_the_block_it_froze():
             project(malformed)
     # The stored projection stays as strict as it is: no scope on its way out.
     with pytest.raises(ValueError, match="Invalid copied recorded speech evidence"):
-        validate({**uncut, "generation_control_snapshot": {
-            **uncut["generation_control_snapshot"], "scope": [rendered],
-        }})
+        validate(
+            {
+                **uncut,
+                "generation_control_snapshot": {
+                    **uncut["generation_control_snapshot"],
+                    "scope": [rendered],
+                },
+            }
+        )

@@ -106,9 +106,16 @@ def require_project_access(
     if row is None:
         raise ProjectNotFound()
 
-    stored_project_id, workspace_id, kind, state, owner_id, workspace_role_raw, project_role_raw, guest_source_available = (
-        row
-    )
+    (
+        stored_project_id,
+        workspace_id,
+        kind,
+        state,
+        owner_id,
+        workspace_role_raw,
+        project_role_raw,
+        guest_source_available,
+    ) = row
     if state != "active":
         raise ProjectNotFound()
 

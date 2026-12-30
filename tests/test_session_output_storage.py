@@ -7,10 +7,9 @@ from unittest.mock import patch
 
 from sqlalchemy import select
 
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     Artifact,
     ArtifactEdge,
     AudioTake,
@@ -22,9 +21,10 @@ from pandrator.web.models import (
     Voice,
     VoiceSample,
 )
-from pandrator.web.sessions import SessionService
-from pandrator.web.source_library import SourceLibraryService
-from pandrator.web.workflow_handlers import WorkflowHandlers
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.sources.source_library import SourceLibraryService
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -76,10 +76,14 @@ class SessionOutputStorageTests(unittest.TestCase):
                 session_id=self.record.id, artifact_id=assembly.id, status="completed"
             )
             session.add(row)
-            session.add(SessionStageSelection(
-                session_id=self.record.id, stage_key="audio",
-                artifact_id=assembly.id, revision=3,
-            ))
+            session.add(
+                SessionStageSelection(
+                    session_id=self.record.id,
+                    stage_key="audio",
+                    artifact_id=assembly.id,
+                    revision=3,
+                )
+            )
             session.flush()
             assembly_row_id = row.id
         self.artifacts.remove_output(self.record.id, assembly.id)
@@ -91,10 +95,14 @@ class SessionOutputStorageTests(unittest.TestCase):
             assert assembly_artifact is not None and export_artifact is not None
             self.assertEqual("deleted", assembly_artifact.state)
             self.assertEqual("current", export_artifact.state)
-            self.assertIsNotNone(session.scalar(select(ArtifactEdge).where(
-                ArtifactEdge.parent_artifact_id == assembly.id,
-                ArtifactEdge.child_artifact_id == exported.id,
-            )))
+            self.assertIsNotNone(
+                session.scalar(
+                    select(ArtifactEdge).where(
+                        ArtifactEdge.parent_artifact_id == assembly.id,
+                        ArtifactEdge.child_artifact_id == exported.id,
+                    )
+                )
+            )
             row = session.get(OutputAssembly, assembly_row_id)
             assert row is not None
             self.assertEqual("stale", row.status)
@@ -125,10 +133,14 @@ class SessionOutputStorageTests(unittest.TestCase):
             assert master_artifact is not None and export_artifact is not None
             self.assertEqual("current", master_artifact.state)
             self.assertEqual("current", export_artifact.state)
-            self.assertIsNotNone(session.scalar(select(ArtifactEdge).where(
-                ArtifactEdge.parent_artifact_id == assembly.id,
-                ArtifactEdge.child_artifact_id == master.id,
-            )))
+            self.assertIsNotNone(
+                session.scalar(
+                    select(ArtifactEdge).where(
+                        ArtifactEdge.parent_artifact_id == assembly.id,
+                        ArtifactEdge.child_artifact_id == master.id,
+                    )
+                )
+            )
 
     def test_legacy_audio_roles_and_root_paths_remain_removable(self):
         for role in ("assembled_audio", "audiobook_audio", "dubbing_audio"):
@@ -175,10 +187,14 @@ class SessionOutputStorageTests(unittest.TestCase):
 
     def test_trashed_sources_remain_restorable_for_each_output_classification(self):
         library = SourceLibraryService(self.database, self.artifacts)
-        for index, (kind, role) in enumerate((
-            ("audio", "assembled_audio"), ("export", "file"),
-            ("audio", "export"), ("video", "export_video"),
-        )):
+        for index, (kind, role) in enumerate(
+            (
+                ("audio", "assembled_audio"),
+                ("export", "file"),
+                ("audio", "export"),
+                ("video", "export_video"),
+            )
+        ):
             with self.subTest(kind=kind, role=role):
                 artifact, path = self.artifact(f"trash-guard/{index}.bin", role, kind=kind)
                 original = path.read_bytes()
@@ -282,9 +298,13 @@ class SessionOutputStorageTests(unittest.TestCase):
         artifact, path = self.artifact()
         other = self.sessions.create("Other session")
         with self.database.session() as session:
-            session.add(SessionStageSelection(
-                session_id=other.id, stage_key="audio", artifact_id=artifact.id,
-            ))
+            session.add(
+                SessionStageSelection(
+                    session_id=other.id,
+                    stage_key="audio",
+                    artifact_id=artifact.id,
+                )
+            )
         with self.assertRaisesRegex(ValueError, "another project"):
             self.artifacts.remove_output(self.record.id, artifact.id)
         self.assertTrue(path.exists())
@@ -471,15 +491,22 @@ class SessionOutputStorageTests(unittest.TestCase):
         path = directory / "source.srt"
         path.write_text("1\n00:00:00,000 --> 00:00:01,000\nHello world\n", encoding="utf-8")
         source = self.artifacts.register(
-            path, kind="source", role="upload", session_id=record.id,
+            path,
+            kind="source",
+            role="upload",
+            session_id=record.id,
         )
         return record, directory, source, path
 
     def export(self, record, source, **settings):
         return WorkflowHandlers(self.database, self.paths).export(
-            {"session_id": record.id, "source_artifact_id": source.id,
-             "settings": {"subtitle_selection": "source", **settings}},
-            lambda *_args: None, threading.Event(),
+            {
+                "session_id": record.id,
+                "source_artifact_id": source.id,
+                "settings": {"subtitle_selection": "source", **settings},
+            },
+            lambda *_args: None,
+            threading.Event(),
         )
 
     def test_each_explicit_subtitle_format_creates_only_one_deliverable(self):
@@ -500,19 +527,26 @@ class SessionOutputStorageTests(unittest.TestCase):
                 self.assertEqual([path], files)
                 self.assertEqual(original, source_path.read_bytes())
                 with self.database.session() as session:
-                    self.assertFalse(session.scalars(select(Artifact).where(
-                        Artifact.session_id == record.id,
-                        Artifact.role.startswith("final_subtitle_"),
-                    )).all())
-                    edge = session.scalar(select(ArtifactEdge).where(
-                        ArtifactEdge.child_artifact_id == artifact.id
-                    ))
+                    self.assertFalse(
+                        session.scalars(
+                            select(Artifact).where(
+                                Artifact.session_id == record.id,
+                                Artifact.role.startswith("final_subtitle_"),
+                            )
+                        ).all()
+                    )
+                    edge = session.scalar(
+                        select(ArtifactEdge).where(ArtifactEdge.child_artifact_id == artifact.id)
+                    )
                     assert edge is not None
                     self.assertEqual(source.id, edge.parent_artifact_id)
 
     def test_conversion_failure_cleans_its_scratch_subtitle(self):
         record, directory, source, source_path = self.subtitle_source()
-        with patch("pandrator.logic.dubbing.srt_utils.srt_to_vtt", side_effect=ValueError("conversion failed")):
+        with patch(
+            "pandrator.logic.dubbing.srt_utils.srt_to_vtt",
+            side_effect=ValueError("conversion failed"),
+        ):
             with self.assertRaisesRegex(ValueError, "conversion failed"):
                 self.export(record, source, subtitle_format="vtt")
         self.assertTrue(source_path.exists())

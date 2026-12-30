@@ -13,7 +13,8 @@ import pytest
 from flask import Flask, Request, request
 from sqlalchemy import func, select
 
-from pandrator.web.account_routes import register_account_routes
+from pandrator.web.accounts.account_routes import register_account_routes
+from pandrator.web.accounts.auth import LoginThrottle, check_sign_in_password
 from pandrator.web.accounts.auth_contracts import PrincipalKind
 from pandrator.web.accounts.auth_models import (
     BrowserAuthSession,
@@ -25,11 +26,10 @@ from pandrator.web.accounts.execution_actor import HostActor, current_execution_
 from pandrator.web.accounts.models import User, Workspace, WorkspaceMembership
 from pandrator.web.accounts.passwords import hash_password
 from pandrator.web.application_services import ApplicationServices
-from pandrator.web.auth import LoginThrottle, check_sign_in_password
+from pandrator.web.db.model_base import utcnow
+from pandrator.web.db.models import ApiIdempotency, ApiToken, AuditEvent
+from pandrator.web.http.route_context import RouteContext
 from pandrator.web.http_lifecycle import ApiGuards
-from pandrator.web.model_base import utcnow
-from pandrator.web.models import ApiIdempotency, ApiToken, AuditEvent
-from pandrator.web.route_context import RouteContext
 
 _ADMIN_SCOPES = frozenset({"app.admin"})
 _READ_SCOPES = frozenset({"app.read"})
@@ -564,21 +564,22 @@ def test_revoked_administrator_after_guard_preflight_cannot_reserve_or_create(
     owner_id = _owner_id(services)
     database = services.database
     original_immediate_session = database.immediate_session
-    immediate_calls = 0
+    original_snapshot_session = database.snapshot_session
+    snapshot_calls = 0
 
     @contextmanager
-    def revoke_after_guard_preflight(*args, **kwargs):
-        nonlocal immediate_calls
-        immediate_calls += 1
-        with original_immediate_session(*args, **kwargs) as session:
+    def revoke_after_guard_preflight():
+        nonlocal snapshot_calls
+        snapshot_calls += 1
+        with original_snapshot_session() as session:
             yield session
-        if immediate_calls == 2:
+        if snapshot_calls == 2:
             with original_immediate_session() as session:
-                credential = session.get(UserCredential, owner_id)
-                assert credential is not None
-                credential.auth_revision += 1
+                user = session.get(User, owner_id)
+                assert user is not None
+                user.is_instance_admin = False
 
-    monkeypatch.setattr(database, "immediate_session", revoke_after_guard_preflight)
+    monkeypatch.setattr(database, "snapshot_session", revoke_after_guard_preflight)
     response = client.post(
         "/api/v1/admin/users",
         headers=_headers(token, "race-account-0001"),

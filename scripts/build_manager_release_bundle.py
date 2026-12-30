@@ -29,17 +29,14 @@ def _release_platform(
         operating_system = "linux"
     else:
         raise RuntimeError(
-            "Manager runtime release bundles are supported only on Windows "
-            "and Linux."
+            "Manager runtime release bundles are supported only on Windows and Linux."
         )
     if selected_machine in {"amd64", "x86_64", "x64"}:
         architecture = "x86_64"
     elif selected_machine in {"arm64", "aarch64"}:
         architecture = "aarch64"
     else:
-        raise RuntimeError(
-            f"Unsupported Manager runtime architecture: {selected_machine}"
-        )
+        raise RuntimeError(f"Unsupported Manager runtime architecture: {selected_machine}")
     return f"{operating_system}-{architecture}"
 
 
@@ -59,12 +56,7 @@ def _write_bytes(
     executable: bool = False,
 ) -> None:
     info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
-    mode = (
-        stat.S_IFREG
-        | stat.S_IRUSR
-        | stat.S_IWUSR
-        | (stat.S_IXUSR if executable else 0)
-    )
+    mode = stat.S_IFREG | stat.S_IRUSR | stat.S_IWUSR | (stat.S_IXUSR if executable else 0)
     info.external_attr = mode << 16
     info.compress_type = zipfile.ZIP_DEFLATED
     archive.writestr(info, payload)
@@ -93,9 +85,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     repo_root = Path(__file__).resolve().parents[1]
     bootstrap = (
-        args.bootstrap
-        if args.bootstrap.is_absolute()
-        else repo_root / args.bootstrap
+        args.bootstrap if args.bootstrap.is_absolute() else repo_root / args.bootstrap
     ).resolve(strict=True)
     if not bootstrap.is_file() or bootstrap.is_symlink():
         raise RuntimeError(f"Bootstrap is not a regular file: {bootstrap}")
@@ -106,18 +96,14 @@ def main(argv: list[str] | None = None) -> int:
     version = str(args.version or __version__)
     Version(version)
     output = args.output or (
-        repo_root
-        / "dist"
-        / f"pandrator-manager-{version}-{_release_platform()}.zip"
+        repo_root / "dist" / f"pandrator-manager-{version}-{_release_platform()}.zip"
     )
     if not output.is_absolute():
         output = repo_root / output
     output = output.resolve(strict=False)
     output.parent.mkdir(parents=True, exist_ok=True)
     runtime_name = (
-        "runtime/PandratorManager.exe"
-        if os.name == "nt"
-        else "runtime/pandrator-manager"
+        "runtime/PandratorManager.exe" if os.name == "nt" else "runtime/pandrator-manager"
     )
     metadata = {
         "schema_version": 1,

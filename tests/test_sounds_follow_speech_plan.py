@@ -11,9 +11,9 @@ import pytest
 from sqlalchemy import select
 
 import pandrator.web
-from pandrator.web import models as m
-from pandrator.web import plan_blocks
-from pandrator.web.sound_project_models import ProjectSoundPlan
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db import models as m
+from pandrator.web.sounds.sound_project_models import ProjectSoundPlan
 from tests.test_performance_plans import case as case  # noqa: PLC0414
 from tests.web_test_support import place_test_sounds, placed_test_sounds
 
@@ -287,20 +287,31 @@ def test_a_selection_says_which_sounds_a_plan_left_behind_moves(case):
     _strand(case)
     revision, length = _block(case, prepared, ids[0])
     request = {
-        "revision_id": prepared, "segment_id": ids[0], "expected_segment_revision": revision,
-        "start": 0, "end": length, "speaker": "dialogue", "enable_casting": True,
+        "revision_id": prepared,
+        "segment_id": ids[0],
+        "expected_segment_revision": revision,
+        "start": 0,
+        "end": length,
+        "speaker": "dialogue",
+        "enable_casting": True,
     }
     base = f"/api/v1/sessions/{case['session_id']}/speech-plan"
-    preview = case["client"].post(
-        f"{base}/selection-preview", json=request, headers=case["headers"]
-    ).get_json()
+    preview = (
+        case["client"]
+        .post(f"{base}/selection-preview", json=request, headers=case["headers"])
+        .get_json()
+    )
     stored = {"added": [], "removed": [], "updated": sorted(cues) if ids[0] != first else [cues[1]]}
     assert preview["sound_changes"] == stored
-    applied = case["client"].post(
-        f"{base}/selection",
-        json={**request, "expected_preview_revision": preview["preview_revision"]},
-        headers={**case["headers"], "Idempotency-Key": "apply-left-behind"},
-    ).get_json()
+    applied = (
+        case["client"]
+        .post(
+            f"{base}/selection",
+            json={**request, "expected_preview_revision": preview["preview_revision"]},
+            headers={**case["headers"], "Idempotency-Key": "apply-left-behind"},
+        )
+        .get_json()
+    )
     assert applied["sound_changes"] == stored
     assert _placed(case, cues) == [("ready", ids[0]), ("needs_placement", middle)]
 
@@ -355,9 +366,7 @@ def test_a_project_left_behind_by_an_earlier_version_heals(case, write):
         )
         assert response.status_code == 200, response.get_json()
         # A text edit writes the passage; the sounds go along with its new copy.
-        assert _context(case, response.get_json()["plan_revision_id"], ids[1]) == {
-            cues[1]: "ready"
-        }
+        assert _context(case, response.get_json()["plan_revision_id"], ids[1]) == {cues[1]: "ready"}
         return
     assert response.status_code == 200, response.get_json()
     assert ("ready", ids[1]) in _placed(case, cues)
@@ -392,10 +401,7 @@ def test_only_the_helper_selects_a_speech_plan_revision():
                 else []
             )
             for target in targets:
-                if not (
-                    isinstance(target, ast.Attribute)
-                    and target.attr == "active_revision_id"
-                ):
+                if not (isinstance(target, ast.Attribute) and target.attr == "active_revision_id"):
                     continue
                 if ast.unparse(target.value).endswith("document"):
                     continue

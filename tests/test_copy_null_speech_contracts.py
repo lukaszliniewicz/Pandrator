@@ -8,19 +8,19 @@ from uuid import UUID
 
 import pytest
 
-from pandrator.web.generation_control_schemas import CastSettings, VoiceBinding
-from pandrator.web.generation_controls import iter_cast_voice_bindings
-from pandrator.web.project_speech_references import (
+from pandrator.web.cast.generation_control_schemas import CastSettings, VoiceBinding
+from pandrator.web.cast.generation_controls import iter_cast_voice_bindings
+from pandrator.web.cast.project_speech_references import (
     speech_reference_selector,
     speech_reference_selector_hash,
 )
-from pandrator.web.projects.copy_speech import (
+from pandrator.web.cast.speech_input_contracts import SpeechInputOwner
+from pandrator.web.project_copy.copy_speech import (
     freeze_cast_reference,
     remap_cast_reference,
     remap_tts_reference,
     validate_speech_copy_graph,
 )
-from pandrator.web.speech_input_contracts import SpeechInputOwner
 
 WORKSPACE_ID = "source-workspace"
 PROJECT_ID = "source-project"
@@ -190,9 +190,7 @@ def test_complete_cast_graph_accepts_mixed_pins_and_preserves_semantic_slots():
         identities = {SESSION_ID: TARGET_SESSION_ID}
         if pin_id is not None:
             identities[pin_id] = str(UUID(int=1000 + index))
-        remapped = remap_cast_reference(
-            reference, identities, allow_null_inputs=True
-        )
+        remapped = remap_cast_reference(reference, identities, allow_null_inputs=True)
         assert remapped["session_id"] == TARGET_SESSION_ID
         assert remapped["revision"] == 1
         assert remapped["slot_key"] == reference["slot_key"]

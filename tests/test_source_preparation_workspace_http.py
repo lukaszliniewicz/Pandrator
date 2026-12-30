@@ -10,9 +10,9 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import func, select
 
-from pandrator.web import models as m
 from pandrator.web.accounts.execution_actor import HostActor, execution_actor_scope
-from pandrator.web.jobs import Worker
+from pandrator.web.db import models as m
+from pandrator.web.jobs.jobs import Worker
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_evidence_access_routes import body, headers, team
 from tests.test_provider_workspace_access import no_network as no_network  # noqa: F401
@@ -216,7 +216,7 @@ def test_remaining_member_prepares_through_normal_stage_with_read_run_credential
         )
     unchecked = Mock(side_effect=AssertionError("The count read the source without a check"))
     with monkeypatch.context() as patched:
-        patched.setattr(f.services.workflow_handlers, "_resolve_input", unchecked)
+        patched.setattr(f.services.workflow_handlers.files, "resolve_input", unchecked)
         counted = u.bob.get(f"/api/v1/sessions/{record['id']}/stages/prepare_text/impact?audio=1")
     assert body(counted)["audio_impact"] == {
         "available": True,
@@ -264,7 +264,7 @@ def test_revoked_queued_preparation_stops_before_source_read_and_native_work(
     native = Mock(side_effect=AssertionError("Revoked preparation reached the preprocessor"))
     resolver = Mock(side_effect=AssertionError("Revoked preparation resolved the source body"))
     monkeypatch.setattr("pandrator.logic.text_preprocessor.preprocess_text", native)
-    monkeypatch.setattr(f.services.workflow_handlers, "_resolve_input", resolver)
+    monkeypatch.setattr(f.services.workflow_handlers.files, "resolve_input", resolver)
     completed = execute(f, receipt)
     assert completed.status == "failed"
     native.assert_not_called()

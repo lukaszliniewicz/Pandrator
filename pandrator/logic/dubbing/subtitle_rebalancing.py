@@ -8,6 +8,7 @@ time, so a successful rebalance cannot cascade through an entire transcript.
 from __future__ import annotations
 
 import unicodedata
+from bisect import bisect_left
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from math import ceil
@@ -109,9 +110,7 @@ def _ends_function_word(value: str) -> bool:
 
 
 def _has_eligible_boundary(left: dict[str, Any], right: dict[str, Any]) -> bool:
-    if _ends_sentence(str(left.get("text") or "")) or _ends_clause(
-        str(left.get("text") or "")
-    ):
+    if _ends_sentence(str(left.get("text") or "")) or _ends_clause(str(left.get("text") or "")):
         return False
     return min(
         _visible_length(_clean_text(left.get("text"))),
@@ -123,9 +122,7 @@ def _signature(item: dict[str, Any]) -> tuple[Any, ...]:
     return tuple(item.get(field) for field in ("speaker", *_REVIEW_FIELDS))
 
 
-def _same_signature(
-    window: list[dict[str, Any]], *, labels_expected: bool = True
-) -> bool:
+def _same_signature(window: list[dict[str, Any]], *, labels_expected: bool = True) -> bool:
     if not window:
         return False
     if labels_expected and not window[0].get("speaker"):
@@ -164,30 +161,81 @@ class _Range:
     text: str
 
 
-def _source_words_for_window(
-    timing_words: list[dict[str, Any]] | None,
-    window_start: int,
-    window_end: int,
-    speaker: str,
-) -> list[_SourceWord]:
-    if not timing_words:
-        return []
-    output: list[_SourceWord] = []
-    for item in timing_words:
-        if item.get("speaker") != speaker:
-            continue
-        try:
-            start_ms, end_ms = int(item["start_ms"]), int(item["end_ms"])
-        except (KeyError, TypeError, ValueError):
-            continue
-        if end_ms <= start_ms or end_ms <= window_start or start_ms >= window_end:
-            continue
-        text = _clean_text(item.get("text"))
-        if not text:
-            continue
-        output.append(_SourceWord(text, start_ms, end_ms))
-    output.sort(key=lambda word: (word.start_ms, word.end_ms, word.text))
-    return output
+class SourceWordIndex:
+    """Speaker-sorted timing words with a prefix maximum end for window queries."""
+
+    def __init__(self, timing_words: list[dict[str, Any]] | None) -> None:
+        by_speaker: dict[Any, list[_SourceWord]] = {}
+        for item in timing_words or ():
+            try:
+                start_ms, end_ms = int(item["start_ms"]), int(item["end_ms"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if end_ms <= start_ms:
+                continue
+            text = _clean_text(item.get("text"))
+            if not text:
+                continue
+            by_speaker.setdefault(item.get("speaker"), []).append(
+                _SourceWord(text, start_ms, end_ms)
+            )
+        self.words: dict[Any, list[_SourceWord]] = {}
+        self.starts: dict[Any, list[int]] = {}
+        self.max_ends: dict[Any, list[int]] = {}
+        for speaker, words in by_speaker.items():
+            words.sort(key=lambda word: (word.start_ms, word.end_ms, word.text))
+            self.words[speaker] = words
+            self.starts[speaker] = [word.start_ms for word in words]
+            highest = 0
+            ends = []
+            for word in words:
+                highest = max(highest, word.end_ms)
+                ends.append(highest)
+            self.max_ends[speaker] = ends
+
+    def for_window(self, window_start: int, window_end: int, speaker: str) -> list[_SourceWord]:
+        words = self.words.get(speaker)
+        if not words:
+            return []
+        right = bisect_left(self.starts[speaker], window_end)
+        if not right:
+            return []
+        left = bisect_left(self.max_ends[speaker], window_start + 1, 0, right)
+        return [word for word in words[left:right] if word.end_ms > window_start]
+
+
+class _IntervalIndex:
+    """Sorted display-cue intervals with a prefix maximum end for overlap queries."""
+
+    def __init__(self, intervals: list[tuple[int, int]]) -> None:
+        ordered = sorted(enumerate(intervals), key=lambda pair: (pair[1][0], pair[1][1], pair[0]))
+        self.intervals = intervals
+        self.indexes = [index for index, _bounds in ordered]
+        self.starts = [bounds[0] for _index, bounds in ordered]
+        highest = 0
+        ends = []
+        for _index, (_start, end) in ordered:
+            highest = max(highest, end)
+            ends.append(highest)
+        self.max_ends = ends
+
+    def overlapping_outside(
+        self, window: list[tuple[int, int]], start_index: int, end_index: int
+    ) -> bool:
+        min_start = min(start for start, _end in window)
+        max_end = max(end for _start, end in window)
+        right = bisect_left(self.starts, max_end)
+        if not right:
+            return False
+        left = bisect_left(self.max_ends, min_start + 1, 0, right)
+        for position in range(left, right):
+            index = self.indexes[position]
+            if start_index <= index < end_index:
+                continue
+            outside = self.intervals[index]
+            if any(_overlap(interval, outside) for interval in window):
+                return True
+        return False
 
 
 def _source_silences(
@@ -251,9 +299,7 @@ def _window_gates(
 ) -> bool:
     window_start = _interval(window[0])[0]
     window_end = max(_interval(item)[1] for item in window)
-    source_silences = _source_silences(
-        source_words, window_start, window_end, config.hard_gap_ms
-    )
+    source_silences = _source_silences(source_words, window_start, window_end, config.hard_gap_ms)
     if estimated and source_silences:
         return False
     for left, right in zip(window, window[1:], strict=False):
@@ -261,9 +307,7 @@ def _window_gates(
         right_start = _interval(right)[0]
         gap = right_start - left_end
         if gap > config.phrase_gap_ms:
-            if not timing_supplied or not _covers_gap(
-                source_words, left_end, right_start, config
-            ):
+            if not timing_supplied or not _covers_gap(source_words, left_end, right_start, config):
                 return False
         if estimated and gap >= config.hard_gap_ms:
             if not _covers_gap(source_words, left_end, right_start, config):
@@ -300,9 +344,7 @@ def _matched_token_times(
         for index, word in matched.items()
     }
     anchors = [(-1, 0, window_start)]
-    anchors.extend(
-        (index, offsets[index], start) for index, start in sorted(known_starts.items())
-    )
+    anchors.extend((index, offsets[index], start) for index, start in sorted(known_starts.items()))
     anchors.append((len(tokens), total_length, window_end))
     starts: list[int] = [window_start] * len(tokens)
     for (left_index, left_offset, left_time), (
@@ -325,11 +367,7 @@ def _matched_token_times(
         else:
             end_ms = window_end if index + 1 == len(tokens) else starts[index + 1]
             end_ms = max(starts[index] + 1, min(window_end, end_ms))
-        if (
-            end_ms <= starts[index]
-            or starts[index] < window_start
-            or end_ms > window_end
-        ):
+        if end_ms <= starts[index] or starts[index] < window_start or end_ms > window_end:
             return None
         output.append(_TokenTime(token, starts[index], end_ms))
     return output
@@ -387,11 +425,7 @@ def _cue_score(text: str) -> int:
 
 
 def _stranded_fragment(previous_text: str, following_text: str) -> int:
-    if (
-        not previous_text
-        or _ends_sentence(previous_text)
-        or _ends_clause(previous_text)
-    ):
+    if not previous_text or _ends_sentence(previous_text) or _ends_clause(previous_text):
         return 0
     following_tokens = following_text.split()[:3]
     if any(_ends_sentence(token) for token in following_tokens):
@@ -414,9 +448,7 @@ def _score_partition_fast(
     return score
 
 
-def _original_partition(
-    window: list[dict[str, Any]], tokens: list[str]
-) -> list[tuple[int, int]]:
+def _original_partition(window: list[dict[str, Any]], tokens: list[str]) -> list[tuple[int, int]]:
     ranges: list[tuple[int, int]] = []
     cursor = 0
     for item in window:
@@ -459,9 +491,7 @@ def _candidate_range(
         )
     else:
         allowed_end = window_end
-    reading_ms = ceil(
-        config.character_count(text) * 1000 / max(0.001, config.max_chars_per_second)
-    )
+    reading_ms = ceil(config.character_count(text) * 1000 / max(0.001, config.max_chars_per_second))
     required_ms = max(1, int(config.min_duration_ms), reading_ms)
     extension_limit = min(
         allowed_end,
@@ -551,9 +581,7 @@ def _partition_candidates(
     return output
 
 
-def _normalised_item(
-    item: dict[str, Any], config: SubtitleFinalizationConfig
-) -> dict[str, Any]:
+def _normalised_item(item: dict[str, Any], config: SubtitleFinalizationConfig) -> dict[str, Any]:
     result = dict(item)
     result["text"] = wrap_subtitle_text(_clean_text(item.get("text")), config)
     return result
@@ -566,8 +594,12 @@ def rebalance_display_cues(
     timing_words: list[dict[str, Any]] | None = None,
     match_source_words: bool = False,
     labels_expected: bool | None = None,
+    word_index: SourceWordIndex | None = None,
 ) -> list[dict[str, Any]]:
     """Repartition a bounded local run of display cues when it improves score.
+
+    Who calls this for every turn of a film passes ``word_index``, made once from
+    the same ``timing_words``.
 
     The input list is never mutated.  A failed or inapplicable window returns
     its normalized original cues, making the no-change path safe by default.
@@ -580,10 +612,9 @@ def rebalance_display_cues(
     output: list[dict[str, Any]] = []
     cursor = 0
     all_intervals = [_interval(item) for item in values]
+    interval_index = _IntervalIndex(all_intervals)
     while cursor < len(values):
-        best: (
-            tuple[int, int, int, list[_Range], list[str], list[dict[str, Any]]] | None
-        ) = None
+        best: tuple[int, int, int, list[_Range], list[str], list[dict[str, Any]]] | None = None
         for count in (2, 3):
             if cursor + count > len(values):
                 continue
@@ -595,28 +626,20 @@ def rebalance_display_cues(
             window_end = max(end for _start, end in intervals)
             if window_end - window_start > 3 * max(1, int(config.max_duration_ms)):
                 continue
-            if any(
-                _overlap(interval, outside)
-                for interval in intervals
-                for outside_index, outside in enumerate(all_intervals)
-                if outside_index < cursor or outside_index >= cursor + count
-            ):
+            if interval_index.overlapping_outside(intervals, cursor, cursor + count):
                 continue
             if not any(
                 _has_eligible_boundary(window[index], window[index + 1])
                 for index in range(count - 1)
             ):
                 continue
-            source_words = _source_words_for_window(
-                timing_words, window_start, window_end, str(window[0].get("speaker"))
-            )
+            speaker = str(window[0].get("speaker"))
+            if word_index is None:
+                word_index = SourceWordIndex(timing_words)
+            source_words = word_index.for_window(window_start, window_end, speaker)
             matched_times = (
                 _matched_token_times(
-                    [
-                        token
-                        for item in window
-                        for token in _clean_text(item.get("text")).split()
-                    ],
+                    [token for item in window for token in _clean_text(item.get("text")).split()],
                     source_words,
                     window_start,
                     window_end,
@@ -633,16 +656,10 @@ def rebalance_display_cues(
                 estimated=estimated,
             ):
                 continue
-            tokens = [
-                token
-                for item in window
-                for token in _clean_text(item.get("text")).split()
-            ]
+            tokens = [token for item in window for token in _clean_text(item.get("text")).split()]
             if not tokens:
                 continue
-            token_times = matched_times or _estimated_token_times(
-                tokens, window_start, window_end
-            )
+            token_times = matched_times or _estimated_token_times(tokens, window_start, window_end)
             if token_times is None:
                 continue
             source_silences = _source_silences(
@@ -702,4 +719,4 @@ def rebalance_display_cues(
     return output
 
 
-__all__ = ["rebalance_display_cues"]
+__all__ = ["SourceWordIndex", "rebalance_display_cues"]

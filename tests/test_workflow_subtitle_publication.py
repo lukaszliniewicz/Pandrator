@@ -14,13 +14,10 @@ from sqlalchemy import inspect, select
 
 from pandrator.logic.dubbing.llm_correction import CorrectionResult
 from pandrator.logic.dubbing.llm_translation import TranslationResult
-from pandrator.web.agentic_runs import AgenticRunStore
-from pandrator.web.artifact_selection import selected_artifacts
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.context_budget import ContextBudget
-from pandrator.web.database import Database
-from pandrator.web.knowledge import KnowledgeLedgerStore
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifact_selection import selected_artifacts
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     AgentRun,
     AgentStep,
     Artifact,
@@ -33,9 +30,13 @@ from pandrator.web.models import (
     TimedWord,
     UsageEvent,
 )
-from pandrator.web.sessions import SessionService
-from pandrator.web.web_research import WebResearchResult
-from pandrator.web.workflow_handlers import WorkflowHandlers
+from pandrator.web.jobs.agentic_runs import AgenticRunStore
+from pandrator.web.providers.context_budget import ContextBudget
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.sources.knowledge import KnowledgeLedgerStore
+from pandrator.web.sources.web_research import WebResearchResult
+from pandrator.web.subtitles.workflow_passages import resolve_run_passage_settings
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import prepare_web_test_data_root
 
 MODES = ["correction", "llm-translation", "deepl-translation"]
@@ -85,7 +86,7 @@ def _native_subtitle(case, name, text, role, *, parent=None):
         session_id=case.session.id,
         parent_ids=[parent.id] if parent else [],
     )
-    _document, revision = case.handlers._store_srt_document(
+    _document, revision = case.handlers.subtitles.store_srt_document(
         case.session.id,
         artifact,
         role,
@@ -111,7 +112,7 @@ def _native_subtitle(case, name, text, role, *, parent=None):
         ),
         encoding="utf-8",
     )
-    case.handlers._store_timed_words(revision, words_path)
+    case.handlers.subtitles.store_timed_words(revision, words_path)
     case.protected_files.extend([path, words_path])
     return case.artifacts.resolve(artifact.id)[0], path
 
@@ -152,19 +153,19 @@ def case(tmp_path, request):
             "correction_style": "publishable",
             "glossary_enabled": True,
         }
-        effective, revision = value.handlers._resolve_run_passage_settings(
+        effective, revision = resolve_run_passage_settings(
             value.session.id, value.settings, database=database
         )
         prime = paths.root / "primed-passages"
         prime.mkdir()
-        value.handlers._prepare_passage_input(
+        value.handlers.passages.prepare_input(
             value.source,
             value.source_path,
             prime,
             source_passage_settings=effective,
             source_passage_settings_revision=revision,
         )
-        value.handlers._passage_display_settings(value.session.id)
+        value.handlers.passages.display_settings(value.session.id)
         value.source, value.source_path = value.artifacts.resolve(value.source.id)
         value.knowledge = KnowledgeLedgerStore(database)
         value.knowledge_languages = {
@@ -324,7 +325,8 @@ def _run(case, *, event=None, progress=None, engine=None, research=False, resear
         )
         stack.enter_context(
             patch(
-                "pandrator.web.workflow_handlers.resolve_auxiliary_credential", return_value=credential
+                "pandrator.web.workflow.workflow_handlers.resolve_auxiliary_credential",
+                return_value=credential,
             )
         )
         stack.enter_context(
@@ -347,28 +349,31 @@ def _run(case, *, event=None, progress=None, engine=None, research=False, resear
         )
         stack.enter_context(
             patch(
-                "pandrator.web.provider_settings.build_llm_settings",
+                "pandrator.web.providers.provider_settings.build_llm_settings",
                 return_value=(SimpleNamespace(), "fixture/model"),
             )
         )
         stack.enter_context(
-            patch("pandrator.web.web_research.JinaResearchProvider", return_value=SimpleNamespace())
+            patch(
+                "pandrator.web.sources.web_research.JinaResearchProvider",
+                return_value=SimpleNamespace(),
+            )
         )
         stack.enter_context(
             patch(
-                "pandrator.web.context_budget.ContextBudgetService.resolve",
+                "pandrator.web.providers.context_budget.ContextBudgetService.resolve",
                 return_value=ContextBudget("fixture/model", 8192, 1024, 0.8, 4096),
             )
         )
         stack.enter_context(
             patch(
-                "pandrator.web.context_budget.ContextBudgetService.partition",
+                "pandrator.web.providers.context_budget.ContextBudgetService.partition",
                 side_effect=lambda records, **_kwargs: [[dict(record) for record in records]],
             )
         )
         stack.enter_context(
             patch(
-                "pandrator.web.web_research.run_web_research_agent",
+                "pandrator.web.sources.web_research.run_web_research_agent",
                 side_effect=case.research_runner,
             )
         )
@@ -506,7 +511,7 @@ def test_progress_cancellation_preserves_previous_output_and_interrupts_run(case
 def test_native_storage_failure_preserves_previous_output(case):
     failure = RuntimeError("fixture native document failure")
     with (
-        patch.object(case.handlers, "_store_srt_document", side_effect=failure),
+        patch.object(case.handlers.subtitles, "store_srt_document", side_effect=failure),
         pytest.raises(RuntimeError) as caught,
     ):
         _run(case)
@@ -519,7 +524,7 @@ def test_native_storage_failure_preserves_previous_output(case):
 @pytest.mark.parametrize("case", MODES, indirect=True)
 def test_cancel_after_native_storage_preserves_previous_output(case):
     event = threading.Event()
-    native = case.handlers._store_srt_document
+    native = case.handlers.subtitles.store_srt_document
 
     def store(*args, **kwargs):
         result = native(*args, **kwargs)
@@ -527,7 +532,7 @@ def test_cancel_after_native_storage_preserves_previous_output(case):
         return result
 
     with (
-        patch.object(case.handlers, "_store_srt_document", side_effect=store),
+        patch.object(case.handlers.subtitles, "store_srt_document", side_effect=store),
         pytest.raises(InterruptedError, match=f"Subtitle {case.stage} was canceled\\."),
     ):
         _run(case, event=event)
@@ -687,122 +692,6 @@ def test_finish_bookkeeping_failure_retains_complete_published_output(case):
     assert {str(path): path.read_bytes() for path in case.protected_files} == case.before["files"]
 
 
-def test_subtitle_facades_recapture_ports_and_preserve_result_and_error_identity():
-    from pandrator.web import workflow_handlers as root
-    from pandrator.web import workflow_subtitle_transforms as owner
-
-    assert root._correct_impl is owner.correct
-    assert root._translate_impl is owner.translate
-    handlers = WorkflowHandlers.__new__(WorkflowHandlers)
-    instance_ports = (
-        "database",
-        "paths",
-        "artifacts",
-        "_resolve_input",
-        "_operation_dir",
-        "_resolve_run_passage_settings",
-        "_prepare_passage_input",
-        "_passage_display_settings",
-        "_source_passage_run_ledger",
-        "_with_database_llm_settings",
-        "_begin_agentic_operation",
-        "_run_stage_web_research",
-        "_research_metadata",
-        "_render_passage_output",
-        "_store_srt_document",
-        "_record_usage",
-    )
-    global_ports = {
-        "_stage_settings_fingerprint": "_stage_settings_fingerprint",
-        "_scaled_progress_callback": "_scaled_progress_callback",
-        "_normalize_correction_style": "normalize_correction_style",
-        "_resolve_auxiliary_credential": "resolve_auxiliary_credential",
-    }
-    payload, progress, event = {}, Mock(), threading.Event()
-    result, failure, contexts = object(), RuntimeError("owner sentinel"), []
-
-    def delegate(context, passed_payload, passed_progress, passed_event):
-        assert passed_payload is payload
-        assert passed_progress is progress
-        assert passed_event is event
-        contexts.append(context)
-        if len(contexts) == 3:
-            raise failure
-        return result
-
-    with (
-        patch.object(root, "_correct_impl", side_effect=delegate),
-        patch.object(root, "_translate_impl", side_effect=delegate),
-    ):
-        for method in (handlers.correct, handlers.translate):
-            ports = {name: Mock() for name in instance_ports}
-            helper_ports = {name: Mock() for name in global_ports}
-            for name, value in ports.items():
-                setattr(handlers, name, value)
-            with ExitStack() as stack:
-                for name, value in helper_ports.items():
-                    stack.enter_context(patch.object(root, global_ports[name], value))
-                assert method(payload, progress, event) is result
-            context = contexts[-1]
-            assert all(getattr(context, name) is value for name, value in ports.items())
-            assert all(getattr(context, name) is value for name, value in helper_ports.items())
-        with pytest.raises(RuntimeError) as caught:
-            handlers.translate(payload, progress, event)
-    assert caught.value is failure
-    assert len({id(context) for context in contexts}) == 3
-
-
-def test_research_facade_recaptures_ports_and_preserves_keyword_identity():
-    from pandrator.web import workflow_handlers as root
-    from pandrator.web import workflow_web_research as owner
-
-    assert root._run_stage_web_research_impl is owner.run_stage_web_research
-    handlers = WorkflowHandlers.__new__(WorkflowHandlers)
-    instance_ports = ("database", "paths", "_subtitle_speaker_map")
-    global_ports = {
-        "_resolve_auxiliary_credential": "resolve_auxiliary_credential",
-        "_fraction_message_callback": "_fraction_message_callback",
-    }
-    arguments = {
-        "stage": "correction",
-        "session_id": "fixture-session",
-        "source_artifact": object(),
-        "source_path": Path("fixture.srt"),
-        "settings": {},
-        "progress": Mock(),
-        "cancel_event": threading.Event(),
-        "completed_units": {},
-        "persist_checkpoint": Mock(),
-    }
-    result, failure, contexts = object(), RuntimeError("research sentinel"), []
-
-    def delegate(context, **passed):
-        assert passed.keys() == arguments.keys()
-        assert all(passed[key] is value for key, value in arguments.items())
-        contexts.append(context)
-        if len(contexts) == 3:
-            raise failure
-        return result
-
-    with patch.object(root, "_run_stage_web_research_impl", side_effect=delegate):
-        for _ in range(2):
-            ports = {name: Mock() for name in instance_ports}
-            helper_ports = {name: Mock() for name in global_ports}
-            for name, value in ports.items():
-                setattr(handlers, name, value)
-            with ExitStack() as stack:
-                for name, value in helper_ports.items():
-                    stack.enter_context(patch.object(root, global_ports[name], value))
-                assert handlers._run_stage_web_research(**arguments) is result
-            context = contexts[-1]
-            assert all(getattr(context, name) is value for name, value in ports.items())
-            assert all(getattr(context, name) is value for name, value in helper_ports.items())
-        with pytest.raises(RuntimeError) as caught:
-            handlers._run_stage_web_research(**arguments)
-    assert caught.value is failure
-    assert len({id(context) for context in contexts}) == 3
-
-
 @pytest.mark.parametrize("case", ["llm-translation"], indirect=True)
 @pytest.mark.parametrize("outcome", ["failed", "cancelled"])
 def test_translation_resumes_after_research_with_a_manual_glossary(case, outcome):
@@ -875,7 +764,7 @@ def test_translation_resumes_after_research_with_a_manual_glossary(case, outcome
         )
         stack.enter_context(
             patch(
-                "pandrator.web.workflow_handlers.resolve_auxiliary_credential",
+                "pandrator.web.workflow.workflow_handlers.resolve_auxiliary_credential",
                 return_value=credential,
             )
         )
@@ -887,19 +776,19 @@ def test_translation_resumes_after_research_with_a_manual_glossary(case, outcome
         )
         stack.enter_context(
             patch(
-                "pandrator.web.provider_settings.build_llm_settings",
+                "pandrator.web.providers.provider_settings.build_llm_settings",
                 return_value=(SimpleNamespace(), "fixture/model"),
             )
         )
         stack.enter_context(
             patch(
-                "pandrator.web.web_research.JinaResearchProvider",
+                "pandrator.web.sources.web_research.JinaResearchProvider",
                 return_value=SimpleNamespace(),
             )
         )
         stack.enter_context(
             patch(
-                "pandrator.web.context_budget.ContextBudgetService.resolve",
+                "pandrator.web.providers.context_budget.ContextBudgetService.resolve",
                 return_value=ContextBudget("fixture/model", 8192, 1024, 0.8, 4096),
             )
         )
@@ -1008,7 +897,7 @@ def test_old_run_without_the_prior_ledger_researches_instead_of_failing(case):
         )
         stack.enter_context(
             patch(
-                "pandrator.web.workflow_handlers.resolve_auxiliary_credential",
+                "pandrator.web.workflow.workflow_handlers.resolve_auxiliary_credential",
                 return_value=credential,
             )
         )
@@ -1020,19 +909,19 @@ def test_old_run_without_the_prior_ledger_researches_instead_of_failing(case):
         )
         stack.enter_context(
             patch(
-                "pandrator.web.provider_settings.build_llm_settings",
+                "pandrator.web.providers.provider_settings.build_llm_settings",
                 return_value=(SimpleNamespace(), "fixture/model"),
             )
         )
         stack.enter_context(
             patch(
-                "pandrator.web.web_research.JinaResearchProvider",
+                "pandrator.web.sources.web_research.JinaResearchProvider",
                 return_value=SimpleNamespace(),
             )
         )
         stack.enter_context(
             patch(
-                "pandrator.web.context_budget.ContextBudgetService.resolve",
+                "pandrator.web.providers.context_budget.ContextBudgetService.resolve",
                 return_value=ContextBudget("fixture/model", 8192, 1024, 0.8, 4096),
             )
         )
@@ -1054,9 +943,7 @@ def test_old_run_without_the_prior_ledger_researches_instead_of_failing(case):
             )
         with case.database.immediate_session() as session:
             session.execute(
-                AgentStep.__table__.delete().where(
-                    AgentStep.unit_key == "research:prior_ledger"
-                )
+                AgentStep.__table__.delete().where(AgentStep.unit_key == "research:prior_ledger")
             )
         current_event["value"] = threading.Event()
         result = case.handlers.translate(
@@ -1087,18 +974,42 @@ def test_zero_search_and_extraction_limits_reach_the_research_config(case):
     base = _research_runner(case)
 
     def runner(source_text, **kwargs):
-        seen.append(
-            (kwargs["config"].max_searches, kwargs["config"].max_extractions)
-        )
+        seen.append((kwargs["config"].max_searches, kwargs["config"].max_extractions))
         return base(source_text, **kwargs)
 
     _run(case, research=True, research_runner=runner)
     assert seen == [(0, 0)]
 
 
+@pytest.mark.parametrize("case", ["llm-translation"], indirect=True)
+def test_the_newest_earlier_findings_go_into_a_request_and_all_stay_in_the_project(case):
+    languages = {"source_language": "en", "target_language": "de"}
+    case.knowledge.merge_research(
+        case.session.id,
+        evidence=[
+            {
+                "term": f"Term {number}",
+                "recommendation": f"Use {number}",
+                "source_url": f"https://example.invalid/{number}",
+            }
+            for number in range(100)
+        ],
+        **languages,
+    )
+
+    _run(case, research=True)
+
+    sent = [
+        item["term"] for item in case.research_runner.call_args.kwargs["initial_ledger"].evidence
+    ]
+    assert sent == [f"Term {number}" for number in range(60, 100)]
+    kept = case.knowledge.get(case.session.id, "research", **languages)["payload"]["evidence"]
+    assert len(kept) == 102 and kept[-1]["term"] == "Nautilus"
+
+
 def test_research_metadata_facade_keeps_static_interface_and_object_identity():
-    from pandrator.web import workflow_handlers as root
-    from pandrator.web import workflow_web_research as owner
+    from pandrator.web.sources import workflow_web_research as owner
+    from pandrator.web.workflow import workflow_handlers as root
 
     assert root._research_metadata_impl is owner.research_metadata
     assert isinstance(WorkflowHandlers.__dict__["_research_metadata"], staticmethod)

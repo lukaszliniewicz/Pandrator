@@ -34,6 +34,15 @@ from pandrator_mcp.schemas.voice_lifecycle import ImportVoiceReferenceInput
 from pandrator_mcp.server import _call_with_validated_input
 from pandrator_mcp.tools import project_sounds as project_sounds_module
 from pandrator_mcp.tools import sound_audio_import, sounds, voice_lifecycle
+from pandrator_mcp.tools.project_sounds import _safe_project_cue
+from pandrator_mcp.tools.sound_results import (
+    _safe_candidate,
+    _safe_catalogue,
+    _safe_generation_result,
+    _safe_provenance,
+    _safe_sound_detail,
+    _safe_sound_item,
+)
 
 
 def _runtime(application=None) -> McpRuntime:
@@ -242,7 +251,6 @@ def test_sound_client_mutations_are_guarded_and_send_only_domain_fields():
             "tags": ["door", "impact"],
         },
         "idempotency_key": "sound-save-001",
-        "maximum_body_bytes": 16 * 1024,
     }
 
     client.save_sound(
@@ -273,7 +281,6 @@ def test_sound_client_mutations_are_guarded_and_send_only_domain_fields():
                 "preferred_variant_id": "variant-2",
             },
             "idempotency_key": "sound-edit-001",
-            "maximum_body_bytes": 16 * 1024,
         },
     )
 
@@ -489,7 +496,6 @@ def test_project_sound_job_client_uses_fixed_routes_and_bounded_payloads():
                 "timeline_artifact_id": "timeline-1",
             },
             "idempotency_key": "sound-render-001",
-            "maximum_body_bytes": 16 * 1024,
         },
     )
 
@@ -505,7 +511,6 @@ def test_project_sound_job_client_uses_fixed_routes_and_bounded_payloads():
             "method": "POST",
             "body": {"expected_revision": 3, "cue_ids": ["cue-1", "cue-2"]},
             "idempotency_key": "sound-resolve-001",
-            "maximum_body_bytes": 8 * 1024,
         },
     )
 
@@ -798,7 +803,6 @@ def test_voice_import_crop_schema_and_transcribe_route_target_sample_id():
             "method": "POST",
             "body": {"language": "en"},
             "idempotency_key": "voice-transcribe-001",
-            "maximum_body_bytes": 32 * 1024,
         },
     )
 
@@ -837,17 +841,23 @@ def test_sound_schemas_validate_action_fields_and_revision_ranges():
                 candidate_count=candidate_count,
                 idempotency_key="sound-batch-schema-001",
             )
-    assert GenerateSoundInput(
-        prompt="click", candidate_count=3, idempotency_key="sound-batch-schema-002"
-    ).candidate_count == 3
-    assert GenerateSoundInput(
-        prompt="click",
-        model_id="minimax_h3_q4_k_int8_dit",
-        kind="music",
-        backend="cuda",
-        seed=73,
-        idempotency_key="sound-gen-cuda-001",
-    ).backend == "cuda"
+    assert (
+        GenerateSoundInput(
+            prompt="click", candidate_count=3, idempotency_key="sound-batch-schema-002"
+        ).candidate_count
+        == 3
+    )
+    assert (
+        GenerateSoundInput(
+            prompt="click",
+            model_id="minimax_h3_q4_k_int8_dit",
+            kind="music",
+            backend="cuda",
+            seed=73,
+            idempotency_key="sound-gen-cuda-001",
+        ).backend
+        == "cuda"
+    )
     with pytest.raises(ValidationError):
         GenerateSoundInput(
             prompt="click",
@@ -975,19 +985,29 @@ def test_sound_projections_keep_default_reads_compact_and_detail_bounded():
         },
         "raw_metadata": {"secret": "drop"},
     }
-    default = sounds._safe_candidate(candidate)
+    default = _safe_candidate(candidate)
     assert "provenance" not in default
     assert "raw_metadata" not in default
-    detail = sounds._safe_candidate(candidate, include_detail=True)
+    detail = _safe_candidate(candidate, include_detail=True)
     assert detail["provenance"] == {
-        "provider": "audio_cpp", "prompt": "a bell rings", "threads": 4,
-        "num_inference_steps": 8, "guidance_scale": 1.0,
+        "provider": "audio_cpp",
+        "prompt": "a bell rings",
+        "threads": 4,
+        "num_inference_steps": 8,
+        "guidance_scale": 1.0,
         "runtime_identity": {"runtime_version": "0.9.1"},
     }
     assert "/private/runtime" not in str(detail)
-    assert sounds._safe_provenance({
-        "threads": "private", "num_inference_steps": True, "guidance_scale": float("nan"),
-    }) is None
+    assert (
+        _safe_provenance(
+            {
+                "threads": "private",
+                "num_inference_steps": True,
+                "guidance_scale": float("nan"),
+            }
+        )
+        is None
+    )
 
     item = {
         "id": "item-1",
@@ -999,14 +1019,13 @@ def test_sound_projections_keep_default_reads_compact_and_detail_bounded():
         "variants": {"items": [candidate], "next_cursor": "opaque-next"},
         "source_path": "/must/not/escape",
     }
-    assert "provenance" not in str(sounds._safe_sound_item(item))
-    assert "source_path" not in sounds._safe_sound_item(item)
+    assert "provenance" not in str(_safe_sound_item(item))
+    assert "source_path" not in _safe_sound_item(item)
     assert (
-        "prompt"
-        in sounds._safe_sound_item(item, include_detail=True)["preferred_variant"]["provenance"]
+        "prompt" in _safe_sound_item(item, include_detail=True)["preferred_variant"]["provenance"]
     )
-    assert "provenance" not in str(sounds._safe_sound_detail(item, include_detail=False))
-    sound_detail = sounds._safe_sound_detail(item, include_detail=True)
+    assert "provenance" not in str(_safe_sound_detail(item, include_detail=False))
+    sound_detail = _safe_sound_detail(item, include_detail=True)
     assert sound_detail["variants"]["items"][0]["provenance"] == detail["provenance"]
     assert sound_detail["variants"]["next_cursor"] == "opaque-next"
     assert "/private" not in str(sound_detail)
@@ -1036,18 +1055,16 @@ def test_sound_projections_keep_default_reads_compact_and_detail_bounded():
         },
         "artifact_path": "/private",
     }
-    safe_cue = sounds._safe_project_cue(cue)
+    safe_cue = _safe_project_cue(cue)
     assert "origin_session_id" not in str(safe_cue)
     assert "artifact_path" not in str(safe_cue)
     assert "raw" not in safe_cue["playback"]
-    assert safe_cue["placement"] == {
-        "status": "needs_placement", "reason": "no_safe_quiet_gap"
-    }
+    assert safe_cue["placement"] == {"status": "needs_placement", "reason": "no_safe_quiet_gap"}
     assert "transcript" not in str(safe_cue)
 
 
 def test_sound_catalogue_and_provenance_project_bounded_model_metadata():
-    catalogue = sounds._safe_catalogue(
+    catalogue = _safe_catalogue(
         {
             "provider": "audio_cpp",
             "operation": "gen",
@@ -1143,7 +1160,7 @@ def test_sound_catalogue_and_provenance_project_bounded_model_metadata():
     assert "/private" not in str(catalogue)
     assert catalogue["unavailable_models"][0]["available"] is False
 
-    detail = sounds._safe_provenance(
+    detail = _safe_provenance(
         {
             "kind": "music",
             "backend": "cuda",
@@ -1202,7 +1219,7 @@ def test_sound_catalogue_and_provenance_project_bounded_model_metadata():
     ]
     assert "/private" not in str(detail)
 
-    generation, _outcome = sounds._safe_generation_result(
+    generation, _outcome = _safe_generation_result(
         {
             "candidate_id": "candidate-cuda",
             "resolved_settings": {
@@ -1251,7 +1268,7 @@ def test_real_music3_q4_model_assets_are_safely_projected_in_candidate_provenanc
         },
     }
 
-    projected = sounds._safe_candidate(candidate, include_detail=True)
+    projected = _safe_candidate(candidate, include_detail=True)
     manifest = projected["provenance"]["runtime_identity"]["asset_manifest"]
 
     assert len(model.files) == len(manifest) == 13
@@ -1329,12 +1346,8 @@ def test_sound_catalogue_model_and_kind_selectors_filter_safe_projection():
     assert ace["model_sha256"] == "a" * 64
     assert "local_path" not in ace
 
-    sounds_only = sounds.sound_catalogue(
-        _runtime(application), SoundCatalogueInput(kind="sound")
-    )
-    assert [item["id"] for item in sounds_only["models"]] == [
-        "stable_audio_3_small_sfx_q8_0"
-    ]
+    sounds_only = sounds.sound_catalogue(_runtime(application), SoundCatalogueInput(kind="sound"))
+    assert [item["id"] for item in sounds_only["models"]] == ["stable_audio_3_small_sfx_q8_0"]
 
     unavailable = sounds.sound_catalogue(
         _runtime(application),
@@ -1536,15 +1549,13 @@ def test_batch_generation_projection_includes_pending_cache_hits_and_filters_chi
         },
         "runtime_path": "/private/runtime",
     }
-    result, outcome = sounds._safe_generation_result(raw)
+    result, outcome = _safe_generation_result(raw)
 
     assert result["candidate_count"] == len(result["candidates"]) == 3
     assert result["cache_hit"] is False
     assert result["candidate_id"] == "candidate-cached"
     assert result["job_id"] == "job-cached"
-    expected_child_keys = {
-        "candidate_id", "job_id", "item_id", "status", "cache_hit", "seed"
-    }
+    expected_child_keys = {"candidate_id", "job_id", "item_id", "status", "cache_hit", "seed"}
     assert all(set(candidate) == expected_child_keys for candidate in result["candidates"])
     assert outcome is not None and outcome.work is not None
     assert outcome.work.id == "job-cached"
@@ -1558,7 +1569,7 @@ def test_batch_generation_projection_includes_pending_cache_hits_and_filters_chi
 
 
 def test_ready_batch_generation_projection_has_no_work():
-    result, outcome = sounds._safe_generation_result(
+    result, outcome = _safe_generation_result(
         {
             "candidate_id": "candidate-ready-1",
             "job_id": "job-ready-1",
@@ -1592,7 +1603,7 @@ def test_ready_batch_generation_projection_has_no_work():
 
 
 def test_batch_projection_with_cached_ready_first_candidate_tracks_later_pending_job():
-    result, outcome = sounds._safe_generation_result(
+    result, outcome = _safe_generation_result(
         {
             "candidate_id": "candidate-cached-ready",
             "job_id": "job-cached-ready",
@@ -1682,42 +1693,60 @@ def test_installed_mcp_server_preserves_sound_action_field_presence():
     application = Mock()
     application.get_sound_candidate.return_value = {"id": "candidate-1", "status": "ready"}
     application.get_sound.return_value = {"id": "item-1", "variants": {"items": []}}
-    application.get_project_sound_plan.return_value = {"session_id": "session-1", "cues": {"items": []}}
+    application.get_project_sound_plan.return_value = {
+        "session_id": "session-1",
+        "cues": {"items": []},
+    }
     application.get_project_sound_mix_status.return_value = {"session_id": "session-1"}
     application.update_project_sound_cue.return_value = {"session_id": "session-1", "revision": 2}
     application.generate_sound.return_value = {
-        "candidate_id": "candidate-2", "job_id": None, "status": "ready",
-        "cache_hit": True, "resolved_settings": {},
+        "candidate_id": "candidate-2",
+        "job_id": None,
+        "status": "ready",
+        "cache_hit": True,
+        "resolved_settings": {},
     }
     server = MCPServer("sound-presence-test")
     annotations = ToolAnnotations(read_only_hint=True)
     sounds.register_sound_tools(
-        server, _runtime(application), _call_with_validated_input,
-        read_only=annotations, write_action=annotations,
+        server,
+        _runtime(application),
+        _call_with_validated_input,
+        read_only=annotations,
+        write_action=annotations,
     )
 
     async def exercise():
         async with Client(server, mode="auto", raise_exceptions=False) as client:
             tools = {tool.name: tool for tool in (await client.list_tools()).tools}
             assert set(tools) == {
-                "pandrator_sound_catalogue", "pandrator_generate_sound",
-                "pandrator_sound_library", "pandrator_import_audio_reference",
+                "pandrator_sound_catalogue",
+                "pandrator_generate_sound",
+                "pandrator_sound_library",
+                "pandrator_import_audio_reference",
                 "pandrator_project_sounds",
             }
             assert "arguments" not in tools["pandrator_sound_library"].input_schema["properties"]
             catalogue = await client.call_tool("pandrator_sound_catalogue", {})
-            generated = await client.call_tool("pandrator_generate_sound", {
-                "prompt": "short bell", "idempotency_key": "sound-generate-1",
-            })
-            generated_cuda = await client.call_tool("pandrator_generate_sound", {
-                "prompt": "H3 instrumental phrase",
-                "model_id": "minimax_h3_q4_k_int8_dit",
-                "kind": "music",
-                "backend": "cuda",
-                "seed": 73,
-                "candidate_count": 3,
-                "idempotency_key": "sound-generate-cuda-1",
-            })
+            generated = await client.call_tool(
+                "pandrator_generate_sound",
+                {
+                    "prompt": "short bell",
+                    "idempotency_key": "sound-generate-1",
+                },
+            )
+            generated_cuda = await client.call_tool(
+                "pandrator_generate_sound",
+                {
+                    "prompt": "H3 instrumental phrase",
+                    "model_id": "minimax_h3_q4_k_int8_dit",
+                    "kind": "music",
+                    "backend": "cuda",
+                    "seed": 73,
+                    "candidate_count": 3,
+                    "idempotency_key": "sound-generate-cuda-1",
+                },
+            )
             candidate = await client.call_tool(
                 "pandrator_sound_library", {"action": "candidate", "candidate_id": "candidate-1"}
             )
@@ -1730,14 +1759,25 @@ def test_installed_mcp_server_preserves_sound_action_field_presence():
             status = await client.call_tool(
                 "pandrator_project_sounds", {"action": "status", "session_id": "session-1"}
             )
-            updated = await client.call_tool("pandrator_project_sounds", {
-                "action": "update", "session_id": "session-1", "logical_cue_id": "cue-1",
-                "expected_revision": 1, "included": False,
-                "idempotency_key": "sound-update-1",
-            })
-            invalid = await client.call_tool("pandrator_sound_library", {
-                "action": "candidate", "candidate_id": "candidate-1", "query": "wrong-action",
-            })
+            updated = await client.call_tool(
+                "pandrator_project_sounds",
+                {
+                    "action": "update",
+                    "session_id": "session-1",
+                    "logical_cue_id": "cue-1",
+                    "expected_revision": 1,
+                    "included": False,
+                    "idempotency_key": "sound-update-1",
+                },
+            )
+            invalid = await client.call_tool(
+                "pandrator_sound_library",
+                {
+                    "action": "candidate",
+                    "candidate_id": "candidate-1",
+                    "query": "wrong-action",
+                },
+            )
             assert all(
                 not result.is_error
                 for result in (
@@ -1791,6 +1831,9 @@ def test_installed_mcp_server_preserves_sound_action_field_presence():
         "session-1", base_artifact_id=None
     )
     application.update_project_sound_cue.assert_called_once_with(
-        "session-1", "cue-1", expected_revision=1, changes={"included": False},
+        "session-1",
+        "cue-1",
+        expected_revision=1,
+        changes={"included": False},
         idempotency_key="sound-update-1",
     )

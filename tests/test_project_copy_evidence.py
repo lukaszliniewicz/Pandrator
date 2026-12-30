@@ -11,18 +11,18 @@ from typing import Any
 import pytest
 from sqlalchemy import event, select
 
-from pandrator.web import models as m
 from pandrator.web.access.contracts import ProjectAction
 from pandrator.web.access.session_policy import require_session_access
-from pandrator.web.model_base import new_id
-from pandrator.web.projects import copy_snapshot as capture_module
-from pandrator.web.projects.copy_contracts import COPY_STATE_VERSION, ProjectCopyError
-from pandrator.web.projects.copy_evidence import (
+from pandrator.web.db import models as m
+from pandrator.web.db.model_base import new_id
+from pandrator.web.project_copy import copy_snapshot as capture_module
+from pandrator.web.project_copy.copy_evidence import (
     evidence_reference_sessions,
     referenced_evidence_ids,
     validate_evidence_graph,
 )
-from pandrator.web.projects.copy_publication import copy_identity
+from pandrator.web.project_copy.copy_publication import copy_identity
+from pandrator.web.projects.copy_contracts import COPY_STATE_VERSION, ProjectCopyError
 from tests.project_copy_test_support import (
     capture_with_connections,
     snapshot_destination_connections,
@@ -263,7 +263,10 @@ def _insert_evidence(
             segment = session.get(m.Segment, source_segment_id)
             segment.metadata_json = {
                 **(segment.metadata_json or {}),
-                "evidence_ids": [*(segment.metadata_json or {}).get("evidence_ids", []), evidence_id],
+                "evidence_ids": [
+                    *(segment.metadata_json or {}).get("evidence_ids", []),
+                    evidence_id,
+                ],
             }
         elif referenced_by == "passage":
             artifact = session.get(m.Artifact, source_artifact_id)
@@ -333,12 +336,29 @@ def test_referenced_evidence_copies_historical_pins_and_pair_scoped_candidates(p
     assert snapshot.ready, snapshot.blockers
     assert state["schema_version"] == COPY_STATE_VERSION
     assert {row["id"] for row in evidence_rows} == {source[0], branch[0]}
-    assert all(set(row) == {
-        "id", "session_id", "source_artifact_id", "source_media_artifact_id",
-        "source_revision_id", "source_segment_id", "cue_id", "start_ms", "end_ms",
-        "clip_start_ms", "clip_end_ms", "reason", "routes_json", "status",
-        "clip_artifact_id", "candidates_json", "resolution_json",
-    } for row in evidence_rows)
+    assert all(
+        set(row)
+        == {
+            "id",
+            "session_id",
+            "source_artifact_id",
+            "source_media_artifact_id",
+            "source_revision_id",
+            "source_segment_id",
+            "cue_id",
+            "start_ms",
+            "end_ms",
+            "clip_start_ms",
+            "clip_end_ms",
+            "reason",
+            "routes_json",
+            "status",
+            "clip_artifact_id",
+            "candidates_json",
+            "resolution_json",
+        }
+        for row in evidence_rows
+    )
     for row in evidence_rows:
         candidate = row["candidates_json"][0]
         assert candidate["id"] == "same-candidate"
@@ -360,8 +380,7 @@ def test_referenced_evidence_copies_historical_pins_and_pair_scoped_candidates(p
     ]
     assert all("reused_from_evidence_id" not in row["metadata_json"] for row in evidence_artifacts)
     assert all(
-        "reused_from_transcript_artifact_id"
-        not in row["metadata_json"].get("operational", {})
+        "reused_from_transcript_artifact_id" not in row["metadata_json"].get("operational", {})
         for row in evidence_artifacts
     )
 
@@ -380,8 +399,10 @@ def test_referenced_evidence_copies_historical_pins_and_pair_scoped_candidates(p
             for row in session.scalars(
                 select(m.SubtitleEvidence).where(
                     m.SubtitleEvidence.session_id.in_(
-                        [copy_identity(case.copy_id, "sessions", case.source.id),
-                         copy_identity(case.copy_id, "sessions", branch_sid)]
+                        [
+                            copy_identity(case.copy_id, "sessions", case.source.id),
+                            copy_identity(case.copy_id, "sessions", branch_sid),
+                        ]
                     )
                 )
             )
@@ -389,15 +410,24 @@ def test_referenced_evidence_copies_historical_pins_and_pair_scoped_candidates(p
         assert len(copied_evidence) == 2
         mapped_source = copied_evidence[copy_identity(case.copy_id, "subtitle_evidence", source[0])]
         mapped_branch = copied_evidence[copy_identity(case.copy_id, "subtitle_evidence", branch[0])]
-        assert mapped_source.source_revision_id == copy_identity(case.copy_id, "document_revisions", source_revision)
+        assert mapped_source.source_revision_id == copy_identity(
+            case.copy_id, "document_revisions", source_revision
+        )
         assert mapped_source.job_id is None and mapped_source.audio_model_ids_json == []
         assert mapped_source.error_message is None
         assert mapped_source.candidates_json[0]["id"] != "same-candidate"
         assert mapped_branch.candidates_json[0]["id"] != mapped_source.candidates_json[0]["id"]
-        assert mapped_source.resolution_json["candidate_id"] == mapped_source.candidates_json[0]["id"]
-        assert mapped_branch.resolution_json["candidate_id"] == mapped_branch.candidates_json[0]["id"]
+        assert (
+            mapped_source.resolution_json["candidate_id"] == mapped_source.candidates_json[0]["id"]
+        )
+        assert (
+            mapped_branch.resolution_json["candidate_id"] == mapped_branch.candidates_json[0]["id"]
+        )
         assert mapped_source.candidates_json[0]["provider"] == "Human readable provider label"
-        assert mapped_branch.candidates_json[0]["transport"]["provider_wire_mapping"] == "openai_chat_completions.input_audio"
+        assert (
+            mapped_branch.candidates_json[0]["transport"]["provider_wire_mapping"]
+            == "openai_chat_completions.input_audio"
+        )
         assert mapped_source.created_at is not None and mapped_source.updated_at is not None
         require_session_access(
             session,
@@ -435,7 +465,10 @@ def test_referenced_evidence_copies_historical_pins_and_pair_scoped_candidates(p
         with case.database.snapshot_session() as session:
             copied_artifact = session.get(m.Artifact, copied_id)
             assert copied_artifact is not None
-            assert case.services.paths.managed_path(copied_artifact.relative_path).read_bytes() == source_bytes[item.artifact_id]
+            assert (
+                case.services.paths.managed_path(copied_artifact.relative_path).read_bytes()
+                == source_bytes[item.artifact_id]
+            )
     with case.database.snapshot_session() as session:
         original = session.get(m.SubtitleEvidence, source[0])
         assert original is not None
@@ -516,8 +549,14 @@ def test_optional_candidate_annotations_normalize_and_publish_without_changing_s
             m.Artifact, copy_identity(case.copy_id, "artifacts", evidence[2])
         )
         assert source_transcript is not None and copied_transcript is not None
-        assert case.services.paths.managed_path(source_transcript.relative_path).read_bytes() == evidence[3]
-        assert case.services.paths.managed_path(copied_transcript.relative_path).read_bytes() == evidence[3]
+        assert (
+            case.services.paths.managed_path(source_transcript.relative_path).read_bytes()
+            == evidence[3]
+        )
+        assert (
+            case.services.paths.managed_path(copied_transcript.relative_path).read_bytes()
+            == evidence[3]
+        )
 
 
 @pytest.mark.parametrize("invalid_packet", [[], "bad", True], ids=["list", "string", "boolean"])
@@ -559,8 +598,10 @@ def test_malformed_retained_logical_passages_are_rejected_before_body_or_write(
         normalized = statement.lower().lstrip()
         if normalized.startswith("insert"):
             inserts.append(normalized)
-        if normalized.startswith("select") and "subtitle_evidence" in normalized and any(
-            field in normalized for field in ("candidates_json", "resolution_json")
+        if (
+            normalized.startswith("select")
+            and "subtitle_evidence" in normalized
+            and any(field in normalized for field in ("candidates_json", "resolution_json"))
         ):
             evidence_body_reads.append(normalized)
 
@@ -640,7 +681,9 @@ def test_unreferenced_active_evidence_and_files_are_omitted_and_active_reference
     "invalid_reference",
     ["dangling", "malformed", "foreign_session"],
 )
-def test_invalid_reference_scope_is_rejected_before_body_hydration(publication_case, invalid_reference):
+def test_invalid_reference_scope_is_rejected_before_body_hydration(
+    publication_case, invalid_reference
+):
     case = publication_case
     if invalid_reference == "foreign_session":
         revision = case.revisions[1][1]

@@ -6,21 +6,21 @@ from pathlib import Path
 import pytest
 from sqlalchemy import select
 
-import pandrator.web.jobs as jobs_module
-from pandrator.web.credentials import SecretRedactor
-from pandrator.web.database import Database
-from pandrator.web.jobs import JobQueue, Worker
-from pandrator.web.model_base import as_utc
-from pandrator.web.models import (
+import pandrator.web.jobs.jobs as jobs_module
+from pandrator.web.credentials.credentials import SecretRedactor
+from pandrator.web.db.database import Database
+from pandrator.web.db.model_base import as_utc
+from pandrator.web.db.models import (
     Artifact,
     Document,
     DocumentRevision,
     JobEvent,
     Project,
 )
-from pandrator.web.sessions import SessionService
-from pandrator.web.source_document_reads import list_session_documents
-from pandrator.web.work import WorkService
+from pandrator.web.jobs.jobs import JobQueue, Worker
+from pandrator.web.jobs.work import WorkService
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.sources.source_document_reads import list_session_documents
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -39,9 +39,7 @@ def test_cancel_storage_held_job_clears_retry_projection_and_prevents_claim(
 ) -> None:
     database, queue = runtime
     project_session = SessionService(database).create("Storage cancellation test")
-    job = queue.enqueue(
-        "storage.cancel.test", session_id=project_session.id, max_attempts=3
-    )
+    job = queue.enqueue("storage.cancel.test", session_id=project_session.id, max_attempts=3)
     claimed = queue.claim("first-worker")
     assert claimed is not None and claimed.id == job.id
     assert queue.defer_for_storage(
@@ -84,9 +82,7 @@ def test_cancel_storage_held_job_clears_retry_projection_and_prevents_claim(
     with database.session() as session:
         event_types = list(
             session.scalars(
-                select(JobEvent.event_type)
-                .where(JobEvent.job_id == job.id)
-                .order_by(JobEvent.id)
+                select(JobEvent.event_type).where(JobEvent.job_id == job.id).order_by(JobEvent.id)
             )
         )
     assert "job.waiting_for_storage" in event_types
@@ -131,9 +127,7 @@ def test_running_job_cancel_keeps_lease_for_worker_acknowledgement(runtime) -> N
     assert queue.should_cancel(
         enqueued.id, "lease-owner", lease_generation=claimed.lease_generation
     )
-    assert queue.cancel_owned(
-        enqueued.id, "lease-owner", lease_generation=claimed.lease_generation
-    )
+    assert queue.cancel_owned(enqueued.id, "lease-owner", lease_generation=claimed.lease_generation)
     assert queue.get(enqueued.id).status == "canceled"
 
 

@@ -5,9 +5,7 @@ from typing import Any
 
 ELEVENLABS_V4_HTTP_MODEL = "eleven_v4"
 ELEVENLABS_V4_TURBO_MODEL = "eleven_v4_turbo"
-ELEVENLABS_V4_MODELS = frozenset(
-    {ELEVENLABS_V4_HTTP_MODEL, ELEVENLABS_V4_TURBO_MODEL}
-)
+ELEVENLABS_V4_MODELS = frozenset({ELEVENLABS_V4_HTTP_MODEL, ELEVENLABS_V4_TURBO_MODEL})
 ELEVENLABS_V4_MAX_REQUEST_CHARACTERS = 2_000
 
 
@@ -45,8 +43,7 @@ def _validated_elevenlabs_voice_settings(
         ):
             low, high = numeric_ranges[key]
             raise ValueError(
-                f"ElevenLabs {key} is outside its supported numeric range "
-                f"({low:g} to {high:g})."
+                f"ElevenLabs {key} is outside its supported numeric range ({low:g} to {high:g})."
             )
         validated[key] = item
     return validated

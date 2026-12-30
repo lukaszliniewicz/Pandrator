@@ -103,9 +103,7 @@ def sentence_gap_ms_from_settings(settings: Any, default: int = DEFAULT_SENTENCE
         return max(0, min(5000, int(default)))
 
 
-def min_block_gap_ms_from_settings(
-    settings: Any, default: int = DEFAULT_MIN_BLOCK_GAP_MS
-) -> int:
+def min_block_gap_ms_from_settings(settings: Any, default: int = DEFAULT_MIN_BLOCK_GAP_MS) -> int:
     """Return the clamped minimum gap between ordered speech blocks.
 
     Missing, ``None``, empty and invalid values use the default. An explicit
@@ -197,10 +195,7 @@ def speech_edges_ms(
     if lead_frames >= frame_count:
         return (0, 0)
     tail_frames = 0
-    while (
-        tail_frames < frame_count - lead_frames
-        and silent(frame_count - 1 - tail_frames)
-    ):
+    while tail_frames < frame_count - lead_frames and silent(frame_count - 1 - tail_frames):
         tail_frames += 1
     # Convert whole-frame counts to milliseconds through the real sample
     # positions. ``frame_samples`` is rounded, so a frame is not exactly
@@ -239,9 +234,7 @@ def _trim_pcm_bytes(
     total_frames = len(raw) // frame_width
     if total_frames <= 1:
         return raw, 0, 0
-    start_frame = min(
-        total_frames - 1, int(lead_cut_ms * sample_rate / 1000)
-    )
+    start_frame = min(total_frames - 1, int(lead_cut_ms * sample_rate / 1000))
     end_frame = max(
         start_frame + 1,
         total_frames - int(tail_cut_ms * sample_rate / 1000),
@@ -350,9 +343,7 @@ def alignment_adjustment(
     ):
         speech_window = int(speech_window_duration_ms)
         if speech_window > 0:
-            remaining_target = (
-                min(available, max(0, speech_window - drift)) - start_delay
-            )
+            remaining_target = min(available, max(0, speech_window - drift)) - start_delay
             if remaining_target - duration > 1:
                 speed_factor = min(
                     1.0,
@@ -386,8 +377,8 @@ def _processed_frames_and_ms(path: Path, sample_rate_hz: int) -> tuple[int, int]
 
 
 def _streaming_audio_duration_ms(path: Path) -> int:
-    from pandrator.web.audio_assembly import pcm_duration_ms
-    from pandrator.web.media_process import probe_audio_stream
+    from pandrator.logic.media.audio_assembly import pcm_duration_ms
+    from pandrator.logic.media.media_process import probe_audio_stream
 
     try:
         return pcm_duration_ms(path)
@@ -405,7 +396,7 @@ def _speed_up_wav_streaming(
     ffmpeg_executable: str | None = None,
     cancel_event: threading.Event | None,
 ) -> None:
-    from pandrator.web.media_process import (
+    from pandrator.logic.media.media_process import (
         resolve_ffmpeg_executable,
         run_media_process,
     )
@@ -462,7 +453,7 @@ def _align_audio_blocks_streaming(
     progress: Callable[[int, int], None] | None = None,
     speech_frames: list[tuple[int, int]] | None = None,
 ) -> str:
-    from pandrator.web.audio_assembly import (
+    from pandrator.logic.media.audio_assembly import (
         AudioAssemblyPart,
         assemble_audio_plan,
         build_audio_assembly_plan,
@@ -501,7 +492,7 @@ def _align_audio_blocks_streaming(
         aligned_parts: list[AudioAssemblyPart] = []
         for index, block in enumerate(ordered_blocks):
             if cancel_event is not None and cancel_event.is_set():
-                from pandrator.web.media_process import MediaProcessCancelled
+                from pandrator.logic.media.media_process import MediaProcessCancelled
 
                 raise MediaProcessCancelled("Audio synchronization was canceled.")
             block_parts = [
@@ -535,9 +526,9 @@ def _align_audio_blocks_streaming(
                     temporary_path / f"block-{index + 1:06d}-trimmed.wav",
                 )
                 if trimmed_lead_ms or trimmed_tail_ms:
-                    original_audio_duration = _processed_frames_and_ms(
-                        block_path, sample_rate_hz
-                    )[1]
+                    original_audio_duration = _processed_frames_and_ms(block_path, sample_rate_hz)[
+                        1
+                    ]
             if original_audio_duration <= 0:
                 raise AudioSyncError(
                     f"Speech block {block.number} contains no audible generated audio."
@@ -572,14 +563,9 @@ def _align_audio_blocks_streaming(
             processed_path = block_path
             processed_duration = original_audio_duration
             applied_speed = adjustment.speed_factor
-            if (
-                original_audio_duration > adjustment.available_ms
-                and applied_speed > 1.0001
-            ):
+            if original_audio_duration > adjustment.available_ms and applied_speed > 1.0001:
                 for attempt in range(2):
-                    candidate = temporary_path / (
-                        f"block-{index + 1:06d}-speed-{attempt + 1}.wav"
-                    )
+                    candidate = temporary_path / (f"block-{index + 1:06d}-speed-{attempt + 1}.wav")
                     _speed_up_wav_streaming(
                         block_path,
                         candidate,
@@ -600,11 +586,7 @@ def _align_audio_blocks_streaming(
                         break
                     applied_speed = min(
                         maximum_speed,
-                        applied_speed
-                        * (
-                            processed_duration
-                            / max(1, adjustment.available_ms - 1)
-                        ),
+                        applied_speed * (processed_duration / max(1, adjustment.available_ms - 1)),
                     )
             if allow_slowdown and applied_speed < 0.9999:
                 candidate = temporary_path / f"block-{index + 1:06d}-slow.wav"
@@ -646,9 +628,7 @@ def _align_audio_blocks_streaming(
             speech_end_ms = int(round(speech_end_frame * 1000 / sample_rate_hz))
             slot_end_frame = round(slot_end_ms * sample_rate_hz / 1000)
             effective_gap_frames = round(effective_gap * sample_rate_hz / 1000)
-            silence_after_frames = max(
-                effective_gap_frames, slot_end_frame - speech_end_frame
-            )
+            silence_after_frames = max(effective_gap_frames, slot_end_frame - speech_end_frame)
             silence_after_ms = int(round(silence_after_frames * 1000 / sample_rate_hz))
             current_frame = speech_end_frame + silence_after_frames
             current_time = int(round(current_frame * 1000 / sample_rate_hz))
@@ -714,24 +694,20 @@ def _align_audio_blocks_streaming(
         # written, and pass them on so sounds anchored to a passage follow its
         # voice rather than the subtitle's times.
         if speech_frames is not None:
-            speech_frames.extend(
-                zip(result.part_start_frames, result.part_end_frames, strict=True)
-            )
+            speech_frames.extend(zip(result.part_start_frames, result.part_end_frames, strict=True))
         for index, detail in enumerate(alignment_details):
             if index >= len(result.part_start_frames):
                 break
             start_frame = result.part_start_frames[index]
             end_frame = result.part_end_frames[index]
-            detail["speech_start_ms"] = int(
-                round(start_frame * 1000 / result.sample_rate_hz)
-            )
-            detail["speech_end_ms"] = int(
-                round(end_frame * 1000 / result.sample_rate_hz)
-            )
+            detail["speech_start_ms"] = int(round(start_frame * 1000 / result.sample_rate_hz))
+            detail["speech_end_ms"] = int(round(end_frame * 1000 / result.sample_rate_hz))
 
     if diagnostics is not None:
         adjusted = [item for item in alignment_details if item["speed_adjusted"]]
-        slowed = [item for item in alignment_details if float(item["effective_speed_factor"]) < 0.9999]
+        slowed = [
+            item for item in alignment_details if float(item["effective_speed_factor"]) < 0.9999
+        ]
         diagnostics.clear()
         diagnostics.update(
             {
@@ -754,17 +730,11 @@ def _align_audio_blocks_streaming(
                     if int(item["trimmed_lead_ms"]) or int(item["trimmed_tail_ms"])
                 ),
                 "max_effective_speed_factor": max(
-                    (
-                        float(item["effective_speed_factor"])
-                        for item in alignment_details
-                    ),
+                    (float(item["effective_speed_factor"]) for item in alignment_details),
                     default=1.0,
                 ),
                 "min_effective_speed_factor": min(
-                    (
-                        float(item["effective_speed_factor"])
-                        for item in alignment_details
-                    ),
+                    (float(item["effective_speed_factor"]) for item in alignment_details),
                     default=1.0,
                 ),
                 "total_original_audio_ms": sum(
@@ -774,9 +744,7 @@ def _align_audio_blocks_streaming(
                     int(item["processed_audio_ms"]) for item in alignment_details
                 ),
                 "final_drift_ms": (
-                    int(alignment_details[-1]["drift_after_ms"])
-                    if alignment_details
-                    else 0
+                    int(alignment_details[-1]["drift_after_ms"]) if alignment_details else 0
                 ),
                 "blocks": alignment_details,
             }
@@ -915,9 +883,7 @@ def build_mix_filter_complex(
     )
     voice = f"[1:a]{','.join(voice_filters)}[voice_base]"
     if ratio <= 1.0:
-        voice_routing = (
-            f"[voice_base]volume={voice_gain:.2f}dB[voice_mix]"
-        )
+        voice_routing = f"[voice_base]volume={voice_gain:.2f}dB[voice_mix]"
         mix = (
             "[source][voice_mix]amix=inputs=2:duration="
             f"{duration}:dropout_transition=0:normalize=0,"
@@ -1031,5 +997,3 @@ def media_has_audio_stream(
         timeout=MEDIA_PROBE_TIMEOUT_SECONDS,
     )
     return bool(str(getattr(result, "stdout", "") or "").strip())
-
-

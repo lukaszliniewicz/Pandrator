@@ -10,8 +10,7 @@ import pytest
 from sqlalchemy import delete, event, text
 
 from pandrator.web.accounts.models import Workspace
-from pandrator.web.http_lifecycle import ApiGuards
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     Artifact,
     AudioTake,
     GenerationPlan,
@@ -23,8 +22,9 @@ from pandrator.web.models import (
     new_id,
     utcnow,
 )
+from pandrator.web.http_lifecycle import ApiGuards
+from pandrator.web.ownership.usage_identity import bind_usage_ownership
 from pandrator.web.projects.models import ProjectMembership
-from pandrator.web.usage_identity import bind_usage_ownership
 from tests.test_job_access_routes import case as case
 from tests.test_job_access_routes import credential, error
 from tests.test_job_access_routes import no_network as no_network
@@ -112,6 +112,45 @@ def test_artifact_visibility_precedes_pagination_counts_and_json_decode(case, vi
         assert filtered.get_json()["total"] == 0
 
 
+def test_single_recordings_do_not_bury_the_files_of_a_project(case):
+    kept, _ = artifact(case)
+    for number in range(3):
+        path = case.services.paths.artifacts / f"{new_id()}.wav"
+        path.write_bytes(b"RIFF")
+        case.services.artifacts.register(
+            path,
+            kind="wav",
+            role="generation_take",
+            session_id=case.a.id,
+            metadata={"generation_audio_identity": {"text": "hash"}, "number": number},
+        )
+    reader = credential(case, "viewer")
+
+    def read(**query):
+        answer = reader.client.get(
+            "/api/v1/artifacts",
+            query_string={"session_id": case.a.id, **query},
+            headers=reader.headers,
+        )
+        assert answer.status_code == 200
+        return answer.get_json()
+
+    for view in ("full", "summary"):
+        page = read(view=view, limit=2)
+        assert [item["id"] for item in page["items"]] == [kept.id]
+        assert (page["total"], page["single_recordings"]) == (1, 3)
+    # Both numbers count what the filter lets through.
+    texts = read(media_type="text")
+    assert texts["single_recordings"] == 0 and texts["total"] == len(texts["items"])
+    assert read(media_type="audio")["single_recordings"] == 3
+    takes = read(role="generation_take")
+    assert takes["total"] == len(takes["items"]) == 3
+    assert "single_recordings" not in takes
+    assert [set(item["metadata_json"]) for item in takes["items"]] == [{"number"}] * 3
+    # The list to choose a recording from names each with its passage, and keeps them.
+    assert read(view="compact")["total"] == 4
+
+
 @pytest.mark.parametrize("suffix", ["context", "content", "pdf"])
 @pytest.mark.parametrize("method", ["get", "head"])
 def test_hidden_and_unknown_artifact_reads_deny_before_file_effects(
@@ -121,8 +160,8 @@ def test_hidden_and_unknown_artifact_reads_deny_before_file_effects(
     hidden, _ = artifact(case, project="b")
     reject = Mock(side_effect=AssertionError("Denied reads must not reach managed files."))
     monkeypatch.setattr(type(case.services.paths), "managed_path", reject)
-    monkeypatch.setattr("pandrator.web.artifact_routes.send_file", reject)
-    monkeypatch.setattr("pandrator.web.pdf_editor.inspect_pdf", reject)
+    monkeypatch.setattr("pandrator.web.artifacts.artifact_routes.send_file", reject)
+    monkeypatch.setattr("pandrator.web.sources.pdf_editor.inspect_pdf", reject)
     monkeypatch.setattr(case.services.artifacts, "resolve", reject)
     call = getattr(viewer.client, method)
     denied = call(f"/api/v1/artifacts/{hidden.id}/{suffix}", headers=viewer.headers)
@@ -234,9 +273,7 @@ def test_artifact_reads_filter_reached_rows_without_an_id_subquery(case):
     root, _ = artifact(case, parents=[parent.id])
     artifact(case, parents=[root.id])
     audio, _ = artifact(case)
-    preview = derived(
-        audio.id, "source_audio_preview", kind="audio", metadata={"timeline": 2}
-    )
+    preview = derived(audio.id, "source_audio_preview", kind="audio", metadata={"timeline": 2})
     waveform_source, _ = artifact(case)
     derived(
         waveform_source.id,
@@ -260,9 +297,7 @@ def test_artifact_reads_filter_reached_rows_without_an_id_subquery(case):
             ),
             "role": viewer.client.get("/api/v1/artifacts?role=export", headers=viewer.headers),
             "kind": viewer.client.get("/api/v1/artifacts?kind=text", headers=viewer.headers),
-            "summary": viewer.client.get(
-                "/api/v1/artifacts?view=summary", headers=viewer.headers
-            ),
+            "summary": viewer.client.get("/api/v1/artifacts?view=summary", headers=viewer.headers),
             "context": viewer.client.get(
                 f"/api/v1/artifacts/{root.id}/context", headers=viewer.headers
             ),
@@ -279,7 +314,16 @@ def test_artifact_reads_filter_reached_rows_without_an_id_subquery(case):
     finally:
         event.remove(case.database.engine, "before_cursor_execute", record)
 
-    for name in ("list", "session", "role", "kind", "summary", "context", "audio_preview", "waveform"):
+    for name in (
+        "list",
+        "session",
+        "role",
+        "kind",
+        "summary",
+        "context",
+        "audio_preview",
+        "waveform",
+    ):
         assert responses[name].status_code == 200, (name, responses[name].get_json())
     assert responses["video_preview"].status_code == 409
     assert responses["audio_preview"].get_json()["artifact_id"] == preview.id

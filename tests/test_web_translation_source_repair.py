@@ -10,10 +10,9 @@ from alembic import command
 from alembic.config import Config
 from sqlalchemy import MetaData, Table
 
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import SCHEMA_HEAD, Database, sqlite_url, upgrade_database
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import SCHEMA_HEAD, Database, sqlite_url, upgrade_database
+from pandrator.web.db.models import (
     Artifact,
     SessionRecord,
     SessionSetting,
@@ -22,10 +21,11 @@ from pandrator.web.models import (
     SourceAsset,
     utcnow,
 )
-from pandrator.web.outcome_plans import OutcomePlanService
-from pandrator.web.sessions import SessionService
-from pandrator.web.workflow_handlers import WorkflowHandlers
-from pandrator.web.workflows import WorkflowService
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.settings.outcome_plans import OutcomePlanService
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
+from pandrator.web.workflow.workflows import WorkflowService
 from tests.web_test_support import prepare_web_test_data_root
 
 SRT = "1\n00:00:00,000 --> 00:00:01,000\n{}\n"
@@ -187,8 +187,18 @@ class TranslationSourceRepairMigrationTests(unittest.TestCase):
                                 "updated_at": timestamp,
                             }
                             for identifier, artifact_id, display_name, kind in (
-                                ("attached-foreign-asset", foreign.id, "Attached foreign source", "srt"),
-                                ("attached-foreign-media-asset", foreign_media.id, "Attached foreign media", "video"),
+                                (
+                                    "attached-foreign-asset",
+                                    foreign.id,
+                                    "Attached foreign source",
+                                    "srt",
+                                ),
+                                (
+                                    "attached-foreign-media-asset",
+                                    foreign_media.id,
+                                    "Attached foreign media",
+                                    "video",
+                                ),
                             )
                         ],
                     )
@@ -318,9 +328,7 @@ class TranslationSourceRepairMigrationTests(unittest.TestCase):
             with closing(sqlite3.connect(database_path)) as connection:
                 self.assertEqual(
                     SCHEMA_HEAD,
-                    connection.execute(
-                        "SELECT version_num FROM alembic_version"
-                    ).fetchone()[0],
+                    connection.execute("SELECT version_num FROM alembic_version").fetchone()[0],
                 )
 
 
@@ -434,9 +442,7 @@ class TranslationSourceResolutionTests(unittest.TestCase):
 
         resolved = self.workflows.resolve_stage(self.child.id, "translate")
         snapshot = self.workflows.snapshot(self.child.id)
-        generation = next(
-            stage for stage in snapshot["stages"] if stage["key"] == "generate_audio"
-        )
+        generation = next(stage for stage in snapshot["stages"] if stage["key"] == "generate_audio")
 
         self.assertEqual(correction.id, resolved.source_artifact_id)
         self.assertEqual(correction.id, resolved.payload["source_artifact_id"])
@@ -460,9 +466,7 @@ class TranslationSourceResolutionTests(unittest.TestCase):
             continuation=True,
         )
         # An older version stored another project's subtitles here. The card decides.
-        self.assertNotIn(
-            "source_artifact_id", planned.payload["stage_settings"]["translate"]
-        )
+        self.assertNotIn("source_artifact_id", planned.payload["stage_settings"]["translate"])
         with (
             mock.patch.object(
                 self.handlers,
@@ -480,9 +484,7 @@ class TranslationSourceResolutionTests(unittest.TestCase):
                 lambda _value, _detail=None: None,
                 threading.Event(),
             )
-        self.assertEqual(
-            correction.id, translate.call_args.args[0]["source_artifact_id"]
-        )
+        self.assertEqual(correction.id, translate.call_args.args[0]["source_artifact_id"])
 
     def test_attached_media_translation_setting_falls_back_to_local_subtitles(self):
         media_path = self.parent_dir / "attached-source.mp4"

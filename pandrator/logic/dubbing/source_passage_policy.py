@@ -3,6 +3,7 @@
 The caller supplies only boundaries supported by real word endpoints. This
 module chooses among them without changing a word or manufacturing a timestamp.
 """
+
 from __future__ import annotations
 
 import re
@@ -42,9 +43,13 @@ _HARD_REASONS = frozenset({"speaker", "long_pause"})
 _WORD = re.compile(r"[^\W\d_]+", re.UNICODE)
 # Conservative protection, not a grammatical parser. Commas surrounding a
 # named apposition must not cut a name away from its governing sentence.
-_ARTICLES = frozenset("the a an der die das den dem des ein eine einer einem einen eines de het een le la les un une el los las il lo gli i o os as um uma ten ta to een".split())
+_ARTICLES = frozenset(
+    "the a an der die das den dem des ein eine einer einem einen eines de het een le la les un une el los las il lo gli i o os as um uma ten ta to een".split()
+)
 _NAME_PARTICLES = frozenset("von van de del der den da di und and".split())
-_DANGLING = frozenset("a an the of to with from and or der die das ein eine einer einem einen eines den dem des mit von zu und oder de het een van met en of le la les du des et ou el los las un una y o w z na do i oraz".split())
+_DANGLING = frozenset(
+    "a an the of to with from and or der die das ein eine einer einem einen eines den dem des mit von zu und oder de het een van met en of le la les du des et ou el los las un una y o w z na do i oraz".split()
+)
 
 
 class SuppressedSentenceSplit(TypedDict):
@@ -80,8 +85,11 @@ def unsafe_clause_offsets(tokens: Sequence[str]) -> set[int]:
         words = _WORD.findall(token)
         if depth or (words and words[-1].casefold() in _DANGLING):
             blocked.add(index + 1)
-    commas = [index + 1 for index, token in enumerate(tokens)
-              if token.rstrip('\"\'»”’)]}').endswith((",", "，", "،"))]
+    commas = [
+        index + 1
+        for index, token in enumerate(tokens)
+        if token.rstrip("\"'»”’)]}").endswith((",", "，", "،"))
+    ]
     for left, right in zip(commas, commas[1:], strict=False):
         middle = list(tokens[left:right])
         if not 2 <= len(middle) <= 8 or any(re.search(r"[.!?;:]", t) for t in middle):
@@ -97,7 +105,9 @@ def unsafe_clause_offsets(tokens: Sequence[str]) -> set[int]:
 
 
 def select_boundaries(
-    tokens: Sequence[str], candidates: Mapping[int, str], *,
+    tokens: Sequence[str],
+    candidates: Mapping[int, str],
+    *,
     min_chars: int = DEFAULT_MIN_CHARS,
     preferred_chars: int = DEFAULT_PREFERRED_CHARS,
     lookahead_chars: int = DEFAULT_SENTENCE_LOOKAHEAD_CHARS,
@@ -136,8 +146,10 @@ def select_boundaries(
     result: list[PassageBoundary] = []
     start = 0
     while start < count:
-        barrier = next((p for p in ordered if p > start and
-                        (p == count or available[p] in _HARD_REASONS)), count)
+        barrier = next(
+            (p for p in ordered if p > start and (p == count or available[p] in _HARD_REASONS)),
+            count,
+        )
         nearby = [p for p in ordered if start < p <= barrier]
         # Demote caller-supplied "sentence" labels that are unambiguously
         # ellipsis hesitations.  Abbreviation/initial/decimal filtering
@@ -151,8 +163,9 @@ def select_boundaries(
                 continue
             if token_ends_ellipsis(tokens, position):
                 demoted.add(position)
-                suppressed.append({"offset": position,
-                                   "reason": "ellipsis_or_non_genuine_sentence"})
+                suppressed.append(
+                    {"offset": position, "reason": "ellipsis_or_non_genuine_sentence"}
+                )
             else:
                 genuine_sentences.append(position)
         sentences = genuine_sentences
@@ -169,12 +182,11 @@ def select_boundaries(
                 break
             horizon = sentences[index + 1] if index + 1 < len(sentences) else barrier
             reason = hold_short_sentence_reason(
-                window_text(start, first), window_text(first, horizon),
-                language_code, min_chars)
+                window_text(start, first), window_text(first, horizon), language_code, min_chars
+            )
             if reason is None:
                 break
-            held.append({"offset": first, "reason": reason,
-                         "length": length(start, first)})
+            held.append({"offset": first, "reason": reason, "length": length(start, first)})
             index += 1
         suppressed.extend(held)
         first_sentence = sentences[index] if index < len(sentences) else None
@@ -192,16 +204,20 @@ def select_boundaries(
             tail_tokens = tokens[p:sentence_horizon]
             tail_length = length(p, sentence_horizon)
             unspaced = not any(re.search(r"[A-Za-z]", t) for t in tail_tokens)
-            return (tail_length >= min(20, min_chars) and
-                    (len(tail_tokens) >= 3 or (unspaced and tail_length >= 10)))
+            return tail_length >= min(20, min_chars) and (
+                len(tail_tokens) >= 3 or (unspaced and tail_length >= 10)
+            )
 
         if first_sentence is not None and (
             length(start, first_sentence) <= preferred_chars + lookahead_chars
         ):
             end, decision = first_sentence, "sentence_preferred"
         else:
-            clauses = [p for p in nearby if available[p] in {"clause", "strong_clause", "conjunction"}
-                       and good_clause(p)]
+            clauses = [
+                p
+                for p in nearby
+                if available[p] in {"clause", "strong_clause", "conjunction"} and good_clause(p)
+            ]
             in_window = [p for p in clauses if length(start, p) <= preferred_chars]
             if in_window:
                 priority = {"strong_clause": 0, "clause": 1, "conjunction": 2}
@@ -217,8 +233,11 @@ def select_boundaries(
                     # split was held provisionally, not overflowed by size.
                     decision = "sentence_provisional_hold"
                 else:
-                    decision = ("natural_boundary_overflow" if length(start, end) > preferred_chars
-                                else "source_boundary_guard")
+                    decision = (
+                        "natural_boundary_overflow"
+                        if length(start, end) > preferred_chars
+                        else "source_boundary_guard"
+                    )
         reason = available.get(end, "cue")
         if end in demoted and reason == "sentence":
             # A demoted ellipsis/non-genuine label must not be reported as a
@@ -230,10 +249,20 @@ def select_boundaries(
         # held short fragments.  Emitted per row as
         # boundary_selection.suppressed_sentence_splits.
         held_offsets = {entry["offset"] for entry in held}
-        segment_suppressed = [entry for entry in suppressed if entry["offset"] <= end
-                              or entry["offset"] in held_offsets]
-        result.append(PassageBoundary(end, "clause" if reason == "strong_clause" else reason,
-                                      decision, length(start, end), length(start, end) > preferred_chars,
-                                      suppressed=tuple(segment_suppressed)))
+        segment_suppressed = [
+            entry
+            for entry in suppressed
+            if entry["offset"] <= end or entry["offset"] in held_offsets
+        ]
+        result.append(
+            PassageBoundary(
+                end,
+                "clause" if reason == "strong_clause" else reason,
+                decision,
+                length(start, end),
+                length(start, end) > preferred_chars,
+                suppressed=tuple(segment_suppressed),
+            )
+        )
         start = end
     return result

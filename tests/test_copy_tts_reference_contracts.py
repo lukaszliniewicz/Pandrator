@@ -6,17 +6,17 @@ from uuid import UUID
 
 import pytest
 
-from pandrator.web.project_speech_references import (
+from pandrator.web.cast.project_speech_references import (
     normalize_speech_reference_binding,
     speech_reference_selector,
     speech_reference_selector_hash,
 )
-from pandrator.web.projects.copy_speech import (
+from pandrator.web.cast.speech_input_contracts import SpeechInputOwner
+from pandrator.web.project_copy.copy_speech import (
     freeze_tts_reference,
     remap_tts_reference,
     validate_speech_copy_graph,
 )
-from pandrator.web.speech_input_contracts import SpeechInputOwner
 
 WORKSPACE_ID = str(UUID(int=1))
 PROJECT_ID = str(UUID(int=2))
@@ -148,9 +148,7 @@ def test_freeze_returns_deep_copy_of_valid_retained_reference():
     row = reference_row()
     artifacts, edges = speech_graph()
 
-    frozen = freeze_tts_reference(
-        row, EFFECTIVE_TTS, owner=OWNER, artifacts=artifacts, edges=edges
-    )
+    frozen = freeze_tts_reference(row, EFFECTIVE_TTS, owner=OWNER, artifacts=artifacts, edges=edges)
 
     assert frozen == row
     assert frozen is not row
@@ -168,7 +166,13 @@ def test_remap_changes_only_session_and_input_ids_and_resets_revision():
     assert remapped["session_id"] == NEW_SESSION_ID
     assert remapped["input_artifact_id"] == NEW_HEADER_ID
     assert remapped["revision"] == 1
-    for field in ("slot_key", "selector_json", "selector_hash", "binding_json", "input_content_hash"):
+    for field in (
+        "slot_key",
+        "selector_json",
+        "selector_hash",
+        "binding_json",
+        "input_content_hash",
+    ):
         assert remapped[field] == row[field]
     assert remapped is not row
     assert remapped["selector_json"] is not row["selector_json"]
@@ -202,9 +206,10 @@ def test_freeze_keeps_null_pin_structurally_valid_but_publication_rejects_it():
     row = reference_row(pin=None)
     artifacts, edges = speech_graph()
 
-    assert freeze_tts_reference(
-        row, EFFECTIVE_TTS, owner=OWNER, artifacts=artifacts, edges=edges
-    ) == row
+    assert (
+        freeze_tts_reference(row, EFFECTIVE_TTS, owner=OWNER, artifacts=artifacts, edges=edges)
+        == row
+    )
     with pytest.raises(ValueError):
         validate_speech_copy_graph(copy_rows(reference=row))
 
@@ -317,12 +322,14 @@ def test_freeze_preserves_managed_voice_alias_without_matching_binding_voice():
             "display_name": "Library title",
         }
     )
-    row = reference_row(selector=selector, selector_hash=speech_reference_selector_hash(selector), binding=binding)
+    row = reference_row(
+        selector=selector, selector_hash=speech_reference_selector_hash(selector), binding=binding
+    )
     artifacts, edges = speech_graph()
 
-    assert freeze_tts_reference(
-        row, effective, owner=OWNER, artifacts=artifacts, edges=edges
-    ) == row
+    assert (
+        freeze_tts_reference(row, effective, owner=OWNER, artifacts=artifacts, edges=edges) == row
+    )
 
 
 @pytest.mark.parametrize(
@@ -382,11 +389,23 @@ def test_freeze_rejects_missing_or_duplicate_header_projection():
     [
         [],
         [
-            {"parent_artifact_id": AUDIO_ID, "child_artifact_id": HEADER_ID, "relation": "derived_from"}
+            {
+                "parent_artifact_id": AUDIO_ID,
+                "child_artifact_id": HEADER_ID,
+                "relation": "derived_from",
+            }
         ],
         [
-            {"parent_artifact_id": AUDIO_ID, "child_artifact_id": HEADER_ID, "relation": "speech_reference"},
-            {"parent_artifact_id": AUDIO_ID, "child_artifact_id": HEADER_ID, "relation": "speech_reference"},
+            {
+                "parent_artifact_id": AUDIO_ID,
+                "child_artifact_id": HEADER_ID,
+                "relation": "speech_reference",
+            },
+            {
+                "parent_artifact_id": AUDIO_ID,
+                "child_artifact_id": HEADER_ID,
+                "relation": "speech_reference",
+            },
         ],
     ],
 )

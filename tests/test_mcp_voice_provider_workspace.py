@@ -76,7 +76,9 @@ def test_provider_workspace_inputs_are_optional_strict_trimmed_and_bounded(model
     with pytest.raises(ValidationError):
         model.model_validate(values | {"expected_revision": 0})
     with pytest.raises(ValidationError):
-        model.model_validate({key: value for key, value in values.items() if key != "idempotency_key"})
+        model.model_validate(
+            {key: value for key, value in values.items() if key != "idempotency_key"}
+        )
     assert "workspace_id" not in _RevisionWriteInput.model_fields
     assert "workspace_id" in AuditionVoiceInput.model_fields
     assert "session_id" not in model.model_fields
@@ -95,14 +97,14 @@ def test_provider_request_builders_keep_fixed_quoted_routes_and_legacy_omission(
         sample_id="sample-1",
         sample_sha256="a" * 64,
         recipe_signature="recipe-1",
-        workspace_id="  workspace-publish  ",
+        workspace_id="workspace-publish",
     )
     application.unpublish_voice(
         "voice/one",
         "service one",
         expected_revision=7,
         idempotency_key="remove:voice:1",
-        workspace_id="  workspace-remove  ",
+        workspace_id="workspace-remove",
     )
     application.publish_voice(
         "voice-two",
@@ -160,7 +162,9 @@ def test_provider_request_builders_keep_fixed_quoted_routes_and_legacy_omission(
             },
         ),
     ]
-    assert all("body" not in kwargs for _, kwargs in application.calls if kwargs["method"] == "DELETE")
+    assert all(
+        "body" not in kwargs for _, kwargs in application.calls if kwargs["method"] == "DELETE"
+    )
 
 
 @pytest.mark.parametrize("operation", ["publish", "unpublish"])
@@ -229,15 +233,15 @@ def test_provider_tools_project_safe_scope_and_rootless_poll(
         )
     )
 
-    poll_action = next(action for action in outcome.next_actions if action.tool == "pandrator_get_work")
+    poll_action = next(
+        action for action in outcome.next_actions if action.tool == "pandrator_get_work"
+    )
     assert poll_action.arguments == {"work_id": "job-1", "work_type": "job", "wait_seconds": 25}
     GetWorkInput.model_validate(poll_action.arguments)
     assert "workspace_id" not in poll_action.arguments
 
     catalogue_action = next(
-        action
-        for action in outcome.next_actions
-        if action.tool == "pandrator_get_voice_catalog"
+        action for action in outcome.next_actions if action.tool == "pandrator_get_voice_catalog"
     )
     expected_action_arguments = {"query": "voice-1", "kind": "managed"}
     if expected_workspace is not None:
@@ -322,9 +326,7 @@ def test_build_server_registers_callable_typed_provider_tools_matching_catalog()
         workspace_schema = properties["workspace_id"]
         if workspace_schema.get("type") != "string":
             workspace_schema = next(
-                branch
-                for branch in workspace_schema["anyOf"]
-                if branch.get("type") == "string"
+                branch for branch in workspace_schema["anyOf"] if branch.get("type") == "string"
             )
         assert workspace_schema["minLength"] == 1
         assert workspace_schema["maxLength"] == 80

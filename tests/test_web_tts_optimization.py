@@ -12,10 +12,10 @@ from pandrator.logic import llm_handler
 from pandrator.logic.cancellable_process import ProcessCancelled
 from pandrator.logic.dubbing.srt_utils import parse_srt
 from pandrator.logic.llm_handler import ChatCompletionResult, LLMRequestError
-from pandrator.web.artifact_selection import selected_artifacts
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifact_selection import selected_artifacts
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     AgentRun,
     AgentStep,
     Artifact,
@@ -28,10 +28,10 @@ from pandrator.web.models import (
     TimedWord,
     UsageEvent,
 )
-from pandrator.web.sessions import SessionService
-from pandrator.web.speech_planning import SPEECH_PROMPT_REVISION
-from pandrator.web.tts_optimization import optimization_unit_key, optimize_texts
-from pandrator.web.workflow_handlers import WorkflowHandlers
+from pandrator.web.plans.speech_planning import SPEECH_PROMPT_REVISION
+from pandrator.web.providers.tts_optimization import optimization_unit_key, optimize_texts
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import kept_speech_plan, prepare_web_test_data_root
 
 
@@ -52,8 +52,8 @@ class TtsOptimizationUnitTests(unittest.TestCase):
         }
         published = []
         with (
-            mock.patch("pandrator.web.speech_planning.plan_speech_text") as single_plan,
-            mock.patch("pandrator.web.speech_planning.plan_speech_text_batch") as batch_plan,
+            mock.patch("pandrator.web.plans.speech_planning.plan_speech_text") as single_plan,
+            mock.patch("pandrator.web.plans.speech_planning.plan_speech_text_batch") as batch_plan,
         ):
             output, usage = optimize_texts(
                 ["Dr. Jones"],
@@ -99,10 +99,10 @@ class TtsOptimizationUnitTests(unittest.TestCase):
         )
         with (
             mock.patch(
-                "pandrator.web.speech_planning.plan_speech_text_batch",
+                "pandrator.web.plans.speech_planning.plan_speech_text_batch",
                 return_value=planned,
             ) as batch_plan,
-            mock.patch("pandrator.web.speech_planning.plan_speech_text") as single_plan,
+            mock.patch("pandrator.web.plans.speech_planning.plan_speech_text") as single_plan,
         ):
             output, usage = optimize_texts(
                 ["Dr. Jones", "Room 101"],
@@ -146,7 +146,7 @@ class TtsOptimizationUnitTests(unittest.TestCase):
         )
 
         with mock.patch(
-            "pandrator.web.speech_planning.plan_speech_text",
+            "pandrator.web.plans.speech_planning.plan_speech_text",
             return_value=planned,
         ) as plan:
             output, _usage = optimize_texts(
@@ -206,10 +206,13 @@ class TtsOptimizationResumeTests(unittest.TestCase):
             calls.append(1)
             raise LLMRequestError("provider down")
 
-        with mock.patch(
-            "pandrator.web.speech_planning.chat_completion_with_metadata",
-            side_effect=fail,
-        ), self.assertRaisesRegex(LLMRequestError, "provider down"):
+        with (
+            mock.patch(
+                "pandrator.web.plans.speech_planning.chat_completion_with_metadata",
+                side_effect=fail,
+            ),
+            self.assertRaisesRegex(LLMRequestError, "provider down"),
+        ):
             optimize_texts(
                 [f"Line {index}." for index in range(100)],
                 {"llm_tts_batch_size": 1, "llm_concurrent_calls": 3},
@@ -222,7 +225,7 @@ class TtsOptimizationResumeTests(unittest.TestCase):
         self.assertIn(len(calls), {1, 2, 3})
 
     def test_batch_pool_merges_partial_usage_from_every_failed_worker(self):
-        from pandrator.web.tts_optimization import _run_batch_pool
+        from pandrator.web.providers.tts_optimization import _run_batch_pool
 
         barrier = threading.Barrier(3, timeout=5)
 
@@ -260,10 +263,13 @@ class TtsOptimizationResumeTests(unittest.TestCase):
                 raise LLMRequestError("provider refused")
             return ChatCompletionResult(content=kept_speech_plan(messages))
 
-        with mock.patch(
-            "pandrator.web.speech_planning.chat_completion_with_metadata",
-            side_effect=respond,
-        ), self.assertRaisesRegex(LLMRequestError, "provider refused"):
+        with (
+            mock.patch(
+                "pandrator.web.plans.speech_planning.chat_completion_with_metadata",
+                side_effect=respond,
+            ),
+            self.assertRaisesRegex(LLMRequestError, "provider refused"),
+        ):
             optimize_texts(
                 [
                     f"The {colour} {thing} fell."
@@ -312,7 +318,7 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
                 session_id=self.session.id,
                 parent_ids=[parent.id] if parent else [],
             )
-            handlers._store_srt_document(
+            handlers.subtitles.store_srt_document(
                 self.session.id,
                 artifact,
                 "tts_optimization" if parent else "transcription",
@@ -414,7 +420,7 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
         with (
             mock.patch.object(case.handlers, "_with_database_llm_settings", return_value=settings),
             mock.patch(
-                "pandrator.web.speech_planning.plan_speech_text",
+                "pandrator.web.plans.speech_planning.plan_speech_text",
                 return_value=planned,
             ),
         ):
@@ -440,7 +446,9 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
     def _assert_native_candidate(self, case):
         with self.database.session() as session:
             candidates = list(
-                session.scalars(select(Artifact).where(Artifact.role == "tts_optimization_candidate"))
+                session.scalars(
+                    select(Artifact).where(Artifact.role == "tts_optimization_candidate")
+                )
             )
             self.assertEqual(1, len(candidates))
             candidate = candidates[0]
@@ -462,7 +470,7 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
         case = self._publication_case()
         failure = RuntimeError("fixture native document failure")
         with (
-            mock.patch.object(case.handlers, "_store_srt_document", side_effect=failure),
+            mock.patch.object(case.handlers.subtitles, "store_srt_document", side_effect=failure),
             self.assertRaises(RuntimeError) as caught,
         ):
             self._run_publication(case)
@@ -479,7 +487,7 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
                 event.set()
 
         with (
-            mock.patch.object(case.handlers, "_store_srt_document") as store,
+            mock.patch.object(case.handlers.subtitles, "store_srt_document") as store,
             self.assertRaisesRegex(ProcessCancelled, "Speech optimization was canceled\\."),
         ):
             self._run_publication(case, event=event, progress=progress)
@@ -490,7 +498,7 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
     def test_srt_cancellation_after_native_storage_preserves_previous_output(self):
         case = self._publication_case()
         event = threading.Event()
-        native = case.handlers._store_srt_document
+        native = case.handlers.subtitles.store_srt_document
 
         def store(*args, **kwargs):
             self.assertEqual("tts_optimization_candidate", args[1].role)
@@ -502,7 +510,7 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
             return receipt
 
         with (
-            mock.patch.object(case.handlers, "_store_srt_document", side_effect=store),
+            mock.patch.object(case.handlers.subtitles, "store_srt_document", side_effect=store),
             self.assertRaisesRegex(ProcessCancelled, "Speech optimization was canceled\\."),
         ):
             self._run_publication(case, event=event)
@@ -582,11 +590,9 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
             responses=[],
         )
         with (
-            mock.patch.object(
-                handlers, "_with_database_llm_settings", return_value=settings
-            ),
+            mock.patch.object(handlers, "_with_database_llm_settings", return_value=settings),
             mock.patch(
-                "pandrator.web.speech_planning.plan_speech_text", return_value=planned
+                "pandrator.web.plans.speech_planning.plan_speech_text", return_value=planned
             ),
         ):
             result = handlers.optimize_tts(
@@ -614,7 +620,9 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
             source_path, kind="srt", role="transcription", session_id=self.session.id
         )
         handlers = WorkflowHandlers(self.database, self.paths)
-        handlers._store_srt_document(self.session.id, source, "transcription", language="en")
+        handlers.subtitles.store_srt_document(
+            self.session.id, source, "transcription", language="en"
+        )
         planned = SimpleNamespace(
             results=[
                 SimpleNamespace(
@@ -652,10 +660,12 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
         with (
             mock.patch.object(handlers, "_with_database_llm_settings", return_value=hydrated),
             mock.patch.object(
-                handlers, "_store_srt_document", wraps=handlers._store_srt_document
+                handlers.subtitles,
+                "store_srt_document",
+                wraps=handlers.subtitles.store_srt_document,
             ) as store_document,
             mock.patch(
-                "pandrator.web.speech_planning.plan_speech_text_batch",
+                "pandrator.web.plans.speech_planning.plan_speech_text_batch",
                 return_value=planned,
             ),
         ):
@@ -671,7 +681,9 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
 
         optimized, output_path = self.artifacts.resolve(result["artifact_id"])
         segments = parse_srt(output_path.read_text(encoding="utf-8"))
-        self.assertEqual(["Room one oh one", "Doctor Jones"], [segment.text for segment in segments])
+        self.assertEqual(
+            ["Room one oh one", "Doctor Jones"], [segment.text for segment in segments]
+        )
         self.assertEqual(
             [(0, 1000), (1100, 2000)],
             [(segment.start_ms, segment.end_ms) for segment in segments],
@@ -755,17 +767,13 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
 
         def refused(**_kwargs):
             calls.append(1)
-            raise llm_handler.LLMRequestError(
-                "AuthenticationError: bad key", status_code=401
-            )
+            raise llm_handler.LLMRequestError("AuthenticationError: bad key", status_code=401)
 
         progress_updates = []
         with (
-            mock.patch.object(
-                handlers, "_with_database_llm_settings", return_value=settings
-            ),
+            mock.patch.object(handlers, "_with_database_llm_settings", return_value=settings),
             mock.patch(
-                "pandrator.web.speech_planning.chat_completion_with_metadata",
+                "pandrator.web.plans.speech_planning.chat_completion_with_metadata",
                 side_effect=refused,
             ),
             self.assertRaisesRegex(llm_handler.LLMRequestError, "bad key"),
@@ -777,7 +785,9 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
             )
         self.assertEqual(1, len(calls))
         self.assertFalse(
-            any(detail == "Speech optimization preview ready" for _value, detail in progress_updates)
+            any(
+                detail == "Speech optimization preview ready" for _value, detail in progress_updates
+            )
         )
 
     def test_guarded_job_invalid_answer_counts_the_safe_fallback_at_the_end(self):
@@ -807,11 +817,9 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
 
         progress_updates = []
         with (
-            mock.patch.object(
-                handlers, "_with_database_llm_settings", return_value=settings
-            ),
+            mock.patch.object(handlers, "_with_database_llm_settings", return_value=settings),
             mock.patch(
-                "pandrator.web.speech_planning.chat_completion_with_metadata",
+                "pandrator.web.plans.speech_planning.chat_completion_with_metadata",
                 side_effect=invalid,
             ),
         ):
@@ -834,7 +842,6 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
             "the model's answer for it could not be used)",
             final[-1],
         )
-
 
     def test_standalone_guarded_mode_uses_document_request_batch_size(self):
         source_path = self.session_dir / "guarded-source.srt"
@@ -879,14 +886,12 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
         )
 
         with (
-            mock.patch.object(
-                handlers, "_with_database_llm_settings", return_value=hydrated
-            ),
+            mock.patch.object(handlers, "_with_database_llm_settings", return_value=hydrated),
             mock.patch(
-                "pandrator.web.speech_planning.plan_speech_text_batch",
+                "pandrator.web.plans.speech_planning.plan_speech_text_batch",
                 return_value=planned,
             ) as batch_plan,
-            mock.patch("pandrator.web.speech_planning.plan_speech_text") as single_plan,
+            mock.patch("pandrator.web.plans.speech_planning.plan_speech_text") as single_plan,
         ):
             result = handlers.optimize_tts(
                 {
@@ -910,8 +915,7 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
     def test_failed_optimization_resumes_from_persisted_batch(self):
         source_path = self.session_dir / "resume-source.srt"
         source_path.write_text(
-            "1\n00:00:00,000 --> 00:00:01,000\nOne\n\n"
-            "2\n00:00:01,100 --> 00:00:02,000\nTwo\n",
+            "1\n00:00:00,000 --> 00:00:01,000\nOne\n\n2\n00:00:01,100 --> 00:00:02,000\nTwo\n",
             encoding="utf-8",
         )
         source = self.artifacts.register(
@@ -960,11 +964,9 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
             "settings": {"llm_tts_document_batch_size": 1},
         }
         with (
-            mock.patch.object(
-                handlers, "_with_database_llm_settings", return_value=hydrated
-            ),
+            mock.patch.object(handlers, "_with_database_llm_settings", return_value=hydrated),
             mock.patch(
-                "pandrator.web.speech_planning.plan_speech_text",
+                "pandrator.web.plans.speech_planning.plan_speech_text",
                 side_effect=planned_once,
             ),
             self.assertRaisesRegex(RuntimeError, "provider unavailable"),
@@ -976,9 +978,7 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
             )
 
         with self.database.session() as session:
-            run = session.scalar(
-                select(AgentRun).where(AgentRun.session_id == self.session.id)
-            )
+            run = session.scalar(select(AgentRun).where(AgentRun.session_id == self.session.id))
             self.assertEqual("failed", run.status)
             self.assertEqual(
                 1,
@@ -1011,11 +1011,9 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
             )
 
         with (
-            mock.patch.object(
-                handlers, "_with_database_llm_settings", return_value=hydrated
-            ),
+            mock.patch.object(handlers, "_with_database_llm_settings", return_value=hydrated),
             mock.patch(
-                "pandrator.web.speech_planning.plan_speech_text",
+                "pandrator.web.plans.speech_planning.plan_speech_text",
                 side_effect=finish_second,
             ),
         ):
@@ -1046,6 +1044,7 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
                     )
                 ),
             )
+
 
 if __name__ == "__main__":
     unittest.main()

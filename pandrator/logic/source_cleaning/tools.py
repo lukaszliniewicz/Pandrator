@@ -3,9 +3,12 @@ from __future__ import annotations
 import os
 import posixpath
 import re
+import time
 from collections import Counter, defaultdict
 from typing import Any
 from urllib.parse import unquote
+
+import regex
 
 from .headings import (
     NUMBERED_HEADING_PATTERN,
@@ -15,6 +18,9 @@ from .headings import (
 )
 from .models import SearchHit, SourceBlock, SourceDocument
 from .selectors import blocks_matching_selector, selector_refusal, selector_supported_keys
+
+# A bounded regex search; a slow pattern must not hold up the whole server.
+REGEX_SEARCH_TIMEOUT_SECONDS = 1.0
 
 _UNNUMBERED_MAJOR_HEADING_RE = re.compile(
     r"^(?:acknowledg(?:e)?ments?|preface|foreword|introduction|prologue|epilogue|"
@@ -79,16 +85,30 @@ class SourceCleaningTools:
         scope: dict[str, Any] | None = None,
         max_hits: int = 50,
     ) -> list[dict[str, Any]]:
-        re_flags = re.MULTILINE
+        re_flags = regex.MULTILINE
         if "i" in str(flags or "").lower():
-            re_flags |= re.IGNORECASE
+            re_flags |= regex.IGNORECASE
         if "s" in str(flags or "").lower():
-            re_flags |= re.DOTALL
+            re_flags |= regex.DOTALL
 
-        compiled = re.compile(pattern, re_flags)
+        try:
+            compiled = regex.compile(pattern, re_flags)
+        except regex.error as error:
+            raise ValueError(f"The search pattern is invalid: {error}") from error
+        deadline = time.monotonic() + REGEX_SEARCH_TIMEOUT_SECONDS
         hits: list[SearchHit] = []
         for block in self._scoped_blocks(scope):
-            match = compiled.search(block.text)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(
+                    "The search pattern took too long; use a simpler expression or a narrower scope."
+                )
+            try:
+                match = compiled.search(block.text, timeout=remaining)
+            except TimeoutError as error:
+                raise TimeoutError(
+                    "The search pattern took too long; use a simpler expression or a narrower scope."
+                ) from error
             if not match:
                 continue
             hits.append(self._make_hit(block, match.group(0), len(hits) + 1))
@@ -128,9 +148,7 @@ class SourceCleaningTools:
             end = max((block.line_end for block in self.document.blocks), default=start)
         else:
             start = 1
-            end = min(
-                20, max((block.line_end for block in self.document.blocks), default=1)
-            )
+            end = min(20, max((block.line_end for block in self.document.blocks), default=1))
 
         start = max(1, start)
         end = max(start, end)
@@ -146,9 +164,7 @@ class SourceCleaningTools:
                 Counter(str(block.tag or "<none>") for block in matches).most_common(12)
             ),
             "role_counts": dict(
-                Counter(
-                    role for block in matches for role in block.role_candidates
-                ).most_common(12)
+                Counter(role for block in matches for role in block.role_candidates).most_common(12)
             ),
             "class_counts": dict(
                 Counter(
@@ -180,12 +196,8 @@ class SourceCleaningTools:
         documents: list[dict[str, Any]] = []
         for href, blocks in grouped.items():
             tag_counts = Counter(str(block.tag or "<none>") for block in blocks)
-            role_counts = Counter(
-                role for block in blocks for role in block.role_candidates
-            )
-            class_counts = Counter(
-                class_name for block in blocks for class_name in block.classes
-            )
+            role_counts = Counter(role for block in blocks for role in block.role_candidates)
+            class_counts = Counter(class_name for block in blocks for class_name in block.classes)
             documents.append(
                 {
                     "href": href,
@@ -196,20 +208,14 @@ class SourceCleaningTools:
                     "tag_counts": dict(tag_counts.most_common(12)),
                     "role_counts": dict(role_counts.most_common(12)),
                     "class_counts": dict(class_counts.most_common(12)),
-                    "first_texts": [
-                        _short_text(block.text, max_chars=120) for block in blocks[:2]
-                    ],
-                    "last_texts": [
-                        _short_text(block.text, max_chars=120) for block in blocks[-2:]
-                    ],
+                    "first_texts": [_short_text(block.text, max_chars=120) for block in blocks[:2]],
+                    "last_texts": [_short_text(block.text, max_chars=120) for block in blocks[-2:]],
                 }
             )
 
         documents.sort(key=lambda item: int(item["first_line"]))
         global_tags = Counter(str(block.tag or "<none>") for block in scoped_blocks)
-        global_roles = Counter(
-            role for block in scoped_blocks for role in block.role_candidates
-        )
+        global_roles = Counter(role for block in scoped_blocks for role in block.role_candidates)
         global_classes = Counter(
             class_name for block in scoped_blocks for class_name in block.classes
         )
@@ -219,9 +225,7 @@ class SourceCleaningTools:
             if tag.lower() in {"h1", "h2", "h3", "h4", "h5", "h6"}
         )
         navigation_entries = self.document.navigation_entries
-        navigation_with_fragments = sum(
-            bool(entry.get("fragment")) for entry in navigation_entries
-        )
+        navigation_with_fragments = sum(bool(entry.get("fragment")) for entry in navigation_entries)
         diagnostics: list[str] = []
         if self.document.source_type.startswith("epub") and not heading_tag_count:
             diagnostics.append(
@@ -268,8 +272,7 @@ class SourceCleaningTools:
             for index, title in enumerate(self.document.nav_titles, start=1)
         ]
         normalized_blocks: list[tuple[SourceBlock, str]] = [
-            (block, _normalize_for_navigation(block.text))
-            for block in self.document.blocks
+            (block, _normalize_for_navigation(block.text)) for block in self.document.blocks
         ]
         blocks_by_title: dict[str, list[SourceBlock]] = defaultdict(list)
         blocks_by_href: dict[str, list[SourceBlock]] = defaultdict(list)
@@ -306,9 +309,7 @@ class SourceCleaningTools:
                 )
             ]
             numbered_matches: list[SourceBlock] = []
-            number_match = re.search(
-                r"\b(\d+|[ivxlcdm]+)\b", title, flags=re.IGNORECASE
-            )
+            number_match = re.search(r"\b(\d+|[ivxlcdm]+)\b", title, flags=re.IGNORECASE)
             if number_match and same_document:
                 number = re.escape(number_match.group(1))
                 numbered_matches = [
@@ -321,10 +322,7 @@ class SourceCleaningTools:
                     )
                 ]
             candidates = _dedupe_blocks(
-                fragment_matches
-                + exact_matches
-                + title_prefix_matches
-                + numbered_matches
+                fragment_matches + exact_matches + title_prefix_matches + numbered_matches
             )
             rows.append(
                 {
@@ -346,8 +344,7 @@ class SourceCleaningTools:
                         }
                         for block in candidates[: max(1, int(max_matches_per_entry))]
                     ],
-                    "matches_truncated": len(candidates)
-                    > max(1, int(max_matches_per_entry)),
+                    "matches_truncated": len(candidates) > max(1, int(max_matches_per_entry)),
                 }
             )
 
@@ -413,8 +410,7 @@ class SourceCleaningTools:
             "end_line": int(end_line),
             "matched_blocks": len(blocks),
             "blocks": [
-                self._raw_markup_block(block)
-                for block in blocks[: max(1, int(max_blocks))]
+                self._raw_markup_block(block) for block in blocks[: max(1, int(max_blocks))]
             ],
             "truncated": len(blocks) > max(1, int(max_blocks)),
         }
@@ -483,13 +479,9 @@ class SourceCleaningTools:
             "classes": _dedupe_values(
                 class_name for block in matches for class_name in block.classes
             ),
-            "roles": _dedupe_values(
-                role for block in matches for role in block.role_candidates
-            ),
+            "roles": _dedupe_values(role for block in matches for role in block.role_candidates),
             "blocks": [
-                self._raw_markup_block(block)
-                if include_raw_markup
-                else self._preview_block(block)
+                self._raw_markup_block(block) if include_raw_markup else self._preview_block(block)
                 for block in blocks
             ],
             "truncated": len(matches) > len(blocks),
@@ -518,20 +510,14 @@ class SourceCleaningTools:
                     "pages": _dedupe_values(
                         block.page for block in blocks if block.page is not None
                     ),
-                    "hrefs": _dedupe_values(
-                        block.href for block in blocks if block.href
-                    ),
+                    "hrefs": _dedupe_values(block.href for block in blocks if block.href),
                     "block_ids": [block.block_id for block in blocks],
                 }
             )
 
-        return sorted(
-            repeated, key=lambda item: (-int(item["count"]), str(item["text"]).lower())
-        )
+        return sorted(repeated, key=lambda item: (-int(item["count"]), str(item["text"]).lower()))
 
-    def find_heading_candidates(
-        self, max_candidates: int = 100
-    ) -> list[dict[str, Any]]:
+    def find_heading_candidates(self, max_candidates: int = 100) -> list[dict[str, Any]]:
         candidates: list[dict[str, Any]] = []
         nav_titles = {title.lower() for title in self.document.nav_titles}
         for block in self.document.blocks:
@@ -632,11 +618,7 @@ class SourceCleaningTools:
             ):
                 evidence = "numbered_heading"
                 numbered_blocks.append(block)
-            elif (
-                nav_match
-                and explicit_heading
-                and not _looks_like_boilerplate_heading(text)
-            ):
+            elif nav_match and explicit_heading and not _looks_like_boilerplate_heading(text):
                 evidence = "epub_nav_heading"
             else:
                 continue
@@ -671,9 +653,7 @@ class SourceCleaningTools:
         """Summarizes structured TOC and boilerplate groups that merit inspection."""
         blocks = self._scoped_blocks(scope)
         toc_blocks = [block for block in blocks if "toc" in block.role_candidates]
-        copyright_blocks = [
-            block for block in blocks if "copyright" in block.role_candidates
-        ]
+        copyright_blocks = [block for block in blocks if "copyright" in block.role_candidates]
         grouped_hrefs: dict[str, list[SourceBlock]] = defaultdict(list)
         grouped_classes: dict[str, list[SourceBlock]] = defaultdict(list)
         for block in blocks:
@@ -685,9 +665,7 @@ class SourceCleaningTools:
         candidates: list[dict[str, Any]] = []
         seen: set[str] = set()
 
-        def add_candidate(
-            selector: dict[str, Any], matched: list[SourceBlock], reasons: list[str]
-        ):
+        def add_candidate(selector: dict[str, Any], matched: list[SourceBlock], reasons: list[str]):
             if len(matched) < 2:
                 return
             key = repr(sorted(selector.items()))
@@ -709,9 +687,7 @@ class SourceCleaningTools:
             add_candidate({"role": "toc"}, toc_blocks, ["structured_toc_or_navigation"])
 
         for class_name, class_blocks in grouped_classes.items():
-            class_toc_count = sum(
-                "toc" in block.role_candidates for block in class_blocks
-            )
+            class_toc_count = sum("toc" in block.role_candidates for block in class_blocks)
             if class_toc_count >= 4 and class_toc_count >= len(class_blocks) * 0.7:
                 add_candidate(
                     {"class": class_name},
@@ -721,9 +697,7 @@ class SourceCleaningTools:
 
         strong_boilerplate_blocks: set[str] = set()
         for href, href_blocks in grouped_hrefs.items():
-            href_toc_count = sum(
-                "toc" in block.role_candidates for block in href_blocks
-            )
+            href_toc_count = sum("toc" in block.role_candidates for block in href_blocks)
             href_copyright_count = sum(
                 "copyright" in block.role_candidates for block in href_blocks
             )
@@ -735,30 +709,18 @@ class SourceCleaningTools:
             if href_toc_count >= 4 and href_toc_count >= len(href_blocks) * 0.7:
                 reasons.append("document_is_predominantly_toc")
             if href_strong_markers >= 2 and strong_marker_ratio >= 0.1:
-                reasons.append(
-                    "document_contains_repeated_license_or_boilerplate_markers"
-                )
-            if (
-                href_copyright_count >= 3
-                and href_strong_markers
-                and strong_marker_ratio >= 0.05
-            ):
+                reasons.append("document_contains_repeated_license_or_boilerplate_markers")
+            if href_copyright_count >= 3 and href_strong_markers and strong_marker_ratio >= 0.05:
                 reasons.append("document_contains_many_copyright_blocks")
             if reasons:
                 add_candidate({"href": href}, href_blocks, reasons)
                 if any(
-                    "license" in reason
-                    or "copyright" in reason
-                    or "boilerplate" in reason
+                    "license" in reason or "copyright" in reason or "boilerplate" in reason
                     for reason in reasons
                 ):
-                    strong_boilerplate_blocks.update(
-                        block.block_id for block in href_blocks
-                    )
+                    strong_boilerplate_blocks.update(block.block_id for block in href_blocks)
 
-        candidates.sort(
-            key=lambda item: (-int(item["matched_blocks"]), int(item["first_line"]))
-        )
+        candidates.sort(key=lambda item: (-int(item["matched_blocks"]), int(item["first_line"])))
         return {
             "scoped_block_count": len(blocks),
             "toc_block_count": len(toc_blocks),
@@ -791,8 +753,7 @@ class SourceCleaningTools:
             backlinks = _block_backlink_hrefs(block)
             note_file_prose = bool(
                 deterministic_note_file
-                and str(block.tag or "").casefold()
-                in {"p", "li", "dd", "blockquote"}
+                and str(block.tag or "").casefold() in {"p", "li", "dd", "blockquote"}
                 and len(block.text.strip()) >= 32
                 and len(block.text.split()) >= 5
             )
@@ -834,10 +795,8 @@ class SourceCleaningTools:
             )
             ambiguous_only = marker_prefix and not structurally_supported
             heading_like = bool(
-                str(block.tag or "").casefold()
-                in {"h1", "h2", "h3", "h4", "h5", "h6"}
-                or "heading"
-                in {str(value).casefold() for value in block.role_candidates}
+                str(block.tag or "").casefold() in {"h1", "h2", "h3", "h4", "h5", "h6"}
+                or "heading" in {str(value).casefold() for value in block.role_candidates}
             )
             visual_only = bool(
                 str(block.tag or "").casefold() in {"img", "image", "svg"}
@@ -848,10 +807,7 @@ class SourceCleaningTools:
             if (
                 visual_only
                 or (heading_like and not references)
-                or (
-                    not structurally_supported
-                    and not (include_ambiguous and ambiguous_only)
-                )
+                or (not structurally_supported and not (include_ambiguous and ambiguous_only))
             ):
                 continue
 
@@ -872,13 +828,7 @@ class SourceCleaningTools:
             else:
                 confidence = 0.25
 
-            strength = (
-                "high"
-                if confidence >= 0.8
-                else "medium"
-                if confidence >= 0.6
-                else "low"
-            )
+            strength = "high" if confidence >= 0.8 else "medium" if confidence >= 0.6 else "low"
             candidates.append(
                 {
                     "block_id": block.block_id,
@@ -904,9 +854,7 @@ class SourceCleaningTools:
                 }
             )
 
-        candidates.sort(
-            key=lambda item: (-float(item["confidence"]), int(item["line"]))
-        )
+        candidates.sort(key=lambda item: (-float(item["confidence"]), int(item["line"])))
         return candidates[: max(0, int(max_candidates))]
 
     def find_metadata_candidates(self) -> dict[str, Any]:
@@ -928,11 +876,7 @@ class SourceCleaningTools:
         end_line = scope.get("end_line")
         if start_line is not None or end_line is not None:
             start = int(start_line if start_line is not None else 1)
-            end = int(
-                end_line
-                if end_line is not None
-                else max(block.line_end for block in blocks)
-            )
+            end = int(end_line if end_line is not None else max(block.line_end for block in blocks))
             blocks = self.document.blocks_in_line_range(start, end)
 
         href = scope.get("href")
@@ -1012,9 +956,7 @@ class SourceCleaningTools:
                     "first_line": blocks[0].line_start,
                     "last_line": blocks[-1].line_end,
                     "sample_texts": [block.text for block in blocks[:5]],
-                    "hrefs": _dedupe_values(
-                        block.href for block in blocks if block.href
-                    ),
+                    "hrefs": _dedupe_values(block.href for block in blocks if block.href),
                 }
             )
 
@@ -1028,13 +970,8 @@ class SourceCleaningTools:
             return []
 
         selectors: list[dict[str, Any]] = []
-        if (
-            sum(1 for block in numbered_blocks if "heading" in block.role_candidates)
-            >= 2
-        ):
-            selectors.append(
-                {"role": "heading", "text_regex": NUMBERED_HEADING_PATTERN}
-            )
+        if sum(1 for block in numbered_blocks if "heading" in block.role_candidates) >= 2:
+            selectors.append({"role": "heading", "text_regex": NUMBERED_HEADING_PATTERN})
 
         grouped_tags: dict[str, list[SourceBlock]] = defaultdict(list)
         grouped_classes: dict[str, list[SourceBlock]] = defaultdict(list)
@@ -1052,9 +989,7 @@ class SourceCleaningTools:
                 selectors.append({"tag": tag, "text_regex": NUMBERED_HEADING_PATTERN})
         for class_name, blocks in grouped_classes.items():
             if len(blocks) >= 2:
-                selectors.append(
-                    {"class": class_name, "text_regex": NUMBERED_HEADING_PATTERN}
-                )
+                selectors.append({"class": class_name, "text_regex": NUMBERED_HEADING_PATTERN})
         for id_pattern, blocks in grouped_id_patterns.items():
             if len(blocks) >= 2:
                 selectors.append(
@@ -1073,9 +1008,7 @@ class SourceCleaningTools:
                 continue
             seen.add(key)
             matches = blocks_matching_selector(self.document.blocks, selector)
-            likely_matches = [
-                block for block in matches if block.block_id in numbered_ids
-            ]
+            likely_matches = [block for block in matches if block.block_id in numbered_ids]
             suggestions.append(
                 {
                     "selector": selector,
@@ -1199,8 +1132,7 @@ def _has_explicit_note_semantics(block: SourceBlock) -> bool:
     ):
         return True
     semantic_text = " ".join(
-        str(block.attributes.get(key) or "")
-        for key in ("epub:type", "role")
+        str(block.attributes.get(key) or "") for key in ("epub:type", "role")
     ).casefold()
     return bool(
         re.search(
@@ -1283,9 +1215,7 @@ def _navigation_titles_overlap(nav_title: str, block_title: str) -> bool:
     shorter = min(len(nav_title), len(block_title))
     if shorter < 8:
         return False
-    return nav_title.startswith(block_title + " ") or block_title.startswith(
-        nav_title + " "
-    )
+    return nav_title.startswith(block_title + " ") or block_title.startswith(nav_title + " ")
 
 
 def _dedupe_blocks(blocks: list[SourceBlock]) -> list[SourceBlock]:
@@ -1414,11 +1344,7 @@ def _has_strong_boilerplate_marker(text: str) -> bool:
 
 def _numeric_id_pattern(value: str) -> str:
     parts = re.split(r"(\d+)", str(value or ""))
-    return (
-        "^"
-        + "".join(r"\d+" if part.isdigit() else re.escape(part) for part in parts)
-        + "$"
-    )
+    return "^" + "".join(r"\d+" if part.isdigit() else re.escape(part) for part in parts) + "$"
 
 
 def _dedupe_values(values) -> list[Any]:
@@ -1437,8 +1363,4 @@ def _representative_blocks(blocks: list[SourceBlock], limit: int) -> list[Source
         return blocks
     head_count = (limit + 1) // 2
     tail_count = limit - head_count
-    return (
-        blocks[:head_count] + blocks[-tail_count:]
-        if tail_count
-        else blocks[:head_count]
-    )
+    return blocks[:head_count] + blocks[-tail_count:] if tail_count else blocks[:head_count]

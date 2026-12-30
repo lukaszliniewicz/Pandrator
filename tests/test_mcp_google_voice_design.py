@@ -98,7 +98,6 @@ def test_application_client_posts_exact_body_and_idempotency_header():
             "voice_category": "androgynous",
         },
         idempotency_key="google:design:2",
-        maximum_body_bytes=16 * 1024,
     )
 
 

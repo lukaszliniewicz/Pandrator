@@ -6,11 +6,12 @@ import pytest
 from pydantic import ValidationError
 
 from pandrator.logic.speech_performance import compile_performance
-from pandrator.web import models, performance_plans
-from pandrator.web.database import Database, upgrade_database
-from pandrator.web.performance_schemas import PerformancePreviewRequest
+from pandrator.web.db import models
+from pandrator.web.db.database import Database, upgrade_database
+from pandrator.web.plans import performance_plans
+from pandrator.web.plans.performance_schemas import PerformancePreviewRequest
+from pandrator.web.plans.speech_plan_context import semantic_context_window
 from pandrator.web.projects.identity import create_session_project
-from pandrator.web.speech_plan_context import semantic_context_window
 from pandrator_mcp.schemas.performance import PreviewPerformancePlanInput
 
 
@@ -99,9 +100,7 @@ def test_elevenlabs_preview_options_match_native_request(preview_session):
         plan_revision_id="revision",
         base_signature="signature",
         settings_json={},
-        units=[
-            {"id": "target", "text": "Hello.", "spoken_text": "Hello.", "speaker": "A"}
-        ],
+        units=[{"id": "target", "text": "Hello.", "spoken_text": "Hello.", "speaker": "A"}],
     )
     settings = {
         "service": "elevenlabs",
@@ -109,9 +108,7 @@ def test_elevenlabs_preview_options_match_native_request(preview_session):
         "generation_prompt": "Measured",
         "elevenlabs_voice_settings": {"stability": 0.5},
     }
-    preview = performance_plans.preview_segment(
-        preview_session, plan, "target", settings
-    )
+    preview = performance_plans.preview_segment(preview_session, plan, "target", settings)
     runtime = {
         **settings,
         "speaker": "voice-id",
@@ -211,9 +208,7 @@ def test_vertex_reduces_optional_context_but_preserves_required_content():
         {"id": "vertex_ai"},
     )
 
-    assert len(compiled.input.encode("utf-8")) + len(
-        compiled.instructions.encode("utf-8")
-    ) <= 8000
+    assert len(compiled.input.encode("utf-8")) + len(compiled.instructions.encode("utf-8")) <= 8000
     assert compiled.transcript == text
     assert "Read this with measured clarity." in compiled.input
     assert "[moderate emphasis]" in compiled.input

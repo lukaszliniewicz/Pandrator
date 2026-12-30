@@ -10,11 +10,10 @@ from copy import deepcopy
 
 from sqlalchemy import select
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.artifact_selection import choose_artifact
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.job_identity import job_creation_ownership
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifact_selection import choose_artifact
+from pandrator.web.db.models import (
     Artifact,
     GenerationPlan,
     GenerationPlanRevision,
@@ -27,14 +26,15 @@ from pandrator.web.models import (
     SessionSetting,
     SessionStageSelection,
 )
-from pandrator.web.settings_policy import RevisionConflict
-from pandrator.web.speech_plan_workspace import planning_settings
-from pandrator.web.workflow_inputs import (
+from pandrator.web.jobs.workflow_inputs import (
     configure_speech_optimization,
     get_workflow_inputs,
     select_workflow_input,
 )
-from pandrator.web.workflow_prerequisites import _settings_hash
+from pandrator.web.ownership.job_identity import job_creation_ownership
+from pandrator.web.plans.speech_plan_workspace import planning_settings
+from pandrator.web.settings.settings_policy import RevisionConflict
+from pandrator.web.workflow.workflow_prerequisites import _settings_hash
 
 _SUBTITLE = "1\n00:00:01,000 --> 00:00:02,000\nFixture subtitle.\n"
 
@@ -44,9 +44,13 @@ class WorkflowInputTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         bootstrap = BootstrapTokenStore()
-        self.app = create_app(data_root=self.temporary.name, testing=True, bootstrap_tokens=bootstrap)
+        self.app = create_app(
+            data_root=self.temporary.name, testing=True, bootstrap_tokens=bootstrap
+        )
         self.client = self.app.test_client()
-        self.csrf = self.client.post("/api/v1/auth/bootstrap", json={"token": bootstrap.issue()}).get_json()["csrf_token"]
+        self.csrf = self.client.post(
+            "/api/v1/auth/bootstrap", json={"token": bootstrap.issue()}
+        ).get_json()["csrf_token"]
         self.addCleanup(self.app.extensions["pandrator"]["database"].dispose)
         self.services = self.app.extensions["pandrator"]
         self.database = self.services["database"]
@@ -233,10 +237,14 @@ class WorkflowInputTests(unittest.TestCase):
     def _stored_source(self, session_id: str, artifact_id: str) -> None:
         """What the settings dialog kept up to 0.22.0, beside the choice on the card."""
         with self.database.session() as session:
-            session.add(SessionSetting(
-                session_id=session_id, section="translation", revision=1,
-                value_json={"target_language": "pl", "source_artifact_id": artifact_id},
-            ))
+            session.add(
+                SessionSetting(
+                    session_id=session_id,
+                    section="translation",
+                    revision=1,
+                    value_json={"target_language": "pl", "source_artifact_id": artifact_id},
+                )
+            )
 
     def _translated(self, session_id: str) -> str:
         resolved = self.services["workflows"].resolve_stage(session_id, "translate", {})
@@ -278,10 +286,15 @@ class WorkflowInputTests(unittest.TestCase):
         owner = self.services["workflow_handlers"]
         settings = {"target_language": "pl", "model_name": "x"}
         translation = self._artifact(
-            session_id, "translation", "translated", parent_ids=[transcription.id],
-            metadata={"requested_settings_hash": _settings_hash(
-                {**settings, "source_artifact_id": transcription.id}
-            )},
+            session_id,
+            "translation",
+            "translated",
+            parent_ids=[transcription.id],
+            metadata={
+                "requested_settings_hash": _settings_hash(
+                    {**settings, "source_artifact_id": transcription.id}
+                )
+            },
         )
         other = self._artifact(session_id, "transcription", "heard-again")
         for source, current in ((transcription, True), (other, False)):
@@ -652,21 +665,30 @@ class WorkflowInputTests(unittest.TestCase):
             )
         self.assertEqual(baseline, self._snapshot(session_id))
 
-
     def _speech_snapshot(self, session_id):
         with self.database.snapshot_session() as session:
             text = session.get(SessionSetting, (session_id, "text"))
-            return self._snapshot(session_id), (dict(text.value_json), text.revision) if text else None
+            return self._snapshot(session_id), (
+                dict(text.value_json),
+                text.revision,
+            ) if text else None
 
     def _text_artifact(self, session_id, role):
         path = self.services["paths"].uploads / f"{uuid.uuid4().hex}.json"
-        path.write_text(json.dumps([{"processed_sentence": "Hello, world.", "language": "en"}]), encoding="utf-8")
-        return self.services["artifacts"].register(path, kind="json", role=role, session_id=session_id)
+        path.write_text(
+            json.dumps([{"processed_sentence": "Hello, world.", "language": "en"}]),
+            encoding="utf-8",
+        )
+        return self.services["artifacts"].register(
+            path, kind="json", role=role, session_id=session_id
+        )
 
     def _plain_text_artifact(self, session_id, role):
         path = self.services["paths"].uploads / f"{uuid.uuid4().hex}.txt"
         path.write_text("Audiobook source text.", encoding="utf-8")
-        return self.services["artifacts"].register(path, kind="text", role=role, session_id=session_id)
+        return self.services["artifacts"].register(
+            path, kind="text", role=role, session_id=session_id
+        )
 
     def _select_audiobook_text(self, session_id, artifact, role):
         manifest = get_workflow_inputs(self.services, session_id)
@@ -764,9 +786,7 @@ class WorkflowInputTests(unittest.TestCase):
                 session_id = self._session("audiobook")
                 prepared = self._text_artifact(session_id, "prepared_text")
                 optimized = self._text_artifact(session_id, "tts_optimized")
-                selected = {"prepared_text": prepared, "tts_optimized": optimized}[
-                    selected_role
-                ]
+                selected = {"prepared_text": prepared, "tts_optimized": optimized}[selected_role]
                 bound = (
                     {"prepared_text": prepared, "tts_optimized": optimized}[bound_role]
                     if bound_role is not None
@@ -825,9 +845,7 @@ class WorkflowInputTests(unittest.TestCase):
 
                 if role == "tts_optimized":
                     manifest = get_workflow_inputs(self.services, session_id)
-                    self.assertTrue(
-                        manifest["transformations"]["llm_tts_document_optimization"]
-                    )
+                    self.assertTrue(manifest["transformations"]["llm_tts_document_optimization"])
                     self.services["workspace_settings"].patch(
                         session_id,
                         "text",
@@ -849,9 +867,7 @@ class WorkflowInputTests(unittest.TestCase):
                 self._bind_audiobook_plan(session_id, selected.id)
                 resolved_snapshot = {"text": {"keep": True}}
 
-                self.assertIsNone(
-                    handlers.refresh_generation_plan(session_id, resolved_snapshot)
-                )
+                self.assertIsNone(handlers.refresh_generation_plan(session_id, resolved_snapshot))
 
                 self.assertEqual(selected.id, resolved_snapshot["source_artifact_id"])
                 self.assertEqual(
@@ -901,8 +917,13 @@ class WorkflowInputTests(unittest.TestCase):
         prepared = self._text_artifact(sid, "prepared_text")
         before = get_workflow_inputs(self.services, sid)
         result = configure_speech_optimization(
-            self.services, sid, mode="document", annotation_mode="speakers", annotation_only=True,
-            expected_outcome_revision=before["outcome_revision"], expected_text_settings_revision=before["text_settings_revision"],
+            self.services,
+            sid,
+            mode="document",
+            annotation_mode="speakers",
+            annotation_only=True,
+            expected_outcome_revision=before["outcome_revision"],
+            expected_text_settings_revision=before["text_settings_revision"],
         )
         self.assertTrue(result["transformations"]["llm_tts_document_optimization"])
         self.assertFalse(result["transformations"]["llm_tts_optimization"])
@@ -912,14 +933,22 @@ class WorkflowInputTests(unittest.TestCase):
         self.assertEqual("speakers", stable[1][0]["llm_tts_annotation_mode"])
         self.assertIn(prepared.id, [row[1] for row in stable[0][2]])
         replay = configure_speech_optimization(
-            self.services, sid, mode="document", annotation_mode="speakers", annotation_only=True,
-            expected_outcome_revision=result["outcome_revision"], expected_text_settings_revision=result["text_settings_revision"],
+            self.services,
+            sid,
+            mode="document",
+            annotation_mode="speakers",
+            annotation_only=True,
+            expected_outcome_revision=result["outcome_revision"],
+            expected_text_settings_revision=result["text_settings_revision"],
         )
         self.assertEqual(result, replay)
         self.assertEqual(stable, self._speech_snapshot(sid))
         for mode in ("inline", "off"):
             result = configure_speech_optimization(
-                self.services, sid, mode=mode, expected_outcome_revision=result["outcome_revision"],
+                self.services,
+                sid,
+                mode=mode,
+                expected_outcome_revision=result["outcome_revision"],
                 expected_text_settings_revision=result["text_settings_revision"],
             )
             self.assertEqual(mode == "inline", result["transformations"]["llm_tts_optimization"])
@@ -930,13 +959,29 @@ class WorkflowInputTests(unittest.TestCase):
         before = self._speech_snapshot(sid)
         for outcome_revision, text_revision in ((99, 0), (0, 99)):
             with self.assertRaises(RevisionConflict):
-                configure_speech_optimization(self.services, sid, mode="inline",
-                    expected_outcome_revision=outcome_revision, expected_text_settings_revision=text_revision)
+                configure_speech_optimization(
+                    self.services,
+                    sid,
+                    mode="inline",
+                    expected_outcome_revision=outcome_revision,
+                    expected_text_settings_revision=text_revision,
+                )
             self.assertEqual(before, self._speech_snapshot(sid))
-        for mode, annotation_mode, annotation_only in (("inline", "speakers", False), ("document", "off", True), ("document", "invalid", False)):
+        for mode, annotation_mode, annotation_only in (
+            ("inline", "speakers", False),
+            ("document", "off", True),
+            ("document", "invalid", False),
+        ):
             with self.assertRaises(ValueError):
-                configure_speech_optimization(self.services, sid, mode=mode, annotation_mode=annotation_mode,
-                    annotation_only=annotation_only, expected_outcome_revision=0, expected_text_settings_revision=0)
+                configure_speech_optimization(
+                    self.services,
+                    sid,
+                    mode=mode,
+                    annotation_mode=annotation_mode,
+                    annotation_only=annotation_only,
+                    expected_outcome_revision=0,
+                    expected_text_settings_revision=0,
+                )
             self.assertEqual(before, self._speech_snapshot(sid))
 
     def test_first_configuration_preserves_existing_producer_selections(self):
@@ -945,13 +990,20 @@ class WorkflowInputTests(unittest.TestCase):
             session.get(SessionRecord, sid).included_stages_json = ["generate_audio"]
         self._artifact(sid, "translation", "existing-translation")
         before = self._snapshot(sid)[2]
-        configure_speech_optimization(self.services, sid, mode="off",
-            expected_outcome_revision=0, expected_text_settings_revision=0)
+        configure_speech_optimization(
+            self.services,
+            sid,
+            mode="off",
+            expected_outcome_revision=0,
+            expected_text_settings_revision=0,
+        )
         self.assertEqual(before, self._snapshot(sid)[2])
 
     def test_missing_outcome_read_freezes_effective_legacy_flags(self):
         sid = self._session("audiobook")
-        self.services["workspace_settings"].patch(sid, "text", 0, {"llm_tts_document_optimization": True})
+        self.services["workspace_settings"].patch(
+            sid, "text", 0, {"llm_tts_document_optimization": True}
+        )
         manifest = get_workflow_inputs(self.services, sid)
         self.assertEqual(0, manifest["outcome_revision"])
         self.assertTrue(manifest["transformations"]["llm_tts_document_optimization"])
@@ -963,28 +1015,49 @@ class WorkflowInputTests(unittest.TestCase):
         sid = self._session("audiobook")
         path = self.services["paths"].uploads / f"{uuid.uuid4().hex}.txt"
         path.write_text("Accepted audiobook text.", encoding="utf-8")
-        source = self.services["artifacts"].register(path, kind="text", role="upload", session_id=sid)
-        asset = self.services["source_library"].ensure_for_artifact(source.id, display_name=path.name, kind="text")
+        source = self.services["artifacts"].register(
+            path, kind="text", role="upload", session_id=sid
+        )
+        asset = self.services["source_library"].ensure_for_artifact(
+            source.id, display_name=path.name, kind="text"
+        )
         self.services["source_library"].attach(sid, asset.id)
         manifest = get_workflow_inputs(self.services, sid)
         self.assertFalse(manifest["consumers"]["translation"]["applicable"])
         self.assertTrue(manifest["consumers"]["generation"]["applicable"])
         self.assertEqual("prepared_text", manifest["inputs"]["generation"])
-        self.assertEqual(["generation: No artifact is selected for this workflow input."], manifest["blocking_reasons"])
+        self.assertEqual(
+            ["generation: No artifact is selected for this workflow input."],
+            manifest["blocking_reasons"],
+        )
         prepared = self._text_artifact(sid, "prepared_text")
         manifest = get_workflow_inputs(self.services, sid)
-        self.assertEqual(prepared.id, manifest["consumers"]["generation"]["artifact"]["artifact_id"])
+        self.assertEqual(
+            prepared.id, manifest["consumers"]["generation"]["artifact"]["artifact_id"]
+        )
         self.assertEqual([], manifest["blocking_reasons"])
 
     def test_audiobook_exact_selection_synchronizes_and_rolls_back_stale_fences(self):
         sid = self._session("audiobook")
         prepared = self._text_artifact(sid, "prepared_text")
         optimized = self._text_artifact(sid, "tts_optimized")
-        configured = configure_speech_optimization(self.services, sid, mode="inline",
-            expected_outcome_revision=0, expected_text_settings_revision=0)
-        configured = select_workflow_input(self.services, sid, "generation", "prepared_text", prepared.id,
-            expected_outcome_revision=configured["outcome_revision"], expected_text_settings_revision=configured["text_settings_revision"],
-            expected_selection_revision=self._expected_selection_revision(sid, "prepare_text"))
+        configured = configure_speech_optimization(
+            self.services,
+            sid,
+            mode="inline",
+            expected_outcome_revision=0,
+            expected_text_settings_revision=0,
+        )
+        configured = select_workflow_input(
+            self.services,
+            sid,
+            "generation",
+            "prepared_text",
+            prepared.id,
+            expected_outcome_revision=configured["outcome_revision"],
+            expected_text_settings_revision=configured["text_settings_revision"],
+            expected_selection_revision=self._expected_selection_revision(sid, "prepare_text"),
+        )
         self.assertTrue(configured["transformations"]["llm_tts_optimization"])
         stable = self._speech_snapshot(sid)
         values = {
@@ -994,35 +1067,63 @@ class WorkflowInputTests(unittest.TestCase):
         }
         for field in values:
             with self.assertRaises(RevisionConflict):
-                select_workflow_input(self.services, sid, "generation", "tts_optimized", optimized.id,
-                    **{**values, field: 99})
+                select_workflow_input(
+                    self.services,
+                    sid,
+                    "generation",
+                    "tts_optimized",
+                    optimized.id,
+                    **{**values, field: 99},
+                )
             self.assertEqual(stable, self._speech_snapshot(sid))
-        result = select_workflow_input(self.services, sid, "generation", "tts_optimized", optimized.id, **values)
+        result = select_workflow_input(
+            self.services, sid, "generation", "tts_optimized", optimized.id, **values
+        )
         self.assertTrue(result["transformations"]["llm_tts_document_optimization"])
         self.assertFalse(result["transformations"]["llm_tts_optimization"])
         self.assertEqual(optimized.id, result["consumers"]["generation"]["artifact"]["artifact_id"])
         self.assertEqual(stable[0][0][0]["inputs"], self._snapshot(sid)[0][0]["inputs"])
-        self.services["workspace_settings"].patch(sid, "text", result["text_settings_revision"],
-            {"llm_tts_document_optimization": False})
+        self.services["workspace_settings"].patch(
+            sid, "text", result["text_settings_revision"], {"llm_tts_document_optimization": False}
+        )
         result = get_workflow_inputs(self.services, sid)
         self.assertEqual(optimized.id, result["consumers"]["generation"]["artifact"]["artifact_id"])
         settings = planning_settings(self.services["services"], sid, final_optimization=True)
         self.assertTrue(settings["llm_tts_document_optimization"])
         self.assertFalse(settings["llm_tts_optimization"])
-        result = select_workflow_input(self.services, sid, "generation", "prepared_text", prepared.id,
-            expected_outcome_revision=result["outcome_revision"], expected_text_settings_revision=result["text_settings_revision"],
-            expected_selection_revision=self._expected_selection_revision(sid, "prepare_text"))
+        result = select_workflow_input(
+            self.services,
+            sid,
+            "generation",
+            "prepared_text",
+            prepared.id,
+            expected_outcome_revision=result["outcome_revision"],
+            expected_text_settings_revision=result["text_settings_revision"],
+            expected_selection_revision=self._expected_selection_revision(sid, "prepare_text"),
+        )
         self.assertFalse(result["transformations"]["llm_tts_document_optimization"])
         self.assertEqual(prepared.id, result["consumers"]["generation"]["artifact"]["artifact_id"])
         with self.assertRaisesRegex(ValueError, "Audiobook generation"):
-            select_workflow_input(self.services, sid, "generation", "source", prepared.id,
-                expected_outcome_revision=result["outcome_revision"], expected_selection_revision=0)
+            select_workflow_input(
+                self.services,
+                sid,
+                "generation",
+                "source",
+                prepared.id,
+                expected_outcome_revision=result["outcome_revision"],
+                expected_selection_revision=0,
+            )
 
     def test_configuration_http_is_idempotent_and_validates_annotations(self):
         sid = self._session()
         endpoint = f"/api/v1/sessions/{sid}/workflow-inputs/speech-optimization"
-        values = {"mode": "document", "expected_outcome_revision": 0, "expected_text_settings_revision": 0,
-            "annotation_mode": "speakers", "annotation_only": True}
+        values = {
+            "mode": "document",
+            "expected_outcome_revision": 0,
+            "expected_text_settings_revision": 0,
+            "annotation_mode": "speakers",
+            "annotation_only": True,
+        }
         headers = {"X-CSRF-Token": self.csrf, "Idempotency-Key": "speech-config-http-1"}
         invalid = self.client.post(endpoint, json={**values, "mode": "inline"}, headers=headers)
         self.assertEqual(422, invalid.status_code, invalid.get_json())
@@ -1040,19 +1141,34 @@ class WorkflowInputTests(unittest.TestCase):
         prepared = self._text_artifact(sid, "prepared_text")
         manifest = get_workflow_inputs(self.services, sid)
         before = self._speech_snapshot(sid)
-        self.services["paths"].managed_path(prepared.relative_path).write_text("Changed", encoding="utf-8")
+        self.services["paths"].managed_path(prepared.relative_path).write_text(
+            "Changed", encoding="utf-8"
+        )
         with self.assertRaisesRegex(ValueError, "recorded content hash"):
-            select_workflow_input(self.services, sid, "generation", "prepared_text", prepared.id,
-                expected_outcome_revision=manifest["outcome_revision"], expected_text_settings_revision=manifest["text_settings_revision"],
-                expected_selection_revision=self._expected_selection_revision(sid, "prepare_text"))
+            select_workflow_input(
+                self.services,
+                sid,
+                "generation",
+                "prepared_text",
+                prepared.id,
+                expected_outcome_revision=manifest["outcome_revision"],
+                expected_text_settings_revision=manifest["text_settings_revision"],
+                expected_selection_revision=self._expected_selection_revision(sid, "prepare_text"),
+            )
         self.assertEqual(before, self._speech_snapshot(sid))
 
     def test_disabled_consumers_do_not_add_input_blockers(self):
         sid = self._session()
-        self.services["outcome_plans"].update(sid, 0, {
-            "workflow_kind": "voiceover", "transformations": {"translate": False, "generate_audio": False},
-            "deliverables": {}, "inputs": {"translation": "source", "generation": "source"},
-        })
+        self.services["outcome_plans"].update(
+            sid,
+            0,
+            {
+                "workflow_kind": "voiceover",
+                "transformations": {"translate": False, "generate_audio": False},
+                "deliverables": {},
+                "inputs": {"translation": "source", "generation": "source"},
+            },
+        )
         manifest = get_workflow_inputs(self.services, sid)
         self.assertTrue(manifest["consumers"]["translation"]["blocking_reasons"])
         self.assertTrue(manifest["consumers"]["generation"]["blocking_reasons"])
@@ -1062,14 +1178,19 @@ class WorkflowInputTests(unittest.TestCase):
         sid = self._session("audiobook")
         prepared = self._text_artifact(sid, "prepared_text")
         body = {
-            "consumer": "generation", "role": "prepared_text", "artifact_id": prepared.id,
-            "expected_outcome_revision": 0, "expected_text_settings_revision": 0,
+            "consumer": "generation",
+            "role": "prepared_text",
+            "artifact_id": prepared.id,
+            "expected_outcome_revision": 0,
+            "expected_text_settings_revision": 0,
             "expected_selection_revision": self._expected_selection_revision(sid, "prepare_text"),
         }
         endpoint = f"/api/v1/sessions/{sid}/workflow-inputs"
         headers = {"X-CSRF-Token": self.csrf, "Idempotency-Key": "audiobook-input-http-1"}
         before = self._speech_snapshot(sid)
-        stale = self.client.put(endpoint, json={**body, "expected_text_settings_revision": 99}, headers=headers)
+        stale = self.client.put(
+            endpoint, json={**body, "expected_text_settings_revision": 99}, headers=headers
+        )
         self.assertEqual(409, stale.status_code, stale.get_json())
         self.assertEqual(before, self._speech_snapshot(sid))
         response = self.client.put(endpoint, json=body, headers=headers)
@@ -1082,17 +1203,23 @@ class WorkflowInputTests(unittest.TestCase):
         self.assertEqual(response.get_json(), replay.get_json())
         self.assertEqual(stable, self._speech_snapshot(sid))
 
-
     def test_http_input_selection_replays_atomically_and_rejects_stale_fences(self):
         session_id = self._session()
         source = self._upload(session_id)
         endpoint = f"/api/v1/sessions/{session_id}/workflow-inputs"
         manifest = self.client.get(endpoint).get_json()
         before = self._snapshot(session_id)
-        body = {"consumer": "generation", "role": "source", "artifact_id": source.id,
-                "expected_outcome_revision": manifest["outcome_revision"], "expected_selection_revision": 0}
+        body = {
+            "consumer": "generation",
+            "role": "source",
+            "artifact_id": source.id,
+            "expected_outcome_revision": manifest["outcome_revision"],
+            "expected_selection_revision": 0,
+        }
         headers = {"X-CSRF-Token": self.csrf, "Idempotency-Key": "input-http-select-1"}
-        stale = self.client.put(endpoint, json={**body, "expected_outcome_revision": 99}, headers=headers)
+        stale = self.client.put(
+            endpoint, json={**body, "expected_outcome_revision": 99}, headers=headers
+        )
         self.assertEqual(409, stale.status_code, stale.get_json())
         self.assertEqual(before, self._snapshot(session_id))
         selected = self.client.put(endpoint, json=body, headers=headers)
@@ -1103,8 +1230,9 @@ class WorkflowInputTests(unittest.TestCase):
         self.assertEqual("true", replay.headers["Idempotency-Replayed"])
         self.assertEqual(selected.get_json(), replay.get_json())
         self.assertEqual(snapshot, self._snapshot(session_id))
-        fresh = self.client.put(endpoint, json=body,
-                headers={**headers, "Idempotency-Key": "input-http-select-2"})
+        fresh = self.client.put(
+            endpoint, json=body, headers={**headers, "Idempotency-Key": "input-http-select-2"}
+        )
         self.assertEqual(409, fresh.status_code, fresh.get_json())
         self.assertEqual(snapshot, self._snapshot(session_id))
 

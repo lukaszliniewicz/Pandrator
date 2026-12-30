@@ -8,15 +8,18 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from ..accounts.credential_resources import credential_project_clause
 from ..accounts.execution_actor import UserActor
-from ..models import Artifact, SessionRecord, SoundItem, SoundVariant, Workspace
+from ..db.models import Artifact, SessionRecord, SoundItem, SoundVariant, Workspace
 from ..projects.models import Project
-from ..sound_project_models import ProjectSoundCue, ProjectSoundPlan
+from ..sounds.sound_project_models import ProjectSoundCue, ProjectSoundPlan
 from .contracts import ProjectAction
 from .project_visibility import project_ids_for_user
 
 
 def current_sound_dependency_clause(
-    actor: UserActor, *, project_id: str | None = None, session_id: str | None = None,
+    actor: UserActor,
+    *,
+    project_id: str | None = None,
+    session_id: str | None = None,
 ) -> ColumnElement[bool]:
     """Require current project and credential authority; caller proves actor lifetime."""
     latest_plan = aliased(ProjectSoundPlan)
@@ -27,9 +30,9 @@ def current_sound_dependency_clause(
         .correlate(SessionRecord)
         .scalar_subquery()
     )
-    readable_projects = project_ids_for_user(
-        actor.user_id, action=ProjectAction.READ
-    ).where(credential_project_clause(actor))
+    readable_projects = project_ids_for_user(actor.user_id, action=ProjectAction.READ).where(
+        credential_project_clause(actor)
+    )
     if project_id is not None:
         readable_projects = readable_projects.where(Project.id == project_id)
     return and_(

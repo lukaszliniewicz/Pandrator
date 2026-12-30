@@ -5,10 +5,10 @@ import threading
 import pytest
 from sqlalchemy import select
 
-from pandrator.web.export_contract import normalize_export_mode
-from pandrator.web.models import Artifact, AudioTake, GenerationRun, GenerationSegment
-from pandrator.web.workflow_handlers import WorkflowHandlers
-from pandrator.web.workflows import WorkflowService
+from pandrator.web.db.models import Artifact, AudioTake, GenerationRun, GenerationSegment
+from pandrator.web.subtitles.export_contract import normalize_export_mode
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
+from pandrator.web.workflow.workflows import WorkflowService
 from tests import test_web_audio_assembly as fixtures
 
 
@@ -59,7 +59,7 @@ def test_legacy_matching_wav_is_reassembled_once_then_reused(case):
     handler = WorkflowHandlers(state.database, state.paths)
 
     def assemble():
-        return handler._ensure_export_generation_assembly(
+        return handler.delivery.ensure_assembly(
             session_id=state.record.id,
             generation_run_id=run_id,
             resolved_settings_snapshot=snapshot,

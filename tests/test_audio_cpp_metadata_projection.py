@@ -17,9 +17,7 @@ from pandrator_manager.components.audiocpp import MODEL_PACKAGES
 from pandrator_manager.components.catalog import _audio_cpp_models
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
-PROJECTION_PATH = (
-    REPOSITORY_ROOT / "pandrator_manager" / "audio_cpp_model_metadata.json"
-)
+PROJECTION_PATH = REPOSITORY_ROOT / "pandrator_manager" / "audio_cpp_model_metadata.json"
 
 
 def _projection() -> dict:
@@ -55,8 +53,7 @@ def test_manager_projects_canonical_metadata_for_every_installable_model():
     models = {model.id: model for model in _audio_cpp_models()}
 
     assert set(models) == {
-        model_id for model_id, package in MODEL_PACKAGES.items()
-        if package.role == "model"
+        model_id for model_id, package in MODEL_PACKAGES.items() if package.role == "model"
     }
     for model_id, model in models.items():
         canonical = projection["models"][model_id]
@@ -75,20 +72,14 @@ def test_runtime_capabilities_distinguish_qwen_variants():
 
     assert base["voice_mode"] == "cloning"
     assert {"voice_cloning"} <= set(base["capabilities"])
-    assert not {"prebuilt_voices", "instructions", "emotion_control"} & set(
-        base["capabilities"]
-    )
+    assert not {"prebuilt_voices", "instructions", "emotion_control"} & set(base["capabilities"])
 
     assert custom["voice_mode"] == "prebuilt"
-    assert {"prebuilt_voices", "instructions", "emotion_control"} <= set(
-        custom["capabilities"]
-    )
+    assert {"prebuilt_voices", "instructions", "emotion_control"} <= set(custom["capabilities"])
     assert not {"voice_cloning", "voice_design"} & set(custom["capabilities"])
 
     assert design["voice_mode"] == "design"
-    assert {"voice_design", "instructions", "emotion_control"} <= set(
-        design["capabilities"]
-    )
+    assert {"voice_design", "instructions", "emotion_control"} <= set(design["capabilities"])
     assert not {"voice_cloning", "prebuilt_voices"} & set(design["capabilities"])
 
 
@@ -193,9 +184,7 @@ def test_audio_cpp_projection_exposes_profile_scope_context_and_safe_notes():
             backend_version=inventory()["runtime_version"],
         )
         features = model["pandrator_features"]
-        assert features["instruction_scope"] == (
-            ", ".join(profile["instruction_scope"]) or "none"
-        )
+        assert features["instruction_scope"] == (", ".join(profile["instruction_scope"]) or "none")
         assert features["semantic_context"] == profile["semantic_context"]
         assert isinstance(features["capability_notes"], list)
         assert all(isinstance(note, str) for note in features["capability_notes"])
@@ -215,6 +204,4 @@ def test_emotions_alias_matches_canonical_emotion_control_filter():
     alias = catalogue_page(capability="emotions", limit=100)
 
     assert alias["total"] == canonical["total"]
-    assert [item["id"] for item in alias["items"]] == [
-        item["id"] for item in canonical["items"]
-    ]
+    assert [item["id"] for item in alias["items"]] == [item["id"] for item in canonical["items"]]

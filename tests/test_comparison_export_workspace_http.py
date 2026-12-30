@@ -14,20 +14,20 @@ import pytest
 from flask import Request
 from sqlalchemy import func, select, text
 
-from pandrator.web import comparison_export_render, comparison_export_routes
-from pandrator.web import models as m
+from pandrator.logic.media.audio_assembly import assemble_audio_plan
 from pandrator.web.accounts.execution_actor import (
     HostActor,
     UserActor,
     current_execution_actor,
     execution_actor_scope,
 )
-from pandrator.web.audio_assembly import assemble_audio_plan
-from pandrator.web.job_execution import current_job_lease
-from pandrator.web.jobs import Worker
+from pandrator.web.db import models as m
+from pandrator.web.db.job_execution import current_job_lease
+from pandrator.web.exports import comparison_export_render, comparison_export_routes
+from pandrator.web.jobs.jobs import Worker
 from pandrator.web.openapi import build_openapi_document
 from pandrator.web.projects.models import ProjectMembership
-from pandrator.web.settings_policy import stable_hash
+from pandrator.web.settings.settings_policy import stable_hash
 from pandrator_mcp.clients.application import ApplicationClient
 from pandrator_mcp.context import McpRuntime
 from pandrator_mcp.errors import PandratorMcpError

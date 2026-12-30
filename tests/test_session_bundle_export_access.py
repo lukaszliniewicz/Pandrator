@@ -16,8 +16,6 @@ import pytest
 from sqlalchemy import event, func, select
 from sqlalchemy.orm import Session
 
-from pandrator.web import bundles
-from pandrator.web import models as m
 from pandrator.web.access.contracts import AccessDenied
 from pandrator.web.access.session_bundle_policy import (
     BundleExportInput,
@@ -30,7 +28,9 @@ from pandrator.web.accounts.resource_grant_models import (
     ApiTokenProjectGrant,
     ApiTokenWorkspaceGrant,
 )
-from pandrator.web.workflow_handlers import WorkflowHandlers
+from pandrator.web.db import models as m
+from pandrator.web.sessions import bundle_jobs, bundles
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_provider_workspace_access import no_network as no_network  # noqa: F401
 from tests.test_source_library_workspace_http import library as library  # noqa: F401
@@ -99,7 +99,7 @@ def test_none_policy_and_legacy_handler_keep_injected_ports(library, monkeypatch
         "artifacts": 0,
         "version": 1,
     }
-    monkeypatch.setattr(bundles, "SessionBundleService", Mock(return_value=native))
+    monkeypatch.setattr(bundle_jobs, "SessionBundleService", Mock(return_value=native))
     register = Mock(return_value=SimpleNamespace(id="registered-bundle"))
     record = Mock(return_value=SimpleNamespace(storage_key="legacy-key"))
     directory = Mock(return_value=f.services.paths.root)
@@ -108,7 +108,7 @@ def test_none_policy_and_legacy_handler_keep_injected_ports(library, monkeypatch
         paths=f.services.paths,
         artifacts=SimpleNamespace(register=register),
         _session_record=record,
-        _session_dir=directory,
+        files=SimpleNamespace(session_dir=directory),
     )
     cancel = threading.Event()
     with execution_actor_scope(None):

@@ -13,11 +13,9 @@ import pytest
 from sqlalchemy import func, select
 
 from pandrator.web.api import create_app
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database, upgrade_database
-from pandrator.web.generation_topology import GenerationTopologyService
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database, upgrade_database
+from pandrator.web.db.models import (
     Artifact,
     AudioTake,
     GenerationPlan,
@@ -26,10 +24,12 @@ from pandrator.web.models import (
     SessionRecord,
     SoundVariant,
 )
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.plans.generation_topology import GenerationTopologyService
 from pandrator.web.projects.identity import create_session_project, initial_personal_workspace
-from pandrator.web.sound_project_models import ProjectSoundCue, ProjectSoundPlan
-from pandrator.web.sound_project_revisions import clone_sound_plan, rebase_sound_plan
-from pandrator.web.sound_project_service import ProjectSoundService
+from pandrator.web.sounds.sound_project_models import ProjectSoundCue, ProjectSoundPlan
+from pandrator.web.sounds.sound_project_revisions import clone_sound_plan, rebase_sound_plan
+from pandrator.web.sounds.sound_project_service import ProjectSoundService
 
 
 @pytest.fixture
@@ -41,7 +41,10 @@ def topology_case(tmp_path: Path):
         create_session_project(session, record)
         artifact = Artifact(
             workspace_id=initial_personal_workspace(session).id,
-            kind="audio", role="sound.original", relative_path="sound.wav", content_hash="test-sound"
+            kind="audio",
+            role="sound.original",
+            relative_path="sound.wav",
+            content_hash="test-sound",
         )
         session.add(artifact)
         session.flush()
@@ -56,9 +59,7 @@ def topology_case(tmp_path: Path):
         session.flush()
         session_id, variant_id = record.id, variant.id
     paths = SimpleNamespace(managed_path=lambda relative: tmp_path / relative)
-    service = ProjectSoundService(
-        database, cast(ArtifactService, SimpleNamespace(paths=paths))
-    )
+    service = ProjectSoundService(database, cast(ArtifactService, SimpleNamespace(paths=paths)))
     topology = GenerationTopologyService(database, JobQueue(database))
     try:
         yield database, service, topology, session_id, variant_id
@@ -99,10 +100,7 @@ def _add_cues(database, service, session_id, variant_id, anchors):
 
 
 def _cues(service, session_id):
-    return {
-        row["logical_id"]: row
-        for row in service.get_plan(session_id)["cues"]["items"]
-    }
+    return {row["logical_id"]: row for row in service.get_plan(session_id)["cues"]["items"]}
 
 
 def _count(session, model, session_id):
@@ -152,13 +150,21 @@ def test_fresh_speech_plan_preserves_sound_pins_as_pending(topology_case):
         session_id, source_revision_id=None, segments=[{"text": "Original wording."}]
     )
     with database.session() as session:
-        segment_id = session.scalar(select(GenerationSegment.id).where(
-            GenerationSegment.plan_revision_id == created["active_revision_id"]
-        ))
-    receipts = _add_cues(database, service, session_id, variant_id, [
-        {"kind": "after_segment", "segment_id": segment_id},
-        {"kind": "source_time", "time_seconds": 1.25},
-    ])
+        segment_id = session.scalar(
+            select(GenerationSegment.id).where(
+                GenerationSegment.plan_revision_id == created["active_revision_id"]
+            )
+        )
+    receipts = _add_cues(
+        database,
+        service,
+        session_id,
+        variant_id,
+        [
+            {"kind": "after_segment", "segment_id": segment_id},
+            {"kind": "source_time", "time_seconds": 1.25},
+        ],
+    )
     replacement = topology.create_plan(
         session_id, source_revision_id=None, segments=[{"text": "Replacement wording."}]
     )
@@ -176,10 +182,13 @@ def test_empty_sound_plan_follows_a_fresh_speech_revision(topology_case):
         session_id, source_revision_id=None, segments=[{"text": "Original wording."}]
     )
     with database.immediate_session() as session:
-        session.add(ProjectSoundPlan(
-            session_id=session_id, revision=1,
-            speech_plan_revision_id=created["active_revision_id"],
-        ))
+        session.add(
+            ProjectSoundPlan(
+                session_id=session_id,
+                revision=1,
+                speech_plan_revision_id=created["active_revision_id"],
+            )
+        )
     replacement = topology.create_plan(
         session_id, source_revision_id=None, segments=[{"text": "Replacement wording."}]
     )
@@ -273,12 +282,15 @@ def test_split_rebases_exact_outer_edges_and_untouched_segments(topology_case):
         assert preserved_take.settings_hash == "tts-identity"
         assert session.scalar(select(func.count()).select_from(AudioTake)) == 1
         assert _count(session, ProjectSoundPlan, session_id) == before_count + 1
-        assert session.scalar(
-            select(ProjectSoundPlan.revision).where(
-                ProjectSoundPlan.session_id == session_id,
-                ProjectSoundPlan.revision == 1,
+        assert (
+            session.scalar(
+                select(ProjectSoundPlan.revision).where(
+                    ProjectSoundPlan.session_id == session_id,
+                    ProjectSoundPlan.revision == 1,
+                )
             )
-        ) == 1
+            == 1
+        )
 
 
 def test_merge_maps_external_edges_and_leaves_internal_edges_pending(topology_case):
@@ -398,7 +410,7 @@ def test_topology_hook_failure_rolls_back_speech_and_sound_versions(topology_cas
         variant_id,
         [{"kind": "before_segment", "segment_id": source_id}],
     )
-    import pandrator.web.sound_project_revisions as revisions
+    import pandrator.web.sounds.sound_project_revisions as revisions
 
     original = revisions.rebase_sound_plan
 
@@ -422,17 +434,23 @@ def test_topology_hook_failure_rolls_back_speech_and_sound_versions(topology_cas
             )
             == created["active_revision_id"]
         )
-        assert session.scalar(
-            select(func.count(GenerationPlanRevision.id))
-            .join(GenerationPlan, GenerationPlan.id == GenerationPlanRevision.plan_id)
-            .where(GenerationPlan.session_id == session_id)
-        ) == 1
+        assert (
+            session.scalar(
+                select(func.count(GenerationPlanRevision.id))
+                .join(GenerationPlan, GenerationPlan.id == GenerationPlanRevision.plan_id)
+                .where(GenerationPlan.session_id == session_id)
+            )
+            == 1
+        )
         assert _count(session, ProjectSoundPlan, session_id) == 1
-        assert session.scalar(
-            select(func.count(ProjectSoundCue.id))
-            .join(ProjectSoundPlan, ProjectSoundPlan.id == ProjectSoundCue.plan_id)
-            .where(ProjectSoundPlan.session_id == session_id)
-        ) == 1
+        assert (
+            session.scalar(
+                select(func.count(ProjectSoundCue.id))
+                .join(ProjectSoundPlan, ProjectSoundPlan.id == ProjectSoundCue.plan_id)
+                .where(ProjectSoundPlan.session_id == session_id)
+            )
+            == 1
+        )
 
 
 @pytest.fixture
@@ -478,7 +496,7 @@ def _fork_source(services):
         parent_ids=[upload.id],
         metadata={"language": "en"},
     )
-    services["workflow_handlers"]._store_srt_document(
+    services["workflow_handlers"].subtitles.store_srt_document(
         record.id,
         checkpoint,
         "correction",
@@ -492,9 +510,7 @@ def _fork_source(services):
         output.setsampwidth(2)
         output.setframerate(8000)
         output.writeframes(b"\x00\x00" * 800)
-    sound_artifact = services["artifacts"].register(
-        sound_path, kind="audio", role="sound.original"
-    )
+    sound_artifact = services["artifacts"].register(sound_path, kind="audio", role="sound.original")
     with services["database"].immediate_session() as session:
         variant = SoundVariant(
             workspace_id=sound_artifact.workspace_id,
@@ -574,16 +590,24 @@ def test_fork_clones_sound_pins_and_rolls_back_failed_clone(fork_case, monkeypat
     assert word["anchor"]["origin_session_id"] == source_id
     assert timed["placement_status"] == "ready"
     with database.session() as session:
-        assert session.scalar(
-            select(func.count()).select_from(Artifact).where(Artifact.id == artifact_id)
-        ) == 1
+        assert (
+            session.scalar(
+                select(func.count()).select_from(Artifact).where(Artifact.id == artifact_id)
+            )
+            == 1
+        )
         assert session.scalar(select(func.count()).select_from(SoundVariant)) == 1
-        assert session.scalar(select(func.count()).select_from(ProjectSoundPlan).where(
-            ProjectSoundPlan.session_id == target_id
-        )) == 1
+        assert (
+            session.scalar(
+                select(func.count())
+                .select_from(ProjectSoundPlan)
+                .where(ProjectSoundPlan.session_id == target_id)
+            )
+            == 1
+        )
     assert _tree_hashes(services["paths"].artifacts) == artifact_tree_before
 
-    import pandrator.web.sound_project_revisions as revisions
+    import pandrator.web.sounds.sound_project_revisions as revisions
 
     original = revisions.clone_sound_plan
 
@@ -606,7 +630,5 @@ def test_fork_clones_sound_pins_and_rolls_back_failed_clone(fork_case, monkeypat
     assert _tree_hashes(services["paths"].sessions) == session_tree_before
     assert _tree_hashes(services["paths"].artifacts) == artifacts_before
     with database.session() as session:
-        assert session.scalar(
-            select(func.count()).select_from(ProjectSoundPlan)
-        ) == 3
+        assert session.scalar(select(func.count()).select_from(ProjectSoundPlan)) == 3
         assert session.scalar(select(func.count()).select_from(SoundVariant)) == 1

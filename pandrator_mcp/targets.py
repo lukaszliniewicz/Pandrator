@@ -85,16 +85,13 @@ def merge_identity_pin(
     if (
         stored.canonical_application_origin
         and observed.canonical_application_origin
-        and observed.canonical_application_origin
-        != stored.canonical_application_origin
+        and observed.canonical_application_origin != stored.canonical_application_origin
     ):
         raise PandratorMcpError(
             "target_identity_mismatch",
             "The Pandrator canonical public origin has changed.",
         )
-    if stored.manager_instance_id and (
-        observed.manager_instance_id != stored.manager_instance_id
-    ):
+    if stored.manager_instance_id and (observed.manager_instance_id != stored.manager_instance_id):
         raise PandratorMcpError(
             "target_identity_mismatch",
             "The linked Pandrator Manager instance has changed.",
@@ -102,12 +99,9 @@ def merge_identity_pin(
     return TargetIdentityExpectation(
         application_instance_id=stored.application_instance_id,
         canonical_application_origin=(
-            observed.canonical_application_origin
-            or stored.canonical_application_origin
+            observed.canonical_application_origin or stored.canonical_application_origin
         ),
-        manager_instance_id=(
-            stored.manager_instance_id or observed.manager_instance_id
-        ),
+        manager_instance_id=(stored.manager_instance_id or observed.manager_instance_id),
     )
 
 
@@ -390,25 +384,7 @@ class TargetRegistry:
         network_policy: NetworkPolicy | None = None,
         local_discovery: LocalDiscovery | None = None,
     ) -> "TargetRegistry":
-        try:
-            payload = json.loads(Path(path).read_text(encoding="utf-8"))
-        except FileNotFoundError as error:
-            raise TargetResolutionError(
-                "The Pandrator MCP target configuration does not exist."
-            ) from error
-        except (OSError, ValueError, json.JSONDecodeError) as error:
-            raise TargetResolutionError(
-                "The Pandrator MCP target configuration is invalid."
-            ) from error
-        values = payload.get("targets") if isinstance(payload, dict) else None
-        if not isinstance(values, list):
-            raise TargetResolutionError("The target configuration must contain a targets list.")
-        try:
-            profiles = tuple(TargetProfile.model_validate(value) for value in values)
-        except (TypeError, ValueError) as error:
-            raise TargetResolutionError(
-                "One or more Pandrator MCP target profiles are invalid."
-            ) from error
+        profiles = TargetStore(path).load(missing_ok=False)
         return cls(
             profiles,
             network_policy=network_policy,
@@ -573,6 +549,30 @@ class TargetStore:
         self.save(profiles.values())
         return removed
 
+    def _update(
+        self,
+        name: str,
+        change: Callable[[TargetProfile], dict[str, object]],
+        *,
+        validation_mode: Literal["json", "python"] = "python",
+    ) -> TargetProfile:
+        profiles = {item.name: item for item in self.load(missing_ok=False)}
+        try:
+            current = profiles[name]
+        except KeyError as error:
+            raise TargetResolutionError(
+                "The selected Pandrator MCP target does not exist.",
+                details={"target": name},
+            ) from error
+        # model_copy deliberately skips validation; round-trip through the
+        # model so updated fields keep their enforced invariants.
+        updated = TargetProfile.model_validate(
+            current.model_copy(update=change(current)).model_dump(mode=validation_mode)
+        )
+        profiles[name] = updated
+        self.save(profiles.values())
+        return updated
+
     def configure_local_paths(
         self,
         name: str,
@@ -580,44 +580,24 @@ class TargetStore:
         source_roots: tuple[LocalSourceRoot, ...] | None = None,
         output_root: str | None | object = ...,
     ) -> TargetProfile:
-        profiles = {item.name: item for item in self.load(missing_ok=False)}
-        try:
-            current = profiles[name]
-        except KeyError as error:
-            raise TargetResolutionError(
-                "The selected Pandrator MCP target does not exist.",
-                details={"target": name},
-            ) from error
-        changes: dict[str, object] = {}
-        if source_roots is not None:
-            changes["local_source_roots"] = source_roots
-        if output_root is not ...:
-            changes["local_output_root"] = output_root
-        updated = current.model_copy(update=changes)
-        # model_copy deliberately skips validation; round-trip through the
-        # model because these paths form a security boundary.
-        updated = TargetProfile.model_validate(updated.model_dump(mode="json"))
-        profiles[name] = updated
-        self.save(profiles.values())
-        return updated
+        def change(current: TargetProfile) -> dict[str, object]:
+            changes: dict[str, object] = {}
+            if source_roots is not None:
+                changes["local_source_roots"] = source_roots
+            if output_root is not ...:
+                changes["local_output_root"] = output_root
+            return changes
+
+        # These paths form a security boundary, so nested values must be
+        # revalidated as JSON dicts rather than passed through as model objects.
+        return self._update(name, change, validation_mode="json")
 
     def update_identity(
         self,
         name: str,
         identity: TargetIdentityExpectation,
     ) -> TargetProfile:
-        profiles = {item.name: item for item in self.load(missing_ok=False)}
-        try:
-            current = profiles[name]
-        except KeyError as error:
-            raise TargetResolutionError(
-                "The selected Pandrator MCP target does not exist.",
-                details={"target": name},
-            ) from error
-        updated = current.model_copy(update={"expected_identity": identity})
-        profiles[name] = updated
-        self.save(profiles.values())
-        return updated
+        return self._update(name, lambda current: {"expected_identity": identity})
 
     def configure_manager_recovery(
         self,
@@ -630,22 +610,14 @@ class TargetStore:
     ) -> TargetProfile:
         """Add an unenrolled recovery endpoint without replacing the target."""
 
-        profiles = {item.name: item for item in self.load(missing_ok=False)}
-        try:
-            current = profiles[name]
-        except KeyError as error:
-            raise TargetResolutionError(
-                "The selected Pandrator MCP target does not exist.",
-                details={"target": name},
-            ) from error
-        if current.manager_recovery_credential is not None:
-            raise ValueError(
-                "This target already has an enrolled Manager recovery "
-                "credential. Revoke it before changing recovery identity."
-            )
-        identity = current.expected_identity.model_copy(update={"manager_instance_id": None})
-        updated = current.model_copy(
-            update={
+        def change(current: TargetProfile) -> dict[str, object]:
+            if current.manager_recovery_credential is not None:
+                raise ValueError(
+                    "This target already has an enrolled Manager recovery "
+                    "credential. Revoke it before changing recovery identity."
+                )
+            identity = current.expected_identity.model_copy(update={"manager_instance_id": None})
+            return {
                 "manager_recovery_origin": origin,
                 "manager_automation_client_id": str(
                     client_id
@@ -659,10 +631,8 @@ class TargetStore:
                 "manager_credential_expires_at": None,
                 "expected_identity": identity,
             }
-        )
-        profiles[name] = TargetProfile.model_validate(updated.model_dump(mode="python"))
-        self.save(profiles.values())
-        return profiles[name]
+
+        return self._update(name, change)
 
     def update_enrollment(
         self,
@@ -677,27 +647,17 @@ class TargetStore:
     ) -> TargetProfile:
         """Atomically persist only non-secret enrollment metadata."""
 
-        profiles = {item.name: item for item in self.load(missing_ok=False)}
-        try:
-            current = profiles[name]
-        except KeyError as error:
-            raise TargetResolutionError(
-                "The selected Pandrator MCP target does not exist.",
-                details={"target": name},
-            ) from error
-        updated = current.model_copy(
-            update={
+        return self._update(
+            name,
+            lambda current: {
                 "expected_identity": identity,
                 "application_credential": application_credential,
                 "automation_client_id": automation_client_id,
                 "requested_application_scopes": requested_scopes,
                 "enrolled_subject": enrolled_subject,
                 "credential_expires_at": credential_expires_at,
-            }
+            },
         )
-        profiles[name] = TargetProfile.model_validate(updated.model_dump(mode="python"))
-        self.save(profiles.values())
-        return profiles[name]
 
     def update_manager_enrollment(
         self,
@@ -712,27 +672,17 @@ class TargetStore:
     ) -> TargetProfile:
         """Persist recovery enrollment metadata without its credential value."""
 
-        profiles = {item.name: item for item in self.load(missing_ok=False)}
-        try:
-            current = profiles[name]
-        except KeyError as error:
-            raise TargetResolutionError(
-                "The selected Pandrator MCP target does not exist.",
-                details={"target": name},
-            ) from error
-        updated = current.model_copy(
-            update={
+        return self._update(
+            name,
+            lambda current: {
                 "expected_identity": identity,
-                "manager_recovery_credential": (manager_recovery_credential),
+                "manager_recovery_credential": manager_recovery_credential,
                 "manager_automation_client_id": automation_client_id,
                 "manager_requested_scopes": requested_scopes,
                 "manager_enrolled_subject": enrolled_subject,
-                "manager_credential_expires_at": (credential_expires_at),
-            }
+                "manager_credential_expires_at": credential_expires_at,
+            },
         )
-        profiles[name] = TargetProfile.model_validate(updated.model_dump(mode="python"))
-        self.save(profiles.values())
-        return profiles[name]
 
     def clear_enrollment(
         self,
@@ -742,14 +692,7 @@ class TargetStore:
     ) -> TargetProfile:
         """Forget one local credential handle without changing target trust."""
 
-        profiles = {item.name: item for item in self.load(missing_ok=False)}
-        try:
-            current = profiles[name]
-        except KeyError as error:
-            raise TargetResolutionError(
-                "The selected Pandrator MCP target does not exist.",
-                details={"target": name},
-            ) from error
+        changes: dict[str, object]
         if audience == "application":
             changes = {
                 "application_credential": None,
@@ -762,7 +705,4 @@ class TargetStore:
                 "manager_enrolled_subject": None,
                 "manager_credential_expires_at": None,
             }
-        updated = current.model_copy(update=changes)
-        profiles[name] = TargetProfile.model_validate(updated.model_dump(mode="python"))
-        self.save(profiles.values())
-        return profiles[name]
+        return self._update(name, lambda current: changes)

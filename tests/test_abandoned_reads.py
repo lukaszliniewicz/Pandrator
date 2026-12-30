@@ -23,21 +23,23 @@ import pytest
 from sqlalchemy import select
 from waitress import wasyncore
 
-from pandrator.web import abandoned_requests, api_server, generation_rendering, plan_blocks
-from pandrator.web import generation_cast_runtime as cast_runtime
-from pandrator.web import models as m
-from pandrator.web.abandoned_requests import (
+from pandrator.web import api_server
+from pandrator.web.accounts.auth import BootstrapTokenStore
+from pandrator.web.accounts.execution_actor import execution_actor_scope
+from pandrator.web.api import create_app
+from pandrator.web.api_server import REQUEST_LOOKAHEAD, ReadDisconnectChannel
+from pandrator.web.cast import generation_cast_runtime as cast_runtime
+from pandrator.web.cast import generation_rendering, plan_blocks
+from pandrator.web.db import models as m
+from pandrator.web.http import abandoned_requests
+from pandrator.web.http.abandoned_requests import (
     RequestAbandoned,
     bind_disconnect_probe,
     raise_if_abandoned,
     reset_disconnect_probe,
 )
-from pandrator.web.accounts.execution_actor import execution_actor_scope
-from pandrator.web.api import create_app
-from pandrator.web.api_server import REQUEST_LOOKAHEAD, ReadDisconnectChannel
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.generation_audio_identity import AudioIdentityContext
-from pandrator.web.generation_performance_snapshot import performance_runtime_settings
+from pandrator.web.plans.generation_audio_identity import AudioIdentityContext
+from pandrator.web.plans.generation_performance_snapshot import performance_runtime_settings
 from tests.test_audio_identity_cost import (  # noqa: F401
     _add_matching_takes,
     case,
@@ -178,14 +180,20 @@ def test_whole_plan_cast_freeze_stops_within_one_segment(varied_plan):  # noqa: 
     with ExitStack() as stack:
         stack.enter_context(execution_actor_scope(actor))
         session = stack.enter_context(plan.c.r.f.case.database.immediate_session())
-        parts = stack.enter_context(mock.patch.object(
-            generation_rendering, "build_render_parts",
-            wraps=generation_rendering.build_render_parts,
-        ))
+        parts = stack.enter_context(
+            mock.patch.object(
+                generation_rendering,
+                "build_render_parts",
+                wraps=generation_rendering.build_render_parts,
+            )
+        )
         stack.enter_context(bound(probe))
         with pytest.raises(RequestAbandoned):
             cast_runtime.freeze_cast_snapshot(
-                session, plan.revision_id, dict(plan.snapshot), settings,
+                session,
+                plan.revision_id,
+                dict(plan.snapshot),
+                settings,
             )
     assert probe.calls == stopped_after + 1
     # One render per segment frozen before the checkpoint that raised.
@@ -193,11 +201,14 @@ def test_whole_plan_cast_freeze_stops_within_one_segment(varied_plan):  # noqa: 
 
 
 @pytest.mark.parametrize(
-    "route", ["generation-segments", "generation-plan/status", "generation-plan/revisions"],
+    "route",
+    # The status and the list of versions look at no single passage any more.
+    ["generation-segments", "generation-plan/revisions/{revision_id}"],
 )
 def test_each_heavy_read_of_a_cast_plan_with_takes_answers_499(varied_plan, route):  # noqa: F811
     plan, actor = varied_plan
     _add_matching_takes(plan, actor)
+    route = route.format(revision_id=plan.revision_id)
     url = f"/api/v1/sessions/{plan.c.p.source['id']}/{route}"
     client = plan.c.r.f.users.alice
     assert client.get(url).status_code == 200
@@ -211,7 +222,7 @@ def test_each_heavy_read_of_a_cast_plan_with_takes_answers_499(varied_plan, rout
         statuses = session.scalars(
             select(m.AuditEvent.status_code).where(m.AuditEvent.path == url)
         ).all()
-    assert sorted(statuses) == [200, 499]
+    assert sorted(statuses) == [499]
     assert _unbound()
 
 
@@ -255,13 +266,15 @@ def api():
         app = create_app(data_root=root, testing=True, bootstrap_tokens=bootstrap)
         # Routes must exist before the app handles its first request.
         app.add_url_rule(
-            "/api/v1/abandoned-reads-probe", "abandoned_reads_probe", _probe_view,
+            "/api/v1/abandoned-reads-probe",
+            "abandoned_reads_probe",
+            _probe_view,
             methods=["GET", "POST"],
         )
         client = app.test_client()
-        csrf = client.post(
-            "/api/v1/auth/bootstrap", json={"token": bootstrap.issue()}
-        ).get_json()["csrf_token"]
+        csrf = client.post("/api/v1/auth/bootstrap", json={"token": bootstrap.issue()}).get_json()[
+            "csrf_token"
+        ]
         services = app.extensions["pandrator"]
         try:
             yield app, client, {"X-CSRF-Token": csrf}, services
@@ -286,13 +299,16 @@ def _clear_seen():
 
 def _heavy_session(client, headers, services) -> str:
     created = client.post(
-        "/api/v1/sessions", json={"name": "Abandoned reads", "workflow_kind": "audiobook"},
+        "/api/v1/sessions",
+        json={"name": "Abandoned reads", "workflow_kind": "audiobook"},
         headers=headers,
     )
     assert created.status_code == 201, created.get_json()
     session_id = created.get_json()["id"]
     services["generation"].create_plan(
-        session_id, source_revision_id=None, settings={},
+        session_id,
+        source_revision_id=None,
+        settings={},
         segments=[{"text": f"Speech block number {i} with enough words."} for i in range(6)],
     )
     return session_id
@@ -301,8 +317,9 @@ def _heavy_session(client, headers, services) -> str:
 def _audit_statuses(services) -> list[tuple[int, str, str]]:
     with services["database"].session() as session:
         rows = session.execute(
-            select(m.AuditEvent.status_code, m.AuditEvent.outcome, m.AuditEvent.request_id)
-            .where(m.AuditEvent.path.like("%/generation-segments"))
+            select(m.AuditEvent.status_code, m.AuditEvent.outcome, m.AuditEvent.request_id).where(
+                m.AuditEvent.path.like("%/generation-segments")
+            )
         )
         return [(row[0], row[1], row[2]) for row in rows]
 
@@ -337,7 +354,7 @@ def test_a_connected_get_matches_the_response_without_a_probe(api):
     assert plain.status_code == probed.status_code == 200
     assert plain.get_json() == probed.get_json()
     assert probe.call_count >= 1
-    assert [status for status, _, _ in _audit_statuses(services)] == [200, 200]
+    assert _audit_statuses(services) == []
     assert _unbound()
 
 
@@ -355,7 +372,9 @@ def test_mutations_see_no_probe_even_when_the_client_is_gone(api):
     probe = mock.Mock(return_value=True)
     overrides = {"waitress.client_disconnected": probe}
     posted = client.post(
-        "/api/v1/abandoned-reads-probe", headers=headers, environ_overrides=overrides,
+        "/api/v1/abandoned-reads-probe",
+        headers=headers,
+        environ_overrides=overrides,
     )
     assert posted.status_code == 200, posted.get_json()
     assert SEEN == [None]
@@ -369,7 +388,8 @@ def test_mutations_see_no_probe_even_when_the_client_is_gone(api):
 def test_a_non_callable_environ_value_arms_nothing(api):
     _app, client, _headers, _services = api
     response = client.get(
-        "/api/v1/abandoned-reads-probe", environ_overrides={"waitress.client_disconnected": True},
+        "/api/v1/abandoned-reads-probe",
+        environ_overrides={"waitress.client_disconnected": True},
     )
     assert response.status_code == 200
     assert SEEN == [None]
@@ -543,7 +563,11 @@ def test_api_server_listeners_use_the_read_only_disconnect_channel(monkeypatch):
     monkeypatch.undo()  # Real waitress needs loopback sockets, which no_network forbids.
     socket_map: dict[int, Any] = {}
     server = api_server.create_api_server(
-        lambda environ, start_response: [], socket_map, host="127.0.0.1", port=0, threads=1,
+        lambda environ, start_response: [],
+        socket_map,
+        host="127.0.0.1",
+        port=0,
+        threads=1,
     )
     try:
         assert server.adj.channel_request_lookahead == REQUEST_LOOKAHEAD
@@ -603,7 +627,11 @@ def channel_holding(
 
         socket_map: dict[int, Any] = {}
         server = api_server.create_api_server(
-            lambda environ, start_response: [], socket_map, host="127.0.0.1", port=0, threads=1,
+            lambda environ, start_response: [],
+            socket_map,
+            host="127.0.0.1",
+            port=0,
+            threads=1,
         )
         # No task starts, so the requests stay in the channel's queue.
         server.add_task = lambda channel: None

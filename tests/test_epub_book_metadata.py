@@ -16,14 +16,15 @@ from pydub.generators import Sine
 from sqlalchemy import select
 
 from pandrator.logic.ffprobe_answer import read_ffprobe_json
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import Artifact, ArtifactEdge, GenerationSegment
-from pandrator.web.workflow_handlers import WorkflowHandlers
-from pandrator.web.workspace import GenerationService
-from pandrator.web.workspace_settings import WorkspaceSettingsService
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.models import Artifact, ArtifactEdge, GenerationSegment
+from pandrator.web.generation.generation_service import GenerationService
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
+from tests.web_test_support import assemblies_of
 
 
 def _cover_bytes(*, palette: bool = False, kind: str = "") -> bytes:
@@ -44,16 +45,23 @@ def _cover_bytes(*, palette: bool = False, kind: str = "") -> bytes:
     return buffer.getvalue()
 
 
-def _write_epub(path: Path, *, title: str, author: str, language: str, cover: bool = True, palette: bool = False, cover_bytes: bytes | None = None, cover_name: str = "images/cover.png") -> Path:
+def _write_epub(
+    path: Path,
+    *,
+    title: str,
+    author: str,
+    language: str,
+    cover: bool = True,
+    palette: bool = False,
+    cover_bytes: bytes | None = None,
+    cover_name: str = "images/cover.png",
+) -> Path:
     import zipfile
 
-    manifest = (
-        '<item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/>'
-        + (
-            f'<item id="cover" href="{cover_name}" media-type="image/png" properties="cover-image"/>'
-            if cover
-            else ""
-        )
+    manifest = '<item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/>' + (
+        f'<item id="cover" href="{cover_name}" media-type="image/png" properties="cover-image"/>'
+        if cover
+        else ""
     )
     with zipfile.ZipFile(path, "w") as archive:
         archive.writestr("mimetype", "application/epub+zip")
@@ -79,7 +87,10 @@ def _write_epub(path: Path, *, title: str, author: str, language: str, cover: bo
             "<p>The old train left the station before dawn.</p></body></html>",
         )
         if cover:
-            archive.writestr(cover_name, cover_bytes if cover_bytes is not None else _cover_bytes(palette=palette))
+            archive.writestr(
+                cover_name,
+                cover_bytes if cover_bytes is not None else _cover_bytes(palette=palette),
+            )
     return path
 
 
@@ -154,12 +165,12 @@ class TestEpubBookMetadata:
                 '<dc:creator id="i1" opf:role="ill">An Illustrator</dc:creator>'
                 "<dc:language>pl</dc:language>"
                 '<meta name="cover" content="cover-img"/></metadata>'
-                '<manifest>'
+                "<manifest>"
                 '<item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/>'
                 '<item id="cover-img" href="images/cover.jpg" media-type="image/jpeg"/>'
                 '<item id="discover" href="images/discover-more.png" media-type="image/png"/>'
                 '<item id="missing" href="images/missing.png" media-type="image/png"/>'
-                "</manifest><spine><itemref idref=\"c1\"/></spine></package>",
+                '</manifest><spine><itemref idref="c1"/></spine></package>',
             )
             archive.writestr("c1.xhtml", "<html><body><p>Opowieść o porcie.</p></body></html>")
             archive.writestr("images/cover.jpg", _cover_bytes())
@@ -174,7 +185,11 @@ class TestEpubBookMetadata:
         assert effective["cover_artifact_id"]
         with self.db.session() as session:
             cover = session.get(Artifact, effective["cover_artifact_id"])
-            assert cover.original_filename == "cover.jpg" if hasattr(cover, "original_filename") else True
+            assert (
+                cover.original_filename == "cover.jpg"
+                if hasattr(cover, "original_filename")
+                else True
+            )
 
     def test_damaged_epub_and_no_title_still_import(self, tmp_path):
         import zipfile
@@ -336,7 +351,7 @@ class TestEpubBookMetadata:
             ],
         )
         artifacts = ArtifactService(self.db, self.paths)
-        from pandrator.web.models import SessionRecord
+        from pandrator.web.db.models import SessionRecord
 
         with self.db.session() as db_session:
             storage_key = db_session.get(SessionRecord, session_id).storage_key
@@ -352,13 +367,15 @@ class TestEpubBookMetadata:
             ]
         for index, segment_id in enumerate(segment_ids):
             path = session_dir / f"take-{index}.wav"
-            Sine(440 + index * 110).to_audio_segment(duration=140).export(path, format="wav").close()
+            Sine(440 + index * 110).to_audio_segment(duration=140).export(
+                path, format="wav"
+            ).close()
             take = artifacts.register(
                 path, kind="audio", role="generation_take", session_id=session_id
             )
             with self.db.session() as db_session:
-                import pandrator.web.plan_blocks as plan_blocks
-                from pandrator.web.models import AudioTake
+                import pandrator.web.cast.plan_blocks as plan_blocks
+                from pandrator.web.db.models import AudioTake
 
                 segment = plan_blocks.block_by_id(db_session, segment_id)
                 segment.status = "completed"
@@ -373,7 +390,7 @@ class TestEpubBookMetadata:
                     )
                 )
 
-        queued = generation.create_assembly(
+        queued = assemblies_of(generation).create(
             session_id, run_override={"output": {"format": "m4b", "bitrate": "128k"}}
         )
         result = WorkflowHandlers(self.db, self.paths).assemble_generation_output(
@@ -394,7 +411,9 @@ class TestEpubBookMetadata:
         assert probed_tags.get("title") == "The Late Train"
         assert probed_tags.get("artist") == "A. Writer"
 
-    @pytest.mark.parametrize("kind,ext", [("webp", "webp"), ("gif", "gif"), ("palette", "png"), ("cmyk_jpeg", "jpg")])
+    @pytest.mark.parametrize(
+        "kind,ext", [("webp", "webp"), ("gif", "gif"), ("palette", "png"), ("cmyk_jpeg", "jpg")]
+    )
     def test_every_cover_kind_end_in_a_playable_m4b(self, tmp_path, kind, ext):
         session_id = self._session()
         epub = _write_epub(
@@ -412,10 +431,13 @@ class TestEpubBookMetadata:
         assert "covr" in tags
         probe = subprocess.run(
             ["ffprobe", "-v", "error", "-show_streams", "-of", "json", str(output_path)],
-            check=True, capture_output=True, text=True,
+            check=True,
+            capture_output=True,
+            text=True,
         )
         assert any(
-            stream.get("codec_type") == "video" and stream.get("disposition", {}).get("attached_pic") == 1
+            stream.get("codec_type") == "video"
+            and stream.get("disposition", {}).get("attached_pic") == 1
             for stream in read_ffprobe_json(probe.stdout)["streams"]
         )
 
@@ -440,7 +462,7 @@ class TestEpubBookMetadata:
     def test_legacy_epub_gains_metadata_on_cleaning_and_read_stays_bounded(self, tmp_path):
         import threading
 
-        from pandrator.web.workflow_handlers import WorkflowHandlers
+        from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 
         session_id = self._session()
         epub = _write_epub(
@@ -471,7 +493,11 @@ class TestEpubBookMetadata:
         # A book without a cover gets its title and author as well.
         plain_session = self._session()
         plain = _write_epub(
-            tmp_path / "plain.epub", title="No Cover", author="Plain Author", language="en", cover=False
+            tmp_path / "plain.epub",
+            title="No Cover",
+            author="Plain Author",
+            language="en",
+            cover=False,
         )
         plain_id = self._upload_epub(plain_session, plain)
         with self.db.immediate_session() as session:
@@ -496,7 +522,7 @@ class TestEpubBookMetadata:
         with self.db.session() as db_session:
             event.listen(db_session.bind, "before_cursor_execute", count)
             try:
-                from pandrator.web.workspace_settings import WorkspaceSettingsService
+                from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
 
                 WorkspaceSettingsService.get_in_session(db_session, session_id, "output")
             finally:
@@ -505,7 +531,7 @@ class TestEpubBookMetadata:
 
     def test_cover_is_readable_from_a_second_project_and_hidden_from_lists(self, tmp_path):
         from pandrator.web.access.assembly_input_policy import require_assembly_cover
-        from pandrator.web.models import SessionSource, SourceAsset
+        from pandrator.web.db.models import SessionSource, SourceAsset
 
         session_id = self._session()
         epub = _write_epub(
@@ -543,7 +569,7 @@ class TestEpubBookMetadata:
         with self.db.session() as db_session:
             assert require_assembly_cover(db_session, cover_id).artifact_id == cover_id
 
-        from pandrator.web.model_base import utcnow
+        from pandrator.web.db.model_base import utcnow
 
         with self.db.immediate_session() as db_session:
             source = db_session.get(Artifact, source_id)
@@ -553,7 +579,7 @@ class TestEpubBookMetadata:
             assert db_session.get(Artifact, cover_id).state == "deleted"
 
     def _assemble_m4b(self, session_id):
-        from pandrator.web.models import AudioTake, GenerationSegment, SessionRecord
+        from pandrator.web.db.models import AudioTake, GenerationSegment, SessionRecord
 
         jobs = JobQueue(self.db)
         workspace_settings = WorkspaceSettingsService(self.db)
@@ -580,12 +606,14 @@ class TestEpubBookMetadata:
         session_dir = self.paths.sessions / storage_key
         for index, segment_id in enumerate(segment_ids):
             path = session_dir / f"take-{index}.wav"
-            Sine(440 + index * 110).to_audio_segment(duration=140).export(path, format="wav").close()
+            Sine(440 + index * 110).to_audio_segment(duration=140).export(
+                path, format="wav"
+            ).close()
             take = artifacts.register(
                 path, kind="audio", role="generation_take", session_id=session_id
             )
             with self.db.session() as db_session:
-                import pandrator.web.plan_blocks as plan_blocks
+                import pandrator.web.cast.plan_blocks as plan_blocks
 
                 segment = plan_blocks.block_by_id(db_session, segment_id)
                 segment.status = "completed"
@@ -599,7 +627,7 @@ class TestEpubBookMetadata:
                         is_active=True,
                     )
                 )
-        queued = generation.create_assembly(
+        queued = assemblies_of(generation).create(
             session_id, run_override={"output": {"format": "m4b", "bitrate": "128k"}}
         )
         result = WorkflowHandlers(self.db, self.paths).assemble_generation_output(

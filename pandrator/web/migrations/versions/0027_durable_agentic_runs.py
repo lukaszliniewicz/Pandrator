@@ -16,15 +16,11 @@ depends_on = None
 
 
 def _columns(table: str) -> set[str]:
-    return {
-        str(column["name"]) for column in sa.inspect(op.get_bind()).get_columns(table)
-    }
+    return {str(column["name"]) for column in sa.inspect(op.get_bind()).get_columns(table)}
 
 
 def _indexes(table: str) -> set[str]:
-    return {
-        str(index["name"]) for index in sa.inspect(op.get_bind()).get_indexes(table)
-    }
+    return {str(index["name"]) for index in sa.inspect(op.get_bind()).get_indexes(table)}
 
 
 def _unique_constraints(table: str) -> set[str]:
@@ -48,9 +44,7 @@ def upgrade() -> None:
                 )
             )
         if "max_output_tokens" not in provider_columns:
-            batch.add_column(
-                sa.Column("max_output_tokens", sa.Integer(), nullable=True)
-            )
+            batch.add_column(sa.Column("max_output_tokens", sa.Integer(), nullable=True))
 
     run_columns = _columns("agent_runs")
     with op.batch_alter_table("agent_runs") as batch:
@@ -93,9 +87,7 @@ def upgrade() -> None:
             )
     if "uq_agent_step_unit_key" not in _unique_constraints("agent_steps"):
         with op.batch_alter_table("agent_steps") as batch:
-            batch.create_unique_constraint(
-                "uq_agent_step_unit_key", ["agent_run_id", "unit_key"]
-            )
+            batch.create_unique_constraint("uq_agent_step_unit_key", ["agent_run_id", "unit_key"])
 
     usage_columns = _columns("usage_events")
     with op.batch_alter_table("usage_events") as batch:

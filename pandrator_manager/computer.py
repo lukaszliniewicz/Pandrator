@@ -55,9 +55,7 @@ class ComputerProbe:
             if self._started is not None:
                 return
             self._started = time.monotonic()
-        threading.Thread(
-            target=self._probe, name="pandrator-manager-computer", daemon=True
-        ).start()
+        threading.Thread(target=self._probe, name="pandrator-manager-computer", daemon=True).start()
 
     def _probe(self) -> None:
         try:

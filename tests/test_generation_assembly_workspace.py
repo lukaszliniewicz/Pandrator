@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import select
 
-from pandrator.web import models as m
+from pandrator.web.db import models as m
 from tests.test_evidence_access_routes import body, headers
 from tests.test_generation_workspace_execution import (
     case as case,
@@ -99,7 +99,7 @@ def test_assembly_membership_loss_denies_before_reading_takes(assembly_case, mon
     # These are real assembler read boundaries; they must never be reached after
     # admission loses its project rights.
     monkeypatch.setattr(
-        "pandrator.web.audio_assembly.preferred_pcm_format",
+        "pandrator.logic.media.audio_assembly.preferred_pcm_format",
         lambda *_a, **_k: pytest.fail("Denied assembly read an audio take"),
     )
     assert a.g.worker.run_once()
@@ -165,7 +165,7 @@ def test_assembly_collision_and_failed_publication_preserve_prior_output(
 ):
     a = assembly_case
     collision = (
-        a.g.handlers._session_dir(a.g.source["id"])
+        a.g.handlers.files.session_dir(a.g.source["id"])
         / "assemblies"
         / f"assembly-{a.queued['id']}.wav"
     )
@@ -230,7 +230,7 @@ def test_registered_export_bridge_attributes_and_reuses_the_selected_assembly(
         published.append(value["pinned_assembly_artifact_id"])
         return {"artifact_id": published[-1]}
 
-    monkeypatch.setattr(g.handlers, "export", stop_after_assembly)
+    monkeypatch.setattr(g.handlers.delivery, "export", stop_after_assembly)
     with execution_actor_scope(actor):
         queued = g.f.services.jobs.enqueue("export.variant", payload, session_id=g.source["id"])
     assert g.worker.run_once()
@@ -314,12 +314,14 @@ def test_registered_voiceover_assembly_skips_postpublication_sound_processing(
     with g.f.case.database.snapshot_session() as session:
         assert session.get_one(m.SessionRecord, g.source["id"]).workflow_kind == "voiceover"
     monkeypatch.setattr(
-        "pandrator.web.sound_workflow_outputs.finish_sound_assembly",
+        "pandrator.web.exports.workflow_delivery.finish_sound_assembly",
         lambda *_args, **_kwargs: pytest.fail("Voiceover called the sound assembly helper"),
     )
     monkeypatch.setattr(
-        "pandrator.web.delivery_runtime.DeliveryRuntime.resolve_input",
-        lambda *_args, **_kwargs: pytest.fail("Voiceover resolved a delivery input after publication"),
+        "pandrator.web.exports.delivery_runtime.DeliveryRuntime.resolve_input",
+        lambda *_args, **_kwargs: pytest.fail(
+            "Voiceover resolved a delivery input after publication"
+        ),
     )
 
     assert g.worker.run_once()
@@ -351,12 +353,12 @@ def test_audiobook_assembly_respects_frozen_disabled_sound_setting(
     with g.f.case.database.snapshot_session() as session:
         generation_run = session.get_one(m.GenerationRun, g.marker["generation_run_id"])
         assert generation_run.status == "completed", generation_run.status
-    prepared_disabled = g.f.services.generation.prepare_assembly(
+    prepared_disabled = g.f.services.assemblies.prepare(
         g.source["id"],
         generation_run_id=g.marker["generation_run_id"],
         run_override={"output": {"format": "wav", "include_sounds": False}},
     )
-    prepared_enabled = g.f.services.generation.prepare_assembly(
+    prepared_enabled = g.f.services.assemblies.prepare(
         g.source["id"],
         generation_run_id=g.marker["generation_run_id"],
         run_override={"output": {"format": "wav", "include_sounds": True}},
@@ -370,9 +372,7 @@ def test_audiobook_assembly_respects_frozen_disabled_sound_setting(
             f"/api/v1/sessions/{g.source['id']}/output-assemblies",
             json={
                 "generation_run_id": g.marker["generation_run_id"],
-                "run_override": {
-                    "output": {"format": "wav", "include_sounds": False}
-                },
+                "run_override": {"output": {"format": "wav", "include_sounds": False}},
             },
             headers=headers(g.f.users.ah, "member-audiobook-assembly-job"),
         ),
@@ -383,11 +383,11 @@ def test_audiobook_assembly_respects_frozen_disabled_sound_setting(
         assert assembly.settings_json["include_sounds"] is False
         assert "include_sounds" not in assembly.settings_json["resolved"]["output"]
     monkeypatch.setattr(
-        "pandrator.web.sound_workflow_outputs.finish_sound_assembly",
+        "pandrator.web.exports.workflow_delivery.finish_sound_assembly",
         lambda *_args, **_kwargs: pytest.fail("Disabled sounds called the sound assembly helper"),
     )
     monkeypatch.setattr(
-        "pandrator.web.delivery_runtime.DeliveryRuntime.resolve_input",
+        "pandrator.web.exports.delivery_runtime.DeliveryRuntime.resolve_input",
         lambda *_args, **_kwargs: pytest.fail("Disabled sounds resolved a delivery input"),
     )
 

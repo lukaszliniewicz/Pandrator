@@ -1101,23 +1101,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/knowledge/{ledgerId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /** @description Replace saved knowledge under current project editing authority and revision CAS. */
-        patch: operations["updateKnowledgeLedger"];
-        trace?: never;
-    };
     "/api/v1/link-submissions/{submissionId}": {
         parameters: {
             query?: never;
@@ -2855,24 +2838,6 @@ export interface paths {
         get: operations["getGenerationSummary"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/sessions/{sessionId}/knowledge/{kind}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** @description Read saved knowledge under current project reading authority. An absent ledger returns empty content with null id and revision 0, without creating a row. */
-        get: operations["getKnowledgeLedger"];
-        put?: never;
-        /** @description Initialize an empty ledger once under current project editing authority. Repeating the same session/kind/language scope returns the existing row. */
-        post: operations["initializeKnowledgeLedger"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5953,7 +5918,7 @@ export interface components {
             api_version?: string;
             /**
              * Application Version
-             * @default 0.22.4
+             * @default 0.23.0
              */
             application_version?: string;
             /** Canonical Origin */
@@ -8109,66 +8074,6 @@ export interface components {
              * @default null
              */
             session_id?: string | null;
-        };
-        /** KnowledgeLedgerResponse */
-        KnowledgeLedgerResponse: {
-            /** Id */
-            id: string | null;
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "research" | "glossary";
-            /** Payload */
-            payload: {
-                [key: string]: unknown;
-            };
-            /** Revision */
-            revision: number;
-            /** Session Id */
-            session_id: string;
-            /** Source Language */
-            source_language: string;
-            /** Target Language */
-            target_language: string;
-            /** Updated At */
-            updated_at: string | null;
-        };
-        /** KnowledgeScope */
-        KnowledgeScope: {
-            /**
-             * Source Language
-             * @default auto
-             */
-            source_language?: string;
-            /**
-             * Target Language
-             * @default
-             */
-            target_language?: string;
-        };
-        /** KnowledgeUpdateRequest */
-        KnowledgeUpdateRequest: {
-            /** Payload */
-            payload: {
-                [key: string]: unknown;
-            };
-        };
-        /** KnowledgeUpdateResponse */
-        KnowledgeUpdateResponse: {
-            /** Id */
-            id: string;
-            /** Payload */
-            payload: {
-                [key: string]: unknown;
-            };
-            /** Revision */
-            revision: number;
-            /**
-             * Updated At
-             * Format: date-time
-             */
-            updated_at: string;
         };
         /** LeftOutPutBackRequest */
         LeftOutPutBackRequest: {
@@ -14301,7 +14206,7 @@ export interface operations {
             query?: {
                 /** @description Compact pages add project and passage labels. Summary preserves hashes and subtitle diagnostics while omitting artifact bodies and paths. */
                 view?: "full" | "compact" | "summary";
-                /** @description Exact role filter applied before limit and offset. */
+                /** @description Exact role filter applied before limit and offset. Without it, the full and summary views leave out the single recordings of passages (role generation_take). */
                 role?: string;
                 /** @description Exact kind filter applied before limit and offset. */
                 kind?: string;
@@ -14310,6 +14215,8 @@ export interface operations {
                 output_only?: boolean;
                 limit?: number;
                 offset?: number;
+                /** @description Deleted files too. */
+                include_deleted?: boolean;
             };
             header?: never;
             path?: never;
@@ -14317,7 +14224,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Artifacts */
+            /** @description Artifacts. With session_id, total counts the listed files and single_recordings those left out. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -14796,7 +14703,11 @@ export interface operations {
     };
     listAuditEvents: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Only what this person or program did. */
+                principal_subject?: string;
+                limit?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -14874,7 +14785,20 @@ export interface operations {
     };
     authorizeAutomationClient: {
         parameters: {
-            query?: never;
+            query: {
+                response_type: "code";
+                client_id: string;
+                /** @description The name shown to the person who is asked. */
+                client_name?: string;
+                redirect_uri: string;
+                /** @description The scopes asked for, with spaces between them. */
+                scope: string;
+                /** @description Given back unchanged with the answer. */
+                state: string;
+                code_challenge: string;
+                code_challenge_method: "S256";
+                expires_in_days?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -15258,7 +15182,10 @@ export interface operations {
     };
     getCapabilities: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Look again instead of using the last answer. */
+                refresh?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -15624,7 +15551,10 @@ export interface operations {
     };
     streamEvents: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Only events later than this one. */
+                after?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -15663,7 +15593,10 @@ export interface operations {
     };
     getGenerationOperation: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description With the passages still missing. */
+                include_coverage?: boolean;
+            };
             header?: never;
             path: {
                 operationId: string;
@@ -15841,7 +15774,9 @@ export interface operations {
     };
     getGenerationRunCoverage: {
         parameters: {
-            query?: never;
+            query?: {
+                audio_version_side?: "before" | "after";
+            };
             header?: never;
             path: {
                 runId: string;
@@ -15989,9 +15924,11 @@ export interface operations {
                 /** @description The speech-plan revision these edits are made through. An edit whose block is not in that revision is refused. */
                 plan_revision_id?: string;
             };
-            header?: {
+            header: {
                 /** @description Automation principals require it; browser writes may omit it. Use it for safe retries. */
                 "Idempotency-Key"?: string;
+                /** @description The current revision of the passage. */
+                "If-Match": string;
             };
             path: {
                 segmentId: string;
@@ -16016,9 +15953,11 @@ export interface operations {
     selectGenerationTake: {
         parameters: {
             query?: never;
-            header?: {
+            header: {
                 /** @description Automation principals require it; browser writes may omit it. Use it for safe retries. */
                 "Idempotency-Key"?: string;
+                /** @description The current revision of the passage. */
+                "If-Match": string;
             };
             path: {
                 segmentId: string;
@@ -16181,7 +16120,9 @@ export interface operations {
     };
     getJobLogs: {
         parameters: {
-            query?: never;
+            query?: {
+                limit?: number;
+            };
             header?: never;
             path: {
                 jobId: string;
@@ -16233,77 +16174,6 @@ export interface operations {
             };
             /** @description Warning already handled or export not awaiting a decision */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    updateKnowledgeLedger: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description Current ledger revision. */
-                "If-Match": string;
-            };
-            path: {
-                ledgerId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["KnowledgeUpdateRequest"];
-            };
-        };
-        responses: {
-            /** @description Current ledger state */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["KnowledgeUpdateResponse"];
-                };
-            };
-            /** @description Authentication required */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Current action authority required */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Session or ledger unavailable */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Current ledger revision changed */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Invalid bounded request */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Current revision required */
-            428: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -16556,7 +16426,11 @@ export interface operations {
     };
     getManagerLogs: {
         parameters: {
-            query?: never;
+            query: {
+                service_id: string;
+                /** @description How much of the end of the log. */
+                bytes?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -16831,7 +16705,10 @@ export interface operations {
     };
     getManagerUpdates: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Ask GitHub again instead of using the last answer. */
+                refresh?: "1";
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -18081,7 +17958,18 @@ export interface operations {
     };
     listPronunciations: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The workspace to work in; without it, the person's own. */
+                workspace_id?: string;
+                /** @description Also the entries of this project. */
+                session_id?: string;
+                /** @description Words to look for. */
+                q?: string;
+                language?: string;
+                status?: string;
+                scope?: string;
+                limit?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -18121,8 +18009,14 @@ export interface operations {
     };
     deletePronunciation: {
         parameters: {
-            query?: never;
-            header?: never;
+            query?: {
+                /** @description The workspace to work in; without it, the person's own. */
+                workspace_id?: string;
+            };
+            header: {
+                /** @description The current revision of the pronunciation. */
+                "If-Match": string;
+            };
             path: {
                 entryId: string;
             };
@@ -18142,7 +18036,10 @@ export interface operations {
     updatePronunciation: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description The current revision of the pronunciation. */
+                "If-Match": string;
+            };
             path: {
                 entryId: string;
             };
@@ -18265,7 +18162,10 @@ export interface operations {
                 /** @description Authorized active workspace; omitted scope uses the caller's personal workspace. */
                 workspace_id?: string;
             };
-            header?: never;
+            header: {
+                /** @description The current revision of the provider. */
+                "If-Match": string;
+            };
             path: {
                 providerId: string;
             };
@@ -18405,7 +18305,10 @@ export interface operations {
                 /** @description Authorized active workspace; omitted scope uses the caller's personal workspace. */
                 workspace_id?: string;
             };
-            header?: never;
+            header: {
+                /** @description The current revision of the model. */
+                "If-Match": string;
+            };
             path: {
                 providerId: string;
                 modelId: string;
@@ -19904,6 +19807,13 @@ export interface operations {
                 /** @description Filter sessions visible to this credential by workspace. */
                 workspace_id?: string;
                 include_trashed?: boolean;
+                /** @description Words of the title to look for. */
+                q?: string;
+                /**
+                 * @deprecated
+                 * @description The earlier name of q.
+                 */
+                query?: string;
             };
             header?: never;
             path?: never;
@@ -20029,7 +19939,9 @@ export interface operations {
     };
     listAgentRuns: {
         parameters: {
-            query?: never;
+            query?: {
+                kind?: string;
+            };
             header?: never;
             path: {
                 sessionId: string;
@@ -20457,7 +20369,9 @@ export interface operations {
     };
     listDispatchRuns: {
         parameters: {
-            query?: never;
+            query?: {
+                limit?: number;
+            };
             header?: never;
             path: {
                 sessionId: string;
@@ -21077,7 +20991,7 @@ export interface operations {
             query?: {
                 limit?: number;
                 before_revision_number?: number;
-                /** @description When true, skip audio-reuse inspection: reuse counts are null with audio_reuse_checked=false. Default full preserves the legacy payload. */
+                /** @description Accepted for older clients and ignored: the list is always short, with null reuse counts and audio_reuse_checked=false; use the single-revision detail for reuse counts. */
                 summary?: boolean;
                 /** @description Count reuse against this run's frozen settings snapshot, the same basis its segment rows use. Without it the session's current settings are the basis; reuse_basis names the one used. */
                 generation_run_id?: string;
@@ -21221,7 +21135,10 @@ export interface operations {
     };
     reviseGenerationPlanTopology: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description When full, return the whole lineage and segment ID maps; default returns changed entries only. */
+                view?: "summary" | "full";
+            };
             header: {
                 "Idempotency-Key": string;
                 "If-Match": string;
@@ -21248,7 +21165,10 @@ export interface operations {
     };
     reviseGenerationPlanTopologyBatch: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description When full, return the whole lineage and segment ID maps; default returns changed entries only. */
+                view?: "summary" | "full";
+            };
             header: {
                 "If-Match": string;
                 "Idempotency-Key": string;
@@ -21481,6 +21401,9 @@ export interface operations {
                 around_ordinal?: number;
                 source_cue_id?: string;
                 radius?: number;
+                status?: string;
+                /** @description Passages whose recording was checked with this result. */
+                verification?: string;
             };
             header?: never;
             path: {
@@ -21574,138 +21497,6 @@ export interface operations {
             };
         };
     };
-    getKnowledgeLedger: {
-        parameters: {
-            query?: {
-                source_language?: string;
-                target_language?: string;
-            };
-            header?: never;
-            path: {
-                sessionId: string;
-                kind: "research" | "glossary";
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Current ledger state */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["KnowledgeLedgerResponse"];
-                };
-            };
-            /** @description Authentication required */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Current action authority required */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Session or ledger unavailable */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Current ledger revision changed */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Invalid bounded request */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    initializeKnowledgeLedger: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                sessionId: string;
-                kind: "research" | "glossary";
-            };
-            cookie?: never;
-        };
-        requestBody?: {
-            content: {
-                "application/json": components["schemas"]["KnowledgeScope"];
-            };
-        };
-        responses: {
-            /** @description Current ledger state */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["KnowledgeLedgerResponse"];
-                };
-            };
-            /** @description Ledger initialized */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["KnowledgeLedgerResponse"];
-                };
-            };
-            /** @description Authentication required */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Current action authority required */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Session or ledger unavailable */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Current ledger revision changed */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Invalid bounded request */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
     getMediaEdit: {
         parameters: {
             query?: never;
@@ -21770,7 +21561,9 @@ export interface operations {
     };
     listMediaEditDispatchRuns: {
         parameters: {
-            query?: never;
+            query?: {
+                limit?: number;
+            };
             header?: never;
             path: {
                 sessionId: string;
@@ -22008,7 +21801,10 @@ export interface operations {
     putOutcomePlan: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description The current revision of the outcome plan. */
+                "If-Match": string;
+            };
             path: {
                 sessionId: string;
             };
@@ -23924,7 +23720,9 @@ export interface operations {
     };
     listSourceCleaningDispatchRuns: {
         parameters: {
-            query?: never;
+            query?: {
+                limit?: number;
+            };
             header?: never;
             path: {
                 sessionId: string;
@@ -24565,7 +24363,10 @@ export interface operations {
     detachSessionSource: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description The current revision of the attachment. */
+                "If-Match": string;
+            };
             path: {
                 sessionId: string;
                 attachmentId: string;
@@ -24585,7 +24386,9 @@ export interface operations {
     };
     listSpeechOptimizationDispatchRuns: {
         parameters: {
-            query?: never;
+            query?: {
+                limit?: number;
+            };
             header?: never;
             path: {
                 sessionId: string;
@@ -25998,7 +25801,10 @@ export interface operations {
                 /** @description Authorized workspace for workspace settings; omission uses the caller's personal home. Installation keys reject this query. */
                 workspace_id?: string;
             };
-            header?: never;
+            header?: {
+                /** @description The current revision of the setting. */
+                "If-Match"?: string;
+            };
             path: {
                 settingKey: string;
             };
@@ -26958,7 +26764,10 @@ export interface operations {
     trashSourceAsset: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description The current revision of the source. */
+                "If-Match": string;
+            };
             path: {
                 sourceAssetId: string;
             };
@@ -26978,7 +26787,10 @@ export interface operations {
     updateSourceAsset: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description The current revision of the source. */
+                "If-Match": string;
+            };
             path: {
                 sourceAssetId: string;
             };
@@ -27025,7 +26837,10 @@ export interface operations {
     restoreSourceAsset: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description The current revision of the source. */
+                "If-Match": string;
+            };
             path: {
                 sourceAssetId: string;
             };
@@ -27398,6 +27213,7 @@ export interface operations {
             query?: {
                 wait_seconds?: number;
                 response?: "json" | "raw";
+                format?: string;
             };
             header: {
                 "Idempotency-Key": string;
@@ -29847,6 +29663,8 @@ export interface operations {
             };
             header?: {
                 "Idempotency-Key"?: string;
+                /** @description The current revision of the voice. */
+                "If-Match"?: string;
             };
             path: {
                 voiceId: string;
@@ -29871,7 +29689,15 @@ export interface operations {
     };
     listWork: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Only the work of this project. */
+                session_id?: string;
+                /** @description Only these kinds, with commas between them or repeated. */
+                kind?: string;
+                /** @description Only these states, with commas between them or repeated. */
+                state?: string;
+                limit?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -29935,7 +29761,11 @@ export interface operations {
     };
     listWorkEvents: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Only events later than this one. */
+                after?: number;
+                limit?: number;
+            };
             header?: never;
             path: {
                 jobId: string;

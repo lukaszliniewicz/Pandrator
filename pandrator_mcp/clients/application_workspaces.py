@@ -1,4 +1,5 @@
 """Validated fixed-route requests for workspace collaboration."""
+
 from __future__ import annotations
 
 import re
@@ -27,9 +28,10 @@ class ApplicationWorkspaceMethods(ApplicationRequests):
             if "query" in parameters:
                 parameters["q"] = parameters.pop("query")
         return self._request_json(
-            route, method=operation.method,
+            route,
+            method=operation.method,
             read_only_operation=operation.method == "GET",
             parameters=parameters,
             body=values if operation.method != "GET" else None,
-            idempotency_key=key, maximum_body_bytes=16 * 1024,
+            idempotency_key=key,
         )

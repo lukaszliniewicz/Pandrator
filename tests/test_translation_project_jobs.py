@@ -9,13 +9,10 @@ from uuid import uuid4
 
 from sqlalchemy import delete, func, select
 
-from pandrator.web import translation_project_jobs
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.fork_file_preparation import _PreparedForkFiles
-from pandrator.web.jobs import Worker
-from pandrator.web.model_base import utcnow
-from pandrator.web.models import (
+from pandrator.web.db.model_base import utcnow
+from pandrator.web.db.models import (
     Artifact,
     Document,
     DocumentRevision,
@@ -27,9 +24,12 @@ from pandrator.web.models import (
     TranslationProjectBranch,
     WorkspaceMembership,
 )
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.languages import translation_project_jobs
+from pandrator.web.languages.translation_project_jobs import run_creation
 from pandrator.web.projects.models import ProjectMembership
-from pandrator.web.session_forks import SessionForkService
-from pandrator.web.translation_project_jobs import run_creation
+from pandrator.web.sessions.fork_file_preparation import _PreparedForkFiles
+from pandrator.web.sessions.session_forks import SessionForkService
 from tests.test_job_access_routes import case as case  # noqa: F401
 from tests.test_job_access_routes import credential
 from tests.web_test_support import prepare_web_test_data_root
@@ -47,9 +47,9 @@ class TranslationProjectJobTests(unittest.TestCase):
             data_root=self.temporary.name, testing=True, bootstrap_tokens=bootstrap
         )
         self.client = self.app.test_client()
-        csrf = self.client.post(
-            "/api/v1/auth/bootstrap", json={"token": token}
-        ).get_json()["csrf_token"]
+        csrf = self.client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
+            "csrf_token"
+        ]
         self.headers = {"X-CSRF-Token": csrf}
         extension = self.app.extensions["pandrator"]
         self.database = extension["database"]
@@ -87,7 +87,10 @@ class TranslationProjectJobTests(unittest.TestCase):
         path = directory / "correction.srt"
         path.write_text("1\n00:00:00,000 --> 00:00:01,000\nHello.\n", encoding="utf-8")
         checkpoint = self.artifacts.register(
-            path, kind="srt", role="correction", session_id=session_id,
+            path,
+            kind="srt",
+            role="correction",
+            session_id=session_id,
             metadata={"language": "en"},
         )
         with self.database.session() as db:
@@ -142,8 +145,10 @@ class TranslationProjectJobTests(unittest.TestCase):
         checkpoint = self._checkpoint(created["id"])
         response = self._post(
             created["id"],
-            {"checkpoint_artifact_id": checkpoint.id,
-             "expected_revision": self._revision(created["id"])},
+            {
+                "checkpoint_artifact_id": checkpoint.id,
+                "expected_revision": self._revision(created["id"]),
+            },
             "sync-project-key",
         )
         self.assertEqual(200, response.status_code, response.get_json())
@@ -173,9 +178,7 @@ class TranslationProjectJobTests(unittest.TestCase):
         pending = self._state(created["id"])
         self.assertIsNone(pending["project"])
         self.assertEqual(handle["id"], pending["pending_work_id"])
-        compact = self.client.get(
-            f"{URL.format(session_id=created['id'])}?view=compact"
-        ).get_json()
+        compact = self.client.get(f"{URL.format(session_id=created['id'])}?view=compact").get_json()
         self.assertIsNone(compact["project"])
         self.assertEqual(handle["id"], compact["pending_work_id"])
 
@@ -187,9 +190,9 @@ class TranslationProjectJobTests(unittest.TestCase):
         summary = job.result_json or {}
         self.assertEqual(1, self._count(TranslationProject))
         self.assertEqual(2, summary["branch_count"])
-        self.assertEqual({"pl", "de"}, {
-            branch["target_language"] for branch in summary["branches"]
-        })
+        self.assertEqual(
+            {"pl", "de"}, {branch["target_language"] for branch in summary["branches"]}
+        )
         branch_sessions = {branch["session_id"] for branch in summary["branches"]}
         self.assertEqual(2, len(branch_sessions))
         self.assertEqual(2, self._count(TranslationProjectBranch))
@@ -203,9 +206,10 @@ class TranslationProjectJobTests(unittest.TestCase):
         )
         self.assertNotIn("pending_work_id", self._state(created["id"]))
         for session_id in branch_sessions:
-            self.assertEqual(200, self.client.get(
-                f"/api/v1/sessions/{session_id}/translation-project"
-            ).status_code)
+            self.assertEqual(
+                200,
+                self.client.get(f"/api/v1/sessions/{session_id}/translation-project").status_code,
+            )
 
     def test_retrying_the_same_request_returns_the_same_handle(self):
         created = self._session()
@@ -242,9 +246,7 @@ class TranslationProjectJobTests(unittest.TestCase):
         synchronous = self._post(
             created["id"], {**payload, "run_as_job": False}, "invalid-sync-key"
         )
-        queued = self._post(
-            created["id"], {**payload, "run_as_job": True}, "invalid-queued-key"
-        )
+        queued = self._post(created["id"], {**payload, "run_as_job": True}, "invalid-queued-key")
         self.assertEqual(422, synchronous.status_code, synchronous.get_json())
         self.assertEqual(422, queued.status_code, queued.get_json())
         self.assertEqual(
@@ -338,9 +340,9 @@ class TranslationProjectJobTests(unittest.TestCase):
 
     def test_the_job_is_registered_with_its_required_payload_fields(self):
         registry = self.handlers.handler_registry
-        registration = {
-            item.kind: item for item in registry.registrations()
-        }["translation_project.create"]
+        registration = {item.kind: item for item in registry.registrations()}[
+            "translation_project.create"
+        ]
         self.assertEqual("projects", registration.domain)
         self.assertEqual(
             ("session_id", "checkpoint_artifact_id", "expected_revision"),

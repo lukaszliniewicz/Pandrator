@@ -6,10 +6,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.credentials import (
+from pandrator.web.credentials.credentials import (
     KEYRING_SERVICE_NAME,
     STT_SERVICE_ENVS,
     ResolvedCredential,
@@ -26,8 +26,8 @@ from pandrator.web.credentials import (
     stt_service_credential_key,
     upsert_credential,
 )
-from pandrator.web.jobs import JobQueue, Worker
-from pandrator.web.models import StoredCredential
+from pandrator.web.db.models import StoredCredential
+from pandrator.web.jobs.jobs import JobQueue, Worker
 from tests.web_test_support import append_job_log, prepare_web_test_data_root
 
 
@@ -105,12 +105,8 @@ class CredentialStorageTests(unittest.TestCase):
         )
 
     def test_azure_mai_profiles_share_the_legacy_credential_key_and_environment(self):
-        self.assertEqual(
-            STT_SERVICE_ENVS["azure_mai_transcribe_2"], "AZURE_SPEECH_KEY"
-        )
-        self.assertEqual(
-            STT_SERVICE_ENVS["azure_mai_transcribe_1_5"], "AZURE_SPEECH_KEY"
-        )
+        self.assertEqual(STT_SERVICE_ENVS["azure_mai_transcribe_2"], "AZURE_SPEECH_KEY")
+        self.assertEqual(STT_SERVICE_ENVS["azure_mai_transcribe_1_5"], "AZURE_SPEECH_KEY")
         self.assertEqual(
             stt_service_credential_key("azure_mai_transcribe_2"),
             stt_service_credential_key("azure_mai_transcribe_1_5"),
@@ -137,11 +133,7 @@ class CredentialStorageTests(unittest.TestCase):
                         {"id": engine, "api_base": "https://eastus.api.cognitive.microsoft.com/"}
                     ]
                 },
-                {
-                    "provider_configs": [
-                        {"id": "azure_mai_transcribe_2", "secret_ref": reference}
-                    ]
-                },
+                {"provider_configs": [{"id": "azure_mai_transcribe_2", "secret_ref": reference}]},
             )
         record = prepared["provider_configs"][0]
         self.assertEqual(reference, record["secret_ref"])
@@ -159,11 +151,7 @@ class CredentialStorageTests(unittest.TestCase):
                 {"id": "azure_mai_transcribe_1_5", "secret_ref": reference},
             ]
         }
-        value = {
-            "provider_configs": [
-                {"id": "azure_mai_transcribe_1_5", "secret_ref": reference}
-            ]
-        }
+        value = {"provider_configs": [{"id": "azure_mai_transcribe_1_5", "secret_ref": reference}]}
         with self.database.session() as session:
             upsert_credential(session, key, "Azure Speech API key", "shared-secret")
             prepare_stt_settings_for_storage(
@@ -175,7 +163,10 @@ class CredentialStorageTests(unittest.TestCase):
             )
         with self.database.session() as session:
             self.assertEqual(
-                session.get(StoredCredential, (initial_personal_workspace(session).id, key)).secret_value, "shared-secret"
+                session.get(
+                    StoredCredential, (initial_personal_workspace(session).id, key)
+                ).secret_value,
+                "shared-secret",
             )
 
     def test_stt_shared_credential_is_removed_when_both_azure_profiles_clear_it(self):
@@ -203,7 +194,9 @@ class CredentialStorageTests(unittest.TestCase):
                 previous,
             )
         with self.database.session() as session:
-            self.assertIsNone(session.get(StoredCredential, (initial_personal_workspace(session).id, key)))
+            self.assertIsNone(
+                session.get(StoredCredential, (initial_personal_workspace(session).id, key))
+            )
 
     def test_mai_2_hydration_reuses_legacy_credential_without_a_copied_reference(self):
         key = stt_service_credential_key("azure_mai_transcribe_1_5")
@@ -217,9 +210,7 @@ class CredentialStorageTests(unittest.TestCase):
                 "provider_configs": [{"id": "azure_mai_transcribe_2"}],
             },
         )
-        self.assertEqual(
-            hydrated["provider_configs"][0]["api_key"], "shared-secret"
-        )
+        self.assertEqual(hydrated["provider_configs"][0]["api_key"], "shared-secret")
         self.assertEqual(hydrated["provider_configs"][0]["api_key_env"], "")
 
     def test_vertex_file_reference_overrides_legacy_shared_database_credential(self):
@@ -232,9 +223,7 @@ class CredentialStorageTests(unittest.TestCase):
             secret_path.chmod(0o600)
 
         with self.database.session() as session:
-            upsert_credential(
-                session, shared_key, "Vertex shared credential", stored_value
-            )
+            upsert_credential(session, shared_key, "Vertex shared credential", stored_value)
 
         settings = {
             "service": "Vertex AI",
@@ -260,16 +249,17 @@ class CredentialStorageTests(unittest.TestCase):
         self.assertNotIn(file_value, json.dumps(settings))
         with self.database.session() as session:
             self.assertEqual(
-                stored_value, session.get(StoredCredential, (initial_personal_workspace(session).id, shared_key)).secret_value
+                stored_value,
+                session.get(
+                    StoredCredential, (initial_personal_workspace(session).id, shared_key)
+                ).secret_value,
             )
 
     def test_explicit_environment_reference_overrides_shared_database_for_cloud_providers(self):
         providers = ("openai", "gemini", "vertex_ai")
         reference_variable = "PANDRATOR_TEST_CREDENTIAL_REFERENCE"
         environment_value = "selected-environment-fixture"
-        stored_values = {
-            provider: f"stale-{provider}-database-fixture" for provider in providers
-        }
+        stored_values = {provider: f"stale-{provider}-database-fixture" for provider in providers}
         with self.database.session() as session:
             for provider, stored_value in stored_values.items():
                 upsert_credential(
@@ -309,9 +299,7 @@ class CredentialStorageTests(unittest.TestCase):
         provider = "vertex_ai"
         shared_key = shared_provider_credential_key(provider)
         with self.database.session() as session:
-            upsert_credential(
-                session, shared_key, "Vertex shared credential", "stored-fixture"
-            )
+            upsert_credential(session, shared_key, "Vertex shared credential", "stored-fixture")
 
         missing_path = Path(self.temporary.name, "missing-vertex.secret")
         with self.assertRaises(FileNotFoundError):
@@ -331,9 +319,7 @@ class CredentialStorageTests(unittest.TestCase):
 
     def test_batched_resolution_preserves_explicit_reference_and_database_preference(self):
         providers = ("openai", "gemini", "vertex_ai")
-        shared_values = {
-            provider: f"shared-{provider}-fixture" for provider in providers
-        }
+        shared_values = {provider: f"shared-{provider}-fixture" for provider in providers}
         vertex_direct_value = "direct-vertex-database-fixture"
         vertex_direct_key = provider_credential_key("vertex_ai")
         with self.database.session() as session:
@@ -396,7 +382,9 @@ class CredentialStorageTests(unittest.TestCase):
         with self.database.session() as session:
             self.assertEqual(
                 old_secret,
-                session.get(StoredCredential, (initial_personal_workspace(session).id, credential_key)).secret_value,
+                session.get(
+                    StoredCredential, (initial_personal_workspace(session).id, credential_key)
+                ).secret_value,
             )
 
         new_secret = "environment-only-secret"
@@ -419,7 +407,11 @@ class CredentialStorageTests(unittest.TestCase):
             self.assertFalse(payload["previous_credential_retained"])
             self.assertNotIn(new_secret, json.dumps(payload))
         with self.database.session() as session:
-            self.assertIsNone(session.get(StoredCredential, (initial_personal_workspace(session).id, credential_key)))
+            self.assertIsNone(
+                session.get(
+                    StoredCredential, (initial_personal_workspace(session).id, credential_key)
+                )
+            )
 
     def test_absolute_secret_file_is_referenced_without_returning_contents(self):
         secret = "mounted-file-secret"
@@ -455,7 +447,7 @@ class CredentialStorageTests(unittest.TestCase):
         backend = SimpleNamespace(priority=1)
         secret = "operating-system-secret"
         with mock.patch(
-            "pandrator.web.credentials._load_keyring",
+            "pandrator.web.credentials.credentials._load_keyring",
             return_value=(keyring, backend),
         ):
             provider = self._create_provider(
@@ -472,16 +464,18 @@ class CredentialStorageTests(unittest.TestCase):
                 keyring.get_password(KEYRING_SERVICE_NAME, username),
             )
             with self.database.session() as session:
-                self.assertIsNone(session.get(StoredCredential, (initial_personal_workspace(session).id, username)))
+                self.assertIsNone(
+                    session.get(
+                        StoredCredential, (initial_personal_workspace(session).id, username)
+                    )
+                )
             cleared = self._patch_provider(
                 provider,
                 {"clear_api_key": True},
             )
             self.assertEqual(200, cleared.status_code, cleared.get_json())
             self.assertFalse(cleared.get_json()["credential_configured"])
-            self.assertIsNone(
-                keyring.get_password(KEYRING_SERVICE_NAME, username)
-            )
+            self.assertIsNone(keyring.get_password(KEYRING_SERVICE_NAME, username))
 
     def test_auxiliary_environment_reference_is_write_only_and_persistent(self):
         secret = "auxiliary-environment-secret"
@@ -546,14 +540,10 @@ class CredentialStorageTests(unittest.TestCase):
         Worker(queue, "worker-failure", {"failure": failing}).run_once()
         persisted = {
             "success": queue.get(success.id).result_json,
-            "success_events": [
-                event.payload_json for event in queue.events_for(success.id)
-            ],
+            "success_events": [event.payload_json for event in queue.events_for(success.id)],
             "failure": {
                 "message": queue.get(failed.id).error_message,
-                "events": [
-                    event.payload_json for event in queue.events_for(failed.id)
-                ],
+                "events": [event.payload_json for event in queue.events_for(failed.id)],
             },
         }
         serialized = json.dumps(persisted)

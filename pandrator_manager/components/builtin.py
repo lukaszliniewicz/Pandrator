@@ -8,21 +8,8 @@ import re
 from pathlib import Path
 from typing import Any, Literal
 
-from ..audio_cpp_packages import unknown_models_message
-from ..context import ManagerContext
-from ..errors import ManagerError
-from ..models import (
-    ComponentDefinition,
-    ComponentInspection,
-    ComponentState,
-    ComputeVariant,
-    DesiredComponentState,
-    ResolvedComponentState,
-    TaskSpec,
-)
-from ..provider_policy import provider_metadata_for
-from ..release_tags import is_newer, newest_release, release_of_version
-from .audiocpp import (
+from pandrator_manager.audio_cpp_packages import unknown_models_message
+from pandrator_manager.components.audiocpp import (
     AUDIO_CPP_PORT,
     AUDIO_CPP_VERSION,
     MODEL_PACKAGES,
@@ -35,13 +22,26 @@ from .audiocpp import (
     source_markers_for,
     tools_missing,
 )
-from .audiocpp_kokoro import kokoro_japanese_download_bytes
-from .catalog import presentation_for
-from .crispasr import resolve_asset
-from .host import resolve_auto_compute, vulkan_requires_quantized_models
-from .kept_downloads import is_kept
-from .registry import ComponentRegistry
-from .slots import active_component_metadata, active_component_path
+from pandrator_manager.components.audiocpp_kokoro import kokoro_japanese_download_bytes
+from pandrator_manager.components.catalog import presentation_for
+from pandrator_manager.components.crispasr import resolve_asset
+from pandrator_manager.components.host import resolve_auto_compute, vulkan_requires_quantized_models
+from pandrator_manager.components.kept_downloads import is_kept
+from pandrator_manager.components.registry import ComponentRegistry
+from pandrator_manager.components.slots import active_component_metadata, active_component_path
+from pandrator_manager.context import ManagerContext
+from pandrator_manager.errors import ManagerError
+from pandrator_manager.models import (
+    ComponentDefinition,
+    ComponentInspection,
+    ComponentState,
+    ComputeVariant,
+    DesiredComponentState,
+    ResolvedComponentState,
+    TaskSpec,
+)
+from pandrator_manager.provider_policy import provider_metadata_for
+from pandrator_manager.release_tags import is_newer, newest_release, release_of_version
 
 _AUDIO_CPP_MODEL_RECEIPT_MAX_BYTES = 64 * 1024
 _COMMIT_ID = re.compile(r"[0-9a-f]{7,40}")
@@ -82,26 +82,19 @@ def sentence_model_cached(context: ManagerContext) -> bool:
     """
 
     cache = context.environment.get("HF_HUB_CACHE")
-    cache_root = Path(cache) if cache else (
-        context.layout.cache / "huggingface" / "hub"
-    )
+    cache_root = Path(cache) if cache else (context.layout.cache / "huggingface" / "hub")
     repositories: dict[str, list[str]] = {}
     for repository, filename, _revision, _size in SENTENCE_MODEL_FILES:
         repositories.setdefault(repository, []).append(filename)
     for repository, filenames in repositories.items():
-        snapshots = (
-            cache_root / ("models--" + repository.replace("/", "--")) / "snapshots"
-        )
+        snapshots = cache_root / ("models--" + repository.replace("/", "--")) / "snapshots"
         try:
             found = any(
                 all(
-                    (folder / filename).is_file()
-                    and (folder / filename).stat().st_size > 0
+                    (folder / filename).is_file() and (folder / filename).stat().st_size > 0
                     for filename in filenames
                 )
-                for folder in sorted(
-                    path for path in snapshots.iterdir() if path.is_dir()
-                )
+                for folder in sorted(path for path in snapshots.iterdir() if path.is_dir())
             )
         except OSError:
             found = False
@@ -144,14 +137,6 @@ class MarkerComponentDriver:
             )
 
         active = active_component_path(context.layout, definition.id)
-        if definition.id == "pandrator":
-            # Release planning imports the component catalogue while packages
-            # initialize, so defer this dependency until inspection runs.
-            from ..releases.bundles import active_release_bundle
-
-            release = active_release_bundle(context.layout)
-            if release is not None:
-                active = release.application_root
         active_metadata = active_component_metadata(context.layout, definition.id)
         pointer_revision = active_metadata.get("revision") if active_metadata is not None else None
         pointer_version = (
@@ -443,7 +428,7 @@ class MarkerComponentDriver:
             return {}
         repository = str(definition.repo_url)
         # Imported here: the update check imports the component catalogue.
-        from ..updates import checked_out_commit, installed_pandrator
+        from pandrator_manager.updates import checked_out_commit, installed_pandrator
 
         revision = str(
             inspection.installed_revision or checked_out_commit(context) or ""
@@ -455,13 +440,9 @@ class MarkerComponentDriver:
             restoring = repair and bool(installed or kept)
             if not restoring:
                 release = newest_release(context, repository)
-                restoring = bool(
-                    release and installed and not is_newer(release.version, installed)
-                )
+                restoring = bool(release and installed and not is_newer(release.version, installed))
             if restoring:
-                release = (
-                    release_of_version(context, repository, installed) if installed else None
-                )
+                release = release_of_version(context, repository, installed) if installed else None
                 if release is None and kept is None:
                     raise ManagerError(
                         "no_release_for_installed",
@@ -543,7 +524,6 @@ class MarkerComponentDriver:
             inputs={"owned_paths": definition.owned_paths},
         )
         return stop, remove
-
 
 
 class CrispASRComponentDriver(MarkerComponentDriver):
@@ -642,12 +622,14 @@ class AudioCppComponentDriver(MarkerComponentDriver):
         if not isinstance(config, dict) or not isinstance(config.get("models"), list):
             return None
         configured = {
-            item.get("id") for item in config["models"]
+            item.get("id")
+            for item in config["models"]
             if isinstance(item, dict) and isinstance(item.get("id"), str)
         }
         # A model counts only with the components it runs on.
         return tuple(
-            package.id for package in MODEL_PACKAGES.values()
+            package.id
+            for package in MODEL_PACKAGES.values()
             if package.id in configured
             and all(
                 path.is_file()
@@ -677,10 +659,7 @@ class AudioCppComponentDriver(MarkerComponentDriver):
                         raise ValueError("audio.cpp model receipt exceeds the size limit")
                     raw = handle.read(_AUDIO_CPP_MODEL_RECEIPT_MAX_BYTES)
                     final_size = os.fstat(handle.fileno()).st_size
-                    if (
-                        final_size > _AUDIO_CPP_MODEL_RECEIPT_MAX_BYTES
-                        or len(raw) != final_size
-                    ):
+                    if final_size > _AUDIO_CPP_MODEL_RECEIPT_MAX_BYTES or len(raw) != final_size:
                         raise ValueError("audio.cpp model receipt is incomplete or too large")
                 receipt = json.loads(raw)
             except (OSError, ValueError):
@@ -729,9 +708,7 @@ class AudioCppComponentDriver(MarkerComponentDriver):
             if not isinstance(value, str) or value not in SUPPORTED_MODEL_IDS
         ]
         if unsupported:
-            raise ValueError(
-                unknown_models_message(map(str, unsupported), SUPPORTED_MODEL_IDS)
-            )
+            raise ValueError(unknown_models_message(map(str, unsupported), SUPPORTED_MODEL_IDS))
         if len(selected) != len(set(selected)):
             raise ValueError("audio.cpp model package IDs must be unique.")
         resolved = resolved.model_copy(update={"options": {**resolved.options, "models": selected}})
@@ -751,8 +728,7 @@ class AudioCppComponentDriver(MarkerComponentDriver):
         assets, effective = resolve_assets(context, desired.compute, definition)
         # A system too old for the tools archive still gets speech.
         usable = tuple(
-            asset for asset in assets
-            if asset.kind != TOOLS_KIND or host_runs_tools(asset)
+            asset for asset in assets if asset.kind != TOOLS_KIND or host_runs_tools(asset)
         )
         tools_skipped = len(usable) != len(assets)
         assets = usable
@@ -767,9 +743,7 @@ class AudioCppComponentDriver(MarkerComponentDriver):
         added_models = [
             model_id for model_id in selected_models if model_id not in installed_models
         ]
-        retained_models = [
-            model_id for model_id in selected_models if model_id in installed_models
-        ]
+        retained_models = [model_id for model_id in selected_models if model_id in installed_models]
         model_refreshes = self._model_refreshes(
             context,
             definition,
@@ -814,8 +788,7 @@ class AudioCppComponentDriver(MarkerComponentDriver):
             },
         )
         model_sizes = {
-            model.id: int(model.estimated_download_bytes or 0)
-            for model in definition.models
+            model.id: int(model.estimated_download_bytes or 0) for model in definition.models
         }
         models_to_download = list(dict.fromkeys([*added_models, *model_refreshes]))
         # A package kept from a failed attempt is on this disk already.
@@ -835,9 +808,7 @@ class AudioCppComponentDriver(MarkerComponentDriver):
             receipt: dict = {}
             if active is not None:
                 try:
-                    loaded = json.loads(
-                        (active / "install.json").read_text(encoding="utf-8")
-                    )
+                    loaded = json.loads((active / "install.json").read_text(encoding="utf-8"))
                 except (OSError, ValueError):
                     loaded = {}
                 if isinstance(loaded, dict):
@@ -858,9 +829,7 @@ class AudioCppComponentDriver(MarkerComponentDriver):
         )
         runtime_assets = list(assets) if runtime_refresh else []
         runtime_download = sum(asset.size_bytes for asset in runtime_assets)
-        runtime_disk = sum(
-            asset.size_bytes + asset.unpacked_bytes for asset in runtime_assets
-        )
+        runtime_disk = sum(asset.size_bytes + asset.unpacked_bytes for asset in runtime_assets)
         kokoro_count = sum(
             MODEL_PACKAGES[model_id].family == "kokoro_tts" for model_id in selected_models
         )
@@ -871,10 +840,12 @@ class AudioCppComponentDriver(MarkerComponentDriver):
         japanese_disk = (2 + kokoro_count) * 1024**3 if japanese else 0
         stage = stage.model_copy(
             update={
-                "estimated_download_bytes": model_download_bytes + runtime_download
+                "estimated_download_bytes": model_download_bytes
+                + runtime_download
                 + japanese_download,
                 "estimated_disk_bytes": int(model_download_bytes * 1.25)
-                + runtime_disk + japanese_disk,
+                + runtime_disk
+                + japanese_disk,
             }
         )
         verify = self._task(

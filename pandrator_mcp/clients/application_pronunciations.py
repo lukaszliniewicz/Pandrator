@@ -34,9 +34,7 @@ _NULLABLE_UPDATE_FIELDS = frozenset({"session_id", "notes", "metadata"})
 def _workspace_id(value: Any) -> str | None:
     if value is None:
         return None
-    if not isinstance(value, str) or (
-        not value or value != value.strip() or len(value) > 80
-    ):
+    if not isinstance(value, str) or (not value or value != value.strip() or len(value) > 80):
         raise ValueError(
             "workspace_id must be a nonblank string of at most 80 characters "
             "without surrounding whitespace."
@@ -105,9 +103,7 @@ def _arguments(action: str, arguments: dict[str, Any]) -> dict[str, Any]:
     fields = {
         "list": _LIST_FIELDS,
         "create": _CREATE_FIELDS,
-        "update": frozenset(
-            {"entry_id", "expected_revision", "changes", "workspace_id"}
-        ),
+        "update": frozenset({"entry_id", "expected_revision", "changes", "workspace_id"}),
         "delete": frozenset({"entry_id", "expected_revision", "workspace_id"}),
     }.get(action)
     if fields is None:
@@ -201,7 +197,6 @@ class ApplicationPronunciationMethods(ApplicationRequests):
                 "/api/v1/pronunciations",
                 method="POST",
                 body=body,
-                maximum_body_bytes=32 * 1024,
             )
 
         if action == "update":
@@ -210,16 +205,13 @@ class ApplicationPronunciationMethods(ApplicationRequests):
             changes = _validate_changes(values.get("changes"))
             workspace_id = _workspace_id(values.get("workspace_id"))
             body = (
-                {**changes, "workspace_id": workspace_id}
-                if workspace_id is not None
-                else changes
+                {**changes, "workspace_id": workspace_id} if workspace_id is not None else changes
             )
             return self._request_json(
                 f"/api/v1/pronunciations/{entry_id}",
                 method="PATCH",
                 body=body,
                 if_match_revision=expected_revision,
-                maximum_body_bytes=32 * 1024,
             )
 
         entry_id = quote(_entry_id(values.get("entry_id")), safe="")

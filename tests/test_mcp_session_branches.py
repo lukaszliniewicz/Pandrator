@@ -8,7 +8,7 @@ import pytest
 from jsonschema import Draft202012Validator
 from mcp import Client
 
-from pandrator.web.jobs import Worker
+from pandrator.web.jobs.jobs import Worker
 from pandrator_mcp.catalog import ACTION_CATALOG
 from pandrator_mcp.clients.application import ApplicationClient
 from pandrator_mcp.context import build_runtime
@@ -124,7 +124,8 @@ def test_native_mcp_fork_and_parallel_language_runs(tmp_path: Path):
                 # The creation is queued; its worker forks the pinned source.
                 extension = fixture.app.extensions["pandrator"]
                 worker = Worker(
-                    extension["jobs"], "mcp-branch-worker",
+                    extension["jobs"],
+                    "mcp-branch-worker",
                     extension["workflow_handlers"].handlers(),
                 )
                 while worker.run_once():
@@ -142,8 +143,10 @@ def test_native_mcp_fork_and_parallel_language_runs(tmp_path: Path):
                 args = {
                     "project_id": project["id"],
                     "expected_revision": project["revision"],
-                    "targets": [{"target_language": "de"}, {"target_language": "ja",
-                                "carry_source_subtitle_settings": True}],
+                    "targets": [
+                        {"target_language": "de"},
+                        {"target_language": "ja", "carry_source_subtitle_settings": True},
+                    ],
                     "idempotency_key": "mcp-branches-test-001",
                 }
                 created = await call("pandrator_create_translation_branches", args)
@@ -346,7 +349,9 @@ def test_create_translation_project_tool_returns_a_bounded_work_handle(tmp_path)
         "pandrator_get_translation_project",
     ]
     assert outcome.next_actions[0].arguments == {
-        "work_id": "work-1", "work_type": "job", "wait_seconds": 7
+        "work_id": "work-1",
+        "work_type": "job",
+        "wait_seconds": 7,
     }
     assert outcome.next_actions[1].arguments == {"session_id": "session-1"}
 
@@ -402,9 +407,7 @@ def test_client_preserves_fork_revision_and_batch_idempotency():
         expires_at=None,
         request_key="11111111-1111-4111-8111-111111111111",
     )
-    assert client._request_json.call_args.args == (
-        "/api/v1/translation-branches/branch%2Fa/holds",
-    )
+    assert client._request_json.call_args.args == ("/api/v1/translation-branches/branch%2Fa/holds",)
     assert client._request_json.call_args.kwargs["body"]["expires_at"] is None
     client.release_translation_branch_hold(
         "branch/a", "hold-1", expected_revision=1, note="Reviewed."
@@ -417,17 +420,11 @@ def test_client_preserves_fork_revision_and_batch_idempotency():
         "note": "Reviewed.",
     }
     client.list_translation_branch_holds("branch/a")
-    assert client._request_json.call_args.args == (
-        "/api/v1/translation-branches/branch%2Fa/holds",
-    )
+    assert client._request_json.call_args.args == ("/api/v1/translation-branches/branch%2Fa/holds",)
     client.list_translation_branch_holds("branch/a", include="all")
-    assert client._request_json.call_args.args == (
-        "/api/v1/translation-branches/branch%2Fa/holds",
-    )
+    assert client._request_json.call_args.args == ("/api/v1/translation-branches/branch%2Fa/holds",)
     assert client._request_json.call_args.kwargs == {"parameters": {"include": "all"}}
-    assert client._request_json.call_args.args == (
-        "/api/v1/translation-branches/branch%2Fa/holds",
-    )
+    assert client._request_json.call_args.args == ("/api/v1/translation-branches/branch%2Fa/holds",)
     client.list_translation_branch_outputs("branch/a", kind="dub_video")
     assert client._request_json.call_args.args == (
         "/api/v1/translation-branches/branch%2Fa/outputs",
@@ -439,14 +436,19 @@ def test_client_preserves_fork_revision_and_batch_idempotency():
 def test_carry_subtitle_settings_is_strict_across_api_and_mcp(value):
     from pydantic import ValidationError
 
-    from pandrator.web.multilingual_setup import MultilingualSetup
-    from pandrator.web.translation_project_routes import TranslationBranchTarget
+    from pandrator.web.languages.multilingual_setup import MultilingualSetup
+    from pandrator.web.languages.translation_project_routes import TranslationBranchTarget
     from pandrator_mcp.schemas.session_branches import TranslationBranchTargetInput
     from pandrator_mcp.schemas.sessions import MultilingualSetup as McpMultilingualSetup
 
     for model in (TranslationBranchTarget, TranslationBranchTargetInput):
         assert model(target_language="ja").carry_source_subtitle_settings is False
-        assert model(target_language="ja", carry_source_subtitle_settings=True).carry_source_subtitle_settings is True
+        assert (
+            model(
+                target_language="ja", carry_source_subtitle_settings=True
+            ).carry_source_subtitle_settings
+            is True
+        )
         with pytest.raises(ValidationError):
             model(target_language="ja", carry_source_subtitle_settings=value)
     for model in (MultilingualSetup, McpMultilingualSetup):
@@ -454,15 +456,23 @@ def test_carry_subtitle_settings_is_strict_across_api_and_mcp(value):
             model(target_languages=["ja"], carry_source_subtitle_settings=value)
 
 
-@pytest.mark.parametrize("payload", [
-    {"target_languages": [" PT_br ", "ZH_hant_TW"]},
-    {"target_languages": [f"en-{index}" for index in range(20)]},
-    {"target_languages": ["aa-" + "bbbbbbbb-" * 4 + "c"],
-     "generate_voiceover": True, "keep_source_subtitles": False,
-     "carry_source_subtitle_settings": True},
-])
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"target_languages": [" PT_br ", "ZH_hant_TW"]},
+        {"target_languages": [f"en-{index}" for index in range(20)]},
+        {
+            "target_languages": ["aa-" + "bbbbbbbb-" * 4 + "c"],
+            "generate_voiceover": True,
+            "keep_source_subtitles": False,
+            "carry_source_subtitle_settings": True,
+        },
+    ],
+)
 def test_mcp_multilingual_dto_matches_backend_wire_shape(payload):
-    from pandrator.web.multilingual_setup import MultilingualSetup as BackendMultilingualSetup
+    from pandrator.web.languages.multilingual_setup import (
+        MultilingualSetup as BackendMultilingualSetup,
+    )
     from pandrator_mcp.schemas import MultilingualSetup
 
     assert MultilingualSetup is not BackendMultilingualSetup
@@ -472,23 +482,46 @@ def test_mcp_multilingual_dto_matches_backend_wire_shape(payload):
     )
 
 
-@pytest.mark.parametrize("payload", [
-    {"target_languages": []},
-    {"target_languages": [f"en-{index}" for index in range(21)]},
-    *({"target_languages": [language]} for language in (
-        "auto", " AUTO ", "a", "abcdefghi", "en-123456789", "en--us", "en!", " ",
-        "aa-" + "bbbbbbbb-" * 4 + "cc", None, 1,
-    )),
-    {"target_languages": ["pt-br", " PT_BR "]},
-    {"target_languages": ["en"], "unexpected": True},
-    *({"target_languages": ["en"], field: value}
-      for field in ("generate_voiceover", "keep_source_subtitles", "carry_source_subtitle_settings")
-      for value in ("true", 1, 0, None)),
-])
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"target_languages": []},
+        {"target_languages": [f"en-{index}" for index in range(21)]},
+        *(
+            {"target_languages": [language]}
+            for language in (
+                "auto",
+                " AUTO ",
+                "a",
+                "abcdefghi",
+                "en-123456789",
+                "en--us",
+                "en!",
+                " ",
+                "aa-" + "bbbbbbbb-" * 4 + "cc",
+                None,
+                1,
+            )
+        ),
+        {"target_languages": ["pt-br", " PT_BR "]},
+        {"target_languages": ["en"], "unexpected": True},
+        *(
+            {"target_languages": ["en"], field: value}
+            for field in (
+                "generate_voiceover",
+                "keep_source_subtitles",
+                "carry_source_subtitle_settings",
+            )
+            for value in ("true", 1, 0, None)
+        ),
+    ],
+)
 def test_mcp_multilingual_dto_rejects_backend_invalid_inputs(payload):
     from pydantic import ValidationError
 
-    from pandrator.web.multilingual_setup import MultilingualSetup as BackendMultilingualSetup
+    from pandrator.web.languages.multilingual_setup import (
+        MultilingualSetup as BackendMultilingualSetup,
+    )
     from pandrator_mcp.schemas import MultilingualSetup
 
     for model in (MultilingualSetup, BackendMultilingualSetup):
@@ -537,9 +570,16 @@ def test_translation_project_operation_inputs_are_strict_and_bounded():
     parsed = PreviewTranslationProjectOperationInput.model_validate(valid_preview)
     assert parsed.export_kind == "subtitles"
     assert len(parsed.selected_branch_ids) == 20
-    assert len(
-        [model for model in TOOL_INPUT_MODELS if model.__name__ == "PreviewTranslationProjectOperationInput"]
-    ) == 1
+    assert (
+        len(
+            [
+                model
+                for model in TOOL_INPUT_MODELS
+                if model.__name__ == "PreviewTranslationProjectOperationInput"
+            ]
+        )
+        == 1
+    )
 
     for invalid in (
         {**valid_preview, "selected_branch_ids": []},
@@ -636,9 +676,7 @@ def test_refresh_operation_inputs_and_client_forward_override_fields(tmp_path):
     application.preview_translation_project_operation.return_value = {"id": "operation-1"}
     runtime = Mock()
     runtime.require_application.return_value = application
-    outcome = preview_translation_project_operation(
-        runtime, parsed
-    )
+    outcome = preview_translation_project_operation(runtime, parsed)
     assert outcome.result == {"schema_version": "1", "id": "operation-1"}
     assert application.preview_translation_project_operation.call_args.kwargs == {
         "selected_branch_ids": ["branch-1"],
@@ -724,9 +762,10 @@ def test_operation_handlers_forward_explicit_confirmations_and_full_results():
         ),
     )
     assert outcome.result == {"schema_version": "1", **operation}
-    assert application.execute_translation_project_operation.call_args.kwargs[
-        "accepted_confirmations"
-    ] == []
+    assert (
+        application.execute_translation_project_operation.call_args.kwargs["accepted_confirmations"]
+        == []
+    )
 
     read = get_translation_project_operation(
         runtime, GetTranslationProjectOperationInput(operation_id="operation-1")

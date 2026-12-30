@@ -9,10 +9,10 @@ import pytest
 from pydub import AudioSegment
 
 from pandrator.logic import tts_handler
-from pandrator.web import plan_blocks
-from pandrator.web.jobs import Worker
-from pandrator.web.models import Job
-from pandrator.web.tts_providers import TtsCapabilities
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db.models import Job
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.providers.tts_providers import TtsCapabilities
 from tests import test_generation_missing_only as missing_only
 
 
@@ -27,9 +27,7 @@ def case():
 
 
 def _full_run(case, session_id):
-    started = case.generation.start(
-        session_id, run_override=case._override(max_attempts=1)
-    )
+    started = case.generation.start(session_id, run_override=case._override(max_attempts=1))
     payload = case._job_payload(started["job_id"])
     details = []
     with (
@@ -110,19 +108,16 @@ def test_notice_stands_until_a_later_successful_recording(case, count, mode):
     job = _worker_run(case, regenerated, fail)
     assert job.result_json["status"] == "partial"
     assert len(job.result_json["failed_segments"]) == count
-    assert all(
-        item["kept_previous_take"] for item in job.result_json["failed_segments"]
-    )
+    assert all(item["kept_previous_take"] for item in job.result_json["failed_segments"])
     with case.database.session() as session:
         assert session.get(Job, parent["job_id"]).status == "succeeded"
         assert [
-            plan_blocks.block_by_id(session, segment_id).status
-            for segment_id in segment_ids
+            plan_blocks.block_by_id(session, segment_id).status for segment_id in segment_ids
         ] == ["completed"] * len(segment_ids)
 
-    passages = case.client.get(
-        f"/api/v1/sessions/{session_id}/generation-segments"
-    ).get_json()["items"]
+    passages = case.client.get(f"/api/v1/sessions/{session_id}/generation-segments").get_json()[
+        "items"
+    ]
     assert [item["failure"] for item in passages] == (
         [None]
         + [
@@ -168,9 +163,9 @@ def test_notice_stands_until_a_later_successful_recording(case, count, mode):
         operation="regenerate",
     )
     _worker_run(case, later, lambda *_a, **_k: AudioSegment.silent(duration=20))
-    passages = case.client.get(
-        f"/api/v1/sessions/{session_id}/generation-segments"
-    ).get_json()["items"]
+    passages = case.client.get(f"/api/v1/sessions/{session_id}/generation-segments").get_json()[
+        "items"
+    ]
     assert passages[chosen[0]]["failure"] is None
     run = case.client.get(f"/api/v1/generation-runs/{regenerated['id']}").get_json()
     assert run["kept_previous_count"] == count - 1

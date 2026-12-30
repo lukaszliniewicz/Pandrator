@@ -11,16 +11,16 @@ import pytest
 from sqlalchemy import event, select
 
 from pandrator.logic.llm_handler import ModelDiscoveryResult
-from pandrator.web import models as m
 from pandrator.web.access.contracts import AccessContext
 from pandrator.web.access.workspace_policy import WorkspaceAction
 from pandrator.web.accounts.credential_resources import CredentialResources
-from pandrator.web.provider_access import (
+from pandrator.web.db import models as m
+from pandrator.web.providers.provider_access import (
     member_model_catalogue,
     member_provider_catalogue,
     require_provider_workspace,
 )
-from pandrator.web.provider_settings import build_llm_settings
+from pandrator.web.providers.provider_settings import build_llm_settings
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_collaboration_authentication import enable, new_account
 from tests.test_evidence_access_routes import body, headers, team
@@ -115,7 +115,8 @@ def test_credential_scope_without_write_stays_a_permission_error(case, monkeypat
         raise AssertionError("Denied writes cannot prepare credentials")
 
     monkeypatch.setattr(
-        "pandrator.web.provider_routes.configure_credential_reference", unexpected_preparation
+        "pandrator.web.providers.provider_routes.configure_credential_reference",
+        unexpected_preparation,
     )
     api = case.app.test_client()
     if route == "provider":
@@ -125,9 +126,7 @@ def test_credential_scope_without_write_stays_a_permission_error(case, monkeypat
             headers=bearer,
         )
     else:
-        response = api.put(
-            "/api/v1/credentials/deepl", json={"api_key": SECRET}, headers=bearer
-        )
+        response = api.put("/api/v1/credentials/deepl", json={"api_key": SECRET}, headers=bearer)
     assert response.status_code == 403
     assert body(case.client.get("/api/v1/providers"))["items"] == []
 
@@ -138,7 +137,8 @@ def test_storage_permission_error_retains_credential_unavailable_response(case, 
         raise PermissionError("Synthetic credential storage is unavailable")
 
     monkeypatch.setattr(
-        "pandrator.web.provider_routes.configure_credential_reference", unavailable_storage
+        "pandrator.web.providers.provider_routes.configure_credential_reference",
+        unavailable_storage,
     )
     csrf = {"X-CSRF-Token": case.csrf}
     if route == "provider":
@@ -242,9 +242,13 @@ def test_manager_connection_crud_and_member_minimal_catalogue_denies_all_managem
     def forbidden(*_args, **_kwargs):
         raise AssertionError("Member path must not hydrate credentials/configuration")
 
-    monkeypatch.setattr("pandrator.web.provider_routes._provider_payload", forbidden)
-    monkeypatch.setattr("pandrator.web.provider_routes.resolve_provider_credential", forbidden)
-    monkeypatch.setattr("pandrator.web.provider_routes.configure_credential_reference", forbidden)
+    monkeypatch.setattr("pandrator.web.providers.provider_routes._provider_payload", forbidden)
+    monkeypatch.setattr(
+        "pandrator.web.providers.provider_routes.resolve_provider_credential", forbidden
+    )
+    monkeypatch.setattr(
+        "pandrator.web.providers.provider_routes.configure_credential_reference", forbidden
+    )
     monkeypatch.setattr("pandrator.logic.llm_handler.discover_provider_models", forbidden)
     monkeypatch.setattr("pandrator.logic.llm_handler.chat_completion_with_metadata", forbidden)
     response = body(members.alice.get("/api/v1/providers", query_string={"workspace_id": wid}))
@@ -565,7 +569,7 @@ def test_member_sql_stays_fixed_and_selects_no_private_configuration(case, monke
 def test_authority_lost_during_real_hydration_stops_before_external_effect(
     case, monkeypatch, operation
 ):
-    from pandrator.web import provider_routes, provider_settings
+    from pandrator.web.providers import provider_routes, provider_settings
 
     members = team(case, monkeypatch)
     promote(case, members)

@@ -9,11 +9,10 @@ from unittest.mock import patch
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.job_identity import job_creation_ownership
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     Artifact,
     Job,
     OutcomePlan,
@@ -22,15 +21,16 @@ from pandrator.web.models import (
     TranslationProjectBranch,
     WorkspaceSetting,
 )
-from pandrator.web.settings_policy import RevisionConflict
-from pandrator.web.translation_projects import (
+from pandrator.web.languages.translation_projects import (
     TranslationProjectConflict,
     create_branches_in_session,
     create_project_in_session,
     get_project,
     get_session_project,
 )
-from pandrator.web.workspace_settings import WorkspaceSettingsService
+from pandrator.web.ownership.job_identity import job_creation_ownership
+from pandrator.web.settings.settings_policy import RevisionConflict
+from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -89,12 +89,18 @@ class TranslationProjectServiceTests(unittest.TestCase):
 
     def test_session_list_projects_preserves_independent_navigation(self):
         project = self._create_project()["project"]
-        self._create_branches(project["id"], project["revision"], [{"target_language": "ja"}, {"target_language": "de"}])
+        self._create_branches(
+            project["id"],
+            project["revision"],
+            [{"target_language": "ja"}, {"target_language": "de"}],
+        )
         response = self.client.get("/api/v1/sessions").get_json()
         grouped = [item for item in response["items"] if item.get("translation_project")]
         self.assertEqual(len(grouped), 3)
         self.assertEqual({item["translation_project"]["id"] for item in grouped}, {project["id"]})
-        self.assertEqual({item["translation_project"]["role"] for item in grouped}, {"source", "branch"})
+        self.assertEqual(
+            {item["translation_project"]["role"] for item in grouped}, {"source", "branch"}
+        )
         for item in grouped:
             self.assertEqual(self.client.get(f"/api/v1/sessions/{item['id']}").status_code, 200)
 
@@ -125,73 +131,121 @@ class TranslationProjectServiceTests(unittest.TestCase):
             self.source.revision,
             {"interface_mode": "advanced"},
         )
-        custom = {"language_defaults": False, "max_chars_per_line": 42,
-                  "max_cps": 20, "max_lines": 1, "min_duration_ms": 900}
+        custom = {
+            "language_defaults": False,
+            "max_chars_per_line": 42,
+            "max_cps": 20,
+            "max_lines": 1,
+            "min_duration_ms": 900,
+        }
         settings.update(self.source.id, "subtitles", 0, custom)
-        aliases = {"subtitle_language_defaults": False,
-                   "subtitle_max_chars_per_line": 42, "subtitle_max_cps": 20}
+        aliases = {
+            "subtitle_language_defaults": False,
+            "subtitle_max_chars_per_line": 42,
+            "subtitle_max_cps": 20,
+        }
         with self.database.session() as db:
             db.add(SessionSetting(session_id=self.source.id, section="stt", value_json=aliases))
         project = self._create_project()["project"]
-        branches = self._create_branches(project["id"], project["revision"],
-                                        [{"target_language": lang} for lang in ("ja", "zh", "ko", "de")])["project"]["branches"]
+        branches = self._create_branches(
+            project["id"],
+            project["revision"],
+            [{"target_language": lang} for lang in ("ja", "zh", "ko", "de")],
+        )["project"]["branches"]
         self.assertEqual(custom, settings.get(self.source.id, "subtitles")["override"])
         for branch, caps in zip(branches, ((16, 7), (16, 9), (16, 12), (60, 20)), strict=True):
             sid = branch["session_id"]
             payload = settings.get(sid, "subtitles")
             limits = payload["subtitle_profiles"]["target"]["limits"]
             self.assertTrue(payload["effective"]["language_defaults"])
-            self.assertEqual(caps, (limits["max_chars_per_line"]["effective"],
-                                    limits["max_chars_per_second"]["effective"]))
+            self.assertEqual(
+                caps,
+                (
+                    limits["max_chars_per_line"]["effective"],
+                    limits["max_chars_per_second"]["effective"],
+                ),
+            )
             self.assertEqual(1, payload["effective"]["max_lines"])
             self.assertEqual(900, payload["effective"]["min_duration_ms"])
             with self.database.session() as db:
-                self.assertEqual(aliases, db.get(SessionSetting, (self.source.id, "stt")).value_json)
+                self.assertEqual(
+                    aliases, db.get(SessionSetting, (self.source.id, "stt")).value_json
+                )
                 child_stt = db.get(SessionSetting, (sid, "stt")).value_json
                 self.assertTrue(set(aliases).isdisjoint(child_stt))
                 self.assertEqual("advanced", db.get(SessionRecord, sid).interface_mode)
         sid = branches[0]["session_id"]
         payload = settings.get(sid, "subtitles")
-        settings.patch(sid, "subtitles", payload["revision"], {
-            "language_defaults": False, "max_chars_per_line": 13, "max_cps": 4})
+        settings.patch(
+            sid,
+            "subtitles",
+            payload["revision"],
+            {"language_defaults": False, "max_chars_per_line": 13, "max_cps": 4},
+        )
         translation = settings.get(sid, "translation")
         settings.patch(sid, "translation", translation["revision"], {"target_language": "ko"})
         payload = settings.get(sid, "subtitles")
         limits = payload["subtitle_profiles"]["target"]["limits"]
-        self.assertEqual((13, 4), (limits["max_chars_per_line"]["effective"],
-                                  limits["max_chars_per_second"]["effective"]))
+        self.assertEqual(
+            (13, 4),
+            (
+                limits["max_chars_per_line"]["effective"],
+                limits["max_chars_per_second"]["effective"],
+            ),
+        )
         settings.patch(sid, "subtitles", payload["revision"], {"language_defaults": True})
         limits = settings.get(sid, "subtitles")["subtitle_profiles"]["target"]["limits"]
-        self.assertEqual((16, 12), (limits["max_chars_per_line"]["effective"],
-                                   limits["max_chars_per_second"]["effective"]))
+        self.assertEqual(
+            (16, 12),
+            (
+                limits["max_chars_per_line"]["effective"],
+                limits["max_chars_per_second"]["effective"],
+            ),
+        )
 
     def test_explicit_carry_freezes_effective_global_custom_limits(self):
         with self.database.session() as db:
             workspace_id = initial_personal_workspace(db).id
-            db.add(WorkspaceSetting(workspace_id=workspace_id, key="defaults.subtitles", value_json={
-                "max_chars_per_line": 42, "max_cps": 15, "max_lines": 1}))
+            db.add(
+                WorkspaceSetting(
+                    workspace_id=workspace_id,
+                    key="defaults.subtitles",
+                    value_json={"max_chars_per_line": 42, "max_cps": 15, "max_lines": 1},
+                )
+            )
         settings = WorkspaceSettingsService(self.database)
         source_effective = settings.get(self.source.id, "subtitles")["effective"]
         self.assertFalse(source_effective["language_defaults"])
         project = self._create_project()["project"]
-        branches = self._create_branches(project["id"], project["revision"], [
-            {"target_language": "ja"},
-            {"target_language": "ko", "carry_source_subtitle_settings": True},
-        ])["project"]["branches"]
+        branches = self._create_branches(
+            project["id"],
+            project["revision"],
+            [
+                {"target_language": "ja"},
+                {"target_language": "ko", "carry_source_subtitle_settings": True},
+            ],
+        )["project"]["branches"]
         automatic = settings.get(branches[0]["session_id"], "subtitles")
         self.assertTrue(automatic["effective"]["language_defaults"])
-        self.assertEqual(7, automatic["subtitle_profiles"]["target"]["limits"]["max_chars_per_second"]["effective"])
+        self.assertEqual(
+            7,
+            automatic["subtitle_profiles"]["target"]["limits"]["max_chars_per_second"]["effective"],
+        )
         carried_sid = branches[1]["session_id"]
         self.assertEqual(source_effective, settings.get(carried_sid, "subtitles")["override"])
         with self.database.session() as db:
             workspace_id = initial_personal_workspace(db).id
             db.get(WorkspaceSetting, (workspace_id, "defaults.subtitles")).value_json = {
-                "max_chars_per_line": 38, "max_cps": 18}
+                "max_chars_per_line": 38,
+                "max_cps": 18,
+            }
         carried = settings.get(carried_sid, "subtitles")
         self.assertFalse(carried["effective"]["language_defaults"])
         self.assertEqual(42, carried["effective"]["max_chars_per_line"])
         self.assertEqual(15, carried["effective"]["max_cps"])
-        self.assertEqual(38, settings.get(self.source.id, "subtitles")["effective"]["max_chars_per_line"])
+        self.assertEqual(
+            38, settings.get(self.source.id, "subtitles")["effective"]["max_chars_per_line"]
+        )
 
     def test_two_languages_pin_same_source_and_keep_settings_separate(self):
         project = self._create_project()["project"]
@@ -255,7 +309,14 @@ class TranslationProjectServiceTests(unittest.TestCase):
     def test_missing_and_changed_correction_rejected(self):
         with self.database.session() as db:
             self.assertEqual(
-                {"project": None, "setup": None, "setup_state": "none", "setup_blocked_reason": None, "correction_checkpoint_artifact_id": None, "source_checkpoint_artifact_id": None},
+                {
+                    "project": None,
+                    "setup": None,
+                    "setup_state": "none",
+                    "setup_blocked_reason": None,
+                    "correction_checkpoint_artifact_id": None,
+                    "source_checkpoint_artifact_id": None,
+                },
                 get_session_project(db, self.source.id),
             )
         with self.assertRaises(KeyError):
@@ -446,9 +507,7 @@ class TranslationProjectServiceTests(unittest.TestCase):
                 status="queued",
                 payload_json={"retained": True},
             )
-            ownership = job_creation_ownership(
-                db, session_id=existing_record.id
-            )
+            ownership = job_creation_ownership(db, session_id=existing_record.id)
             retained_job.workspace_id = ownership.workspace_id
             retained_job.project_id = ownership.project_id
             db.add(retained_job)
@@ -459,9 +518,7 @@ class TranslationProjectServiceTests(unittest.TestCase):
             {"included_stages_json": ["correct", "translate", "export"]},
         )
         with self.assertRaisesRegex(TranslationProjectConflict, "Refresh the project source"):
-            self._create_branches(
-                project["id"], branched["revision"], [{"target_language": "fr"}]
-            )
+            self._create_branches(project["id"], branched["revision"], [{"target_language": "fr"}])
 
         with self.database.session() as db:
             branches = db.scalars(
@@ -472,9 +529,7 @@ class TranslationProjectServiceTests(unittest.TestCase):
             self.assertEqual([existing_branch["id"]], [row.id for row in branches])
             existing_record = db.get(SessionRecord, existing_branch["session_id"])
             self.assertEqual("Existing German branch work", existing_record.name)
-            self.assertEqual(
-                {"retained": True}, db.get(Job, retained_job.id).payload_json
-            )
+            self.assertEqual({"retained": True}, db.get(Job, retained_job.id).payload_json)
             stored_project = get_project(db, project["id"])["project"]
             self.assertEqual(1, len(stored_project["branches"]))
 

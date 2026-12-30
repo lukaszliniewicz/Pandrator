@@ -42,15 +42,11 @@ class RecommendMediaEditTests(unittest.TestCase):
     def test_ready_plan_recommendation_is_executable(self):
         result = self._recommend({"revision": 4})
         step = next(
-            item
-            for item in result["steps"]
-            if item["tool"] == "pandrator_plan_media_edit_workflow"
+            item for item in result["steps"] if item["tool"] == "pandrator_plan_media_edit_workflow"
         )
         self.assertEqual("session-1", step["arguments"]["session_id"])
         self.assertEqual("Trim video setup chatter", step["arguments"]["instructions"])
-        self.assertNotIn(
-            "pandrator_plan_workflow", [item["tool"] for item in result["steps"]]
-        )
+        self.assertNotIn("pandrator_plan_workflow", [item["tool"] for item in result["steps"]])
 
     def test_unprepared_plan_recommends_prepare_then_inspect(self):
         result = self._recommend(None)
@@ -79,9 +75,7 @@ class RecommendMediaEditTests(unittest.TestCase):
             RecommendNextStepsInput(goal="Cut video using the Zoom captions"),
         )
         explain = next(
-            item
-            for item in result["steps"]
-            if item["tool"] == "pandrator_explain_system"
+            item for item in result["steps"] if item["tool"] == "pandrator_explain_system"
         )
         self.assertEqual("workflows", explain["arguments"]["topic"])
 
@@ -91,14 +85,15 @@ if __name__ == "__main__":
 
 
 def test_team_onboarding_recommends_packaged_collaboration_guide_without_transport():
-    for goal in ('Create a shared workspace', 'Invite a user', 'Enable collaboration'):
+    for goal in ("Create a shared workspace", "Invite a user", "Enable collaboration"):
         result = recommend_next_steps(
-            cast(McpRuntime, SimpleNamespace(application=None)), RecommendNextStepsInput(goal=goal),
+            cast(McpRuntime, SimpleNamespace(application=None)),
+            RecommendNextStepsInput(goal=goal),
         )
-        assert result['basis'] == 'static_guidance'
-        assert result['steps'][0]['tool'] == 'pandrator_explain_system'
-        assert result['steps'][0]['arguments'] == {'topic': 'collaboration', 'detail': 'full'}
-        assert result['steps'][1]['tool'] == 'pandrator_get_target_status'
+        assert result["basis"] == "static_guidance"
+        assert result["steps"][0]["tool"] == "pandrator_explain_system"
+        assert result["steps"][0]["arguments"] == {"topic": "collaboration", "detail": "full"}
+        assert result["steps"][1]["tool"] == "pandrator_get_target_status"
 
 
 FIELD_TEST_GOAL = (
@@ -123,11 +118,7 @@ def test_a_voiceover_goal_does_not_start_with_voice_casting():
 
 def test_a_multilingual_goal_points_to_the_translation_project_route():
     steps = _sessionless(FIELD_TEST_GOAL)["steps"]
-    guides = [
-        step["arguments"]
-        for step in steps
-        if step["tool"] == "pandrator_explain_system"
-    ]
+    guides = [step["arguments"] for step in steps if step["tool"] == "pandrator_explain_system"]
     # The media edit still picks the workflows guide; the languages section follows.
     assert guides == [
         {"topic": "workflows"},
@@ -135,9 +126,7 @@ def test_a_multilingual_goal_points_to_the_translation_project_route():
     ]
     dubbing = _sessionless("Dub this lecture into three languages")["steps"]
     assert [
-        step["arguments"]
-        for step in dubbing
-        if step["tool"] == "pandrator_explain_system"
+        step["arguments"] for step in dubbing if step["tool"] == "pandrator_explain_system"
     ] == [{"topic": "voiceover-and-dubbing", "detail": "full"}]
 
 
@@ -159,15 +148,12 @@ def test_a_multilingual_session_goal_creates_a_project_not_an_in_session_transla
     tools = [step["tool"] for step in steps]
     assert "pandrator_create_translation_project" in tools
     correction = next(
-        step["arguments"] for step in steps
-        if step.get("arguments", {}).get("kind") == "correction"
+        step["arguments"] for step in steps if step.get("arguments", {}).get("kind") == "correction"
     )
     assert correction["session_id"] == "session-1"
     # The key also names what the run would work on.
     assert correction["idempotency_key"].startswith("recommend-correct:session-1:")
-    assert not any(
-        step.get("arguments", {}).get("kind") == "translation" for step in steps
-    )
+    assert not any(step.get("arguments", {}).get("kind") == "translation" for step in steps)
     # Generation and export happen per branch, so no source-session plan step.
     assert "pandrator_plan_workflow" not in tools
 
@@ -210,9 +196,7 @@ def test_a_translation_branch_plans_its_export_instead_of_a_new_project():
     tools = [step["tool"] for step in result["steps"]]
     assert "pandrator_create_translation_project" not in tools
     export = next(
-        step
-        for step in result["steps"]
-        if step["tool"] == "pandrator_plan_export_variant"
+        step for step in result["steps"] if step["tool"] == "pandrator_plan_export_variant"
     )
     assert export["arguments"] == {"session_id": "session-1", "current_recordings": True}
 
@@ -245,23 +229,25 @@ def _subtitles_recommendation(
 ):
     class _Subtitles(_Application):
         def get_session(self, requested):
-            return {**super().get_session(requested), "workflow_kind": workflow_kind,
-                    "revision": revision}
+            return {
+                **super().get_session(requested),
+                "workflow_kind": workflow_kind,
+                "revision": revision,
+            }
 
         def get_workflow(self, _session_id):
             return {"sources": [{"id": "upload-1"}], "stages": stages}
 
-    runtime = cast(
-        McpRuntime, SimpleNamespace(require_application=lambda: _Subtitles(None))
-    )
-    return recommend_next_steps(
-        runtime, RecommendNextStepsInput(session_id="session-1", goal=goal)
-    )
+    runtime = cast(McpRuntime, SimpleNamespace(require_application=lambda: _Subtitles(None)))
+    return recommend_next_steps(runtime, RecommendNextStepsInput(session_id="session-1", goal=goal))
 
 
 def _stage(key: str, artifact_id: str | None = None, status: str = "ready") -> dict:
     return {
-        "key": key, "status": status, "included": True, "executable": True,
+        "key": key,
+        "status": status,
+        "included": True,
+        "executable": True,
         "selected_artifact_id": artifact_id,
         "artifact": {"id": artifact_id, "state": "current"} if artifact_id else None,
     }
@@ -279,10 +265,17 @@ def test_a_new_input_gives_a_recommended_run_a_new_key():
     goal = "Correct and translate the subtitles, then speech optimisation"
 
     def keys(transcript: str, revision: int = 1) -> dict[str, str]:
-        return _keys(_subtitles_recommendation(goal, [
-            _stage("transcribe", transcript, "completed"),
-            _stage("correct"), _stage("translate"),
-        ], revision=revision))
+        return _keys(
+            _subtitles_recommendation(
+                goal,
+                [
+                    _stage("transcribe", transcript, "completed"),
+                    _stage("correct"),
+                    _stage("translate"),
+                ],
+                revision=revision,
+            )
+        )
 
     first = keys("transcript-1")
     assert set(first) == {"correction", "translation", "optimise"}
@@ -321,12 +314,18 @@ def test_a_recommended_run_works_on_the_subtitles_that_were_chosen():
 def test_a_recommended_optimisation_works_on_the_text_that_was_chosen():
     def source(workflow_kind: str, *stages: tuple[str, str, str]) -> str | None:
         items = [
-            {**(item := _stage(key, name, "completed")), "artifact": {**item["artifact"], "role": role}}
+            {
+                **(item := _stage(key, name, "completed")),
+                "artifact": {**item["artifact"], "role": role},
+            }
             for key, name, role in stages
         ]
-        result = _subtitles_recommendation("speech optimisation", items, workflow_kind=workflow_kind)
+        result = _subtitles_recommendation(
+            "speech optimisation", items, workflow_kind=workflow_kind
+        )
         return next(
-            step["arguments"].get("source_artifact_id") for step in result["steps"]
+            step["arguments"].get("source_artifact_id")
+            for step in result["steps"]
             if step["tool"] == "pandrator_create_speech_optimization_dispatch_run"
         )
 
@@ -355,8 +354,12 @@ def test_a_passive_run_waits_for_the_subtitles_it_needs():
         )
         assert waiting["next_action"]["tool"] == "pandrator_plan_workflow", goal
         assert waiting["next_action"]["arguments"]["target_stage"] == "transcribe"
-        ready = _subtitles_recommendation(goal, [
-            _stage("transcribe", "transcript-1", "completed"),
-            _stage("correct"), _stage("translate"),
-        ])
+        ready = _subtitles_recommendation(
+            goal,
+            [
+                _stage("transcribe", "transcript-1", "completed"),
+                _stage("correct"),
+                _stage("translate"),
+            ],
+        )
         assert ready["next_action"]["tool"] == "pandrator_create_dispatch_run", goal

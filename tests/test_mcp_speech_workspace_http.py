@@ -219,7 +219,6 @@ def test_mcp_selected_model_uses_project_scoped_approved_detail(case, catalogue,
             "GET",
             {
                 "parameters": {"session_id": project["id"], "model": NATIVE_MODEL},
-                "maximum_body_bytes": 8 * 1024 * 1024,
             },
         )
     ]
@@ -257,7 +256,8 @@ def test_default_mcp_summary_fits_normal_transport_and_full_detail_is_explicit(c
         ),
     )
     full_calls = [
-        call for call in application.calls
+        call
+        for call in application.calls
         if call[0] in {"/api/v1/services/tts", "/api/v1/services/tts/audio_cpp"}
         and (call[2].get("parameters") or {}).get("view") != "summary"
     ]
@@ -267,9 +267,7 @@ def test_default_mcp_summary_fits_normal_transport_and_full_detail_is_explicit(c
     assert full["services"][0]["model_catalog"] and not catalogue.calls
 
 
-def test_full_catalogue_answers_fit_the_mcp_response_limit_for_all_and_audio_cpp(
-    case, catalogue
-):
+def test_full_catalogue_answers_fit_the_mcp_response_limit_for_all_and_audio_cpp(case, catalogue):
     application = WorkspaceHttpClient(case.client, {"X-CSRF-Token": case.csrf})
     runtime = cast(McpRuntime, SimpleNamespace(require_application=lambda: application))
     everything = tts_catalog(
@@ -295,9 +293,7 @@ def test_full_catalogue_answers_fit_the_mcp_response_limit_for_all_and_audio_cpp
     assert max(application.response_sizes) <= 8 * 1024 * 1024
 
 
-def test_configure_tts_with_only_a_voice_uses_the_default_model_over_http(
-    case, catalogue
-):
+def test_configure_tts_with_only_a_voice_uses_the_default_model_over_http(case, catalogue):
     from pandrator_mcp.schemas.e2e import ConfigureTtsInput
     from pandrator_mcp.tools.e2e import configure_tts
     from tests.test_speech_catalogue_workspace_access import connection, save

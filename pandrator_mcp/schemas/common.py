@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Annotated, Any, Generic, Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -10,6 +11,7 @@ from ..errors import NextAction
 
 # The one rule for a retry key; the application client holds requests to it too.
 IDEMPOTENCY_KEY_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$"
+IDEMPOTENCY_KEY = re.compile(IDEMPOTENCY_KEY_PATTERN)
 IdempotencyKey = Annotated[
     str, Field(min_length=8, max_length=200, pattern=IDEMPOTENCY_KEY_PATTERN)
 ]
@@ -18,16 +20,47 @@ IdempotencyKey = Annotated[
 # address. No tool takes or repeats them.
 _PRIVATE_SETTING_NAMES = frozenset(
     {
-        "api_base", "api_key", "application_origin", "authorization", "base_url",
-        "ca_bundle", "command", "connection", "credential", "credential_reference",
-        "endpoint", "external_path", "host", "origin", "password", "path", "port",
-        "private_key", "proxy", "proxy_origin", "qwen_aligner_cache_dir",
-        "qwen_aligner_executable", "secret", "token", "url", "workspace",
+        "api_base",
+        "api_key",
+        "application_origin",
+        "authorization",
+        "base_url",
+        "ca_bundle",
+        "command",
+        "connection",
+        "credential",
+        "credential_reference",
+        "endpoint",
+        "external_path",
+        "host",
+        "origin",
+        "password",
+        "path",
+        "port",
+        "private_key",
+        "proxy",
+        "proxy_origin",
+        "qwen_aligner_cache_dir",
+        "qwen_aligner_executable",
+        "secret",
+        "token",
+        "url",
+        "workspace",
     }
 )
 _PRIVATE_SETTING_ENDINGS = (
-    "_api_key", "_command", "_credential", "_endpoint", "_origin", "_password",
-    "_path", "_private_key", "_proxy", "_secret", "_token", "_url",
+    "_api_key",
+    "_command",
+    "_credential",
+    "_endpoint",
+    "_origin",
+    "_password",
+    "_path",
+    "_private_key",
+    "_proxy",
+    "_secret",
+    "_token",
+    "_url",
 )
 
 

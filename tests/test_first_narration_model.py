@@ -21,14 +21,14 @@ from sqlalchemy import func, select
 
 from pandrator.logic import tts_handler
 from pandrator.logic.tts_service_catalogue import AUDIO_CPP_DEFAULT_MODEL as BASE
-from pandrator.web import installed_speech_model
-from pandrator.web import models as m
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.installed_speech_model import SECTION, SpeechVoiceNotChosen
-from pandrator.web.jobs import Worker
-from pandrator.web.manager_proxy import ManagerProxyError
+from pandrator.web.credentials.manager_proxy import ManagerProxyError
+from pandrator.web.db import models as m
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.providers import installed_speech_model
+from pandrator.web.providers.installed_speech_model import SECTION, SpeechVoiceNotChosen
 from tests.web_test_support import prepare_web_test_data_root
 
 KOKORO = "kokoro_82m_q8_0"
@@ -520,7 +520,7 @@ def test_the_audition_of_another_workspace_asks_no_manager(studio, monkeypatch):
     catalogue = studio.services["tts_catalogue"]
     monkeypatch.setattr(catalogue.manager_bridge, "inventory", lambda: asked.append(1) or {})
     monkeypatch.setattr(
-        "pandrator.web.tts_catalogue_service.credential_namespace",
+        "pandrator.web.providers.tts_catalogue_service.credential_namespace",
         lambda *_args: SimpleNamespace(legacy_host_access=False),
     )
     assert catalogue.audition_model("audio_cpp", has_voice=False) is None
@@ -608,21 +608,21 @@ def test_a_dub_asks_about_a_voice_taken_over_from_the_defaults(studio):
 
     kept = _dub(studio)
     studio.choose(kept, **route)
-    answer = studio.post(
-        f"/sessions/{kept}/stages/generate_audio/run", {"ask_about_voice": True}
-    )
+    answer = studio.post(f"/sessions/{kept}/stages/generate_audio/run", {"ask_about_voice": True})
     assert answer.status_code == 202, answer.get_json()
 
 
 @pytest.mark.parametrize("dub", [{"target": "en"}, {"target": "en-GB"}])
 def test_a_narration_in_its_own_language_asks_nothing(studio, dub):
-    _defaults(
-        studio, service="vertex_ai", model="gemini-2.5-flash-preview-tts", voice="Algenib"
-    )
+    _defaults(studio, service="vertex_ai", model="gemini-2.5-flash-preview-tts", voice="Algenib")
     session_id = studio.post(
         "/sessions",
-        {"name": "Same", "workflow_kind": "voiceover", "source_language": "en", **{
-            "target_language": dub["target"]}},
+        {
+            "name": "Same",
+            "workflow_kind": "voiceover",
+            "source_language": "en",
+            **{"target_language": dub["target"]},
+        },
     ).get_json()["id"]
     captions = b"1\n00:00:01,000 --> 00:00:03,000\nA short sentence.\n"
     studio.client.post(
@@ -651,9 +651,7 @@ def test_a_voice_chosen_for_this_run_is_not_asked_about(studio):
 
 
 def test_a_narration_with_an_unset_source_language_asks_nothing(studio):
-    _defaults(
-        studio, service="vertex_ai", model="gemini-2.5-flash-preview-tts", voice="Algenib"
-    )
+    _defaults(studio, service="vertex_ai", model="gemini-2.5-flash-preview-tts", voice="Algenib")
     session_id = studio.post(
         "/sessions",
         {"name": "Auto", "workflow_kind": "voiceover", "source_language": "auto"},

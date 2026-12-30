@@ -9,10 +9,10 @@ from unittest import mock
 
 from sqlalchemy import event, func, select
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.credentials import (
+from pandrator.web.credentials.credentials import (
     database_reference,
     hydrate_tts_settings,
     resolve_provider_credentials,
@@ -20,7 +20,7 @@ from pandrator.web.credentials import (
     tts_credential_key,
     upsert_credential,
 )
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     Job,
     SessionSetting,
     SessionSettingHistory,
@@ -29,9 +29,9 @@ from pandrator.web.models import (
     WorkspaceSetting,
     WorkspaceSettingHistory,
 )
-from pandrator.web.settings_policy import RevisionConflict
-from pandrator.web.tts_providers import TtsHealth, TtsProviderError
-from pandrator.web.workspace_settings import WorkspaceSettingsService
+from pandrator.web.providers.tts_providers import TtsHealth, TtsProviderError
+from pandrator.web.settings.settings_policy import RevisionConflict
+from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -41,9 +41,13 @@ class SettingsApiTests(unittest.TestCase):
         prepare_web_test_data_root(self.temporary.name)
         bootstrap = BootstrapTokenStore()
         token = bootstrap.issue()
-        self.app = create_app(data_root=self.temporary.name, testing=True, bootstrap_tokens=bootstrap)
+        self.app = create_app(
+            data_root=self.temporary.name, testing=True, bootstrap_tokens=bootstrap
+        )
         self.client = self.app.test_client()
-        self.csrf = self.client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()["csrf_token"]
+        self.csrf = self.client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
+            "csrf_token"
+        ]
         self.headers = {"X-CSRF-Token": self.csrf}
 
     def tearDown(self):
@@ -90,9 +94,7 @@ class SettingsApiTests(unittest.TestCase):
         route = payload["tts_route"]
         self.assertEqual("audio_cpp", route["service"])
         self.assertEqual("builtin", route["origin"]["service"])
-        self.assertIn(
-            route["language_support"], {"supported", "unverified", "unsupported"}
-        )
+        self.assertIn(route["language_support"], {"supported", "unverified", "unsupported"})
 
     def test_tts_route_reports_the_model_and_voice_the_resolver_fills(self):
         created = self.client.post(
@@ -101,7 +103,7 @@ class SettingsApiTests(unittest.TestCase):
             headers=self.headers,
         ).get_json()
         services = self.app.extensions["pandrator"]
-        path = f'/api/v1/sessions/{created["id"]}/settings/tts'
+        path = f"/api/v1/sessions/{created['id']}/settings/tts"
         current = self.client.get(path, headers=self.headers).get_json()
         # No layer sets a model or voice, so both come from the service record.
         saved = self.client.put(
@@ -122,28 +124,41 @@ class SettingsApiTests(unittest.TestCase):
 
     def test_tts_retry_defaults_and_explicit_overrides(self):
         created = self.client.post(
-            "/api/v1/sessions", json={"name": "Retry settings"}, headers=self.headers,
+            "/api/v1/sessions",
+            json={"name": "Retry settings"},
+            headers=self.headers,
         ).get_json()
-        path = f'/api/v1/sessions/{created["id"]}/settings/tts'
+        path = f"/api/v1/sessions/{created['id']}/settings/tts"
         current = self.client.get(path).get_json()
         self.assertEqual(current["effective"]["max_attempts"], 10)
         self.assertEqual(current["effective"]["retry_timeout_seconds"], 900)
         headers = {**self.headers, "If-Match": f'"{current["revision"]}"'}
-        updated = self.client.put(path, headers=headers, json={
-            "value": {"max_attempts": 1, "retry_timeout_seconds": 300},
-        })
+        updated = self.client.put(
+            path,
+            headers=headers,
+            json={
+                "value": {"max_attempts": 1, "retry_timeout_seconds": 300},
+            },
+        )
         self.assertEqual(200, updated.status_code, updated.get_json())
         self.assertEqual(updated.get_json()["effective"]["max_attempts"], 1)
         self.assertEqual(updated.get_json()["effective"]["retry_timeout_seconds"], 300)
-        global_update = self.client.put("/api/v1/settings/defaults.tts", headers={
-            **self.headers, "If-Match": '"0"',
-        }, json={"value": {"max_attempts": 12, "retry_timeout_seconds": 600}})
+        global_update = self.client.put(
+            "/api/v1/settings/defaults.tts",
+            headers={
+                **self.headers,
+                "If-Match": '"0"',
+            },
+            json={"value": {"max_attempts": 12, "retry_timeout_seconds": 600}},
+        )
         self.assertEqual(200, global_update.status_code, global_update.get_json())
         inherited = self.client.post(
-            "/api/v1/sessions", json={"name": "Inherited retry defaults"}, headers=self.headers,
+            "/api/v1/sessions",
+            json={"name": "Inherited retry defaults"},
+            headers=self.headers,
         ).get_json()
         effective = self.client.get(
-            f'/api/v1/sessions/{inherited["id"]}/settings/tts',
+            f"/api/v1/sessions/{inherited['id']}/settings/tts",
         ).get_json()["effective"]
         self.assertEqual(effective["max_attempts"], 12)
         self.assertEqual(effective["retry_timeout_seconds"], 600)
@@ -151,30 +166,42 @@ class SettingsApiTests(unittest.TestCase):
 
     def test_tts_retry_settings_reject_invalid_limits(self):
         created = self.client.post(
-            "/api/v1/sessions", json={"name": "Invalid retry settings"}, headers=self.headers,
+            "/api/v1/sessions",
+            json={"name": "Invalid retry settings"},
+            headers=self.headers,
         ).get_json()
-        path = f'/api/v1/sessions/{created["id"]}/settings/tts'
+        path = f"/api/v1/sessions/{created['id']}/settings/tts"
         current = self.client.get(path).get_json()
         for endpoint in (path, "/api/v1/settings/defaults.tts"):
             for value in (
-                {"max_attempts": 0}, {"max_attempts": 21}, {"max_attempts": True},
-                {"retry_timeout_seconds": 0}, {"retry_timeout_seconds": 3601},
+                {"max_attempts": 0},
+                {"max_attempts": 21},
+                {"max_attempts": True},
+                {"retry_timeout_seconds": 0},
+                {"retry_timeout_seconds": 3601},
                 {"retry_timeout_seconds": 1.5},
             ):
                 with self.subTest(endpoint=endpoint, value=value):
-                    response = self.client.put(endpoint, headers={
-                        **self.headers, "If-Match": f'"{current["revision"]}"',
-                    }, json={
-                        "value": value,
-                    })
+                    response = self.client.put(
+                        endpoint,
+                        headers={
+                            **self.headers,
+                            "If-Match": f'"{current["revision"]}"',
+                        },
+                        json={
+                            "value": value,
+                        },
+                    )
                     self.assertEqual(422, response.status_code, response.get_json())
                     self.assertIn(next(iter(value)), response.get_json()["error"]["message"])
 
     def test_epub_source_narration_defaults_and_settings_validation(self):
         created = self.client.post(
-            "/api/v1/sessions", json={"name": "EPUB narration settings"}, headers=self.headers,
+            "/api/v1/sessions",
+            json={"name": "EPUB narration settings"},
+            headers=self.headers,
         ).get_json()
-        path = f'/api/v1/sessions/{created["id"]}/settings/source_cleaning'
+        path = f"/api/v1/sessions/{created['id']}/settings/source_cleaning"
         current = self.client.get(path).get_json()
         self.assertEqual("headers", current["effective"]["epub_table_mode"])
         self.assertEqual("descriptions", current["effective"]["epub_image_mode"])
@@ -282,28 +309,32 @@ class SettingsApiTests(unittest.TestCase):
             },
         )
         self.assertEqual(200, global_saved.status_code, global_saved.get_json())
-        self.assertEqual(350, global_saved.get_json()["value"]["audiobook_sentence_packing_threshold"])
+        self.assertEqual(
+            350, global_saved.get_json()["value"]["audiobook_sentence_packing_threshold"]
+        )
         new_session = self.client.post(
             "/api/v1/sessions",
             json={"name": "Inherited sentence packing settings"},
             headers=self.headers,
         ).get_json()
         inherited = self.client.get(
-            f'/api/v1/sessions/{new_session["id"]}/settings/text'
+            f"/api/v1/sessions/{new_session['id']}/settings/text"
         ).get_json()["effective"]
         self.assertEqual("clauses", inherited["audiobook_sentence_packing"])
         self.assertEqual(350, inherited["audiobook_sentence_packing_threshold"])
 
     def test_invalid_clean_source_mode_is_rejected_before_job_creation(self):
         created = self.client.post(
-            "/api/v1/sessions", json={"name": "Invalid EPUB stage mode"}, headers=self.headers,
+            "/api/v1/sessions",
+            json={"name": "Invalid EPUB stage mode"},
+            headers=self.headers,
         ).get_json()
         database = self.app.extensions["pandrator"]["database"]
         with database.session() as session:
             before = session.scalar(select(func.count(Job.id)))
 
         response = self.client.post(
-            f'/api/v1/sessions/{created["id"]}/stages/clean_source/run',
+            f"/api/v1/sessions/{created['id']}/stages/clean_source/run",
             headers=self.headers,
             json={"epub_table_mode": "invalid"},
         )
@@ -315,7 +346,9 @@ class SettingsApiTests(unittest.TestCase):
 
     def _assert_settings_reply_matches_committed_revision(self, method):
         session_id = self.client.post(
-            "/api/v1/sessions", json={"name": "Settings handoff"}, headers=self.headers,
+            "/api/v1/sessions",
+            json={"name": "Settings handoff"},
+            headers=self.headers,
         ).get_json()["id"]
         database = self.app.extensions["pandrator"]["database"]
         service = WorkspaceSettingsService(database)
@@ -333,12 +366,22 @@ class SettingsApiTests(unittest.TestCase):
                     changed = True
                     with original_immediate() as writer:
                         service.update_in_session(
-                            writer, session_id, "text", 1, {"max_sentence_length": 333},
+                            writer,
+                            session_id,
+                            "text",
+                            1,
+                            {"max_sentence_length": 333},
                         )
+
             return transaction
 
-        with mock.patch.object(database, "session", inject_after_commit(original_session)), mock.patch.object(
-            database, "immediate_session", inject_after_commit(original_immediate),
+        with (
+            mock.patch.object(database, "session", inject_after_commit(original_session)),
+            mock.patch.object(
+                database,
+                "immediate_session",
+                inject_after_commit(original_immediate),
+            ),
         ):
             saved = getattr(service, method)(session_id, "text", 0, {"max_sentence_length": 222})
         self.assertTrue(changed)
@@ -357,18 +400,32 @@ class SettingsApiTests(unittest.TestCase):
 
     def test_automatic_subtitle_preview_keeps_custom_session_unchanged(self):
         created = self.client.post(
-            "/api/v1/sessions", headers=self.headers,
-            json={"name": "Japanese profile preview", "workflow_kind": "subtitles",
-                  "source_language": "en", "target_language": "ja"},
+            "/api/v1/sessions",
+            headers=self.headers,
+            json={
+                "name": "Japanese profile preview",
+                "workflow_kind": "subtitles",
+                "source_language": "en",
+                "target_language": "ja",
+            },
         ).get_json()
         service = WorkspaceSettingsService(self.app.extensions["pandrator"]["database"])
-        service.update(created["id"], "subtitles", 0, {
-            "language_defaults": False, "max_chars_per_line": 42,
-            "max_cps": 20, "max_lines": 1,
-        })
+        service.update(
+            created["id"],
+            "subtitles",
+            0,
+            {
+                "language_defaults": False,
+                "max_chars_per_line": 42,
+                "max_cps": 20,
+                "max_lines": 1,
+            },
+        )
         value = service.get(created["id"], "subtitles")
         self.assertFalse(value["effective"]["language_defaults"])
-        self.assertEqual(42, value["subtitle_profiles"]["target"]["limits"]["max_chars_per_line"]["effective"])
+        self.assertEqual(
+            42, value["subtitle_profiles"]["target"]["limits"]["max_chars_per_line"]["effective"]
+        )
         preview = value["subtitle_automatic_profiles"]["target"]["limits"]
         self.assertEqual(16, preview["max_chars_per_line"]["effective"])
         self.assertEqual(7, preview["max_chars_per_second"]["effective"])
@@ -377,14 +434,28 @@ class SettingsApiTests(unittest.TestCase):
         service.update(created["id"], "translation", 0, {"target_language": "zh"})
         changed = service.get(created["id"], "subtitles")
         self.assertEqual("zh", changed["subtitle_profiles"]["target"]["language"])
-        self.assertEqual(42, changed["subtitle_profiles"]["target"]["limits"]["max_chars_per_line"]["effective"])
-        self.assertEqual(9, changed["subtitle_automatic_profiles"]["target"]["limits"]["max_chars_per_second"]["effective"])
+        self.assertEqual(
+            42, changed["subtitle_profiles"]["target"]["limits"]["max_chars_per_line"]["effective"]
+        )
+        self.assertEqual(
+            9,
+            changed["subtitle_automatic_profiles"]["target"]["limits"]["max_chars_per_second"][
+                "effective"
+            ],
+        )
         service.patch(created["id"], "subtitles", 1, {"language_defaults": True})
-        self.assertEqual(9, service.get(created["id"], "subtitles")["subtitle_profiles"]["target"]["limits"]["max_chars_per_second"]["effective"])
+        self.assertEqual(
+            9,
+            service.get(created["id"], "subtitles")["subtitle_profiles"]["target"]["limits"][
+                "max_chars_per_second"
+            ]["effective"],
+        )
 
     def test_competing_settings_replacements_cannot_both_accept_same_revision(self):
         session_id = self.client.post(
-            "/api/v1/sessions", json={"name": "Competing settings"}, headers=self.headers,
+            "/api/v1/sessions",
+            json={"name": "Competing settings"},
+            headers=self.headers,
         ).get_json()["id"]
         database = self.app.extensions["pandrator"]["database"]
         service = WorkspaceSettingsService(database)
@@ -395,7 +466,9 @@ class SettingsApiTests(unittest.TestCase):
         outcomes = {}
 
         def before_write(_connection, _cursor, statement, _parameters, _context, _many):
-            if threading.current_thread().name == "settings-first" and statement.startswith("UPDATE session_settings "):
+            if threading.current_thread().name == "settings-first" and statement.startswith(
+                "UPDATE session_settings "
+            ):
                 first_writing.set()
                 if not second_started.wait(30):
                     raise AssertionError("The competing writer did not start.")
@@ -409,7 +482,9 @@ class SettingsApiTests(unittest.TestCase):
                     if not first_writing.wait(30):
                         raise AssertionError("The first writer never reached its update.")
                     second_started.set()
-                outcomes[name] = service.update(session_id, "text", 1, {"max_sentence_length": length})
+                outcomes[name] = service.update(
+                    session_id, "text", 1, {"max_sentence_length": length}
+                )
             except Exception as error:
                 outcomes[name] = error
             finally:
@@ -424,7 +499,9 @@ class SettingsApiTests(unittest.TestCase):
             second.start()
             first.join(30)
             second.join(30)
-            self.assertFalse(first.is_alive() or second.is_alive(), "Settings writers did not finish.")
+            self.assertFalse(
+                first.is_alive() or second.is_alive(), "Settings writers did not finish."
+            )
         finally:
             event.remove(database.engine, "before_cursor_execute", before_write)
         self.assertIsInstance(outcomes["first"], dict)
@@ -433,9 +510,13 @@ class SettingsApiTests(unittest.TestCase):
         self.assertEqual(2, current["revision"])
         self.assertEqual({"max_sentence_length": 222}, current["override"])
         with database.session() as reader:
-            history = list(reader.scalars(select(SessionSettingHistory).where(
-                SessionSettingHistory.session_id == session_id,
-            )))
+            history = list(
+                reader.scalars(
+                    select(SessionSettingHistory).where(
+                        SessionSettingHistory.session_id == session_id,
+                    )
+                )
+            )
             self.assertEqual(1, len(history))
             self.assertEqual({"max_sentence_length": 200}, history[0].value_json)
 
@@ -597,18 +678,22 @@ class SettingsApiTests(unittest.TestCase):
         ).get_json()["id"]
         database = self.app.extensions["pandrator"]["database"]
         with database.session() as session:
-            session.add(SessionSetting(
-                session_id=session_id,
-                section="output",
-                value_json={"mix_voice_lufs": 18, "title": "Before"},
-                revision=1,
-            ))
-            session.add(WorkspaceSetting(
-                workspace_id=initial_personal_workspace(session).id,
-                key="defaults.output",
-                value_json={"mix_source_gain_db": 40},
-                revision=1,
-            ))
+            session.add(
+                SessionSetting(
+                    session_id=session_id,
+                    section="output",
+                    value_json={"mix_voice_lufs": 18, "title": "Before"},
+                    revision=1,
+                )
+            )
+            session.add(
+                WorkspaceSetting(
+                    workspace_id=initial_personal_workspace(session).id,
+                    key="defaults.output",
+                    value_json={"mix_source_gain_db": 40},
+                    revision=1,
+                )
+            )
         url = f"/api/v1/sessions/{session_id}/settings/output"
         loaded = self.client.get(url, headers=self.headers).get_json()
         self.assertEqual(-8, loaded["override"]["mix_voice_lufs"])
@@ -632,23 +717,27 @@ class SettingsApiTests(unittest.TestCase):
             headers=self.headers,
         ).get_json()["id"]
         with self.app.extensions["pandrator"]["database"].session() as session:
-            session.add(SessionSetting(
-                session_id=session_id,
-                section="output",
-                value_json={
-                    "mix_voice_lufs": "-18",
-                    "mix_source_gain_db": "loud",
-                    "mix_voice_gain_db": 10**400,
-                },
-                revision=1,
-            ))
+            session.add(
+                SessionSetting(
+                    session_id=session_id,
+                    section="output",
+                    value_json={
+                        "mix_voice_lufs": "-18",
+                        "mix_source_gain_db": "loud",
+                        "mix_voice_gain_db": 10**400,
+                    },
+                    revision=1,
+                )
+            )
             # The mix used 0 dB for what it could not read, not this level.
-            session.add(WorkspaceSetting(
-                workspace_id=initial_personal_workspace(session).id,
-                key="defaults.output",
-                value_json={"mix_source_gain_db": 12},
-                revision=1,
-            ))
+            session.add(
+                WorkspaceSetting(
+                    workspace_id=initial_personal_workspace(session).id,
+                    key="defaults.output",
+                    value_json={"mix_source_gain_db": 12},
+                    revision=1,
+                )
+            )
         url = f"/api/v1/sessions/{session_id}/settings/output"
         loaded = self.client.get(url, headers=self.headers).get_json()
         kept = {"mix_voice_lufs": -18, "mix_source_gain_db": 0, "mix_voice_gain_db": 0}
@@ -680,21 +769,37 @@ class SettingsApiTests(unittest.TestCase):
             headers=self.headers,
         ).get_json()["id"]
         url = f"/api/v1/sessions/{session_id}/settings/tts"
-        original = {"voice": "Kore", "audio_cpp_seed": 17,
-                    "audio_cpp_model_settings": {"temperature": 0.4, "top_p": 0.9}}
-        created = self.client.put(url, json={"value": original},
-                                  headers={**self.headers, "If-Match": '"0"'})
+        original = {
+            "voice": "Kore",
+            "audio_cpp_seed": 17,
+            "audio_cpp_model_settings": {"temperature": 0.4, "top_p": 0.9},
+        }
+        created = self.client.put(
+            url, json={"value": original}, headers={**self.headers, "If-Match": '"0"'}
+        )
         self.assertEqual(200, created.status_code, created.get_json())
-        response = self.client.patch(url, json={"value": {
-            "speaker": "Puck", "audio_cpp_seed": None,
-            "audio_cpp_model_settings": {"temperature": 0.2},
-        }}, headers={**self.headers, "If-Match": '"1"'})
+        response = self.client.patch(
+            url,
+            json={
+                "value": {
+                    "speaker": "Puck",
+                    "audio_cpp_seed": None,
+                    "audio_cpp_model_settings": {"temperature": 0.2},
+                }
+            },
+            headers={**self.headers, "If-Match": '"1"'},
+        )
         self.assertEqual(200, response.status_code, response.get_json())
-        self.assertEqual({
-            "voice": "Puck", "speaker": "Puck", "audio_cpp_seed": None,
-            "audio_cpp_model_settings": {"temperature": 0.2},
-            "voice_mode_version": 1,
-        }, response.get_json()["override"])
+        self.assertEqual(
+            {
+                "voice": "Puck",
+                "speaker": "Puck",
+                "audio_cpp_seed": None,
+                "audio_cpp_model_settings": {"temperature": 0.2},
+                "voice_mode_version": 1,
+            },
+            response.get_json()["override"],
+        )
         self.assertNotIn("service", response.get_json()["override"])
         self.assertIn("service", response.get_json()["effective"])
 
@@ -769,14 +874,25 @@ class SettingsApiTests(unittest.TestCase):
 
     def test_legacy_stt_subtitle_fields_survive_read_and_resave(self):
         session_id = self.client.post(
-            "/api/v1/sessions", json={"name": "Legacy combined settings"}, headers=self.headers,
+            "/api/v1/sessions",
+            json={"name": "Legacy combined settings"},
+            headers=self.headers,
         ).get_json()["id"]
         database = self.app.extensions["pandrator"]["database"]
         with database.immediate_session() as db:
-            db.add(SessionSetting(session_id=session_id, section="stt", revision=1, value_json={
-                "original_language": "uk-UA", "subtitle_max_chars_per_line": 37,
-                "subtitle_min_duration_ms": 900, "legacy_stt_hint": "retain",
-            }))
+            db.add(
+                SessionSetting(
+                    session_id=session_id,
+                    section="stt",
+                    revision=1,
+                    value_json={
+                        "original_language": "uk-UA",
+                        "subtitle_max_chars_per_line": 37,
+                        "subtitle_min_duration_ms": 900,
+                        "legacy_stt_hint": "retain",
+                    },
+                )
+            )
         service = WorkspaceSettingsService(database)
         initial = service.get(session_id, "stt")
         self.assertEqual("uk-UA", initial["effective"]["stt_language"])
@@ -792,23 +908,45 @@ class SettingsApiTests(unittest.TestCase):
         self.assertEqual(37, migrated["override"]["max_chars_per_line"])
         self.assertEqual(900, migrated["override"]["min_duration_ms"])
         with database.session() as db:
-            history = db.scalar(select(SessionSettingHistory).where(
-                SessionSettingHistory.session_id == session_id, SessionSettingHistory.section == "stt",
-            ))
+            history = db.scalar(
+                select(SessionSettingHistory).where(
+                    SessionSettingHistory.session_id == session_id,
+                    SessionSettingHistory.section == "stt",
+                )
+            )
             self.assertEqual("uk-UA", history.value_json["original_language"])
 
     def test_canonical_settings_win_over_stored_legacy_aliases(self):
         session_id = self.client.post(
-            "/api/v1/sessions", json={"name": "Canonical settings"}, headers=self.headers,
+            "/api/v1/sessions",
+            json={"name": "Canonical settings"},
+            headers=self.headers,
         ).get_json()["id"]
         database = self.app.extensions["pandrator"]["database"]
         with database.immediate_session() as db:
-            db.add(SessionSetting(session_id=session_id, section="stt", revision=1, value_json={
-                "original_language": "ja", "stt_language": "pl", "subtitle_max_chars_per_line": 37,
-            }))
-            db.add(SessionSetting(session_id=session_id, section="subtitles", revision=1, value_json={
-                "max_chars_per_line": 42, "language_defaults": True,
-            }))
+            db.add(
+                SessionSetting(
+                    session_id=session_id,
+                    section="stt",
+                    revision=1,
+                    value_json={
+                        "original_language": "ja",
+                        "stt_language": "pl",
+                        "subtitle_max_chars_per_line": 37,
+                    },
+                )
+            )
+            db.add(
+                SessionSetting(
+                    session_id=session_id,
+                    section="subtitles",
+                    revision=1,
+                    value_json={
+                        "max_chars_per_line": 42,
+                        "language_defaults": True,
+                    },
+                )
+            )
         service = WorkspaceSettingsService(database)
         self.assertEqual("pl", service.get(session_id, "stt")["effective"]["stt_language"])
         service.patch(session_id, "stt", 1, {"original_language": "uk-UA"})
@@ -820,19 +958,33 @@ class SettingsApiTests(unittest.TestCase):
 
     def test_conflicting_source_aliases_and_stale_save_are_atomic(self):
         session_id = self.client.post(
-            "/api/v1/sessions", json={"name": "Atomic STT save"}, headers=self.headers,
+            "/api/v1/sessions",
+            json={"name": "Atomic STT save"},
+            headers=self.headers,
         ).get_json()["id"]
         url = f"/api/v1/sessions/{session_id}/settings/stt"
-        rejected = self.client.put(url, json={"value": {
-            "stt_language": "pl", "original_language": "ja", "subtitle_max_chars_per_line": 37,
-        }}, headers={**self.headers, "If-Match": '"0"'})
+        rejected = self.client.put(
+            url,
+            json={
+                "value": {
+                    "stt_language": "pl",
+                    "original_language": "ja",
+                    "subtitle_max_chars_per_line": 37,
+                }
+            },
+            headers={**self.headers, "If-Match": '"0"'},
+        )
         self.assertEqual(422, rejected.status_code, rejected.get_json())
         self.assertIn("Conflicting source languages", str(rejected.get_json()))
-        saved = self.client.put(url, json={"value": {"stt_language": "pl"}},
-                                headers={**self.headers, "If-Match": '"0"'})
+        saved = self.client.put(
+            url, json={"value": {"stt_language": "pl"}}, headers={**self.headers, "If-Match": '"0"'}
+        )
         self.assertEqual(200, saved.status_code, saved.get_json())
-        stale = self.client.put(url, json={"value": {"subtitle_max_chars_per_line": 37}},
-                               headers={**self.headers, "If-Match": '"0"'})
+        stale = self.client.put(
+            url,
+            json={"value": {"subtitle_max_chars_per_line": 37}},
+            headers={**self.headers, "If-Match": '"0"'},
+        )
         self.assertEqual(409, stale.status_code, stale.get_json())
         subtitles = self.client.get(f"/api/v1/sessions/{session_id}/settings/subtitles").get_json()
         self.assertEqual(0, subtitles["revision"])
@@ -842,32 +994,48 @@ class SettingsApiTests(unittest.TestCase):
         with database.immediate_session() as db:
             workspace_id = initial_personal_workspace(db).id
             row = db.get(WorkspaceSetting, (workspace_id, "defaults.stt"))
-            legacy = {"original_language": "uk-UA", "subtitle_max_chars_per_line": 37,
-                      "subtitle_min_duration_ms": 900, "legacy_stt_hint": "retain"}
+            legacy = {
+                "original_language": "uk-UA",
+                "subtitle_max_chars_per_line": 37,
+                "subtitle_min_duration_ms": 900,
+                "legacy_stt_hint": "retain",
+            }
             if row is None:
-                db.add(WorkspaceSetting(
-                    workspace_id=workspace_id,
-                    key="defaults.stt",
-                    value_json=legacy,
-                    revision=1,
-                ))
+                db.add(
+                    WorkspaceSetting(
+                        workspace_id=workspace_id,
+                        key="defaults.stt",
+                        value_json=legacy,
+                        revision=1,
+                    )
+                )
             else:
                 row.value_json = legacy
                 row.revision = 1
         before = self.client.get("/api/v1/defaults/stt").get_json()
         self.assertEqual("uk-UA", before["effective"]["stt_language"])
-        self.assertEqual(37, self.client.get("/api/v1/defaults/subtitles").get_json()["effective"]["max_chars_per_line"])
-        response = self.client.put("/api/v1/settings/defaults.stt",
-                                   json={"value": {**before["value"], "stt_threads": 2}},
-                                   headers={**self.headers, "If-Match": '"1"'})
+        self.assertEqual(
+            37,
+            self.client.get("/api/v1/defaults/subtitles").get_json()["effective"][
+                "max_chars_per_line"
+            ],
+        )
+        response = self.client.put(
+            "/api/v1/settings/defaults.stt",
+            json={"value": {**before["value"], "stt_threads": 2}},
+            headers={**self.headers, "If-Match": '"1"'},
+        )
         self.assertEqual(200, response.status_code, response.get_json())
         self.assertEqual("retain", response.get_json()["value"]["legacy_stt_hint"])
         after = self.client.get("/api/v1/defaults/subtitles").get_json()
         self.assertEqual(1, after["revision"])
         self.assertEqual(37, after["value"]["max_chars_per_line"])
         self.assertFalse(after["value"]["language_defaults"])
-        invalid = self.client.put("/api/v1/settings/defaults.stt", json={"value": {"new_typo": True}},
-                                  headers={**self.headers, "If-Match": '"2"'})
+        invalid = self.client.put(
+            "/api/v1/settings/defaults.stt",
+            json={"value": {"new_typo": True}},
+            headers={**self.headers, "If-Match": '"2"'},
+        )
         self.assertEqual(422, invalid.status_code, invalid.get_json())
 
     def test_stt_settings_accept_catalogue_and_runtime_fields(self):
@@ -997,12 +1165,25 @@ class SettingsApiTests(unittest.TestCase):
         key = "speech_block_early_repair_min_shortfall_ms"
         defaults = self.client.get("/api/v1/defaults/tts").get_json()["builtin"]
         self.assertEqual(1000, defaults[key])
-        session_id = self.client.post("/api/v1/sessions", json={"name": "Repair settings", "workflow_kind": "voiceover"}, headers=self.headers).get_json()["id"]
-        for endpoint in (f"/api/v1/sessions/{session_id}/settings/tts", "/api/v1/settings/defaults.tts"):
+        session_id = self.client.post(
+            "/api/v1/sessions",
+            json={"name": "Repair settings", "workflow_kind": "voiceover"},
+            headers=self.headers,
+        ).get_json()["id"]
+        for endpoint in (
+            f"/api/v1/sessions/{session_id}/settings/tts",
+            "/api/v1/settings/defaults.tts",
+        ):
             for invalid in (0, True, "1000", 100.5, 60001):
-                response = self.client.put(endpoint, json={"value": {key: invalid}}, headers={**self.headers, "If-Match": '"0"'})
+                response = self.client.put(
+                    endpoint,
+                    json={"value": {key: invalid}},
+                    headers={**self.headers, "If-Match": '"0"'},
+                )
                 self.assertEqual(422, response.status_code, response.get_json())
-            response = self.client.put(endpoint, json={"value": {key: 750}}, headers={**self.headers, "If-Match": '"0"'})
+            response = self.client.put(
+                endpoint, json={"value": {key: 750}}, headers={**self.headers, "If-Match": '"0"'}
+            )
             self.assertEqual(200, response.status_code, response.get_json())
 
     def test_tts_catalogue_distinguishes_required_and_keyless_credentials(self):
@@ -1017,9 +1198,7 @@ class SettingsApiTests(unittest.TestCase):
         self.assertTrue(services["openai"]["credential_required"])
         self.assertFalse(services["openai"]["credential_configured"])
         self.assertTrue(profiles["azure-openai-v1"]["credential_required"])
-        self.assertFalse(
-            profiles["pandrator-xtts2-api"]["credential_required"]
-        )
+        self.assertFalse(profiles["pandrator-xtts2-api"]["credential_required"])
 
     def test_batch_credential_resolution_preserves_precedence_and_fallbacks(self):
         database = self.app.extensions["pandrator"]["database"]
@@ -1093,16 +1272,13 @@ class SettingsApiTests(unittest.TestCase):
             statuses,
         )
 
-
     def test_tts_catalogue_batches_credential_selects(self):
         catalogue_service = self.app.extensions["pandrator"]["tts_catalogue"]
         bridge = self.app.extensions["pandrator"]["manager_bridge"]
         database = self.app.extensions["pandrator"]["database"]
         statements: list[str] = []
 
-        def count_selects(
-            _connection, _cursor, statement, _parameters, _context, _executemany
-        ):
+        def count_selects(_connection, _cursor, statement, _parameters, _context, _executemany):
             if statement.lstrip().upper().startswith("SELECT"):
                 statements.append(statement)
 
@@ -1118,7 +1294,8 @@ class SettingsApiTests(unittest.TestCase):
         # The settings snapshot validates its workspace after catalogue admission.
         # Credential batches separately prove that ownership reads do not grow per item.
         ownership_statements = [
-            statement for statement in statements
+            statement
+            for statement in statements
             if any(
                 f"from {table}" in statement.lower()
                 for table in ("users", "workspaces", "workspace_memberships")
@@ -1126,12 +1303,8 @@ class SettingsApiTests(unittest.TestCase):
         ]
         self.assertLessEqual(len(ownership_statements), 6)
         self.assertLessEqual(len(statements) - len(ownership_statements), 5)
-        self.assertEqual(
-            1, sum("from voices" in statement.lower() for statement in statements)
-        )
-        self.assertEqual(
-            1, sum("stored_credentials" in statement for statement in statements)
-        )
+        self.assertEqual(1, sum("from voices" in statement.lower() for statement in statements))
+        self.assertEqual(1, sum("stored_credentials" in statement for statement in statements))
 
     def test_tts_catalogue_does_not_inherit_another_workspace_credential_status(self):
         extension = self.app.extensions["pandrator"]
@@ -1139,11 +1312,16 @@ class SettingsApiTests(unittest.TestCase):
             workspace = Workspace(kind="team", name="Credential status fixture")
             session.add(workspace)
             upsert_credential(
-                session, shared_provider_credential_key("openai"),
-                "Synthetic solo fixture", "synthetic-solo-status",
+                session,
+                shared_provider_credential_key("openai"),
+                "Synthetic solo fixture",
+                "synthetic-solo-status",
             )
-        with mock.patch.dict(os.environ, {}, clear=True), mock.patch.object(
-            extension["manager_bridge"], "inventory", return_value={"status": {}}
+        with (
+            mock.patch.dict(os.environ, {}, clear=True),
+            mock.patch.object(
+                extension["manager_bridge"], "inventory", return_value={"status": {}}
+            ),
         ):
             solo, _ = extension["tts_catalogue"].snapshot()
             team, _ = extension["tts_catalogue"].snapshot(workspace_id=workspace.id)
@@ -1214,7 +1392,19 @@ class SettingsApiTests(unittest.TestCase):
         secret = "speech-secret-value"
         response = self.client.put(
             "/api/v1/settings/services.tts",
-            json={"value": {"provider_configs": [{"id": "openai", "name": "OpenAI", "api_key": secret, "credential_configured": True, "credential_source": "request"}]}},
+            json={
+                "value": {
+                    "provider_configs": [
+                        {
+                            "id": "openai",
+                            "name": "OpenAI",
+                            "api_key": secret,
+                            "credential_configured": True,
+                            "credential_source": "request",
+                        }
+                    ]
+                }
+            },
             headers={**self.headers, "If-Match": '"0"'},
         )
         self.assertEqual(200, response.status_code, response.get_json())
@@ -1234,7 +1424,10 @@ class SettingsApiTests(unittest.TestCase):
             self.assertNotIn("api_key", json.dumps(setting.value_json))
             self.assertNotIn("credential_configured", json.dumps(setting.value_json))
             self.assertNotIn("credential_source", json.dumps(setting.value_json))
-            stored = session.get(StoredCredential, (initial_personal_workspace(session).id, shared_provider_credential_key("openai")))
+            stored = session.get(
+                StoredCredential,
+                (initial_personal_workspace(session).id, shared_provider_credential_key("openai")),
+            )
             self.assertEqual(secret, stored.secret_value)
             stored_value = dict(setting.value_json)
         hydrated = hydrate_tts_settings(
@@ -1243,6 +1436,7 @@ class SettingsApiTests(unittest.TestCase):
             {**stored_value, "service": "OpenAI"},
         )
         from pandrator.logic import tts_handler
+
         runtime_service = tts_handler.get_service_config(hydrated, "openai")
         self.assertEqual(secret, runtime_service["api_key"])
         self.assertEqual("", runtime_service["api_key_env"])
@@ -1256,7 +1450,15 @@ class SettingsApiTests(unittest.TestCase):
         )
         self.assertEqual(200, cleared.status_code, cleared.get_json())
         with database.session() as session:
-            self.assertIsNone(session.get(StoredCredential, (initial_personal_workspace(session).id, shared_provider_credential_key("openai"))))
+            self.assertIsNone(
+                session.get(
+                    StoredCredential,
+                    (
+                        initial_personal_workspace(session).id,
+                        shared_provider_credential_key("openai"),
+                    ),
+                )
+            )
 
     def test_openai_key_saved_for_llm_is_reused_by_tts(self):
         secret = "one-openai-key"
@@ -1277,6 +1479,7 @@ class SettingsApiTests(unittest.TestCase):
             {"service": "OpenAI"},
         )
         from pandrator.logic import tts_handler
+
         self.assertEqual(secret, tts_handler.get_service_config(hydrated, "openai")["api_key"])
 
     def test_tts_environment_reference_is_verified_and_persisted_without_value(self):
@@ -1316,9 +1519,7 @@ class SettingsApiTests(unittest.TestCase):
             self.assertNotIn(secret, json.dumps(saved.get_json()))
             service = next(
                 item
-                for item in self.client.get(
-                    "/api/v1/services/tts"
-                ).get_json()["services"]
+                for item in self.client.get("/api/v1/services/tts").get_json()["services"]
                 if item["id"] == "voxcpm"
             )
             self.assertEqual("environment", service["credential_backend"])
@@ -1518,11 +1719,7 @@ class SettingsApiTests(unittest.TestCase):
         with mock.patch.object(bridge, "inventory", return_value=inventory):
             catalogue = self.client.get("/api/v1/services/tts").get_json()
 
-        fish = next(
-            service
-            for service in catalogue["services"]
-            if service["id"] == "fishs2"
-        )
+        fish = next(service for service in catalogue["services"] if service["id"] == "fishs2")
         self.assertEqual("managed_local", fish["connection_mode"])
         self.assertEqual("http://127.0.0.1:9235", fish["api_base"])
         self.assertEqual("tts.fish_speech", fish["managed_service_id"])
@@ -1600,18 +1797,16 @@ class SettingsApiTests(unittest.TestCase):
         bridge = self.app.extensions["pandrator"]["manager_bridge"]
         with mock.patch.object(bridge, "inventory", return_value=inventory):
             catalogue = self.client.get("/api/v1/services/tts").get_json()
-        xtts = next(
-            service for service in catalogue["services"] if service["id"] == "xtts"
-        )
+        xtts = next(service for service in catalogue["services"] if service["id"] == "xtts")
         self.assertEqual("managed_local", xtts["connection_mode"])
         self.assertEqual("http://127.0.0.1:9234", xtts["api_base"])
         self.assertEqual("present", xtts["manager_component_state"])
         self.assertEqual("healthy", xtts["manager_service"]["health"]["state"])
         self.assertTrue(catalogue["manager"]["available"])
 
-        persisted = self.client.get(
-            "/api/v1/settings/services.tts"
-        ).get_json()["value"]["provider_configs"][0]
+        persisted = self.client.get("/api/v1/settings/services.tts").get_json()["value"][
+            "provider_configs"
+        ][0]
         self.assertEqual(
             "http://external.example.test:8020",
             persisted["api_base"],

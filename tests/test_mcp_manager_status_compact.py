@@ -111,7 +111,9 @@ class ManagerStatusCompactTests(unittest.TestCase):
         self.assertEqual(legacy, explicit_full)
         self.assertEqual(12, len(legacy["model_inventory"]))
         self.assertEqual(6, len(legacy["model_inventory"][0]["known_models"]))
-        self.assertEqual("Example License", legacy["model_inventory"][0]["known_models"][0]["license_name"])
+        self.assertEqual(
+            "Example License", legacy["model_inventory"][0]["known_models"][0]["license_name"]
+        )
         self.assertEqual(2, manager.status_calls)
         self.assertEqual(2, manager.component_calls)
         self.assertEqual("full", ManagerStatusInput().detail)
@@ -191,17 +193,13 @@ class ManagerStatusTransportTests(unittest.IsolatedAsyncioTestCase):
                 ) as client:
                     tools = {tool.name: tool for tool in (await client.list_tools()).tools}
                     schema = tools["pandrator_manager_status"].input_schema
-                    self.assertEqual(
-                        ["summary", "full"], schema["properties"]["detail"]["enum"]
-                    )
+                    self.assertEqual(["summary", "full"], schema["properties"]["detail"]["enum"])
                     self.assertEqual("full", schema["properties"]["detail"]["default"])
                     self.assertEqual(
                         ["standard", "structured"],
                         schema["properties"]["response_mode"]["enum"],
                     )
-                    self.assertEqual(
-                        "standard", schema["properties"]["response_mode"]["default"]
-                    )
+                    self.assertEqual("standard", schema["properties"]["response_mode"]["default"])
 
                     legacy_full = await client.call_tool("pandrator_manager_status", {})
                     standard = await client.call_tool(
@@ -222,9 +220,7 @@ class ManagerStatusTransportTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual("structuredContent", marker["data"])
             self.assertNotIn("known_models", text_content.text)
             self.assertLess(len(text_content.text), 500)
-            self.assertEqual(
-                ["full", "summary", "summary"], [call.detail for call in calls]
-            )
+            self.assertEqual(["full", "summary", "summary"], [call.detail for call in calls])
 
 
 if __name__ == "__main__":

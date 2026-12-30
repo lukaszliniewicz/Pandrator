@@ -27,9 +27,7 @@ QWEN_MODEL_ID = "qwen3_tts_1_7b_base_q8_0"
 def test_server_config_applies_disk_expert_settings_only_to_drama3():
     selected = [DRAMA_MODEL_ID, QWEN_MODEL_ID]
     native = server_config(ComputeVariant.CPU, selected)
-    explicit_native = server_config(
-        ComputeVariant.CPU, selected, drama3_memory="native"
-    )
+    explicit_native = server_config(ComputeVariant.CPU, selected, drama3_memory="native")
     disk = server_config(ComputeVariant.CPU, selected, drama3_memory="disk")
 
     assert native == explicit_native
@@ -179,9 +177,7 @@ def test_legacy_stage_task_defaults_to_native_memory_profile(tmp_path):
             "pandrator_manager.operations.staging_tasks._sha256_file",
             return_value=package.sha256[0],
         ),
-        mock.patch(
-            "pandrator_manager.operations.staging_tasks.prepare_espeak", return_value={}
-        ),
+        mock.patch("pandrator_manager.operations.staging_tasks.prepare_espeak", return_value={}),
         mock.patch(
             "pandrator_manager.operations.staging_tasks.server_config",
             wraps=server_config,

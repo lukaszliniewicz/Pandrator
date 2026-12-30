@@ -16,8 +16,8 @@ from pandrator.runtime.windows_paths import (
     warn_if_data_root_too_long,
 )
 from pandrator.web import cli
-from pandrator.web.database import Database
-from pandrator.web.jobs import JobQueue, Worker
+from pandrator.web.db.database import Database
+from pandrator.web.jobs.jobs import JobQueue, Worker
 from tests import web_test_support
 
 ROOT_OK = "C:\\" + "r" * (LONGEST_DATA_ROOT - 3)
@@ -26,9 +26,7 @@ ROOT_LONG = ROOT_OK + "r"
 
 def _limited(monkeypatch: pytest.MonkeyPatch, *, windows=True, long_paths=False):
     monkeypatch.setattr(windows_paths, "_is_windows", lambda: windows)
-    monkeypatch.setattr(
-        windows_paths, "_registry_long_paths_enabled", lambda: long_paths
-    )
+    monkeypatch.setattr(windows_paths, "_registry_long_paths_enabled", lambda: long_paths)
 
 
 def _long_file(root: str, length: int = 262) -> str:
@@ -65,9 +63,7 @@ def test_lengths_count_utf16_units(monkeypatch) -> None:
 
     path = _long_file(ROOT_OK, 258) + "\U0001f600"
     assert len(path) == 259
-    message = explain_long_path_error(
-        FileNotFoundError(2, "No such file", path), ROOT_OK
-    )
+    message = explain_long_path_error(FileNotFoundError(2, "No such file", path), ROOT_OK)
     assert message is not None
     assert "is 260 characters long" in message
 
@@ -101,9 +97,7 @@ def _fake_winreg(*, value=None, missing=False):
             raise FileNotFoundError(2, "The system cannot find the file specified")
         return value, 4
 
-    return SimpleNamespace(
-        HKEY_LOCAL_MACHINE="HKLM", OpenKey=open_key, QueryValueEx=query_value
-    )
+    return SimpleNamespace(HKEY_LOCAL_MACHINE="HKLM", OpenKey=open_key, QueryValueEx=query_value)
 
 
 @pytest.mark.parametrize(
@@ -131,9 +125,7 @@ def test_long_paths_limited_reads_the_registry_on_windows(monkeypatch) -> None:
         assert windows_paths.long_paths_limited() is False
 
 
-def test_warning_is_logged_once_and_logging_errors_are_swallowed(
-    monkeypatch, caplog
-) -> None:
+def test_warning_is_logged_once_and_logging_errors_are_swallowed(monkeypatch, caplog) -> None:
     _limited(monkeypatch)
     with caplog.at_level(logging.WARNING, logger=windows_paths.logger.name):
         warn_if_data_root_too_long(ROOT_LONG)
@@ -281,9 +273,7 @@ def _run_failing_job(queue: JobQueue, **worker_options):
         raise FileNotFoundError(2, "No such file or directory", path)
 
     job = queue.enqueue("long.path.test", max_attempts=1)
-    assert Worker(
-        queue, "worker", {"long.path.test": handler}, **worker_options
-    ).run_once()
+    assert Worker(queue, "worker", {"long.path.test": handler}, **worker_options).run_once()
     return queue.get(job.id)
 
 
@@ -302,14 +292,12 @@ def test_worker_without_data_root_keeps_message(job_runtime, monkeypatch) -> Non
     _limited(monkeypatch)
     failed = _run_failing_job(queue)
     assert failed.error_code == "FileNotFoundError"
-    original = str(
-        FileNotFoundError(2, "No such file or directory", _long_file(ROOT_OK))
-    )
+    original = str(FileNotFoundError(2, "No such file or directory", _long_file(ROOT_OK)))
     assert failed.error_message == queue.secret_redactor.redact(original)
 
 
 def test_worker_survives_a_failing_explainer(job_runtime, monkeypatch) -> None:
-    import pandrator.web.jobs as jobs_module
+    import pandrator.web.jobs.jobs as jobs_module
 
     _, queue = job_runtime
     _limited(monkeypatch)
@@ -321,14 +309,12 @@ def test_worker_survives_a_failing_explainer(job_runtime, monkeypatch) -> None:
     failed = _run_failing_job(queue, data_root=ROOT_OK)
     assert failed.status == "failed"
     assert failed.error_code == "FileNotFoundError"
-    original = str(
-        FileNotFoundError(2, "No such file or directory", _long_file(ROOT_OK))
-    )
+    original = str(FileNotFoundError(2, "No such file or directory", _long_file(ROOT_OK)))
     assert failed.error_message == queue.secret_redactor.redact(original)
 
 
 def test_delivery_lane_passes_data_root(tmp_path: Path, monkeypatch) -> None:
-    from pandrator.web.job_handler_domains import DELIVERY_LANE_JOB_KINDS
+    from pandrator.web.workflow.job_handler_domains import DELIVERY_LANE_JOB_KINDS
 
     paths = web_test_support.prepare_web_test_data_root(tmp_path)
     kind = sorted(DELIVERY_LANE_JOB_KINDS)[0]
@@ -354,16 +340,12 @@ def test_delivery_lane_passes_data_root(tmp_path: Path, monkeypatch) -> None:
 
 
 @pytest.mark.parametrize("command", ["command_worker", "command_serve"])
-def test_commands_warn_before_creating_data_folders(
-    tmp_path: Path, command: str
-) -> None:
+def test_commands_warn_before_creating_data_folders(tmp_path: Path, command: str) -> None:
     # Creating the data folders can itself fail on a root that is too long,
     # so the warning comes first and nothing is created before it.
     sentinel = RuntimeError("stop after warning")
     root = tmp_path / "not-created-yet"
-    args = argparse.Namespace(
-        data_dir=str(root), worker_id=None, once=True, host="127.0.0.1"
-    )
+    args = argparse.Namespace(data_dir=str(root), worker_id=None, once=True, host="127.0.0.1")
     calls: list[object] = []
 
     def record(warned_root):

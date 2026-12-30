@@ -11,7 +11,7 @@ import pytest
 from sqlalchemy import func, select
 
 from pandrator.web.api import create_app
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     Artifact,
     AudioTake,
     GenerationPlan,
@@ -23,7 +23,7 @@ from pandrator.web.models import (
     SessionSetting,
     SoundVariant,
 )
-from pandrator.web.sound_project_models import ProjectSoundCue, ProjectSoundPlan
+from pandrator.web.sounds.sound_project_models import ProjectSoundCue, ProjectSoundPlan
 
 
 @pytest.fixture(scope="session")
@@ -274,16 +274,12 @@ def test_mix_and_resolution_http_admission_scopes_revisions_and_replays(case, mo
         assert client.post(render_path, json=render_body, headers=headers("run")).status_code == 400
     with monkeypatch.context() as no_stale_mix_audio_work:
         no_stale_mix_audio_work.setattr(
-            "pandrator.web.sound_mix_snapshot._base_geometry",
-            lambda *_args, **_kwargs: pytest.fail(
-                "stale render request inspected audio geometry"
-            ),
+            "pandrator.web.sounds.sound_mix_snapshot._base_geometry",
+            lambda *_args, **_kwargs: pytest.fail("stale render request inspected audio geometry"),
         )
         no_stale_mix_audio_work.setattr(
-            "pandrator.web.sound_mix_snapshot.verify_prepared_files",
-            lambda *_args, **_kwargs: pytest.fail(
-                "stale render request hashed audio inputs"
-            ),
+            "pandrator.web.sounds.sound_mix_snapshot.verify_prepared_files",
+            lambda *_args, **_kwargs: pytest.fail("stale render request hashed audio inputs"),
         )
         stale_mix = client.post(
             render_path,
@@ -296,12 +292,17 @@ def test_mix_and_resolution_http_admission_scopes_revisions_and_replays(case, mo
     prepare_mix = mix_service.prepare
     prepared_mixes = []
 
-    def capture_mix(session_id, base_id, *, timeline_artifact_id=None, expected_revision=None):
+    def capture_mix(
+        session_id, base_id, *, timeline_artifact_id=None, expected_revision=None, verify_hashes
+    ):
+        # The request looks at the files; the job hashes them.
+        assert verify_hashes is False
         prepared = prepare_mix(
             session_id,
             base_id,
             timeline_artifact_id=timeline_artifact_id,
             expected_revision=expected_revision,
+            verify_hashes=verify_hashes,
         )
         prepared_mixes.append(prepared)
         return prepared
@@ -401,7 +402,9 @@ def test_mix_and_resolution_http_admission_scopes_revisions_and_replays(case, mo
             ).status_code
             == 403
         )
-        assert client.post(resolve_path, json=resolve_body, headers=headers("run")).status_code == 400
+        assert (
+            client.post(resolve_path, json=resolve_body, headers=headers("run")).status_code == 400
+        )
         too_many = client.post(
             resolve_path,
             json={"expected_revision": 1, "cue_ids": [f"cue-{index}" for index in range(21)]},

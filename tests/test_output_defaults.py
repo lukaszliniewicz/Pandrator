@@ -6,10 +6,10 @@ from uuid import uuid4
 
 import pytest
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.models import SessionSetting, WorkspaceSetting
+from pandrator.web.db.models import SessionSetting, WorkspaceSetting
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -20,9 +20,7 @@ def api(tmp_path):
     token = bootstrap.issue()
     app = create_app(data_root=str(tmp_path), testing=True, bootstrap_tokens=bootstrap)
     client = app.test_client()
-    csrf = client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
-        "csrf_token"
-    ]
+    csrf = client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()["csrf_token"]
 
     def call(method, path, body=None, revision=None):
         headers = {"X-CSRF-Token": csrf}
@@ -37,9 +35,7 @@ def api(tmp_path):
 
 
 def project(api, kind="audiobook"):
-    status, created = api(
-        "POST", "/api/v1/sessions", {"name": str(uuid4()), "workflow_kind": kind}
-    )
+    status, created = api("POST", "/api/v1/sessions", {"name": str(uuid4()), "workflow_kind": kind})
     assert status == 201, created
     return created["id"]
 

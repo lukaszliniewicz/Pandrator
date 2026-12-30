@@ -4,24 +4,31 @@ from unittest.mock import patch
 
 from sqlalchemy import select
 
+from pandrator.logic.media.media_process import MediaProcessError
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.media_process import MediaProcessError
-from pandrator.web.models import ApiIdempotency, Job, SessionSource, SourceAsset
-from pandrator.web.settings_policy import stable_hash
+from pandrator.web.db.models import ApiIdempotency, Job, SessionSource, SourceAsset
+from pandrator.web.settings.settings_policy import stable_hash
 
 
 class MediaEditProposalRouteTests(unittest.TestCase):
     def test_render_snapshots_subtitle_settings_and_separates_video_jobs(self):
         self.extension["workspace_settings"].update(
-            self.session.id, "subtitles", 0,
-            {"max_chars_per_line": 60, "max_duration_ms": 12000,
-             "sentence_boundary_threshold": 0.4},
+            self.session.id,
+            "subtitles",
+            0,
+            {
+                "max_chars_per_line": 60,
+                "max_duration_ms": 12000,
+                "sentence_boundary_threshold": 0.4,
+            },
         )
         job_ids = []
-        with patch.object(self.extension["media_edit"], "state", return_value={
-            "plan": {"revision": 1, "reviewed": True}
-        }):
+        with patch.object(
+            self.extension["media_edit"],
+            "state",
+            return_value={"plan": {"revision": 1, "reviewed": True}},
+        ):
             for subtitles_only in (True, False):
                 response = self.client.post(
                     f"/api/v1/sessions/{self.session.id}/media-edit/render",
@@ -35,7 +42,9 @@ class MediaEditProposalRouteTests(unittest.TestCase):
                     self.assertEqual(subtitles_only, payload["subtitles_only"])
                     self.assertEqual(60, payload["settings"]["subtitle_max_chars_per_line"])
                     self.assertEqual(12000, payload["settings"]["subtitle_max_duration_ms"])
-                    self.assertEqual(0.4, payload["settings"]["subtitle_sentence_boundary_threshold"])
+                    self.assertEqual(
+                        0.4, payload["settings"]["subtitle_sentence_boundary_threshold"]
+                    )
                     self.assertEqual(stable_hash(payload["settings"]), payload["settings_hash"])
         self.assertNotEqual(*job_ids)
 
@@ -49,13 +58,11 @@ class MediaEditProposalRouteTests(unittest.TestCase):
             bootstrap_tokens=bootstrap,
         )
         self.client = self.app.test_client()
-        self.csrf = self.client.post(
-            "/api/v1/auth/bootstrap", json={"token": token}
-        ).get_json()["csrf_token"]
+        self.csrf = self.client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
+            "csrf_token"
+        ]
         self.extension = self.app.extensions["pandrator"]
-        self.session = self.extension["sessions"].create(
-            "Media edit", workflow_kind="media_edit"
-        )
+        self.session = self.extension["sessions"].create("Media edit", workflow_kind="media_edit")
         self.correction_settings_before = self.extension["workspace_settings"].get(
             self.session.id, "correction"
         )
@@ -66,7 +73,7 @@ class MediaEditProposalRouteTests(unittest.TestCase):
 
     def test_propose_job_cancelled_during_model_request_ends_cancelled(self):
         from pandrator.logic.llm_handler import ChatCompletionResult
-        from pandrator.web.jobs import Worker
+        from pandrator.web.jobs.jobs import Worker
 
         services = self.extension["services"]
         job = services.jobs.enqueue(
@@ -125,7 +132,7 @@ class MediaEditProposalRouteTests(unittest.TestCase):
                 "_with_database_llm_settings",
                 return_value=hydrated,
             ),
-            patch.object(services.workflow_handlers, "_record_usage"),
+            patch.object(services.workflow_handlers.usage, "record"),
             patch(
                 "pandrator.logic.llm_handler.chat_completion_with_metadata",
                 side_effect=completion,
@@ -284,8 +291,9 @@ class MediaEditProposalRouteTests(unittest.TestCase):
 
     def test_cut_edge_admission_preserves_defaults_and_rejects_unknown_values(self):
         endpoint = f"/api/v1/sessions/{self.session.id}/media-edit/cuts"
-        with patch.object(self.extension["media_edit"], "list_cuts",
-                          return_value={"cuts": []}) as list_cuts:
+        with patch.object(
+            self.extension["media_edit"], "list_cuts", return_value={"cuts": []}
+        ) as list_cuts:
             for edge in (None, "start", "end"):
                 with self.subTest(edge=edge):
                     query = {} if edge is None else {"edge": edge}
@@ -299,26 +307,36 @@ class MediaEditProposalRouteTests(unittest.TestCase):
                 with self.subTest(edge=edge):
                     response = self.client.get(endpoint, query_string={"edge": edge})
                     self.assertEqual(422, response.status_code)
-                    self.assertEqual("edge must be 'start' or 'end'.",
-                                     response.get_json()["error"]["message"])
+                    self.assertEqual(
+                        "edge must be 'start' or 'end'.", response.get_json()["error"]["message"]
+                    )
             list_cuts.assert_not_called()
 
     def test_failed_detached_prepare_releases_reservation_for_same_key_retry(self):
         endpoint = f"/api/v1/sessions/{self.session.id}/media-edit/prepare"
         headers = {"X-CSRF-Token": self.csrf, "Idempotency-Key": "prepare-contract-retry"}
-        with patch.object(self.extension["media_edit"], "state", return_value={"plan": None}), \
-                patch.object(self.extension["media_edit"], "prepare",
-                             side_effect=ValueError("fixture rejected")):
+        with (
+            patch.object(self.extension["media_edit"], "state", return_value={"plan": None}),
+            patch.object(
+                self.extension["media_edit"], "prepare", side_effect=ValueError("fixture rejected")
+            ),
+        ):
             failed = self.client.post(endpoint, json={}, headers=headers)
         self.assertEqual(422, failed.status_code, failed.get_json())
         with self.extension["database"].session() as db:
-            self.assertIsNone(db.scalar(select(ApiIdempotency).where(
-                ApiIdempotency.operation_id == "prepareMediaEdit",
-                ApiIdempotency.idempotency_key == "prepare-contract-retry",
-            )))
+            self.assertIsNone(
+                db.scalar(
+                    select(ApiIdempotency).where(
+                        ApiIdempotency.operation_id == "prepareMediaEdit",
+                        ApiIdempotency.idempotency_key == "prepare-contract-retry",
+                    )
+                )
+            )
         result = {"plan": {"plan_id": "fixture-plan", "revision": 1}}
-        with patch.object(self.extension["media_edit"], "state", return_value={"plan": None}), \
-                patch.object(self.extension["media_edit"], "prepare", return_value=result) as prepare:
+        with (
+            patch.object(self.extension["media_edit"], "state", return_value={"plan": None}),
+            patch.object(self.extension["media_edit"], "prepare", return_value=result) as prepare,
+        ):
             success = self.client.post(endpoint, json={}, headers=headers)
             # Saying the default aloud is the same request.
             replay = self.client.post(endpoint, json={"keep_cuts": True}, headers=headers)
@@ -343,15 +361,22 @@ class MediaEditProposalRouteTests(unittest.TestCase):
             )
             with self.extension["database"].session() as db:
                 asset = SourceAsset(
-                    workspace_id=artifact.workspace_id, artifact_id=artifact.id,
-                    display_name=name, kind=kind, state="current",
+                    workspace_id=artifact.workspace_id,
+                    artifact_id=artifact.id,
+                    display_name=name,
+                    kind=kind,
+                    state="current",
                 )
                 db.add(asset)
                 db.flush()
-                db.add(SessionSource(
-                    session_id=self.session.id, source_asset_id=asset.id,
-                    role=role, is_current=True,
-                ))
+                db.add(
+                    SessionSource(
+                        session_id=self.session.id,
+                        source_asset_id=asset.id,
+                        role=role,
+                        is_current=True,
+                    )
+                )
 
         def save(revision, end_ms, **review):
             response = self.client.put(
@@ -380,7 +405,10 @@ class MediaEditProposalRouteTests(unittest.TestCase):
         self.assertEqual(422, refused.status_code, refused.get_json())
         self.assertIn("must be reviewed", refused.get_json()["error"]["message"])
         with patch.object(self.extension["media_edit"], "duration_probe", return_value=5000):
-            for body, start_ms in (({"force": True}, 3000), ({"force": True, "keep_cuts": False}, 0)):
+            for body, start_ms in (
+                ({"force": True}, 3000),
+                ({"force": True, "keep_cuts": False}, 0),
+            ):
                 rebuilt = self.client.post(
                     f"{endpoint}/prepare", json=body, headers={"X-CSRF-Token": self.csrf}
                 )
@@ -389,16 +417,21 @@ class MediaEditProposalRouteTests(unittest.TestCase):
 
     def test_anonymous_media_mutations_do_not_reserve_or_invoke_service(self):
         anonymous = self.app.test_client()
-        with patch.object(self.extension["services"].idempotency, "begin") as begin, \
-                patch.object(self.extension["media_edit"], "prepare") as prepare:
+        with (
+            patch.object(self.extension["services"].idempotency, "begin") as begin,
+            patch.object(self.extension["media_edit"], "prepare") as prepare,
+        ):
             for verb, suffix in (("post", "prepare"), ("patch", "boundary")):
                 with self.subTest(suffix=suffix):
                     response = getattr(anonymous, verb)(
                         f"/api/v1/sessions/{self.session.id}/media-edit/{suffix}",
-                        json={}, headers={"Idempotency-Key": "anonymous-media-request"},
+                        json={},
+                        headers={"Idempotency-Key": "anonymous-media-request"},
                     )
                     self.assertEqual(401, response.status_code, response.get_json())
-                    self.assertEqual("authentication_required", response.get_json()["error"]["code"])
+                    self.assertEqual(
+                        "authentication_required", response.get_json()["error"]["code"]
+                    )
             begin.assert_not_called()
             prepare.assert_not_called()
 
@@ -423,9 +456,9 @@ class MediaEditProposalRouteTests(unittest.TestCase):
             services = app.extensions["pandrator"]
             fixture.database = services["database"]
             fixture.artifacts = services["artifacts"]
-            fixture.session_id = services["sessions"].create(
-                "Silent recording", workflow_kind="media_edit"
-            ).id
+            fixture.session_id = (
+                services["sessions"].create("Silent recording", workflow_kind="media_edit").id
+            )
             fixture._seed_external()
             endpoint = f"/api/v1/sessions/{fixture.session_id}/media-edit/prepare"
             with patch.object(
@@ -435,16 +468,10 @@ class MediaEditProposalRouteTests(unittest.TestCase):
                     "No usable audio stream metadata was found for silent.mp4."
                 ),
             ):
-                response = client.post(
-                    endpoint, json={}, headers={"X-CSRF-Token": csrf}
-                )
+                response = client.post(endpoint, json={}, headers={"X-CSRF-Token": csrf})
             self.assertEqual(422, response.status_code, response.get_json())
-            self.assertEqual(
-                "media_process_failed", response.get_json()["error"]["code"]
-            )
-            self.assertIn(
-                "no sound track", response.get_json()["error"]["message"].lower()
-            )
+            self.assertEqual("media_process_failed", response.get_json()["error"]["code"])
+            self.assertIn("no sound track", response.get_json()["error"]["message"].lower())
 
             with (
                 patch.object(
@@ -452,11 +479,9 @@ class MediaEditProposalRouteTests(unittest.TestCase):
                     "duration_probe",
                     side_effect=RuntimeError("probe exploded"),
                 ),
-                patch("pandrator.web.media_edit_routes.logger.exception") as logged,
+                patch("pandrator.web.media_edit.media_edit_routes.logger.exception") as logged,
             ):
-                unexpected = client.post(
-                    endpoint, json={}, headers={"X-CSRF-Token": csrf}
-                )
+                unexpected = client.post(endpoint, json={}, headers={"X-CSRF-Token": csrf})
             self.assertEqual(500, unexpected.status_code)
             self.assertEqual("media_edit_error", unexpected.get_json()["error"]["code"])
             logged.assert_called_once()

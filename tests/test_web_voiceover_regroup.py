@@ -13,10 +13,9 @@ from unittest.mock import patch
 from pydub.generators import Sine
 from sqlalchemy import func, select
 
-from pandrator.web import plan_blocks
-from pandrator.web.database import Database
-from pandrator.web.generation_history_reads import GenerationHistoryReader
-from pandrator.web.models import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     AudioTake,
     Document,
     DocumentRevision,
@@ -26,10 +25,11 @@ from pandrator.web.models import (
     GenerationSegment,
     Segment,
 )
-from pandrator.web.sessions import SessionService
-from pandrator.web.workflow_handlers import WorkflowHandlers
-from pandrator.web.workspace import GenerationService
-from pandrator.web.workspace_settings import WorkspaceSettingsService
+from pandrator.web.generation.generation_history_reads import GenerationHistoryReader
+from pandrator.web.generation.generation_service import GenerationService
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import (
     place_test_sounds,
     placed_test_sounds,
@@ -61,13 +61,10 @@ class VoiceoverRegroupTests(unittest.TestCase):
 
     def plan(self, *, enabled=True, mode="passage", turn_ids=None, passages=3):
         cues = [
-            (index * 3200, index * 3200 + 3000, text)
-            for index, text in enumerate(TEXTS[:passages])
+            (index * 3200, index * 3200 + 3000, text) for index, text in enumerate(TEXTS[:passages])
         ]
         with self.database.session() as session:
-            document = Document(
-                session_id=self.record.id, stage="translation", language="en"
-            )
+            document = Document(session_id=self.record.id, stage="translation", language="en")
             session.add(document)
             session.flush()
             revision = DocumentRevision(
@@ -88,9 +85,7 @@ class VoiceoverRegroupTests(unittest.TestCase):
                         end_ms=end,
                         text=text,
                         metadata_json=(
-                            {"logical_passage": {"turn_id": turn_ids[ordinal]}}
-                            if turn_ids
-                            else {}
+                            {"logical_passage": {"turn_id": turn_ids[ordinal]}} if turn_ids else {}
                         ),
                     )
                 )
@@ -98,26 +93,26 @@ class VoiceoverRegroupTests(unittest.TestCase):
         records = []
         for offset, (start, end, text) in enumerate(cues):
             record = {
-                    "text": text,
-                    "node_kind": "subtitle_cue",
-                    "source_segment_ids": [offset + 1],
-                    "alignment_group": f"a{offset:04d}",
-                    "speech_block_provenance": {
-                        **({"turn_id": turn_ids[offset]} if turn_ids else {}),
-                        "source_cues": [
-                            {
-                                "reference": offset + 1,
-                                "start_ms": start,
-                                "end_ms": end,
-                                "display_text": text,
-                                "speech_text": text,
-                                "display_spans": [[0, len(text)]],
-                                "speech_spans": [[0, len(text)]],
-                            }
-                        ],
-                        "source_reference_namespace": "subtitle_ordinal",
-                    },
-                }
+                "text": text,
+                "node_kind": "subtitle_cue",
+                "source_segment_ids": [offset + 1],
+                "alignment_group": f"a{offset:04d}",
+                "speech_block_provenance": {
+                    **({"turn_id": turn_ids[offset]} if turn_ids else {}),
+                    "source_cues": [
+                        {
+                            "reference": offset + 1,
+                            "start_ms": start,
+                            "end_ms": end,
+                            "display_text": text,
+                            "speech_text": text,
+                            "display_spans": [[0, len(text)]],
+                            "speech_spans": [[0, len(text)]],
+                        }
+                    ],
+                    "source_reference_namespace": "subtitle_ordinal",
+                },
+            }
             if turn_ids:
                 record["turn_id"] = turn_ids[offset]
             records.append(record)
@@ -185,14 +180,10 @@ class VoiceoverRegroupTests(unittest.TestCase):
     def regroup_attempts(self):
         with self.database.session() as session:
             plan = session.scalar(
-                select(GenerationPlan).where(
-                    GenerationPlan.session_id == self.record.id
-                )
+                select(GenerationPlan).where(GenerationPlan.session_id == self.record.id)
             )
             rows = session.scalars(
-                select(GenerationPlanRevision).where(
-                    GenerationPlanRevision.plan_id == plan.id
-                )
+                select(GenerationPlanRevision).where(GenerationPlanRevision.plan_id == plan.id)
             ).all()
             return [
                 {
@@ -224,11 +215,7 @@ class VoiceoverRegroupTests(unittest.TestCase):
         self.assertNotEqual(self.revision_id, self.active())
         self.assertNotEqual(self.run_id, result["generation_run_id"])
         self.assertEqual([f"{FIRST} {SECOND} {THIRD}"], self.active_texts())
-        attempts = [
-            item
-            for item in self.regroup_attempts()
-            if item["reason"] == "passage_regroup"
-        ]
+        attempts = [item for item in self.regroup_attempts() if item["reason"] == "passage_regroup"]
         self.assertTrue(attempts)
         self.assertEqual("applied", attempts[-1]["repair_status"])
         with self.database.session() as session:
@@ -243,9 +230,7 @@ class VoiceoverRegroupTests(unittest.TestCase):
             self.assertTrue(all(item["new_segments"] == ["merged"] for item in mapping))
         with self.database.session() as session:
             original = list(
-                session.scalars(
-                    select(AudioTake).where(AudioTake.generation_run_id == self.run_id)
-                )
+                session.scalars(select(AudioTake).where(AudioTake.generation_run_id == self.run_id))
             )
             self.assertEqual(3, len(original))
             self.assertTrue(all(take.is_active for take in original))
@@ -287,7 +272,7 @@ class VoiceoverRegroupTests(unittest.TestCase):
 
     def _generate_with_identity_probe(self, probe):
         """Generate, calling ``probe`` while a staged group's audio identities are computed."""
-        from pandrator.web import voiceover_regroup
+        from pandrator.web.repair import voiceover_regroup
 
         original = voiceover_regroup.plan_audio_identities
 
@@ -316,7 +301,7 @@ class VoiceoverRegroupTests(unittest.TestCase):
         self.assertEqual(4, calls)
 
     def test_inputs_changed_while_staged_identities_are_computed_are_not_applied(self):
-        from pandrator.web.models import SessionRecord
+        from pandrator.web.db.models import SessionRecord
 
         def change_the_session(_revision_id):
             with self.database.immediate_session() as session:
@@ -370,10 +355,7 @@ class VoiceoverRegroupTests(unittest.TestCase):
                 )
             )
             self.assertEqual(
-                [
-                    (item.speech_block_provenance_json or {}).get("turn_id")
-                    for item in segments
-                ],
+                [(item.speech_block_provenance_json or {}).get("turn_id") for item in segments],
                 ["turn-a", "turn-b", "turn-c"],
             )
 
@@ -397,11 +379,7 @@ class VoiceoverRegroupTests(unittest.TestCase):
         self.assertEqual(4, calls)
         self.assertEqual(self.revision_id, self.active())
         self.assertEqual([FIRST, SECOND, THIRD], self.active_texts())
-        attempts = [
-            item
-            for item in self.regroup_attempts()
-            if item["reason"] == "passage_regroup"
-        ]
+        attempts = [item for item in self.regroup_attempts() if item["reason"] == "passage_regroup"]
         self.assertEqual("not_applied", attempts[-1]["repair_status"])
         self.assertEqual("duration_misfit", attempts[-1]["repair_reason"])
 
@@ -417,11 +395,7 @@ class VoiceoverRegroupTests(unittest.TestCase):
         self.assertEqual("completed", result["status"])
         self.assertEqual(0, result.get("regrouped_groups"))
         self.assertEqual(self.revision_id, self.active())
-        attempts = [
-            item
-            for item in self.regroup_attempts()
-            if item["reason"] == "passage_regroup"
-        ]
+        attempts = [item for item in self.regroup_attempts() if item["reason"] == "passage_regroup"]
         self.assertEqual("failed", attempts[-1]["repair_status"])
 
     def test_rejected_only_regroup_history_is_rejected_not_completed(self):
@@ -453,9 +427,7 @@ class VoiceoverRegroupTests(unittest.TestCase):
 
         listed = next(
             item
-            for item in GenerationHistoryReader(self.database).list_runs(
-                self.record.id
-            )
+            for item in GenerationHistoryReader(self.database).list_runs(self.record.id)
             if item["id"] == self.run_id
         )
         repair = listed["timing_repair"]
@@ -502,9 +474,7 @@ class VoiceoverRegroupTests(unittest.TestCase):
         )
         return next(
             item
-            for item in GenerationHistoryReader(self.database).list_runs(
-                self.record.id
-            )
+            for item in GenerationHistoryReader(self.database).list_runs(self.record.id)
             if item["id"] == self.run_id
         )
 
@@ -526,7 +496,7 @@ class VoiceoverRegroupTests(unittest.TestCase):
         self.assertFalse(repair["pass_completed"])
 
     def test_interrupted_regroup_after_applied_group_is_partial(self):
-        from pandrator.web import voiceover_regroup as regroup_module
+        from pandrator.web.repair import voiceover_regroup as regroup_module
 
         self.plan(enabled=False, passages=5)
         _result, calls = self.generate()
@@ -547,12 +517,13 @@ class VoiceoverRegroupTests(unittest.TestCase):
                 duration=9200 if text == f"{FIRST} {SECOND} {THIRD}" else 3000
             )
 
-        with patch(
-            "pandrator.logic.tts_handler.text_to_audio", side_effect=synth
-        ), patch.object(
-            regroup_module,
-            "mark_output_assemblies_stale",
-            side_effect=mark_then_stop,
+        with (
+            patch("pandrator.logic.tts_handler.text_to_audio", side_effect=synth),
+            patch.object(
+                regroup_module,
+                "mark_output_assemblies_stale",
+                side_effect=mark_then_stop,
+            ),
         ):
             result = regroup_module.repair_regroup_blocks(
                 self.handlers, self.run_id, lambda *_args: None, event
@@ -561,9 +532,7 @@ class VoiceoverRegroupTests(unittest.TestCase):
         self.assertEqual(1, result["regrouped_groups"])
         self.assertEqual(2, result["regroup_attempted_groups"])
         self.assertFalse(result["regroup_completed"])
-        self.assertEqual(
-            [f"{FIRST} {SECOND} {THIRD}", FOURTH, FIFTH], self.active_texts()
-        )
+        self.assertEqual([f"{FIRST} {SECOND} {THIRD}", FOURTH, FIFTH], self.active_texts())
         listed = self.completed_receipt_history(result)
         repair = listed["timing_repair"]
         self.assertEqual("regroup", repair["kind"])
@@ -602,9 +571,7 @@ class VoiceoverRegroupTests(unittest.TestCase):
                     self.handlers.jobs,
                     WorkspaceSettingsService(self.database),
                 )
-                service.select_take(
-                    self.segment_ids[-1], alternate_id, expected_revision
-                )
+                service.select_take(self.segment_ids[-1], alternate_id, expected_revision)
             return Sine(440).to_audio_segment(
                 duration=9200 if text == f"{FIRST} {SECOND} {THIRD}" else 3000
             )
@@ -612,11 +579,7 @@ class VoiceoverRegroupTests(unittest.TestCase):
         result, _ = self.generate(synth)
         self.assertEqual(0, result.get("regrouped_groups"))
         self.assertEqual(self.revision_id, self.active())
-        attempts = [
-            item
-            for item in self.regroup_attempts()
-            if item["reason"] == "passage_regroup"
-        ]
+        attempts = [item for item in self.regroup_attempts() if item["reason"] == "passage_regroup"]
         self.assertEqual("not_applied", attempts[-1]["repair_status"])
         self.assertEqual("selection_changed", attempts[-1]["repair_reason"])
         with self.database.session() as session:
@@ -633,7 +596,7 @@ class VoiceoverRegroupTests(unittest.TestCase):
     def test_replay_does_not_stage_duplicate_revisions(self):
         import threading
 
-        from pandrator.web.voiceover_regroup import repair_regroup_blocks
+        from pandrator.web.repair.voiceover_regroup import repair_regroup_blocks
 
         self.plan()
 
@@ -651,9 +614,7 @@ class VoiceoverRegroupTests(unittest.TestCase):
         def count_revisions():
             with self.database.session() as session:
                 plan = session.scalar(
-                    select(GenerationPlan).where(
-                        GenerationPlan.session_id == self.record.id
-                    )
+                    select(GenerationPlan).where(GenerationPlan.session_id == self.record.id)
                 )
                 return session.scalar(
                     select(func.count())
@@ -703,7 +664,7 @@ class VoiceoverRegroupTests(unittest.TestCase):
         self.assertEqual(self.revision_id, self.active())
 
     def test_first_pass_loader_reads_a_regenerate_written_into_the_full_run(self):
-        from pandrator.web.voiceover_regroup import _load_first_pass
+        from pandrator.web.repair.voiceover_regroup import _load_first_pass
 
         self.plan(enabled=False)
         result, _calls = self.generate()
@@ -733,9 +694,7 @@ class VoiceoverRegroupTests(unittest.TestCase):
             writer_id = writer.id
         with patch(
             "pandrator.logic.tts_handler.text_to_audio",
-            side_effect=lambda *_args, **_kwargs: Sine(440).to_audio_segment(
-                duration=3000
-            ),
+            side_effect=lambda *_args, **_kwargs: Sine(440).to_audio_segment(duration=3000),
         ):
             regenerated = self.handlers.run_generation(
                 {
@@ -764,7 +723,7 @@ if __name__ == "__main__":
 
 
 def test_regroup_joins_japanese_passages_without_a_space():
-    from pandrator.web.voiceover_regroup import _join_with_offsets
+    from pandrator.web.repair.voiceover_regroup import _join_with_offsets
 
     assert _join_with_offsets(["ありがとう。", "ございました！"]) == (
         "ありがとう。ございました！",

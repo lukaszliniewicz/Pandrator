@@ -43,7 +43,7 @@ from pandrator.web.accounts.actor_models import JobActorRecord
 from pandrator.web.accounts.execution_actor import execution_actor_scope
 from pandrator.web.accounts.models import WorkspaceMembership
 from pandrator.web.accounts.resource_grant_models import ApiTokenProjectGrant
-from pandrator.web.models import Artifact, Job, new_id
+from pandrator.web.db.models import Artifact, Job, new_id
 from pandrator.web.projects.models import ProjectMembership
 from tests.test_job_access_routes import case as case  # noqa: F401 - pytest fixture registration
 from tests.test_job_access_routes import credential as route_credential

@@ -17,15 +17,13 @@ from flask.testing import FlaskClient
 from sqlalchemy import select
 
 from pandrator.runtime import DataPaths
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.bundles import SessionBundleService
-from pandrator.web.database import Database, sqlite_url
-from pandrator.web.job_identity import job_creation_ownership, job_ownership
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.artifacts.video_previews import VideoInfo
+from pandrator.web.db.database import Database, sqlite_url
+from pandrator.web.db.models import (
     Artifact,
     Job,
     Project,
@@ -34,9 +32,11 @@ from pandrator.web.models import (
     Workspace,
     WorkspaceMembership,
 )
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.ownership.job_identity import job_creation_ownership, job_ownership
 from pandrator.web.projects.identity import delete_empty_project
-from pandrator.web.sessions import SessionService
-from pandrator.web.video_previews import VideoInfo
+from pandrator.web.sessions.bundles import SessionBundleService
+from pandrator.web.sessions.sessions import SessionService
 from tests.legacy_schema_support import insert_job, prepare_read_only_pinned_schema
 from tests.web_test_support import prepare_web_test_data_root
 
@@ -93,9 +93,7 @@ def media_jobs(tmp_path: Path) -> Iterator[MediaJobs]:
         # Typed media reads require current membership in the owning team.
         for workspace_id in team_ids:
             session.add(
-                WorkspaceMembership(
-                    workspace_id=workspace_id, user_id=owner.id, role="owner"
-                )
+                WorkspaceMembership(workspace_id=workspace_id, user_id=owner.id, role="owner")
             )
     sessions = {
         name: SessionService(database).create(name, workspace_id=owner)
@@ -130,14 +128,14 @@ def test_media_admission_and_generated_artifact_keep_input_owner(
         Path(command[-1]).write_bytes(b"Synthetic rendered media.\n")
         return SimpleNamespace(stdout="")
 
-    monkeypatch.setattr("pandrator.web.media_process.run_media_process", render)
-    monkeypatch.setattr("pandrator.web.video_previews.run_media_process", render)
+    monkeypatch.setattr("pandrator.logic.media.media_process.run_media_process", render)
+    monkeypatch.setattr("pandrator.web.artifacts.video_previews.run_media_process", render)
     monkeypatch.setattr(
-        "pandrator.web.video_previews.probe_video",
+        "pandrator.web.artifacts.video_previews.probe_video",
         lambda *_args, **_kwargs: VideoInfo(1, 1280, 720, 24, False, "h264", "yuv420p", None),
     )
     monkeypatch.setattr(
-        "pandrator.web.waveform.generate_waveform_peaks",
+        "pandrator.web.artifacts.waveform_jobs.generate_waveform_peaks",
         lambda *_args, **_kwargs: SimpleNamespace(
             duration_ms=1000,
             start_ms=0,
@@ -298,7 +296,9 @@ def test_retained_job_checks_reject_inconsistent_roots_without_repair(
             "0074_actor_attribution" if corruption == "no_workspace" else "0075_mandatory_ownership"
         )
         config = Config()
-        config.set_main_option("script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations"))
+        config.set_main_option(
+            "script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations")
+        )
         config.set_main_option("sqlalchemy.url", sqlite_url(harness.database.path))
         command.downgrade(config, predecessor)
         # The downgrade targets the legacy ownership constraint shape only. The
@@ -309,7 +309,9 @@ def test_retained_job_checks_reject_inconsistent_roots_without_repair(
         # 0075 makes execution roots immutable for writes; this case exercises
         # the reader fence over a retained pre-0075 row instead.
         config = Config()
-        config.set_main_option("script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations"))
+        config.set_main_option(
+            "script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations")
+        )
         config.set_main_option("sqlalchemy.url", sqlite_url(harness.database.path))
         command.downgrade(config, "0074_actor_attribution")
         prepare_read_only_pinned_schema(harness.database.path, [Job])

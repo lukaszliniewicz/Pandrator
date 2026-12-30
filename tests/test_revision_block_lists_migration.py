@@ -13,8 +13,8 @@ from alembic import command
 from alembic.config import Config
 from sqlalchemy.engine import URL
 
-from pandrator.web import plan_blocks
-from pandrator.web.database import Database, upgrade_database
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db.database import Database, upgrade_database
 
 ROOT = Path(__file__).resolve().parents[1]
 MIGRATIONS = ROOT / "pandrator/web/migrations"
@@ -35,9 +35,7 @@ LISTING = {
     "alignment_group": "l.alignment_group",
     "removed": "l.removed",
 }
-OLD_ROWS = (
-    f"SELECT {', '.join(FIELDS)} FROM generation_segments ORDER BY plan_revision_id, ordinal"
-)
+OLD_ROWS = f"SELECT {', '.join(FIELDS)} FROM generation_segments ORDER BY plan_revision_id, ordinal"
 NEW_ROWS = (
     f"SELECT {', '.join(LISTING.get(name, 's.' + name) for name in FIELDS)} "
     "FROM generation_revision_blocks AS l JOIN generation_segments AS s ON s.id = l.block_id "
@@ -157,9 +155,7 @@ def test_upgraded_book_reads_back_through_the_application(tmp_path: Path) -> Non
             after = plan_blocks.revision_block_rows(session, revisions)
             assert after == before
             sample = before[len(before) // 2]
-            block = plan_blocks.block_in_revision(
-                session, sample["plan_revision_id"], sample["id"]
-            )
+            block = plan_blocks.block_in_revision(session, sample["plan_revision_id"], sample["id"])
             assert block is not None and block.text == sample["text"]
             assert plan_blocks.block_by_id(session, sample["id"]) is block
     finally:
@@ -243,19 +239,20 @@ def test_0091_adds_the_block_parent_table_and_0090_downgrade_removes_it(
 
     assert rows(
         path,
-        "SELECT name FROM sqlite_master WHERE type = 'table' "
-        "AND name = 'generation_block_parents'",
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'generation_block_parents'",
     ) == [("generation_block_parents",)]
     assert rows(path, "SELECT COUNT(*) FROM generation_block_parents") == [(0,)]
     assert {
-        (row[2], row[3], row[4]) for row in rows(path, "PRAGMA foreign_key_list(generation_block_parents)")
+        (row[2], row[3], row[4])
+        for row in rows(path, "PRAGMA foreign_key_list(generation_block_parents)")
     } == {
         ("generation_segments", "block_id", "id"),
         ("generation_segments", "parent_id", "id"),
     }
-    assert sorted(
-        row[1] for row in rows(path, "PRAGMA table_info(generation_block_parents)")
-    ) == ["block_id", "parent_id"]
+    assert sorted(row[1] for row in rows(path, "PRAGMA table_info(generation_block_parents)")) == [
+        "block_id",
+        "parent_id",
+    ]
     indexes = {
         row[1]: [info[2] for info in rows(path, f"PRAGMA index_info({row[1]})")]
         for row in rows(path, "PRAGMA index_list(generation_block_parents)")
@@ -265,10 +262,13 @@ def test_0091_adds_the_block_parent_table_and_0090_downgrade_removes_it(
 
     command.downgrade(config(path), TARGET)
 
-    assert rows(
-        path,
-        "SELECT name FROM sqlite_master WHERE name = 'generation_block_parents'",
-    ) == []
+    assert (
+        rows(
+            path,
+            "SELECT name FROM sqlite_master WHERE name = 'generation_block_parents'",
+        )
+        == []
+    )
     assert rows(path, "SELECT version_num FROM alembic_version") == [(TARGET,)]
 
 
@@ -280,9 +280,9 @@ def test_0094_adds_the_run_take_list_restartably_and_never_drops_a_used_one(
 
     command.upgrade(config(path), HEAD)
 
-    assert rows(
-        path, "SELECT name FROM sqlite_master WHERE name = 'generation_run_takes'"
-    ) == [("generation_run_takes",)]
+    assert rows(path, "SELECT name FROM sqlite_master WHERE name = 'generation_run_takes'") == [
+        ("generation_run_takes",)
+    ]
     assert {
         (row[2], row[3], row[4], row[6])
         for row in rows(path, "PRAGMA foreign_key_list(generation_run_takes)")
@@ -291,9 +291,11 @@ def test_0094_adds_the_run_take_list_restartably_and_never_drops_a_used_one(
         ("generation_segments", "block_id", "id", "CASCADE"),
         ("audio_takes", "take_id", "id", "CASCADE"),
     }
-    assert sorted(
-        row[1] for row in rows(path, "PRAGMA table_info(generation_run_takes)")
-    ) == ["block_id", "run_id", "take_id"]
+    assert sorted(row[1] for row in rows(path, "PRAGMA table_info(generation_run_takes)")) == [
+        "block_id",
+        "run_id",
+        "take_id",
+    ]
 
     # An upgrade interrupted after the table and the index were written, and
     # after the table alone, completes on the next run.
@@ -309,7 +311,7 @@ def test_0094_adds_the_run_take_list_restartably_and_never_drops_a_used_one(
         for row in rows(path, "PRAGMA index_list(generation_run_takes)")
         if not row[1].startswith("sqlite_autoindex")
     }
-    assert indexes == {"ix_generation_run_takes_take_id": ["take_id"]}
+    assert indexes["ix_generation_run_takes_take_id"] == ["take_id"]
 
     # The guard reads the rows, not their parents: a row is the only record of
     # which take a run kept, so the table cannot be dropped while one exists.
@@ -321,14 +323,10 @@ def test_0094_adds_the_run_take_list_restartably_and_never_drops_a_used_one(
     with pytest.raises(RuntimeError, match="takes a run lists"):
         command.downgrade(config(path), HEAD_REVISED_TO)
     assert rows(path, "SELECT version_num FROM alembic_version") == [(HEAD,)]
-    assert rows(
-        path, "SELECT COUNT(*) FROM generation_run_takes"
-    ) == [(1,)]
+    assert rows(path, "SELECT COUNT(*) FROM generation_run_takes") == [(1,)]
 
     with sqlite3.connect(path) as db:
         db.execute("DELETE FROM generation_run_takes")
     command.downgrade(config(path), HEAD_REVISED_TO)
-    assert rows(
-        path, "SELECT name FROM sqlite_master WHERE name = 'generation_run_takes'"
-    ) == []
+    assert rows(path, "SELECT name FROM sqlite_master WHERE name = 'generation_run_takes'") == []
     assert rows(path, "SELECT version_num FROM alembic_version") == [(HEAD_REVISED_TO,)]

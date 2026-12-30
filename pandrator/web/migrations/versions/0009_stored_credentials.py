@@ -20,20 +20,25 @@ _SECRET_FIELD = re.compile(r"(^|_)(api_key|password|secret|credential)s?$", re.I
 
 def _is_secret_field(key: object) -> bool:
     normalized = re.sub(r"[-\s]+", "_", str(key or "").strip().lower())
-    return bool(_SECRET_FIELD.search(normalized)) or normalized.endswith(("_token", "_private_key", "_secret_key")) or normalized in {
-        "access_token",
-        "refresh_token",
-        "azure_ad_token",
-        "hf_token",
-        "auth_token",
-        "bearer_token",
-        "token",
-        "private_key",
-        "secret_key",
-        "subscription_key",
-        "authorization",
-        "proxy_authorization",
-    }
+    return (
+        bool(_SECRET_FIELD.search(normalized))
+        or normalized.endswith(("_token", "_private_key", "_secret_key"))
+        or normalized
+        in {
+            "access_token",
+            "refresh_token",
+            "azure_ad_token",
+            "hf_token",
+            "auth_token",
+            "bearer_token",
+            "token",
+            "private_key",
+            "secret_key",
+            "subscription_key",
+            "authorization",
+            "proxy_authorization",
+        }
+    )
 
 
 def _scrub(value: Any) -> Any:
@@ -136,7 +141,9 @@ def _migrate_provider_options(connection) -> None:
     inspector = sa.inspect(connection)
     if "providers" not in inspector.get_table_names():
         return
-    rows = connection.execute(sa.text("SELECT id, label, secret_ref, options_json FROM providers")).fetchall()
+    rows = connection.execute(
+        sa.text("SELECT id, label, secret_ref, options_json FROM providers")
+    ).fetchall()
     for provider_id, label, secret_ref, raw_options in rows:
         options = _load(raw_options)
         if not isinstance(options, dict):
@@ -149,7 +156,9 @@ def _migrate_provider_options(connection) -> None:
             next_ref = f"db:{key}"
         scrubbed = _scrub(options)
         connection.execute(
-            sa.text("UPDATE providers SET secret_ref = :secret_ref, options_json = :options WHERE id = :id"),
+            sa.text(
+                "UPDATE providers SET secret_ref = :secret_ref, options_json = :options WHERE id = :id"
+            ),
             {"secret_ref": next_ref, "options": _dump(scrubbed), "id": provider_id},
         )
 
@@ -161,7 +170,9 @@ def _scrub_json_columns(connection) -> None:
         if table_name in skip:
             continue
         columns = inspector.get_columns(table_name)
-        json_columns = [column["name"] for column in columns if "JSON" in str(column.get("type") or "").upper()]
+        json_columns = [
+            column["name"] for column in columns if "JSON" in str(column.get("type") or "").upper()
+        ]
         primary_keys = inspector.get_pk_constraint(table_name).get("constrained_columns") or []
         if not primary_keys:
             continue
@@ -188,8 +199,7 @@ def _scrub_json_columns(connection) -> None:
                 }
                 connection.execute(
                     sa.text(
-                        f'UPDATE "{table_name}" SET "{column_name}" = :value '
-                        f"WHERE {where_clause}"
+                        f'UPDATE "{table_name}" SET "{column_name}" = :value WHERE {where_clause}'
                     ),
                     parameters,
                 )
@@ -203,8 +213,18 @@ def upgrade() -> None:
             sa.Column("key", sa.String(length=255), nullable=False),
             sa.Column("label", sa.String(length=160), nullable=False),
             sa.Column("secret_value", sa.Text(), nullable=False),
-            sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.current_timestamp()),
-            sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.current_timestamp()),
+            sa.Column(
+                "created_at",
+                sa.DateTime(timezone=True),
+                nullable=False,
+                server_default=sa.func.current_timestamp(),
+            ),
+            sa.Column(
+                "updated_at",
+                sa.DateTime(timezone=True),
+                nullable=False,
+                server_default=sa.func.current_timestamp(),
+            ),
             sa.PrimaryKeyConstraint("key"),
         )
     _migrate_tts_settings(connection)

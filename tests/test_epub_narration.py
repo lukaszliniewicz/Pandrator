@@ -29,9 +29,14 @@ from tests.epub_text import extract_clean_epub
 
 def blocks(markup, *, tables="headers", images="descriptions", language="en"):
     parser = EPUBHTMLParser("body.xhtml")
-    parser.feed(prepare_narration_html(
-        markup, table_mode=tables, image_mode=images, language=language,
-    ))
+    parser.feed(
+        prepare_narration_html(
+            markup,
+            table_mode=tables,
+            image_mode=images,
+            language=language,
+        )
+    )
     parser.close()
     return [block for block in parser.blocks if block["text"]]
 
@@ -40,7 +45,9 @@ def lines(markup, **kwargs):
     return [block["text"] for block in blocks(markup, **kwargs)]
 
 
-def write_epub(path: Path, markup: str, *, language="en", explicit_toc=True, include_note=True) -> str:
+def write_epub(
+    path: Path, markup: str, *, language="en", explicit_toc=True, include_note=True
+) -> str:
     book = epub.EpubBook()
     book.set_identifier("narration-test")
     book.set_title("Narration Fixture")
@@ -71,24 +78,34 @@ TABLE = (
 
 def test_labelled_table_has_source_order_headers_and_independent_rows():
     assert lines(TABLE) == [
-        "Table. Harvest", "Crop; Tonnes", "Row 1. Crop: Wheat; Tonnes: 12",
-        "Row 2. Crop: Rye; Tonnes: 8", "End table.",
+        "Table. Harvest",
+        "Crop; Tonnes",
+        "Row 1. Crop: Wheat; Tonnes: 12",
+        "Row 2. Crop: Rye; Tonnes: 8",
+        "End table.",
     ]
     assert lines(TABLE, tables="rows") == ["Harvest", "Crop; Tonnes", "Wheat; 12", "Rye; 8"]
     assert lines(TABLE, tables="skip") == []
 
 
 def test_unlabelled_poetry_and_presentation_tables_remain_plain_rows():
-    markup = "<table><tr><td>A line</td><td>of verse</td></tr><tr><td>Another line</td></tr></table>"
+    markup = (
+        "<table><tr><td>A line</td><td>of verse</td></tr><tr><td>Another line</td></tr></table>"
+    )
     assert lines(markup) == ["A line; of verse", "Another line"]
     for mode in ("headers", "rows", "skip"):
         assert lines(markup.replace("<table>", '<table role="presentation">'), tables=mode) == [
-            "A line", "of verse", "Another line",
+            "A line",
+            "of verse",
+            "Another line",
         ]
     assert lines("<table><caption>A real title</caption><tr><td>Unlabelled</td></tr></table>") == [
-        "A real title", "Unlabelled",
+        "A real title",
+        "Unlabelled",
     ]
-    assert lines("<table><tr><th></th></tr><tr><td>Chronology prose.</td></tr></table>") == ["Chronology prose."]
+    assert lines("<table><tr><th></th></tr><tr><td>Chronology prose.</td></tr></table>") == [
+        "Chronology prose."
+    ]
 
 
 def test_headers_id_takes_precedence_over_inferred_column_headers():
@@ -97,27 +114,41 @@ def test_headers_id_takes_precedence_over_inferred_column_headers():
         '<tr><td headers="south">17</td><td headers="north">23</td></tr></table>'
     )
     assert lines(markup)[2] == "Row 1. South: 17; North: 23"
-    assert lines('<table><thead><tr><td>Author header</td></tr></thead>'
-                 '<tbody><tr><td>Source value</td></tr></tbody></table>')[2] == "Row 1. Author header: Source value"
+    assert (
+        lines(
+            "<table><thead><tr><td>Author header</td></tr></thead>"
+            "<tbody><tr><td>Source value</td></tr></tbody></table>"
+        )[2]
+        == "Row 1. Author header: Source value"
+    )
 
 
 def test_empty_table_cells_keep_positions_without_punctuation_only_rows():
     markup = (
-        '<table><tr><th></th><th>Item</th><th>Amount</th></tr>'
+        "<table><tr><th></th><th>Item</th><th>Amount</th></tr>"
         '<tr><td id="blank"></td><td></td><td></td></tr>'
-        '<tr><td></td><td>Wheat</td><td>12</td></tr></table>'
+        "<tr><td></td><td>Wheat</td><td>12</td></tr></table>"
     )
     assert lines(markup) == [
-        "Table.", "Item; Amount", "Row 1. Item: Wheat; Amount: 12", "End table.",
+        "Table.",
+        "Item; Amount",
+        "Row 1. Item: Wheat; Amount: 12",
+        "End table.",
     ]
     parsed = EPUBHTMLParser("body.xhtml")
-    parsed.feed(prepare_narration_html(
-        markup, table_mode="headers", image_mode="descriptions", language="en",
-    ))
+    parsed.feed(
+        prepare_narration_html(
+            markup,
+            table_mode="headers",
+            image_mode="descriptions",
+            language="en",
+        )
+    )
     parsed.close()
     assert "blank" in parsed.ids
-    assert lines('<table><tr><td></td><td> </td></tr>'
-                 '<tr><td>North</td><td></td><td>South</td></tr></table>') == ["North; South"]
+    assert lines(
+        "<table><tr><td></td><td> </td></tr><tr><td>North</td><td></td><td>South</td></tr></table>"
+    ) == ["North; South"]
 
 
 def test_scope_and_spans_preserve_positions_without_repeating_values():
@@ -126,7 +157,7 @@ def test_scope_and_spans_preserve_positions_without_repeating_values():
         '<th colspan="2" scope="colgroup">Results</th></tr>'
         '<tr><th scope="col">Old</th><th scope="col">New</th></tr>'
         '<tbody><tr><th rowspan="2" scope="row">Alice</th><td>10</td><td>11</td></tr>'
-        '<tr><td>12</td><td>13</td></tr></tbody></table>'
+        "<tr><td>12</td><td>13</td></tr></tbody></table>"
     )
     result = lines(markup)
     assert result[3] == "Row 1. Name: Alice; Results, Old, Alice: 10; Results, New, Alice: 11"
@@ -134,29 +165,32 @@ def test_scope_and_spans_preserve_positions_without_repeating_values():
     assert "Name: 12" not in " ".join(result)
     grouped = (
         '<table><tbody><tr><th scope="rowgroup">North</th><td>One</td></tr>'
-        '<tr><td>Two</td></tr></tbody><tbody><tr><td>Three</td></tr></tbody></table>'
+        "<tr><td>Two</td></tr></tbody><tbody><tr><td>Three</td></tr></tbody></table>"
     )
     assert "North: Two" in " ".join(lines(grouped))
     assert "North: Three" not in " ".join(lines(grouped))
     column_groups = (
         '<table><colgroup span="2"></colgroup><colgroup></colgroup><tr>'
         '<th scope="colgroup">Pair</th><th>Second</th><th>Third</th></tr>'
-        '<tr><td>A</td><td>B</td><td>C</td></tr></table>'
+        "<tr><td>A</td><td>B</td><td>C</td></tr></table>"
     )
     assert lines(column_groups)[2] == "Row 1. Pair: A; Pair, Second: B; Third: C"
 
 
 def test_header_only_nested_and_pathological_tables_preserve_content():
     assert lines("<table><tr><th>Alpha</th><th>Beta</th></tr></table>") == [
-        "Table.", "Alpha; Beta", "End table.",
+        "Table.",
+        "Alpha; Beta",
+        "End table.",
     ]
     markup = (
         "<table><tr><td>Outer<p>paragraph</p><table><tr><td>Inner</td></tr>"
         "</table><p>After</p></td><td>Last</td></tr></table>"
     )
     assert lines(markup) == ["Outer", "paragraph", "Inner", "After", "Last"]
-    assert lines('<table><tr><th colspan="999999999999999">Header</th></tr>'
-                 '<tr><td>Value</td></tr></table>') == ["Header", "Value"]
+    assert lines(
+        '<table><tr><th colspan="999999999999999">Header</th></tr><tr><td>Value</td></tr></table>'
+    ) == ["Header", "Value"]
 
 
 def test_table_retains_footnote_ids_ruby_and_nested_cell_blocks():
@@ -164,27 +198,37 @@ def test_table_retains_footnote_ids_ruby_and_nested_cell_blocks():
         '<table id="table"><tr><th id="heading">Place</th></tr><tr id="r">'
         '<td id="cell"><p id="nested"><ruby>東京<rt>とうきょう</rt></ruby></p><ul><li>First</li>'
         '<li>Second<a id="ref" href="notes.xhtml#note1" epub:type="noteref">1</a></li>'
-        '</ul></td></tr></table>'
+        "</ul></td></tr></table>"
     )
     parser = EPUBHTMLParser("body.xhtml")
-    parser.feed(prepare_narration_html(markup, table_mode="headers", image_mode="descriptions", language="en"))
+    parser.feed(
+        prepare_narration_html(
+            markup, table_mode="headers", image_mode="descriptions", language="en"
+        )
+    )
     parser.close()
     row = next(block for block in parser.blocks if block["text"].startswith("Row 1"))
     assert row["text"] == "Row 1. Place: 東京 First Second1"
     assert {"table", "heading", "r", "cell", "ref", "nested"} <= parser.ids.keys()
-    assert next(part for part in row["parts"] if part["type"] == "anchor")["href"] == "notes.xhtml#note1"
+    assert (
+        next(part for part in row["parts"] if part["type"] == "anchor")["href"]
+        == "notes.xhtml#note1"
+    )
 
 
-@pytest.mark.parametrize(("language", "table", "row", "end", "image"), [
-    ("en-GB", "Table", "Row", "End table", "Image"),
-    ("pol-PL", "Tabela", "Wiersz", "Koniec tabeli", "Ilustracja"),
-    ("fra-FR", "Tableau", "Ligne", "Fin du tableau", "Illustration"),
-    ("nl", "Tabel", "Rij", "Einde van de tabel", "Afbeelding"),
-    ("jpn", "表", "行", "表の終わり", "図"),
-    ("deu", "Tabelle", "Zeile", "Ende der Tabelle", "Abbildung"),
-    ("German", "Tabelle", "Zeile", "Ende der Tabelle", "Abbildung"),
-    ("xx", "Table", "Row", "End table", "Image"),
-])
+@pytest.mark.parametrize(
+    ("language", "table", "row", "end", "image"),
+    [
+        ("en-GB", "Table", "Row", "End table", "Image"),
+        ("pol-PL", "Tabela", "Wiersz", "Koniec tabeli", "Ilustracja"),
+        ("fra-FR", "Tableau", "Ligne", "Fin du tableau", "Illustration"),
+        ("nl", "Tabel", "Rij", "Einde van de tabel", "Afbeelding"),
+        ("jpn", "表", "行", "表の終わり", "図"),
+        ("deu", "Tabelle", "Zeile", "Ende der Tabelle", "Abbildung"),
+        ("German", "Tabelle", "Zeile", "Ende der Tabelle", "Abbildung"),
+        ("xx", "Table", "Row", "End table", "Image"),
+    ],
+)
 def test_published_language_labels(language, table, row, end, image):
     output = lines(TABLE + '<img alt="A blue lake"/>', language=language)
     assert output[0].startswith(table)
@@ -200,43 +244,86 @@ def test_image_modes_caption_deduplication_and_distinct_descriptions():
         '<figure><img alt="A blue lake."/><figcaption>A blue lake!</figcaption></figure>'
         '<figure><img alt="Mountains behind the lake"/><figcaption>The lake at dawn.</figcaption></figure>'
     )
-    assert lines(markup) == ["A blue lake!", "Image: Mountains behind the lake", "The lake at dawn."]
+    assert lines(markup) == [
+        "A blue lake!",
+        "Image: Mountains behind the lake",
+        "The lake at dawn.",
+    ]
     assert lines(markup, images="captions") == ["A blue lake!", "The lake at dawn."]
     assert lines(markup, images="skip") == []
     assert all(not is_visual_material_block(block) for block in blocks(markup))
 
 
-@pytest.mark.parametrize("alternative", [
-    "image", "cover", "illustration", "Figure 12", "[Illustration]", "ilustracja",
-    "Abbildung 3", "図", "img_123.png", "https://example.com/photo.jpg", "plates/pic",
-    "Text\n\nDescription automatically generated with medium confidence",
-])
+@pytest.mark.parametrize(
+    "alternative",
+    [
+        "image",
+        "cover",
+        "illustration",
+        "Figure 12",
+        "[Illustration]",
+        "ilustracja",
+        "Abbildung 3",
+        "図",
+        "img_123.png",
+        "https://example.com/photo.jpg",
+        "plates/pic",
+        "Text\n\nDescription automatically generated with medium confidence",
+    ],
+)
 def test_generic_or_filename_alternatives_are_silent(alternative):
-    assert lines(f'<img alt="{alternative}"/><p>Ordinary picture prose.</p>') == ["Ordinary picture prose."]
+    assert lines(f'<img alt="{alternative}"/><p>Ordinary picture prose.</p>') == [
+        "Ordinary picture prose."
+    ]
 
 
-@pytest.mark.parametrize("alternative", [
-    "Images", "IMAGES", "title", "halftitle", "half title", "half-title", "title page",
-    "Book Title Page", "Table 3.3", "Table 3", "images 3.3", "figures 12",
-    "photos", "illustrations IV", "Figure 3.3", "Image IV",
-])
+@pytest.mark.parametrize(
+    "alternative",
+    [
+        "Images",
+        "IMAGES",
+        "title",
+        "halftitle",
+        "half title",
+        "half-title",
+        "title page",
+        "Book Title Page",
+        "Table 3.3",
+        "Table 3",
+        "images 3.3",
+        "figures 12",
+        "photos",
+        "illustrations IV",
+        "Figure 3.3",
+        "Image IV",
+    ],
+)
 def test_english_image_placeholder_labels_are_silent_in_helper_and_narration(alternative):
     assert not _meaningful(alternative)
     prepared = prepare_narration_html(
         f'<img alt="{alternative}"/><p>Original prose.</p>',
-        table_mode="headers", image_mode="descriptions", language="en",
+        table_mode="headers",
+        image_mode="descriptions",
+        language="en",
     )
     assert "<img" not in prepared
     assert lines(prepared) == ["Original prose."]
 
 
-@pytest.mark.parametrize("description", [
-    "The title is shown above", "Images of the harbour at sunset", "Table Mountain at dawn",
-])
+@pytest.mark.parametrize(
+    "description",
+    [
+        "The title is shown above",
+        "Images of the harbour at sunset",
+        "Table Mountain at dawn",
+    ],
+)
 def test_meaningful_prose_with_generic_image_words_survives(description):
     assert _meaningful(description)
     assert lines(f'<img alt="{description}"/>') == [f"Image: {description}"]
-    assert lines(f'<figure><img alt="image"/><figcaption>{description}</figcaption></figure>') == [description]
+    assert lines(f'<figure><img alt="image"/><figcaption>{description}</figcaption></figure>') == [
+        description
+    ]
 
 
 def test_image_decorations_aria_and_dropcaps_preserve_prose_letters():
@@ -251,32 +338,53 @@ def test_image_decorations_aria_and_dropcaps_preserve_prose_letters():
         '<img aria-labelledby="caption"/><p id="caption">A labelled waterfall.</p>'
         '<p><img alt="Already in prose."/>Already in prose.</p>'
     )
-    assert lines(markup) == ["Hello world.", "Image: A waterfall", "A labelled waterfall.", "Already in prose."]
-    assert lines('<p>Before <img alt="Small bird"/> after.</p>') == ["Before Image: Small bird after."]
-    assert lines('<img alt="A nearby waterfall"/><p>A nearby waterfall.</p>') == ["A nearby waterfall."]
+    assert lines(markup) == [
+        "Hello world.",
+        "Image: A waterfall",
+        "A labelled waterfall.",
+        "Already in prose.",
+    ]
+    assert lines('<p>Before <img alt="Small bird"/> after.</p>') == [
+        "Before Image: Small bird after."
+    ]
+    assert lines('<img alt="A nearby waterfall"/><p>A nearby waterfall.</p>') == [
+        "A nearby waterfall."
+    ]
     assert lines('<img alt="A black/white cat"/>') == ["Image: A black/white cat"]
     assert lines('<p><img alt="H"/>\n  ello world.</p>') == ["Hello world."]
-    assert lines('<img alt="A waterfall. Description automatically generated with medium confidence"/>') == ["Image: A waterfall."]
-    assert lines('<img aria-labelledby="label"/><span id="label">A standalone label.</span>') == ["Image: A standalone label."]
+    assert lines(
+        '<img alt="A waterfall. Description automatically generated with medium confidence"/>'
+    ) == ["Image: A waterfall."]
+    assert lines('<img aria-labelledby="label"/><span id="label">A standalone label.</span>') == [
+        "Image: A standalone label."
+    ]
 
 
 @pytest.mark.parametrize("mode", ["descriptions", "captions", "skip"])
 def test_dropcaps_supply_narrative_letters_in_every_image_mode(mode):
     assert lines('<p><img alt="O"/>nce upon a time.</p>', images=mode) == ["Once upon a time."]
-    assert lines('<table role="presentation"><tr><td><p><img alt="O"/>nce upon a time.</p></td></tr></table>', images=mode) == ["Once upon a time."]
+    assert lines(
+        '<table role="presentation"><tr><td><p><img alt="O"/>nce upon a time.</p></td></tr></table>',
+        images=mode,
+    ) == ["Once upon a time."]
 
 
 def test_presentation_container_does_not_hide_descendant_visual_text():
-    assert lines('<figure role="presentation"><img alt="A lake"/><figcaption>Mountains behind the lake.</figcaption></figure>') == [
-        "Image: A lake", "Mountains behind the lake.",
+    assert lines(
+        '<figure role="presentation"><img alt="A lake"/><figcaption>Mountains behind the lake.</figcaption></figure>'
+    ) == [
+        "Image: A lake",
+        "Mountains behind the lake.",
     ]
 
 
 def test_file_placeholders_are_silent_but_caption_prose_with_urls_or_filenames_survives():
     caption = "Map of the route; source https://example.org/map.png"
-    assert lines(f'<figure><img alt="route.png"/><figcaption>{caption}</figcaption></figure>') == [caption]
+    assert lines(f'<figure><img alt="route.png"/><figcaption>{caption}</figcaption></figure>') == [
+        caption
+    ]
     assert lines(f'<img alt="{caption}"/>') == [f"Image: {caption}"]
-    assert lines('<figcaption>The map.png file shows the original route.</figcaption>') == [
+    assert lines("<figcaption>The map.png file shows the original route.</figcaption>") == [
         "The map.png file shows the original route.",
     ]
     assert lines('<img alt="https://example.org/map.png"/><img alt="map.png"/>') == []
@@ -284,26 +392,35 @@ def test_file_placeholders_are_silent_but_caption_prose_with_urls_or_filenames_s
 
 def test_table_line_breaks_separate_words_without_splitting_inline_letters_or_ruby():
     markup = (
-        '<table><tr><th>Black<br/>Men</th><th>In<em>line</em></th></tr>'
-        '<tr><td>First<br/>Second</td><td><ruby>山<rt>やま</rt></ruby>路</td></tr></table>'
+        "<table><tr><th>Black<br/>Men</th><th>In<em>line</em></th></tr>"
+        "<tr><td>First<br/>Second</td><td><ruby>山<rt>やま</rt></ruby>路</td></tr></table>"
     )
     assert lines(markup) == [
-        "Table.", "Black Men; Inline", "Row 1. Black Men: First Second; Inline: 山路", "End table.",
+        "Table.",
+        "Black Men; Inline",
+        "Row 1. Black Men: First Second; Inline: 山路",
+        "End table.",
     ]
 
 
 @pytest.mark.parametrize("layout", ["nested", "presentation", "none", "headings", "paragraphs"])
 def test_layout_tables_keep_chapters_paragraph_boundaries_and_source_order(tmp_path, layout):
-    content = '<h1>Chapter Seven</h1><p>First original paragraph.</p><p>Second original paragraph.</p>'
+    content = (
+        "<h1>Chapter Seven</h1><p>First original paragraph.</p><p>Second original paragraph.</p>"
+    )
     if layout == "nested":
-        markup = f'<table><tr><td><table><tr><td>{content}</td></tr></table></td></tr></table>'
+        markup = f"<table><tr><td><table><tr><td>{content}</td></tr></table></td></tr></table>"
     elif layout in {"presentation", "none"}:
         markup = f'<table role="{layout}"><tr><td>{content}</td></tr></table>'
     elif layout == "headings":
-        markup = f'<table><tr><td>{content}</td></tr></table>'
+        markup = f"<table><tr><td>{content}</td></tr></table>"
     else:
-        markup = '<h1>Chapter Seven</h1><table><tr><td><p>First original paragraph.</p><p>Second original paragraph.</p></td></tr></table>'
-    expected = ["[[Chapter]]Chapter Seven", "First original paragraph.", "Second original paragraph."]
+        markup = "<h1>Chapter Seven</h1><table><tr><td><p>First original paragraph.</p><p>Second original paragraph.</p></td></tr></table>"
+    expected = [
+        "[[Chapter]]Chapter Seven",
+        "First original paragraph.",
+        "Second original paragraph.",
+    ]
     for mode in ("headers", "rows"):
         path = write_epub(tmp_path / f"layout-{mode}.epub", markup, include_note=False)
         text = extract_clean_epub(path, epub_table_mode=mode)
@@ -314,7 +431,9 @@ def test_layout_tables_keep_chapters_paragraph_boundaries_and_source_order(tmp_p
 
 
 def test_explicit_caption_classes_survive_visual_filter_and_ruby():
-    markup = '<div class="figcenter"><p class="caption">A <ruby>猫<rt>ねこ</rt></ruby> sleeps.</p></div>'
+    markup = (
+        '<div class="figcenter"><p class="caption">A <ruby>猫<rt>ねこ</rt></ruby> sleeps.</p></div>'
+    )
     result = blocks(markup)
     assert [block["text"] for block in result] == ["A 猫 sleeps."]
     assert result[0]["narration_kind"] == "image_caption"
@@ -339,11 +458,18 @@ def test_raw_structure_and_index_keep_source_markup_without_narration(tmp_path):
         assert not any(block["text"].startswith("Row 1") for block in raw_doc["blocks"])
 
 
-@pytest.mark.parametrize("entry", [
-    extract_clean_epub_with_left_out, extract_epub_with_diagnostics, extract_text_from_epub_with_left_out,
-])
+@pytest.mark.parametrize(
+    "entry",
+    [
+        extract_clean_epub_with_left_out,
+        extract_epub_with_diagnostics,
+        extract_text_from_epub_with_left_out,
+    ],
+)
 def test_public_api_modes_are_keyword_only_strict_and_forwarded(tmp_path, entry):
-    path = write_epub(tmp_path / "modes.epub", '<p>Main prose.</p>' + TABLE + '<img alt="A valley"/>')
+    path = write_epub(
+        tmp_path / "modes.epub", "<p>Main prose.</p>" + TABLE + '<img alt="A valley"/>'
+    )
     value = entry(path, False, True, epub_table_mode="skip", epub_image_mode="skip")
     text = value[0] if isinstance(value, tuple) else value.text
     assert "Main prose." in text and "Harvest" not in text and "valley" not in text
@@ -356,11 +482,14 @@ def test_public_api_modes_are_keyword_only_strict_and_forwarded(tmp_path, entry)
 
 
 def test_footnotes_resolve_once_in_generated_rows(tmp_path):
-    path = write_epub(tmp_path / "notes.epub", (
-        '<table><tr><th>Claim</th></tr><tr><td>Source'
-        '<a id="reference" href="notes.xhtml#note1" epub:type="noteref">1</a>'
-        '</td></tr></table>'
-    ))
+    path = write_epub(
+        tmp_path / "notes.epub",
+        (
+            "<table><tr><th>Claim</th></tr><tr><td>Source"
+            '<a id="reference" href="notes.xhtml#note1" epub:type="noteref">1</a>'
+            "</td></tr></table>"
+        ),
+    )
     text = extract_clean_epub(path)
     assert "Row 1. Claim: Source" in text
     assert text.count("[Footnote: Real note.]") == 1
@@ -374,8 +503,11 @@ def test_anchor_offsets_use_parts_not_repeated_digits(prefix):
     anchor = {"type": "anchor", "content": "1"}
     block = {
         "text": prefix + "Row 1. First 1 then note1.",
-        "parts": [{"type": "text", "content": "  Row 1.  First 1 then note"}, anchor,
-                  {"type": "text", "content": "."}],
+        "parts": [
+            {"type": "text", "content": "  Row 1.  First 1 then note"},
+            anchor,
+            {"type": "text", "content": "."},
+        ],
     }
     assert _anchor_position_in_block(block, anchor) == block["text"].index("note1") + 4
     block["text"] = "Rewritten chapter"
@@ -383,11 +515,15 @@ def test_anchor_offsets_use_parts_not_repeated_digits(prefix):
 
 
 def test_page_list_cannot_create_duplicate_consumed_note_chapter(tmp_path):
-    path = write_epub(tmp_path / "page-list.epub", (
-        '<table><tr><th>Claim</th></tr><tr><td>Source'
-        '<a id="reference" href="notes.xhtml#note1" epub:type="noteref">1</a>'
-        '</td></tr></table>'
-    ), explicit_toc=False)
+    path = write_epub(
+        tmp_path / "page-list.epub",
+        (
+            "<table><tr><th>Claim</th></tr><tr><td>Source"
+            '<a id="reference" href="notes.xhtml#note1" epub:type="noteref">1</a>'
+            "</td></tr></table>"
+        ),
+        explicit_toc=False,
+    )
     # EbookLib 0.21 no longer generates an empty page-list navigation block.
     # Insert one explicitly so this checks Pandrator rather than a library fixture.
     with zipfile.ZipFile(path) as archive:
@@ -407,7 +543,10 @@ def test_page_list_cannot_create_duplicate_consumed_note_chapter(tmp_path):
             archive.writestr(item, payload)
     assert found_nav
     raw = unpack_epub_structure(path)
-    assert any("page-list" in block["epub_types"] for block in raw["parsed_documents"]["nav.xhtml"]["blocks"])
+    assert any(
+        "page-list" in block["epub_types"]
+        for block in raw["parsed_documents"]["nav.xhtml"]["blocks"]
+    )
     text = extract_clean_epub(path)
     assert text.count("Real note.") == 1
     assert "[[Chapter]]1. Real note." not in text
@@ -431,7 +570,8 @@ def test_toc_map_ignores_page_landmark_blocks_but_keeps_real_toc_and_ncx(tmp_pat
         "ncx_toc": {"other.xhtml": "NCX Chapter"},
     }
     assert build_global_toc_map(structure) == {
-        "body.xhtml#chapter": "Real Chapter", "body.xhtml": "Real Chapter",
+        "body.xhtml#chapter": "Real Chapter",
+        "body.xhtml": "Real Chapter",
         "other.xhtml": "NCX Chapter",
     }
     path = write_epub(tmp_path / "real-toc.epub", "<p>Ordinary chapter prose.</p>")
@@ -459,20 +599,35 @@ def test_a_list_of_illustrations_in_the_navigation_document_names_no_chapter():
 def test_structured_quoted_rows_do_not_merge_in_audiobook_preprocessing(tmp_path):
     from pandrator.logic.text_preprocessor import preprocess_text
 
-    path = write_epub(tmp_path / "quotes.epub", (
-        '<table><tr><th>Quotation</th></tr><tr><td>“First quotation.”</td></tr>'
-        '<tr><td>“Second quotation.”</td></tr></table>'
-    ))
+    path = write_epub(
+        tmp_path / "quotes.epub",
+        (
+            "<table><tr><th>Quotation</th></tr><tr><td>“First quotation.”</td></tr>"
+            "<tr><td>“Second quotation.”</td></tr></table>"
+        ),
+    )
     text = extract_clean_epub(path)
     settings = {
-        "language": "en", "max_sentence_length": 500, "enable_sentence_splitting": True,
-        "enable_sentence_appending": False, "enable_nemo_normalization": False,
-        "tts_service": "XTTS", "source_file": "fixture.epub", "audiobook_preparation": True,
+        "language": "en",
+        "max_sentence_length": 500,
+        "enable_sentence_splitting": True,
+        "enable_sentence_appending": False,
+        "enable_nemo_normalization": False,
+        "tts_service": "XTTS",
+        "source_file": "fixture.epub",
+        "audiobook_preparation": True,
         "audiobook_dialogue_flow": "auto",
     }
-    with patch("pandrator.logic.text_preprocessor.sentence_segmenter.split_text", side_effect=lambda value: [value]):
+    with patch(
+        "pandrator.logic.text_preprocessor.sentence_segmenter.split_text",
+        side_effect=lambda value: [value],
+    ):
         segments = preprocess_text(text, settings)
-    row_segments = [segment["original_sentence"] for segment in segments if segment["original_sentence"].startswith("Row ")]
+    row_segments = [
+        segment["original_sentence"]
+        for segment in segments
+        if segment["original_sentence"].startswith("Row ")
+    ]
     assert len(row_segments) == 2
     assert "First quotation" in row_segments[0] and "Second quotation" not in row_segments[0]
     assert "Second quotation" in row_segments[1] and "First quotation" not in row_segments[1]

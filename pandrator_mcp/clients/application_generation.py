@@ -32,7 +32,10 @@ class ApplicationGenerationMethods(ApplicationRequests):
             path += "/undo-preview" if action == "undo_preview" else "/undo"
         # Null selectors mean changed voices only; [] means an explicit empty selection.
         return self._request_json(
-            path, method="POST", body=values, idempotency_key=key,
+            path,
+            method="POST",
+            body=values,
+            idempotency_key=key,
             read_only_operation=action in {"preview", "undo_preview"},
             maximum_body_bytes=512 * 1024,
             request_timeout_seconds=max(self.timeout_seconds, _RECAST_TIMEOUT_SECONDS),
@@ -82,7 +85,9 @@ class ApplicationGenerationMethods(ApplicationRequests):
             )
         parameters = None
         if action == "create":
-            parameters = {name: values.pop(name) for name in ("view", "include_units") if name in values}
+            parameters = {
+                name: values.pop(name) for name in ("view", "include_units") if name in values
+            }
             if "include_units" in parameters:
                 parameters["include_units"] = "true" if parameters["include_units"] else "false"
         return self._request_json(
@@ -145,7 +150,6 @@ class ApplicationGenerationMethods(ApplicationRequests):
             f"/api/v1/sessions/{quote(session_id, safe='')}/speech-plan/preview",
             method="POST",
             body=body,
-            maximum_body_bytes=4096,
         )
 
     def preview_speech_selection(self, session_id: str, *, body: dict[str, Any]) -> dict[str, Any]:
@@ -163,7 +167,6 @@ class ApplicationGenerationMethods(ApplicationRequests):
             f"/api/v1/sessions/{quote(session_id, safe='')}/speech-plan/selection-context",
             method="POST",
             body=body,
-            maximum_body_bytes=4096,
         )
 
     def apply_speech_selection(
@@ -178,7 +181,11 @@ class ApplicationGenerationMethods(ApplicationRequests):
         )
 
     def list_generation_runs(
-        self, session_id: str, *, limit: int | None = None, include_repairs: bool | None = None,
+        self,
+        session_id: str,
+        *,
+        limit: int | None = None,
+        include_repairs: bool | None = None,
         view: str = "full",
         generation_run_id: str | None = None,
     ) -> dict[str, Any]:
@@ -321,9 +328,11 @@ class ApplicationGenerationMethods(ApplicationRequests):
         expected_revision_id: str,
         operations: list[dict[str, Any]],
         idempotency_key: str,
+        view: str = "summary",
     ) -> dict[str, Any]:
         return self._request_json(
-            f"/api/v1/sessions/{quote(session_id, safe='')}/generation-plan/topology/batch",
+            f"/api/v1/sessions/{quote(session_id, safe='')}/generation-plan/topology/batch"
+            + ("?view=full" if view == "full" else ""),
             method="POST",
             body={"expected_revision_id": expected_revision_id, "operations": operations},
             if_match_revision=expected_revision_id,
@@ -363,6 +372,7 @@ class ApplicationGenerationMethods(ApplicationRequests):
         boundaries: list[int] | None = None,
         max_chars: int | None = None,
         idempotency_key: str | None = None,
+        view: str = "summary",
     ) -> dict[str, Any]:
         body: dict[str, Any] = {
             "expected_revision_id": expected_revision_id,
@@ -381,7 +391,8 @@ class ApplicationGenerationMethods(ApplicationRequests):
         }
         body.update({key: value for key, value in optional.items() if value is not None})
         return self._request_json(
-            f"/api/v1/sessions/{quote(session_id, safe='')}/generation-plan/topology",
+            f"/api/v1/sessions/{quote(session_id, safe='')}/generation-plan/topology"
+            + ("?view=full" if view == "full" else ""),
             method="POST",
             body=body,
             if_match_revision=expected_revision_id,

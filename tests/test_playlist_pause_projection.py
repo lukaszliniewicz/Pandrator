@@ -10,32 +10,32 @@ from typing import get_args
 import pytest
 from sqlalchemy import event, func, select
 
-from pandrator.web import models as m
-from pandrator.web import performance_entries, plan_blocks, speech_boundaries
-from pandrator.web.assembly_silences import render_part_silences
-from pandrator.web.generation_controls import save_generation_controls
-from pandrator.web.generation_review import PROJECTABLE_SEGMENT_FIELDS
-from pandrator.web.global_settings import GlobalSettingsService
-from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
-from pandrator.web.speech_boundaries import (
-    BoundaryBlock,
-    _revision_blocks,
-    assembly_pause,
-    freeze_boundaries,
-    resolve_run_boundaries,
-)
-from pandrator.web.workspace import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.cast.assembly_silences import render_part_silences
+from pandrator.web.cast.generation_controls import save_generation_controls
+from pandrator.web.db import models as m
+from pandrator.web.exports.output_assembly import (
     OUTPUT_ASSEMBLY_ALGORITHM_VERSION,
     expected_output_assembly_snapshot,
     find_matching_output_assembly,
     output_assembly_matches,
     output_assembly_settings_hash,
 )
+from pandrator.web.generation.generation_review import PROJECTABLE_SEGMENT_FIELDS
+from pandrator.web.plans import performance_entries, speech_boundaries
+from pandrator.web.plans.speech_boundaries import (
+    BoundaryBlock,
+    _revision_blocks,
+    assembly_pause,
+    freeze_boundaries,
+    resolve_run_boundaries,
+)
+from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
+from pandrator.web.settings.global_settings import GlobalSettingsService
 from pandrator_mcp.schemas.generation_fields import GenerationSegmentField
 from pandrator_mcp.tools.generation import _segment_projection
 from tests.test_performance_plans import adopt, create, edit
-
-pytest_plugins = ("tests.test_performance_plans",)
+from tests.test_performance_plans import case as case  # noqa: F401
 
 
 def _add_run(case, snapshot: dict, *, sequence_number: int) -> str:
@@ -162,7 +162,7 @@ def test_selected_run_takes_pause_lengths_from_current_settings(case):
 
 
 def test_legacy_selected_markup_without_frozen_characters_uses_stored_pause(case):
-    from pandrator.web.generation_controls import save_generation_controls
+    from pandrator.web.cast.generation_controls import save_generation_controls
 
     sid = case["segment_ids"][0]
     text = "Hello there."
@@ -266,9 +266,7 @@ def test_page_terminal_pause_uses_next_voice_floor_and_is_not_suppressed(case):
         ]
     }
     with case["services"]["database"].session() as session:
-        ownership = resolve_artifact_ownership(
-            session, session_id=case["session_id"]
-        )
+        ownership = resolve_artifact_ownership(session, session_id=case["session_id"])
         artifact = m.Artifact(
             workspace_id=ownership.workspace_id,
             project_id=ownership.project_id,
@@ -359,9 +357,7 @@ def test_marked_take_silences_are_safe_and_legacy_parts_add_no_silence(case):
 
     for index, parts in enumerate((marked_parts, legacy_parts)):
         with case["services"]["database"].session() as session:
-            ownership = resolve_artifact_ownership(
-                session, session_id=case["session_id"]
-            )
+            ownership = resolve_artifact_ownership(session, session_id=case["session_id"])
             artifact = m.Artifact(
                 workspace_id=ownership.workspace_id,
                 project_id=ownership.project_id,
@@ -472,7 +468,9 @@ def test_a_project_from_before_the_chapter_pauses_keeps_its_pauses(case):
         assert read["builtin"][key] == read["effective"][key] == 0
 
     # Another setting changes nothing, and a caller cannot make the project a new one.
-    changed = replace({"paragraph_silence_ms": 700, "chapter_pause_version": 1}, "chapter-old-other")
+    changed = replace(
+        {"paragraph_silence_ms": 700, "chapter_pause_version": 1}, "chapter-old-other"
+    )
     assert changed["override"] == {"paragraph_silence_ms": 700}
     assert _pauses(case) == [700, 700, 700]
 
@@ -584,7 +582,9 @@ def _book(case, segments=BOOK) -> dict:
 def _update_audio(case, **changes) -> None:
     workspace = case["services"]["workspace_settings"]
     current = workspace.get(case["session_id"], "audio")
-    workspace.update(case["session_id"], "audio", current["revision"], {**current["override"], **changes})
+    workspace.update(
+        case["session_id"], "audio", current["revision"], {**current["override"], **changes}
+    )
 
 
 def _resolve(case, run_snapshot: dict, audio: dict, segments=None, run_id=None) -> dict:
@@ -633,7 +633,7 @@ def _complete_with_takes(case, run_id: str) -> None:
 
 def _assemble(case, run_id: str) -> tuple[str, list[int]]:
     services = case["services"]
-    queued = services["generation"].create_assembly(case["session_id"], generation_run_id=run_id)
+    queued = services["assemblies"].create(case["session_id"], generation_run_id=run_id)
     services["workflow_handlers"].assemble_generation_output(
         {"output_assembly_id": queued["id"]}, lambda *_args: None, threading.Event()
     )
@@ -662,7 +662,13 @@ def _production_state(case) -> dict:
     services = case["services"]
     with services["database"].session() as session:
         takes = sorted(
-            (take.id, take.generation_segment_id, take.status, take.is_active, take.generation_run_id)
+            (
+                take.id,
+                take.generation_segment_id,
+                take.status,
+                take.is_active,
+                take.generation_run_id,
+            )
             for take in session.scalars(select(m.AudioTake))
         )
         plans = sorted(
@@ -719,7 +725,9 @@ def test_pause_change_reaches_the_reassembly_of_the_same_run(case):
     assert after["plans"] == before["plans"]
     assert after["runs"] == before["runs"]
     assert after["reuse"] == before["reuse"]
-    new_jobs = sorted(kind for job in after["jobs"] if job not in before["jobs"] for kind in [job[1]])
+    new_jobs = sorted(
+        kind for job in after["jobs"] if job not in before["jobs"] for kind in [job[1]]
+    )
     assert new_jobs == ["generation.assemble"], new_jobs
 
 
@@ -749,7 +757,10 @@ def test_unchanged_settings_resolve_to_the_pauses_the_run_froze(case):
         again = _resolve(book, snapshot, snapshot["audio"])
         assert again == frozen
         assert [frozen[sid]["silence_after_ms"] for sid in book["segment_ids"]] == [
-            max(700, gap), 3000, 1750, 4321
+            max(700, gap),
+            3000,
+            1750,
+            4321,
         ]
         # The freeze records the end voices only when it resolves them.
         assert all(("voices" in entry) is bool(gap) for entry in frozen.values())
@@ -775,9 +786,15 @@ def test_voice_change_minimum_raised_after_the_run_started(case):
 
     _update_audio(book, voice_change_silence_ms=1500)
     assert _pauses(book, generation_run_id=run_id) == [1500, 700, 700]
-    current, _ = book["services"]["workspace_settings"].resolve(book["session_id"], sections=["audio"])
+    current, _ = book["services"]["workspace_settings"].resolve(
+        book["session_id"], sections=["audio"]
+    )
     resolved_now = _resolve(book, snapshot, current["audio"])
-    assert [resolved_now[sid]["silence_after_ms"] for sid in book["segment_ids"]] == [1500, 700, 700]
+    assert [resolved_now[sid]["silence_after_ms"] for sid in book["segment_ids"]] == [
+        1500,
+        700,
+        700,
+    ]
 
 
 def test_frozen_voices_need_no_cast_rendering(case, monkeypatch):
@@ -795,8 +812,10 @@ def test_frozen_voices_need_no_cast_rendering(case, monkeypatch):
     def no_rendering(*_args, **_kwargs):
         pytest.fail("frozen voices should be reused, not rendered again")
 
-    monkeypatch.setattr("pandrator.web.speech_boundaries._block_voices", no_rendering)
-    resolved = _resolve(book, snapshot, {"paragraph_silence_ms": 1400, "voice_change_silence_ms": 1500})
+    monkeypatch.setattr("pandrator.web.plans.speech_boundaries._block_voices", no_rendering)
+    resolved = _resolve(
+        book, snapshot, {"paragraph_silence_ms": 1400, "voice_change_silence_ms": 1500}
+    )
     assert [resolved[sid]["silence_after_ms"] for sid in book["segment_ids"]] == [1500, 1400, 1400]
 
 
@@ -852,7 +871,9 @@ def test_unresolvable_markup_outside_the_run_is_read_markup_free(case):
     }
     with book["services"]["database"].session() as session:
         freeze_boundaries(
-            session, book["revision_id"], snapshot,
+            session,
+            book["revision_id"],
+            snapshot,
             segments=[plan_blocks.block_by_id(session, sid_in)],
         )
         row = plan_blocks.block_by_id(session, sid_out)
@@ -866,7 +887,9 @@ def test_unresolvable_markup_outside_the_run_is_read_markup_free(case):
     resolved = _resolve(book, snapshot, {"paragraph_silence_ms": 1400})
     # Markup-free: no boundary, its paragraph pause_kind applies.
     assert resolved[sid_out] == {
-        "text_hash": None, "boundary_after": None, "silence_after_ms": 1400
+        "text_hash": None,
+        "boundary_after": None,
+        "silence_after_ms": 1400,
     }
     run_id = _add_run(book, snapshot, sequence_number=913)
     _update_audio(book, paragraph_silence_ms=1400)
@@ -887,7 +910,9 @@ def test_text_changed_after_the_run_started_still_refuses_assembly(case):
         freeze_boundaries(session, book["revision_id"], snapshot)
     with book["services"]["database"].session() as session:
         plan_blocks.block_by_id(session, sid).text = "Changed after the run started."
-    resolved = _resolve(book, snapshot, {"paragraph_silence_ms": 1400, "voice_change_silence_ms": 900})
+    resolved = _resolve(
+        book, snapshot, {"paragraph_silence_ms": 1400, "voice_change_silence_ms": 900}
+    )
     assert resolved[sid]["text_hash"] == snapshot["speech_boundaries"][sid]["text_hash"]
     with book["services"]["database"].session() as session:
         row = plan_blocks.block_by_id(session, sid)
@@ -913,16 +938,25 @@ def test_resolution_reads_only_the_needed_columns_and_the_successor_kinds(case):
     engine = book["services"]["database"].engine
     event.listen(engine, "before_cursor_execute", capture)
     try:
-        resolved = _resolve(book, snapshot, {"paragraph_silence_ms": 900, "chapter_silence_ms": 3000})
+        resolved = _resolve(
+            book, snapshot, {"paragraph_silence_ms": 900, "chapter_silence_ms": 3000}
+        )
     finally:
         event.remove(engine, "before_cursor_execute", capture)
-    assert [resolved[sid]["silence_after_ms"] for sid in book["segment_ids"]] == [900, 3000, 900, 900]
+    assert [resolved[sid]["silence_after_ms"] for sid in book["segment_ids"]] == [
+        900,
+        3000,
+        900,
+        900,
+    ]
     assert len(statements) == 2, statements
     assert "json_extract" in statements[0] and "optimization_status" not in statements[0]
 
 
 def test_non_audiobook_sessions_keep_the_frozen_boundaries(case):
-    frozen = {case["segment_ids"][0]: {"text_hash": None, "boundary_after": None, "silence_after_ms": 5}}
+    frozen = {
+        case["segment_ids"][0]: {"text_hash": None, "boundary_after": None, "silence_after_ms": 5}
+    }
     with case["services"]["database"].session() as session:
         session.get(m.SessionRecord, case["session_id"]).workflow_kind = "voiceover"
     assert _resolve(case, {"speech_boundaries": frozen}, {"paragraph_silence_ms": 1400}) == frozen
@@ -957,7 +991,11 @@ def test_freshness_compares_boundary_facts_and_ignores_recorded_voices():
     with_voices = {"a": {**old["a"], "voices": ["v1", "v2"]}}
     assert matches(old, with_voices)  # stored before voices were recorded
     assert matches(with_voices, old)
-    for key, value in (("silence_after_ms", 1400), ("boundary_after", "chapter"), ("text_hash", "x")):
+    for key, value in (
+        ("silence_after_ms", 1400),
+        ("boundary_after", "chapter"),
+        ("text_hash", "x"),
+    ):
         assert not matches(old, {"a": {**old["a"], key: value}})
     assert not matches(old, {**with_voices, "b": old["a"]})
     # Entries are dicts wherever the app writes them; a stored entry of another shape
@@ -980,8 +1018,11 @@ def _cast_book(case, cast: dict | None = None) -> dict:
     services = book["services"]
     with services["database"].session() as session:
         save_generation_controls(
-            session, book["session_id"], expected_revision=0,
-            characters=CAST_CHARACTERS, cast=cast or CAST_VOICES,
+            session,
+            book["session_id"],
+            expected_revision=0,
+            characters=CAST_CHARACTERS,
+            cast=cast or CAST_VOICES,
         )
         for sid, speaker in zip(book["segment_ids"], ["c-one", "c-two", "c-two"], strict=True):
             row = plan_blocks.block_by_id(session, sid)
@@ -1034,7 +1075,8 @@ def test_raised_minimum_applies_at_a_cast_speaker_change_of_a_frozen_run(case):
 
 def _count_freezes(monkeypatch) -> dict[str, list[str]]:
     """Count the adopted-plan freezes and the cast freezes of a read."""
-    from pandrator.web import generation_cast_runtime, performance_plans
+    from pandrator.web.cast import generation_cast_runtime
+    from pandrator.web.plans import performance_plans
 
     calls: dict[str, list[str]] = {"plan": [], "cast": []}
     real_plan = performance_plans.freeze_performance_snapshot
@@ -1054,7 +1096,7 @@ def _count_freezes(monkeypatch) -> dict[str, list[str]]:
 
 
 def _assembled(book) -> list[int]:
-    queued = book["services"]["generation"].create_assembly(book["session_id"])
+    queued = book["services"]["assemblies"].create(book["session_id"])
     with book["services"]["database"].session() as session:
         record = session.get(m.OutputAssembly, queued["id"])
         boundaries = record.settings_json["resolved"]["speech_boundaries"]
@@ -1085,7 +1127,9 @@ def test_no_run_speaker_change_gets_the_voice_change_pause_as_a_run_does(case, m
     services = book["services"]
     tts = services["workspace_settings"].get(book["session_id"], "tts")
     services["workspace_settings"].update(
-        book["session_id"], "tts", tts["revision"],
+        book["session_id"],
+        "tts",
+        tts["revision"],
         {key: value for key, value in tts["override"].items() if key != "casting_enabled"},
     )
     GlobalSettingsService(services["database"], services["paths"]).replace(
@@ -1098,7 +1142,7 @@ def test_no_run_page_freezes_the_cast_of_its_rows_only(case, monkeypatch):
     book = _cast_book(case)
     _update_audio(book, voice_change_silence_ms=1500)
     seen: list[object] = []
-    from pandrator.web import generation_cast_runtime
+    from pandrator.web.cast import generation_cast_runtime
 
     real_cast = generation_cast_runtime.freeze_cast_snapshot
 
@@ -1138,18 +1182,20 @@ def test_no_run_pauses_are_unchanged_without_the_minimum_or_casting(case, monkey
 def test_no_run_cast_refusal_keeps_the_playlist_and_stops_the_assembly(case, caplog):
     book = _cast_book(
         case,
-        cast={"characters": {"c-one": {"voice": "one"}, "c-two": {"voice": "two", "service": "xtts"}}},
+        cast={
+            "characters": {"c-one": {"voice": "one"}, "c-two": {"voice": "two", "service": "xtts"}}
+        },
     )
     _update_audio(book, voice_change_silence_ms=1500)
     with pytest.raises(ValueError, match="assigned to xtts"):
         book["services"]["generation"].start(book["session_id"])
-    with caplog.at_level("WARNING", logger="pandrator.web.speech_boundaries"):
+    with caplog.at_level("WARNING", logger="pandrator.web.plans.speech_boundaries"):
         assert _pauses(book) == [250, 250, 250]
     warnings = [
         record
         for record in caplog.records
         # Only this module's: a slow write under load logs its own warning.
-        if record.levelname == "WARNING" and record.name == "pandrator.web.speech_boundaries"
+        if record.levelname == "WARNING" and record.name == "pandrator.web.plans.speech_boundaries"
     ]
     assert len(warnings) == 1
     assert book["revision_id"] in warnings[0].getMessage()
@@ -1157,7 +1203,7 @@ def test_no_run_cast_refusal_keeps_the_playlist_and_stops_the_assembly(case, cap
     with book["services"]["database"].session() as session:
         before = session.scalar(select(func.count()).select_from(m.OutputAssembly))
     with pytest.raises(ValueError, match="assigned to xtts"):
-        book["services"]["generation"].create_assembly(book["session_id"])
+        book["services"]["assemblies"].create(book["session_id"])
     with book["services"]["database"].session() as session:
         assert session.scalar(select(func.count()).select_from(m.OutputAssembly)) == before
 
@@ -1166,8 +1212,8 @@ def test_no_run_cast_refusal_keeps_the_playlist_and_stops_the_assembly(case, cap
 def test_no_run_playlist_falls_back_on_any_cast_refusal(case, monkeypatch, caplog, stage):
     """An access refusal from the cast freeze, or a refusal rendering a voice from the
     frozen cast, leaves the playlist on today's pauses; the assembly refuses."""
-    from pandrator.web import generation_cast_runtime
     from pandrator.web.access.contracts import AccessDenied
+    from pandrator.web.cast import generation_cast_runtime
 
     book = _cast_book(case)
     _update_audio(book, voice_change_silence_ms=1500)
@@ -1189,17 +1235,17 @@ def test_no_run_playlist_falls_back_on_any_cast_refusal(case, monkeypatch, caplo
             return real_voices(snapshot, *args, **kwargs)
 
         monkeypatch.setattr(speech_boundaries, "_block_voices", refuse_with_cast)
-    with caplog.at_level("WARNING", logger="pandrator.web.speech_boundaries"):
+    with caplog.at_level("WARNING", logger="pandrator.web.plans.speech_boundaries"):
         assert _pauses(book) == [250, 250, 250]
     warnings = [
         record
         for record in caplog.records
         # Only this module's: a slow write under load logs its own warning.
-        if record.levelname == "WARNING" and record.name == "pandrator.web.speech_boundaries"
+        if record.levelname == "WARNING" and record.name == "pandrator.web.plans.speech_boundaries"
     ]
     assert len(warnings) == 1 and book["revision_id"] in warnings[0].getMessage()
     with pytest.raises(refusal):
-        book["services"]["generation"].create_assembly(book["session_id"])
+        book["services"]["assemblies"].create(book["session_id"])
 
 
 def test_a_block_whose_voices_cannot_be_rendered_gets_no_minimum(case):
@@ -1231,12 +1277,18 @@ def test_markup_errors_outside_a_limited_run_leave_the_block_markup_free(case):
     snapshot = {"audio": {"paragraph_silence_ms": 700}, "tts": {"performance_enabled": False}}
     with book["services"]["database"].session() as session:
         freeze_boundaries(
-            session, book["revision_id"], snapshot,
+            session,
+            book["revision_id"],
+            snapshot,
             segments=[plan_blocks.block_by_id(session, sid_in)],
         )
     _stale_markup(book, sid_stale)
     resolved = _resolve(book, snapshot, {"paragraph_silence_ms": 1400})
-    assert resolved[sid_stale] == {"text_hash": None, "boundary_after": None, "silence_after_ms": 1400}
+    assert resolved[sid_stale] == {
+        "text_hash": None,
+        "boundary_after": None,
+        "silence_after_ms": 1400,
+    }
     run_id = _add_run(book, snapshot, sequence_number=914)
     _update_audio(book, paragraph_silence_ms=1400)
     assert _pauses(book, generation_run_id=run_id) == [1400, 1400, 1400]
@@ -1251,7 +1303,7 @@ def test_a_legacy_run_still_refuses_markup_that_no_longer_fits_its_block(case):
     assert "speaker" not in str(refused.value).lower()
     run_id = _add_run(book, legacy, sequence_number=915)
     with pytest.raises(ValueError):
-        book["services"]["generation"].create_assembly(book["session_id"], generation_run_id=run_id)
+        book["services"]["assemblies"].create(book["session_id"], generation_run_id=run_id)
 
 
 def test_column_read_and_row_read_give_the_same_blocks(case):

@@ -34,9 +34,7 @@ def _number_pattern(marks: str, spaces: str = "") -> re.Pattern[str]:
     grouped = rf"\d{{1,3}}([{marks}])\d{{3}}(?!\d)(?:\1\d{{3}}(?!\d))*"
     if spaces:
         grouped += rf"|\d{{1,3}}(?:[{spaces}]\d{{3}}(?!\d))+"
-    return re.compile(
-        rf"(?<![\w.,:/])(?:{grouped}|\d+)(?:[.,]\d+)?(?![\w]|[.,:/]\d)"
-    )
+    return re.compile(rf"(?<![\w.,:/])(?:{grouped}|\d+)(?:[.,]\d+)?(?![\w]|[.,:/]\d)")
 
 
 # English groups thousands with a comma; "room 5 200 people" is two numbers.
@@ -104,9 +102,7 @@ def spell_out_numbers(text: str, language: str) -> str:
 
     if base == "en":
         text = prepare_english_for_espeak(text)
-        text = re.sub(
-            r"\b(\d{1,4})(?:st|nd|rd|th)\b", lambda match: say(match[1], "ordinal"), text
-        )
+        text = re.sub(r"\b(\d{1,4})(?:st|nd|rd|th)\b", lambda match: say(match[1], "ordinal"), text)
     elif base == "de":
         text = re.sub(
             rf"\b(\d{{1,2}})\.(?=\s(?:{_GERMAN_MONTHS})\b)",

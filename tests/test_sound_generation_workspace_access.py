@@ -16,8 +16,6 @@ from sqlalchemy import select
 
 from pandrator.logic import audio_cpp_assets as assets
 from pandrator.logic import audio_cpp_sfx as sfx
-from pandrator.web import models as m
-from pandrator.web import sound_generation_admission as admission
 from pandrator.web.access.contracts import AccessDenied, WorkspaceNotFound
 from pandrator.web.access.sound_generation_policy import require_sound_generation_access
 from pandrator.web.accounts.auth_models import BrowserAuthSession
@@ -28,8 +26,10 @@ from pandrator.web.accounts.execution_actor import (
     execution_actor_scope,
 )
 from pandrator.web.accounts.resource_grant_models import ApiTokenWorkspaceGrant
-from pandrator.web.job_execution import JobLease, current_job_lease
-from pandrator.web.jobs import Worker
+from pandrator.web.db import models as m
+from pandrator.web.db.job_execution import JobLease, current_job_lease
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.sounds import sound_generation_admission as admission
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_account_authentication_integration import current_browser_principal
 from tests.test_evidence_access_routes import team
@@ -383,7 +383,9 @@ def test_worker_acquisition_context_allows_verified_reuse_and_only_current_admin
 
     def native(*args, **kwargs):
         kwargs["before_io"]()
-        assets._ensure_trusted_file_locked(spec, destination, None, None, opener=opener, manager_source=None)
+        assets._ensure_trusted_file_locked(
+            spec, destination, None, None, opener=opener, manager_source=None
+        )
         return original(*args, **kwargs)
 
     monkeypatch.setattr(sfx, "generate_sound", native)

@@ -11,7 +11,8 @@ import { compileModule } from 'svelte/compiler';
 const bundle = await build({
   stdin: {
     contents:
-      "export { GenerationWorkspaceState } from './src/lib/generation-workspace-state.svelte.ts';",
+      "export { GenerationWorkspaceState } from './src/lib/generation-workspace-state.svelte.ts';" +
+      "export { GenerationStore } from './src/lib/generation-store.svelte.ts';",
     resolveDir: process.cwd(),
     loader: 'ts'
   },
@@ -30,7 +31,7 @@ const bundle = await build({
         }));
         builder.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({
           contents:
-            'export const generationApi = { segments: (...asked) => globalThis.nextPage(...asked) };'
+            'export const generationApi = { segments: (...asked) => globalThis.nextPage(...asked), runs: (...asked) => globalThis.nextRuns(...asked), latestAssembly: async () => ({ item: null }) };'
         }));
         builder.onLoad({ filter: /\.svelte\.ts$/ }, async ({ path }) => {
           const code = await transform(await readFile(path, 'utf8'), {
@@ -48,7 +49,7 @@ const bundle = await build({
     }
   ]
 });
-const { GenerationWorkspaceState } = await import(
+const { GenerationStore, GenerationWorkspaceState } = await import(
   `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`
 );
 const settled = () => new Promise((resolve) => setImmediate(resolve));
@@ -152,5 +153,29 @@ test('a page that the old place asked for does not come into the list played now
   assert.deepEqual(
     state.items.map((item) => item.id),
     ['ninety']
+  );
+});
+
+test('the runs that a failed attempt asked for do not come after those of the next', async (t) => {
+  t.after(() => {
+    delete globalThis.nextPage;
+    delete globalThis.nextRuns;
+  });
+  const run = (id) => ({ id, sequence_number: 1, status: 'completed' });
+  let arrive;
+  globalThis.nextRuns = () => new Promise((resolve) => (arrive = resolve));
+  globalThis.nextPage = () => Promise.reject(new Error('The server is busy.'));
+  const store = new GenerationStore('project');
+  await assert.rejects(store.load({}), /busy/);
+  const late = arrive;
+
+  globalThis.nextRuns = async () => ({ items: [run('new')] });
+  globalThis.nextPage = async () => ({ items: [], total: 0 });
+  await store.load({});
+  late({ items: [run('old')] });
+  await settled();
+  assert.deepEqual(
+    store.runs.map((item) => item.id),
+    ['new']
   );
 });

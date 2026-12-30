@@ -16,7 +16,8 @@ from pandrator.logic.dubbing.repair_markers import (
     UNDO_REGROUP_REASON,
     UNDO_REPAIR_REASON,
 )
-from pandrator.web import generation_run_history, repair_batches
+from pandrator.web.generation import generation_run_history
+from pandrator.web.repair import repair_batches
 
 
 def test_every_constant_keeps_its_stored_value():
@@ -53,7 +54,5 @@ def test_generation_run_history_still_exposes_the_names_it_always_exported():
 
 def test_the_marker_module_imports_nothing_from_the_application():
     source = inspect.getsource(repair_markers)
-    imports = [
-        line for line in source.splitlines() if line.startswith(("import ", "from "))
-    ]
+    imports = [line for line in source.splitlines() if line.startswith(("import ", "from "))]
     assert imports == ["from __future__ import annotations"]

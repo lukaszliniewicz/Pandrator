@@ -9,15 +9,15 @@ from unittest.mock import patch
 
 import pytest
 
-from pandrator.web import (
+from pandrator.web.db.database import Database
+from pandrator.web.exports import (
     export_video,
-    sound_workflow_outputs,
     soundtrack_export,
     workflow_book_export,
     workflow_export,
 )
-from pandrator.web.database import Database
-from pandrator.web.export_names import export_file_stem
+from pandrator.web.exports.export_names import export_file_stem
+from pandrator.web.sounds import sound_workflow_outputs
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -32,16 +32,12 @@ def output_storage_database(tmp_path):
         database.dispose()
 
 
-def test_audiobook_video_export_passes_mix_to_book_caption_and_codec_stage(
-    tmp_path, monkeypatch
-):
+def test_audiobook_video_export_passes_mix_to_book_caption_and_codec_stage(tmp_path, monkeypatch):
     dry_audio = SimpleNamespace(
         id="dry-audio", role="assembled_audio", relative_path="sessions/one/book.wav"
     )
     mixed_audio = SimpleNamespace(id="mixed-audio", role="sound_mix.audio")
-    record = SimpleNamespace(
-        workflow_kind="audiobook", name="Test book", storage_key="test-book"
-    )
+    record = SimpleNamespace(workflow_kind="audiobook", name="Test book", storage_key="test-book")
     inputs = SimpleNamespace(
         session_id="session-id",
         settings={"include_sounds": True, "export_mode": "video_book"},
@@ -53,9 +49,7 @@ def test_audiobook_video_export_passes_mix_to_book_caption_and_codec_stage(
     context = SimpleNamespace(_session_dir=lambda _session_id: tmp_path)
     events = []
 
-    monkeypatch.setattr(
-        workflow_export, "resolve_export_inputs", lambda _context, _payload: inputs
-    )
+    monkeypatch.setattr(workflow_export, "resolve_export_inputs", lambda _context, _payload: inputs)
     monkeypatch.setattr(
         workflow_export,
         "select_generated_audio",
@@ -122,9 +116,7 @@ def test_timed_video_mixes_effects_after_the_voice_soundtrack_master(
     inputs = SimpleNamespace(
         session_id="session-id",
         settings=settings,
-        record=SimpleNamespace(
-            storage_key="test-book", target_language=None, source_language=None
-        ),
+        record=SimpleNamespace(storage_key="test-book", target_language=None, source_language=None),
     )
     selection = SimpleNamespace(
         upload_media=upload_media,
@@ -207,9 +199,11 @@ def test_source_only_video_mixes_effects_over_the_source_master(
     media_path.write_bytes(b"source-video")
     events = []
     context = SimpleNamespace(
-        _resolve_input=lambda artifact_id: (mixed_audio, mixed_path)
-        if artifact_id == mixed_audio.id
-        else pytest.fail(f"unexpected audio resolution: {artifact_id}"),
+        _resolve_input=lambda artifact_id: (
+            (mixed_audio, mixed_path)
+            if artifact_id == mixed_audio.id
+            else pytest.fail(f"unexpected audio resolution: {artifact_id}")
+        ),
         database=output_storage_database,
     )
     settings = {"audio_match_source_duration": False}

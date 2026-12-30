@@ -80,16 +80,10 @@ def upgrade() -> None:
 def downgrade() -> None:
     inspector = sa.inspect(op.get_bind())
     if inspector.has_table("sound_variants"):
-        op.drop_index(
-            "ix_sound_variants_fingerprint_state", table_name="sound_variants"
-        )
-        op.drop_index(
-            "ix_sound_variants_item_created_at_id", table_name="sound_variants"
-        )
+        op.drop_index("ix_sound_variants_fingerprint_state", table_name="sound_variants")
+        op.drop_index("ix_sound_variants_item_created_at_id", table_name="sound_variants")
         op.drop_table("sound_variants")
     inspector = sa.inspect(op.get_bind())
     if inspector.has_table("sound_items"):
-        op.drop_index(
-            "ix_sound_items_archived_created_at_id", table_name="sound_items"
-        )
+        op.drop_index("ix_sound_items_archived_created_at_id", table_name="sound_items")
         op.drop_table("sound_items")

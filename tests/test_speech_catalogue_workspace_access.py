@@ -10,14 +10,14 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import select
 
-from pandrator.web import models as m
-from pandrator.web import tts_catalogue_service as catalogue_module
 from pandrator.web.access.contracts import AccessContext
 from pandrator.web.accounts.execution_actor import actor_from_principal
-from pandrator.web.credentials import ResolvedCredential
-from pandrator.web.manager_proxy import ManagerProxyError
-from pandrator.web.speech_catalogue_access import require_speech_access
-from pandrator.web.tts_providers import TtsHealth
+from pandrator.web.credentials.credentials import ResolvedCredential
+from pandrator.web.credentials.manager_proxy import ManagerProxyError
+from pandrator.web.db import models as m
+from pandrator.web.providers import tts_catalogue_service as catalogue_module
+from pandrator.web.providers.speech_catalogue_access import require_speech_access
+from pandrator.web.providers.tts_providers import TtsHealth
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_collaboration_authentication import enable, new_account
 from tests.test_evidence_access_routes import body, headers, team
@@ -236,7 +236,9 @@ def test_noninitial_personal_and_team_approved_metadata(case, catalogue, monkeyp
     monkeypatch.setattr(catalogue_module, "list_tts_provider_profiles", forbidden)
     monkeypatch.setattr(catalogue.service, "_previews", forbidden)
     monkeypatch.setattr(catalogue.service, "_cached_native_discovery", forbidden)
-    monkeypatch.setattr("pandrator.web.stt_providers.provider_credential_status", forbidden)
+    monkeypatch.setattr(
+        "pandrator.web.providers.stt_providers.provider_credential_status", forbidden
+    )
     before = counts(case)
     for view in ("full", "compact"):
         result = body(
@@ -485,7 +487,7 @@ def test_refresh_unfiltered_limit_does_not_apply_without_a_selection(case, catal
 
 def test_stored_discovery_endpoint_and_hydration_revision_fences(case, catalogue, monkeypatch):
     save(case.client, {"X-CSRF-Token": case.csrf}, label="OWN")
-    from pandrator.web import credentials
+    from pandrator.web.credentials import credentials
 
     original = credentials.resolve_provider_credential
     calls = []
@@ -528,7 +530,7 @@ def test_actual_administrator_live_model_control_uses_own_workspace(case, catalo
     own = save(ac, ah, records=[connection("ALICE", identifier="xtts")])
     calls = []
     monkeypatch.setattr(
-        "pandrator.web.service_routes.requests.get",
+        "pandrator.web.providers.service_routes.requests.get",
         lambda url, **_kwargs: (
             calls.append(url) or SimpleNamespace(status_code=200, json=lambda: {"data": []})
         ),
@@ -775,7 +777,7 @@ def test_legacy_adc_transport_fences_every_call_and_preserves_denial(
 def test_transport_closure_real_google_adapter_rechecks_token_and_pages(
     case, catalogue, monkeypatch, boundary
 ):
-    from pandrator.web.tts_providers import TtsProviderRegistry
+    from pandrator.web.providers.tts_providers import TtsProviderRegistry
 
     # Restore the genuine registry dispatcher/Google adapter; only TCP health,
     # Google identity and actual HTTP transport are synthetic boundaries.
@@ -869,7 +871,7 @@ def test_transport_closure_real_google_adapter_rechecks_token_and_pages(
 def test_transport_closure_opaque_workspace_key_cannot_inspect_ambient_project(
     case, catalogue, monkeypatch
 ):
-    from pandrator.web.credentials import (
+    from pandrator.web.credentials.credentials import (
         database_reference,
         tts_service_credential_key,
         upsert_credential,
@@ -950,9 +952,10 @@ def test_passive_capabilities_solo_full_detail_and_compact_need_no_refresh(case,
     assert detail["expressive_capabilities"] == expected["expressive_capabilities"]
     assert detail["generation_prompt_models"] == expected["generation_prompt_models"]
     assert detail["expressive_capabilities"][NATIVE_MODEL]["instructions"] != "none"
-    assert detail["model_catalog"][0]["recommended_chunk_characters"] == canonical[
-        "recommended_chunk_characters"
-    ]
+    assert (
+        detail["model_catalog"][0]["recommended_chunk_characters"]
+        == canonical["recommended_chunk_characters"]
+    )
     compact = body(
         case.client.get(
             "/api/v1/services/tts", query_string={"view": "compact", "service_id": "audio_cpp"}
@@ -971,7 +974,7 @@ def test_passive_capabilities_member_selected_detail_uses_only_canonical_models(
 
     from pandrator.logic.speech_capabilities import decorate_service_capabilities
     from pandrator.logic.tts_provider_profiles import AUDIO_CPP_MODEL_CATALOG
-    from pandrator.web import speech_catalogue_projection
+    from pandrator.web.providers import speech_catalogue_projection
 
     members = team(case, monkeypatch)
     canonical = {row["id"]: row for row in AUDIO_CPP_MODEL_CATALOG}
@@ -1024,9 +1027,10 @@ def test_passive_capabilities_member_selected_detail_uses_only_canonical_models(
     assert detail["generation_prompt_models"] == expected["generation_prompt_models"]
     assert set(detail["expressive_capabilities"]) == {NATIVE_MODEL}
     assert "PRIVATE" not in json.dumps(detail["expressive_capabilities"])
-    assert detail["model_catalog"][0]["recommended_chunk_characters"] == canonical[
-        NATIVE_MODEL
-    ]["recommended_chunk_characters"]
+    assert (
+        detail["model_catalog"][0]["recommended_chunk_characters"]
+        == canonical[NATIVE_MODEL]["recommended_chunk_characters"]
+    )
     assert calls == [([NATIVE_MODEL], [NATIVE_MODEL])]
     custom = body(
         members.alice.get(
@@ -1053,7 +1057,7 @@ def test_summary_payload_get_is_safe_for_manager_and_member_and_bounded(
     case, catalogue, monkeypatch
 ):
     from pandrator.logic.tts_provider_profiles import AUDIO_CPP_MODEL_CATALOG
-    from pandrator.web.speech_catalogue_projection import summary_tts_payload
+    from pandrator.web.providers.speech_catalogue_projection import summary_tts_payload
 
     save(case.client, {"X-CSRF-Token": case.csrf}, label="INITIAL")
     members = team(case, monkeypatch)
@@ -1115,10 +1119,7 @@ def test_summary_payload_get_is_safe_for_manager_and_member_and_bounded(
         else:
             from pandrator.logic import tts_service_catalogue as logic_catalogue
 
-            fresh = {
-                service["id"]: service
-                for service in logic_catalogue.get_service_configs({})
-            }
+            fresh = {service["id"]: service for service in logic_catalogue.get_service_configs({})}
             assert value["workspace_id"] != members.workspace_id
             row = next(v for v in value["services"] if v["id"] == "openai")
             assert "alice-home-model" in row["models"]

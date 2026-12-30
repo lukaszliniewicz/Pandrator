@@ -1,0 +1,3 @@
+# git blame passes over these commits: git config blame.ignoreRevsFile .git-blame-ignore-revs
+# All Python code formatted (ruff format), nothing else
+408771db732df9270a4350e263793f9b635ff684

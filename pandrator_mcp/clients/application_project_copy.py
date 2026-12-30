@@ -41,6 +41,9 @@ class ApplicationProjectCopyMethods(ApplicationRequests):
         if body is not None and values.get("destination_connections"):
             body["destination_connections"] = values["destination_connections"]
 
+        request_kwargs: dict[str, Any] = (
+            {"maximum_body_bytes": 128 * 1024} if body is not None else {}
+        )
         return self._request_json(
             route,
             method=operation.method,
@@ -48,7 +51,7 @@ class ApplicationProjectCopyMethods(ApplicationRequests):
             parameters=None,
             body=body,
             idempotency_key=idempotency_key,
-            maximum_body_bytes=128 * 1024 if body is not None else 8 * 1024,
+            **request_kwargs,
         )
 
 

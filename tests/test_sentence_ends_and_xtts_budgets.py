@@ -17,7 +17,7 @@ from pandrator.logic.text_preprocessor import (
     _join_chapter_titles,
     strip_latin_accents,
 )
-from pandrator.web.generation_review import resolve_split_boundary
+from pandrator.web.generation.generation_review import resolve_split_boundary
 
 
 def test_native_sentence_ends_never_get_a_second_full_stop():
@@ -53,18 +53,25 @@ def test_prepare_text_keeps_hindi_and_arabic_sentences_whole():
     }
     hindi = "वह घर गया। " * 12
     arabic = "هل أنت بخير؟ " * 12
-    with patch("pandrator.logic.text_preprocessor.sentence_segmenter.split_text", return_value=None):
+    with patch(
+        "pandrator.logic.text_preprocessor.sentence_segmenter.split_text", return_value=None
+    ):
         hindi_rows = preprocess_text(hindi.strip(), {**settings, "language": "hi"})
         arabic_rows = preprocess_text(arabic.strip(), {**settings, "language": "ar"})
     assert all("।." not in row["original_sentence"] for row in hindi_rows)
-    assert all("؟." not in row["original_sentence"] and "۔." not in row["original_sentence"] for row in arabic_rows)
+    assert all(
+        "؟." not in row["original_sentence"] and "۔." not in row["original_sentence"]
+        for row in arabic_rows
+    )
     assert "".join(row["original_sentence"] for row in hindi_rows) == hindi.strip()
     assert "".join(row["original_sentence"] for row in arabic_rows) == arabic.strip()
 
 
 def test_remove_diacritics_keeps_other_scripts_and_maps_non_decomposing_letters():
     assert strip_latin_accents("Zażółć gęślą jaźń") == "Zazolc gesla jazn"
-    assert strip_latin_accents("Łódź, Søren, Đorđe, Straße, æœ") == "Lodz, Soren, Dorde, Strasse, aeoe"
+    assert (
+        strip_latin_accents("Łódź, Søren, Đorđe, Straße, æœ") == "Lodz, Soren, Dorde, Strasse, aeoe"
+    )
     assert strip_latin_accents("Москва — столица.") == "Москва — столица."
     assert strip_latin_accents("वह घर गया।") == "वह घर गया।"
 
@@ -110,7 +117,7 @@ def test_after_sentence_counts_a_run_of_marks_as_one_ending():
     ]
     for text, expected in cases:
         assert [match.group(0) for match in AFTER_SENTENCE_RE.finditer(text)] == expected, text
-    from pandrator.web.generation_review import resolve_split_boundary
+    from pandrator.web.generation.generation_review import resolve_split_boundary
 
     japanese = SimpleNamespace(text="本当？！そうだ。", optimized_text=None)
     assert resolve_split_boundary(japanese, {"after_sentence": 1}, text_layer="display") == 4
@@ -126,7 +133,9 @@ def test_xtts_budget_changes_only_for_the_six_limited_languages():
     }
     for tts, old in ((direct, 200), (audio_cpp, 230)):
         for language, table_limit in XTTS_CHARACTER_LIMITS.items():
-            new = audiobook_chunk_budget({"audiobook_chunking": "model"}, tts, language)["target_chars"]
+            new = audiobook_chunk_budget({"audiobook_chunking": "model"}, tts, language)[
+                "target_chars"
+            ]
             if language in changed:
                 assert new == math.floor(table_limit * 0.9), (tts["service"], language, new)
                 assert new < old
@@ -135,12 +144,13 @@ def test_xtts_budget_changes_only_for_the_six_limited_languages():
 
 
 def test_auto_language_recording_keeps_a_prepared_korean_plan_current():
-    from pandrator.web.speech_plan_state import (
+    from pandrator.web.plans.speech_plan_state import (
         INFERRED_LANGUAGE_KEY,
         PREPARATION_SETTINGS_KEY,
         changed_preparation_settings,
         narration_preparation_settings,
     )
+
     tts = {"service": "XTTS"}
     settings = {"audiobook_chunking": "model", "_audiobook_tts_settings": tts}
     inferred = "ko"
@@ -161,20 +171,20 @@ def test_auto_language_is_inferred_once_at_preparation(tmp_path, monkeypatch):
     import re
     import threading
 
-    from pandrator.web.artifacts import ArtifactService
-    from pandrator.web.database import Database
-    from pandrator.web.jobs import JobQueue
-    from pandrator.web.models import Artifact
-    from pandrator.web.sessions import SessionService
-    from pandrator.web.speech_plan_state import (
+    from pandrator.web.artifacts.artifacts import ArtifactService
+    from pandrator.web.db.database import Database
+    from pandrator.web.db.models import Artifact
+    from pandrator.web.jobs.jobs import JobQueue
+    from pandrator.web.plans.speech_plan_state import (
         INFERRED_LANGUAGE_KEY,
         PREPARATION_SETTINGS_KEY,
         changed_preparation_settings,
         prepare_text_settings,
     )
-    from pandrator.web.workflow_handlers import WorkflowHandlers
-    from pandrator.web.workflows import WorkflowService
-    from pandrator.web.workspace_settings import WorkspaceSettingsService
+    from pandrator.web.sessions.sessions import SessionService
+    from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
+    from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
+    from pandrator.web.workflow.workflows import WorkflowService
     from tests.web_test_support import prepare_web_test_data_root
 
     monkeypatch.setattr(
@@ -189,7 +199,9 @@ def test_auto_language_is_inferred_once_at_preparation(tmp_path, monkeypatch):
         )
         settings = WorkspaceSettingsService(database)
         settings.update(
-            record.id, "text", 0,
+            record.id,
+            "text",
+            0,
             {"enable_nemo_normalization": False, "audiobook_chunking": "model"},
         )
         settings.update(record.id, "tts", 0, {"service": "XTTS"})
@@ -209,15 +221,20 @@ def test_auto_language_is_inferred_once_at_preparation(tmp_path, monkeypatch):
             assert prepared.metadata_json[INFERRED_LANGUAGE_KEY] == "ko"
             assert prepared.metadata_json["segmentation"]["budget"]["target_chars"] == 85
             assert prepared.metadata_json[PREPARATION_SETTINGS_KEY]["language"] == "ko"
-            resolved, _digest = settings.resolve_in_session(session, record.id, ["text", "audio", "tts"])
-            assert changed_preparation_settings(
-                session,
-                record.id,
-                prepare_text_settings(resolved),
-                prepared,
-                language="auto",
-                workflow_kind="audiobook",
-            ) == []
+            resolved, _digest = settings.resolve_in_session(
+                session, record.id, ["text", "audio", "tts"]
+            )
+            assert (
+                changed_preparation_settings(
+                    session,
+                    record.id,
+                    prepare_text_settings(resolved),
+                    prepared,
+                    language="auto",
+                    workflow_kind="audiobook",
+                )
+                == []
+            )
     finally:
         database.dispose()
 

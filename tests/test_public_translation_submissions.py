@@ -15,16 +15,16 @@ import pytest
 from sqlalchemy import func, select
 
 from pandrator.web.access.contracts import AccessContext
+from pandrator.web.accounts.audit import AuditService
+from pandrator.web.accounts.auth import AuthService
 from pandrator.web.accounts.auth_contracts import ALL_SCOPES
 from pandrator.web.accounts.auth_models import UserCredential
 from pandrator.web.accounts.execution_actor import UserActor
 from pandrator.web.accounts.models import User, Workspace, WorkspaceMembership
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.audit import AuditService
-from pandrator.web.auth import AuthService
-from pandrator.web.credentials import SecretRedactor
-from pandrator.web.database import Database
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.credentials.credentials import SecretRedactor
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     Artifact,
     Document,
     DocumentRevision,
@@ -37,9 +37,9 @@ from pandrator.web.public_links.contracts import PublicLinkError
 from pandrator.web.public_links.models import ProjectLink, ProjectLinkSubmission
 from pandrator.web.public_links.reviews import PublicTranslationReviewService
 from pandrator.web.public_links.service import PublicLinkService
-from pandrator.web.sessions import SessionService
-from pandrator.web.workflow_handlers import WorkflowHandlers
-from pandrator.web.workspace_settings import WorkspaceSettingsService
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import SubtitleReviewService, prepare_web_test_data_root
 
 VERIFY_ROOT = (
@@ -71,7 +71,9 @@ def case():
         artifact = artifacts.register(
             source_path, kind="srt", role="translation", session_id=target.id
         )
-        WorkflowHandlers(database, paths)._store_srt_document(target.id, artifact, "translation")
+        WorkflowHandlers(database, paths).subtitles.store_srt_document(
+            target.id, artifact, "translation"
+        )
         auth = AuthService(database)
         with database.immediate_session() as session:
             owner = session.scalar(select(User).where(User.legacy_subject == "owner"))

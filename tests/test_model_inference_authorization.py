@@ -24,10 +24,10 @@ from pandrator.web.accounts.execution_actor import (
 )
 from pandrator.web.accounts.model_acquisition import model_acquisition_for_actor
 from pandrator.web.accounts.models import User
-from pandrator.web.database import Database, upgrade_database
-from pandrator.web.job_execution import JobLease, current_job_lease
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import Job, utcnow
+from pandrator.web.db.database import Database, upgrade_database
+from pandrator.web.db.job_execution import JobLease, current_job_lease
+from pandrator.web.db.models import Job, utcnow
+from pandrator.web.jobs.jobs import JobQueue
 
 
 @pytest.fixture

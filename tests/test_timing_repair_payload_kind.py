@@ -7,13 +7,15 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest import mock
 
-from pandrator.web.generation_history_reads import GenerationHistoryReader
-from pandrator.web.generation_run_history import GenerationRunHistory
-from pandrator.web.usage import usage_summary
-from pandrator.web.workspace import GenerationService
+from pandrator.web.generation.generation_history_reads import GenerationHistoryReader
+from pandrator.web.generation.generation_run_history import GenerationRunHistory
+from pandrator.web.generation.generation_service import GenerationService
+from tests.web_test_support import usage_summary
 
 
-def _child(run_id: str, sequence_number: int, status: str = "completed", *, job_id: str | None = None):
+def _child(
+    run_id: str, sequence_number: int, status: str = "completed", *, job_id: str | None = None
+):
     return SimpleNamespace(
         id=run_id,
         plan_revision_id=f"plan-{run_id}",
@@ -42,9 +44,7 @@ def _root(snapshot: dict | None = None):
     )
 
 
-def _payload(
-    root, children, operations, *, root_job=None, repair_job=None, usage_by_run_id=None
-):
+def _payload(root, children, operations, *, root_job=None, repair_job=None, usage_by_run_id=None):
     history = GenerationRunHistory(
         root=root,
         repair_children=tuple(children),
@@ -58,7 +58,7 @@ def _payload(
     )
     stub = SimpleNamespace(
         _timing_repair_status=GenerationService._timing_repair_status,
-        _logical_usage_events=GenerationService._logical_usage_events,
+        _logical_usage=GenerationService._logical_usage,
     )
     context = {
         "runs": [root, *children],
@@ -71,16 +71,20 @@ def _payload(
     return summary
 
 
-def _usage_event(event_id: str, *, input_tokens: int, cost: float):
-    return SimpleNamespace(
-        id=event_id,
-        raw_usage_json={},
-        cost_usd=cost,
-        stage="tts",
-        input_tokens=input_tokens,
-        cached_input_tokens=0,
-        output_tokens=0,
-        model_id="fixture-model",
+def _usage_summary(event_id: str, *, input_tokens: int, cost: float):
+    return usage_summary(
+        [
+            SimpleNamespace(
+                id=event_id,
+                raw_usage_json={},
+                cost_usd=cost,
+                stage="tts",
+                input_tokens=input_tokens,
+                cached_input_tokens=0,
+                output_tokens=0,
+                model_id=event_id,
+            )
+        ]
     )
 
 
@@ -110,19 +114,19 @@ class TimingRepairPayloadKindTests(unittest.TestCase):
     def test_repair_versions_carry_reason_and_kind(self):
         root = _root()
         children = [_child("r1", 2)]
-        summary = _payload(
-            root, children, _operations(children, "early_timing_repair")
-        )
+        summary = _payload(root, children, _operations(children, "early_timing_repair"))
         self.assertEqual("repair", summary["kind"])
         self.assertEqual("early_timing_repair", summary["versions"][0]["reason"])
 
     def test_unverified_semantic_context_is_skipped_not_successful_check(self):
-        root = _root({
-            "tts": {
-                "speech_block_generation_mode": "passage",
-                "speech_block_early_repair_enabled": True,
-            },
-        })
+        root = _root(
+            {
+                "tts": {
+                    "speech_block_generation_mode": "passage",
+                    "speech_block_early_repair_enabled": True,
+                },
+            }
+        )
         job = SimpleNamespace(
             status="succeeded",
             result_json={
@@ -137,12 +141,14 @@ class TimingRepairPayloadKindTests(unittest.TestCase):
         self.assertEqual(0, summary["applied_count"])
 
     def test_no_eligible_passages_is_a_completed_check(self):
-        root = _root({
-            "tts": {
-                "speech_block_generation_mode": "passage",
-                "speech_block_early_repair_enabled": True,
-            },
-        })
+        root = _root(
+            {
+                "tts": {
+                    "speech_block_generation_mode": "passage",
+                    "speech_block_early_repair_enabled": True,
+                },
+            }
+        )
         job = SimpleNamespace(
             status="succeeded",
             result_json={
@@ -219,12 +225,14 @@ class TimingRepairPayloadKindTests(unittest.TestCase):
         self.assertEqual(1, summary["attempted_count"])
 
     def test_incomplete_timing_inspection_is_partial(self):
-        root = _root({
-            "tts": {
-                "speech_block_generation_mode": "legacy",
-                "speech_block_early_repair_enabled": True,
-            },
-        })
+        root = _root(
+            {
+                "tts": {
+                    "speech_block_generation_mode": "legacy",
+                    "speech_block_early_repair_enabled": True,
+                },
+            }
+        )
         job = SimpleNamespace(
             status="succeeded",
             result_json={
@@ -304,13 +312,15 @@ class TimingRepairPayloadKindTests(unittest.TestCase):
     def test_explicit_repair_after_a_partial_run_is_named_a_repair(self):
         # A run that kept earlier audio gets no automatic repair, but a
         # timing repair asked for afterwards is still a repair.
-        root = _root({
-            "generation_selection_scope": "blocks",
-            "tts": {
-                "speech_block_generation_mode": "passage",
-                "speech_block_early_repair_enabled": True,
-            },
-        })
+        root = _root(
+            {
+                "generation_selection_scope": "blocks",
+                "tts": {
+                    "speech_block_generation_mode": "passage",
+                    "speech_block_early_repair_enabled": True,
+                },
+            }
+        )
         job = SimpleNamespace(
             id="repair-job",
             status="queued",
@@ -363,9 +373,7 @@ class TimingRepairPayloadKindTests(unittest.TestCase):
     def test_post_run_repair_uses_only_children_from_the_current_job(self):
         root = _root()
         old = _child("old", 2, status="failed", job_id="old-repair-job")
-        operations = {
-            "old": {"reason": "early_timing_repair", "repair_status": "failed"}
-        }
+        operations = {"old": {"reason": "early_timing_repair", "repair_status": "failed"}}
         job = SimpleNamespace(
             id="new-repair-job",
             status="succeeded",
@@ -378,13 +386,10 @@ class TimingRepairPayloadKindTests(unittest.TestCase):
             error_code=None,
             error_message=None,
         )
-        summary = _payload(
-            root, [old], operations, repair_job=job
-        )
+        summary = _payload(root, [old], operations, repair_job=job)
         self.assertEqual("no_effect", summary["status"])
         # The older failed attempt remains visible in the version list.
         self.assertEqual("failed", summary["versions"][0]["repair_status"])
-
 
     def test_legacy_duplicate_split_rows_are_not_a_partial_pass(self):
         """Two staged rows for one applied split must count as one attempt."""
@@ -475,8 +480,12 @@ class TimingRepairPayloadKindTests(unittest.TestCase):
 
     def test_regroup_without_eligible_groups_is_no_effect(self):
         root = _root(
-            {"tts": {"speech_block_generation_mode": "passage",
-                     "speech_block_regroup_enabled": True}}
+            {
+                "tts": {
+                    "speech_block_generation_mode": "passage",
+                    "speech_block_regroup_enabled": True,
+                }
+            }
         )
         job = SimpleNamespace(
             status="succeeded",
@@ -493,8 +502,12 @@ class TimingRepairPayloadKindTests(unittest.TestCase):
 
     def test_interrupted_regroup_with_no_merged_group_is_partial(self):
         root = _root(
-            {"tts": {"speech_block_generation_mode": "passage",
-                     "speech_block_regroup_enabled": True}}
+            {
+                "tts": {
+                    "speech_block_generation_mode": "passage",
+                    "speech_block_regroup_enabled": True,
+                }
+            }
         )
         job = SimpleNamespace(
             status="succeeded",
@@ -550,8 +563,12 @@ class TimingRepairPayloadKindTests(unittest.TestCase):
                 )
                 summary = _payload(
                     _root(
-                        {"tts": {"speech_block_generation_mode": "passage",
-                                 "speech_block_regroup_enabled": True}}
+                        {
+                            "tts": {
+                                "speech_block_generation_mode": "passage",
+                                "speech_block_regroup_enabled": True,
+                            }
+                        }
                     ),
                     [],
                     {},
@@ -587,8 +604,12 @@ class TimingRepairPayloadKindTests(unittest.TestCase):
 
     def test_zero_children_falls_back_to_repair_snapshot(self):
         root = _root(
-            {"tts": {"speech_block_generation_mode": "legacy",
-                      "speech_block_early_repair_enabled": True}}
+            {
+                "tts": {
+                    "speech_block_generation_mode": "legacy",
+                    "speech_block_early_repair_enabled": True,
+                }
+            }
         )
         summary = _payload(root, [], {})
         self.assertEqual("repair", summary["kind"])
@@ -596,8 +617,12 @@ class TimingRepairPayloadKindTests(unittest.TestCase):
 
     def test_zero_children_falls_back_to_regroup_snapshot(self):
         root = _root(
-            {"tts": {"speech_block_generation_mode": "passage",
-                      "speech_block_regroup_enabled": True}}
+            {
+                "tts": {
+                    "speech_block_generation_mode": "passage",
+                    "speech_block_regroup_enabled": True,
+                }
+            }
         )
         summary = _payload(root, [], {})
         self.assertEqual("regroup", summary["kind"])
@@ -608,8 +633,12 @@ class TimingRepairPayloadKindTests(unittest.TestCase):
 
     def test_children_with_missing_reasons_are_unknown_not_inferred(self):
         root = _root(
-            {"tts": {"speech_block_generation_mode": "passage",
-                      "speech_block_regroup_enabled": True}}
+            {
+                "tts": {
+                    "speech_block_generation_mode": "passage",
+                    "speech_block_regroup_enabled": True,
+                }
+            }
         )
         children = [_child("g1", 2)]
         operations = {"g1": {"repair_status": "applied"}}
@@ -666,8 +695,8 @@ class TimingRepairPayloadKindTests(unittest.TestCase):
             children,
             operations,
             usage_by_run_id={
-                "root": [_usage_event("u1", input_tokens=482, cost=0.73)],
-                "r1": [_usage_event("u2", input_tokens=88, cost=0.14)],
+                "root": _usage_summary("u1", input_tokens=482, cost=0.73),
+                "r1": _usage_summary("u2", input_tokens=88, cost=0.14),
             },
         )
         # The pass's own spending, and the logical run that contains it.
@@ -679,9 +708,12 @@ class TimingRepairPayloadKindTests(unittest.TestCase):
         self.assertAlmostEqual(0.87, summary["usage_total"]["total_cost_usd"])
 
     def test_no_receipt_effect_stays_absent(self):
-        summary = _payload(_root(), [], {}, root_job=SimpleNamespace(
-            status="succeeded", result_json={"repaired_blocks": 0}
-        ))
+        summary = _payload(
+            _root(),
+            [],
+            {},
+            root_job=SimpleNamespace(status="succeeded", result_json={"repaired_blocks": 0}),
+        )
         self.assertIsNone(summary["effect"])
 
 
@@ -702,8 +734,8 @@ def _logical_usage(order, history, context):
         "_logical_run_ids",
         lambda _runs, _history: _OrderedRunIds(order),
     ):
-        events = GenerationHistoryReader._logical_usage_events(context, history)
-    return [event.id for event in events], usage_summary(events)["total_cost_usd"]
+        summary = GenerationHistoryReader._logical_usage(context, history)
+    return summary["model_ids"], summary["total_cost_usd"]
 
 
 class TimingRepairUsageOrderTests(unittest.TestCase):
@@ -728,7 +760,7 @@ class TimingRepairUsageOrderTests(unittest.TestCase):
         context = {
             "runs": [root, *children],
             "usage_by_run_id": {
-                run_id: [_usage_event(f"event-{run_id}", input_tokens=1, cost=cost)]
+                run_id: _usage_summary(f"event-{run_id}", input_tokens=1, cost=cost)
                 for run_id, cost in costs.items()
             },
             "workflow_kind": "voiceover",

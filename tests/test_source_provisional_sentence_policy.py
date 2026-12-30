@@ -6,6 +6,7 @@ ranks) plus the size-setting propagation from builder to run splitter.
 Shared ``natural_boundaries``/``pause_policy`` behaviour is asserted only
 to prove it is untouched, never modified here.
 """
+
 from pandrator.logic.dubbing import natural_boundaries
 from pandrator.logic.dubbing.logical_passages import build_source_passages
 from pandrator.logic.dubbing.source_passage_policy import (
@@ -95,7 +96,7 @@ def test_source_clause_rank_never_inherits_english():
 
 def test_cjk_and_quotes_assessed_not_rewritten():
     assert is_genuine_source_sentence("螳螂捕蝉。", "黄雀在后。", "zh-cn")
-    assert is_genuine_source_sentence('He said “Hello world.”', "Next", "en")
+    assert is_genuine_source_sentence("He said “Hello world.”", "Next", "en")
     assert is_genuine_source_sentence("It's about reason.", "Next", "en")
 
 
@@ -111,47 +112,51 @@ def test_hold_reasons_bounded():
 
 def test_min_chars_propagates_to_run_splitter():
     # Default 60: cross-cue "Yes."/"Yes…" holds into one passage.
-    cues, words = _timed_fixture(['Yes.', 'Yes…'], gaps=[100])
+    cues, words = _timed_fixture(["Yes.", "Yes…"], gaps=[100])
     assert len(build_source_passages(cues, words)) == 1
     # Custom min 4: the 4-char leader is substantial, the seam splits.
-    cues, words = _timed_fixture(['Yes.', 'Yes…'], gaps=[100])
+    cues, words = _timed_fixture(["Yes.", "Yes…"], gaps=[100])
     result = build_source_passages(cues, words, min_chars=4)
-    assert [p['text'] for p in result] == ['Yes.', 'Yes…']
+    assert [p["text"] for p in result] == ["Yes.", "Yes…"]
     # Custom min also reaches in-run selection: "Yeah." holds by default…
     cues, words = _timed_fixture(["And that's quite a progressive. Yeah. Goal."])
-    assert any('filler_scrap' in str(p.get('boundary_selection', {}).get('suppressed_sentence_splits'))
-               for p in build_source_passages(cues, words))
+    assert any(
+        "filler_scrap" in str(p.get("boundary_selection", {}).get("suppressed_sentence_splits"))
+        for p in build_source_passages(cues, words)
+    )
     # …but not when the leader already reaches the minimum.
     cues, words = _timed_fixture(["And that's quite a progressive. Yeah. Goal."])
     result = build_source_passages(cues, words, min_chars=5)
-    assert [p['text'] for p in result] == [
-        "And that's quite a progressive.", 'Yeah.', 'Goal.']
+    assert [p["text"] for p in result] == ["And that's quite a progressive.", "Yeah.", "Goal."]
 
 
 def test_provenance_keys_present_on_word_timed_rows():
-    cues, words = _timed_fixture(['Hello world. Next phrase.'])
-    result = build_source_passages(cues, words, language_code='en')
-    selection = result[0]['boundary_selection']
-    assert selection['policy'] == selection['policy_version'] == 'source_provisional_v1'
-    assert (selection['soft_min_chars'], selection['preferred_chars'],
-            selection['sentence_lookahead_chars']) == (60, 160, 20)
-    assert selection['max_span_ms'] == 8000
-    assert selection['pause_ms'] == 650
-    assert selection['language_code'] == 'en'
-    assert selection['suppressed_sentence_splits'] == []
+    cues, words = _timed_fixture(["Hello world. Next phrase."])
+    result = build_source_passages(cues, words, language_code="en")
+    selection = result[0]["boundary_selection"]
+    assert selection["policy"] == selection["policy_version"] == "source_provisional_v1"
+    assert (
+        selection["soft_min_chars"],
+        selection["preferred_chars"],
+        selection["sentence_lookahead_chars"],
+    ) == (60, 160, 20)
+    assert selection["max_span_ms"] == 8000
+    assert selection["pause_ms"] == 650
+    assert selection["language_code"] == "en"
+    assert selection["suppressed_sentence_splits"] == []
 
 
 def test_selector_ellipsis_label_demoted_not_split():
     tokens = "Yes Yes…".split()
-    result = select_boundaries(tokens, {1: 'sentence', 2: 'sentence'}, language_code='en')
+    result = select_boundaries(tokens, {1: "sentence", 2: "sentence"}, language_code="en")
     assert len(result) == 1
-    assert result[0].reason == 'cue'
-    assert result[0].suppressed[0]['reason'] == 'ellipsis_or_non_genuine_sentence'
+    assert result[0].reason == "cue"
+    assert result[0].suppressed[0]["reason"] == "ellipsis_or_non_genuine_sentence"
 
 
 def test_selector_keeps_genuine_short_pair_split():
     tokens = "Hello world. Next phrase.".split()
-    result = select_boundaries(tokens, {2: 'sentence', 4: 'sentence'}, language_code='en')
+    result = select_boundaries(tokens, {2: "sentence", 4: "sentence"}, language_code="en")
     assert [b.offset for b in result] == [2, 4]
     assert all(b.suppressed == () for b in result)
 
@@ -165,11 +170,16 @@ def test_zero_pause_keeps_zero_ordinary_joining_allowance():
         DEFAULT_CUE_JOIN_GAP_MS,
         DEFAULT_DIAGNOSTIC_SPAN_MS,
     )
+
     assert DEFAULT_CUE_JOIN_GAP_MS == 650
     assert DEFAULT_DIAGNOSTIC_SPAN_MS == 8000
-    cues, words = _timed_fixture(['Blum helped transform a local religious',
-                                  'controversy into a public national issue.'], gaps=[200])
+    cues, words = _timed_fixture(
+        ["Blum helped transform a local religious", "controversy into a public national issue."],
+        gaps=[200],
+    )
     assert len(build_source_passages(cues, words, pause_ms=650)) == 1
-    cues, words = _timed_fixture(['Blum helped transform a local religious',
-                                  'controversy into a public national issue.'], gaps=[200])
+    cues, words = _timed_fixture(
+        ["Blum helped transform a local religious", "controversy into a public national issue."],
+        gaps=[200],
+    )
     assert len(build_source_passages(cues, words, pause_ms=0)) == 2

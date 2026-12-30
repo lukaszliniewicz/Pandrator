@@ -16,16 +16,16 @@ import pytest
 from sqlalchemy import select
 
 from pandrator.logic import audio_processor
-from pandrator.web import sound_book_audio_export as export_module
-from pandrator.web.artifacts import ArtifactService, sha256_file
-from pandrator.web.database import Database
-from pandrator.web.job_execution import current_job_lease
-from pandrator.web.job_identity import job_creation_ownership
-from pandrator.web.media_process import MediaProcessCancelled
-from pandrator.web.models import Artifact, ArtifactEdge, Job, utcnow
-from pandrator.web.sessions import SessionService
-from pandrator.web.sound_mix_plan import build_sound_mix_plan
-from pandrator.web.workflow_output_context import OutputWorkflowContext
+from pandrator.logic.media.media_process import MediaProcessCancelled
+from pandrator.web.artifacts.artifacts import ArtifactService, sha256_file
+from pandrator.web.db.database import Database
+from pandrator.web.db.job_execution import current_job_lease
+from pandrator.web.db.models import Artifact, ArtifactEdge, Job, utcnow
+from pandrator.web.jobs.workflow_output_context import OutputWorkflowContext
+from pandrator.web.ownership.job_identity import job_creation_ownership
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.sounds import sound_book_audio_export as export_module
+from pandrator.web.sounds.sound_mix_plan import build_sound_mix_plan
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -44,9 +44,7 @@ class SoundBookAudioExportDomain:
         self.paths = prepare_web_test_data_root(root / "data")
         self.database = Database(self.paths.database)
         self.artifacts = ArtifactService(self.database, self.paths)
-        self.record = SessionService(self.database).create(
-            "Mixed book", workflow_kind="audiobook"
-        )
+        self.record = SessionService(self.database).create("Mixed book", workflow_kind="audiobook")
         self.session_dir = self.paths.sessions / self.record.storage_key
         self.session_dir.mkdir(parents=True, exist_ok=True)
         self.context = OutputWorkflowContext(
@@ -333,14 +331,10 @@ def test_active_lease_identity_is_checked_before_publishing(
         session.add(job)
         session.flush()
         job_id = job.id
-    token = current_job_lease.set(
-        {"job_id": job_id, "owner_id": "worker-b", "lease_generation": 4}
-    )
+    token = current_job_lease.set({"job_id": job_id, "owner_id": "worker-b", "lease_generation": 4})
     try:
         with pytest.raises(InterruptedError, match="lease is no longer current"):
-            domain.call(
-                payload={"_job_id": job_id, "_lease_generation": 4}
-            )
+            domain.call(payload={"_job_id": job_id, "_lease_generation": 4})
     finally:
         current_job_lease.reset(token)
     assert not (domain.session_dir / "exports" / "audio").exists()
@@ -377,9 +371,7 @@ def test_publication_helper_rechecks_job_claim_after_preflight(
         return real_publish(*args, **kwargs)
 
     monkeypatch.setattr(export_module, "publish_video_export", revoke_then_publish)
-    token = current_job_lease.set(
-        {"job_id": job_id, "owner_id": "worker-a", "lease_generation": 5}
-    )
+    token = current_job_lease.set({"job_id": job_id, "owner_id": "worker-a", "lease_generation": 5})
     try:
         with pytest.raises(InterruptedError, match="lease is no longer current"):
             domain.call(payload={"_job_id": job_id, "_lease_generation": 5})

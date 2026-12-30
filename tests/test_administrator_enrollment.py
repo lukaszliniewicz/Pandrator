@@ -14,20 +14,20 @@ from authlib.oauth2.rfc7636 import create_s256_code_challenge
 from flask import Flask
 from sqlalchemy import func, select
 
+from pandrator.web.accounts.auth import AuthService, BootstrapTokenStore, Principal
 from pandrator.web.accounts.auth_contracts import ALL_SCOPES, MCP_BOOTSTRAP_SCOPES, PrincipalKind
 from pandrator.web.accounts.auth_models import BrowserAuthSession, UserCredential
+from pandrator.web.accounts.automation_enrollment import (
+    AutomationEnrollmentService,
+    EnrollmentError,
+)
 from pandrator.web.accounts.commands import AccountActor
 from pandrator.web.accounts.execution_actor import UserActor, actor_from_principal
 from pandrator.web.accounts.models import User
 from pandrator.web.api import create_app
-from pandrator.web.auth import AuthService, BootstrapTokenStore, Principal
-from pandrator.web.automation_enrollment import (
-    AutomationEnrollmentService,
-    EnrollmentError,
-)
-from pandrator.web.database import Database
-from pandrator.web.model_base import utcnow
-from pandrator.web.models import AutomationClient, AutomationEnrollmentGrant
+from pandrator.web.db.database import Database
+from pandrator.web.db.model_base import utcnow
+from pandrator.web.db.models import AutomationClient, AutomationEnrollmentGrant
 from pandrator_mcp.network_policy import TargetMode
 from pandrator_mcp.targets import (
     APPLICATION_SCOPES,
@@ -173,7 +173,12 @@ def test_explicit_administrator_enrollment_exchanges_only_requested_scopes(
     assert token.record.user_id == case.user_id
     assert token.record.user_auth_revision == case.auth_revision
     assert token.record.token_hash != token.raw_token
-    assert case.auth.resolve_api_token(token.raw_token, network_zone="loopback", target_instance_id=None) is not None
+    assert (
+        case.auth.resolve_api_token(
+            token.raw_token, network_zone="loopback", target_instance_id=None
+        )
+        is not None
+    )
 
 
 def test_admin_scope_is_explicit_and_bootstrap_defaults_remain_read_only() -> None:

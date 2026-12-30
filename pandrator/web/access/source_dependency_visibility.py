@@ -9,7 +9,7 @@ from sqlalchemy.sql.elements import ColumnElement
 from ..accounts.credential_resources import credential_project_clause
 from ..accounts.execution_actor import UserActor
 from ..accounts.models import Workspace
-from ..models import Artifact, SessionRecord, SessionSource, SourceAsset
+from ..db.models import Artifact, SessionRecord, SessionSource, SourceAsset
 from ..projects.models import Project
 from .artifact_visibility import artifact_roots_clause
 from .contracts import ProjectAction
@@ -29,9 +29,9 @@ def current_source_dependency_clause(
     readable project in the same active workspace.
     """
     root_session = aliased(SessionRecord)
-    readable_projects = project_ids_for_user(
-        actor.user_id, action=ProjectAction.READ
-    ).where(credential_project_clause(actor))
+    readable_projects = project_ids_for_user(actor.user_id, action=ProjectAction.READ).where(
+        credential_project_clause(actor)
+    )
 
     target_filters: list[ColumnElement[bool]] = []
     if project_id is not None:

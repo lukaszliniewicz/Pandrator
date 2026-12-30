@@ -13,15 +13,15 @@ import pytest
 from flask import Request
 from sqlalchemy import func, select, text
 
-from pandrator.web import models as m
 from pandrator.web.accounts.execution_actor import (
     HostActor,
     UserActor,
     current_execution_actor,
     execution_actor_scope,
 )
-from pandrator.web.job_execution import current_job_lease
-from pandrator.web.jobs import Worker
+from pandrator.web.db import models as m
+from pandrator.web.db.job_execution import current_job_lease
+from pandrator.web.jobs.jobs import Worker
 from pandrator.web.projects.models import ProjectMembership
 from pandrator_mcp.clients.application import ApplicationClient
 from pandrator_mcp.context import McpRuntime
@@ -72,7 +72,7 @@ def _source(case, record, *, srt=False):
             session_id=record["id"],
         )
         if srt:
-            services.workflow_handlers._store_srt_document(
+            services.workflow_handlers.subtitles.store_srt_document(
                 record["id"], artifact, "transcription", language="en"
             )
     return artifact.id, path
@@ -158,9 +158,7 @@ def _completion(case, monkeypatch, expected_user, *, kind="text.optimize_tts", e
             "model": kwargs["model"],
             "choices": [
                 {
-                    "message": {
-                        "content": json.dumps(response_plan(kwargs["messages"]))
-                    },
+                    "message": {"content": json.dumps(response_plan(kwargs["messages"]))},
                     "finish_reason": "stop",
                 }
             ],
@@ -189,9 +187,7 @@ def _run(case, receipt):
 
 def _admit(client, csrf, sid, settings):
     return body(
-        client.post(
-            f"/api/v1/sessions/{sid}/stages/optimize_tts/run", json=settings, headers=csrf
-        ),
+        client.post(f"/api/v1/sessions/{sid}/stages/optimize_tts/run", json=settings, headers=csrf),
         202,
     )
 

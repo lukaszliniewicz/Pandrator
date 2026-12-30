@@ -47,7 +47,7 @@ def _normalize_public_url(value: str | None) -> str | None:
         raise ValueError(
             "Public URL must be an HTTP(S) origin without credentials, a path, "
             "a query, or a fragment."
-    )
+        )
     try:
         _ = parsed.port
     except ValueError as error:
@@ -74,16 +74,13 @@ def _normalize_trusted_host(value: str) -> str:
         return candidate
     except ValueError:
         pass
-    if (
-        len(candidate) > 253
-        or any(
-            not label
-            or len(label) > 63
-            or label.startswith("-")
-            or label.endswith("-")
-            or not all(character.isalnum() or character == "-" for character in label)
-            for label in candidate.split(".")
-        )
+    if len(candidate) > 253 or any(
+        not label
+        or len(label) > 63
+        or label.startswith("-")
+        or label.endswith("-")
+        or not all(character.isalnum() or character == "-" for character in label)
+        for label in candidate.split(".")
     ):
         raise ValueError("Trusted host is not a valid hostname.")
     return candidate
@@ -140,22 +137,16 @@ class EndpointExposure(StrictModel):
             if parsed.scheme != "http":
                 raise ValueError("Private-network mode uses an http:// public URL.")
             if (parsed.port or 80) != self.port:
-                raise ValueError(
-                    "Private-network public URL port must match the listening port."
-                )
+                raise ValueError("Private-network public URL port must match the listening port.")
             if not self.allow_insecure_remote:
-                raise ValueError(
-                    "Private-network HTTP requires explicit insecure-remote consent."
-                )
+                raise ValueError("Private-network HTTP requires explicit insecure-remote consent.")
             if self.proxy_hops:
                 raise ValueError("Private-network mode does not trust proxy headers.")
         elif self.mode == AccessMode.HTTPS_PROXY:
             if parsed.scheme != "https":
                 raise ValueError("HTTPS-proxy mode requires an https:// public URL.")
             if self.proxy_hops < 1:
-                raise ValueError(
-                    "HTTPS-proxy mode requires the number of trusted proxy hops."
-                )
+                raise ValueError("HTTPS-proxy mode requires the number of trusted proxy hops.")
             if self.allow_insecure_remote:
                 raise ValueError("HTTPS-proxy mode cannot enable insecure remote HTTP.")
         return self
@@ -196,12 +187,8 @@ class EndpointExposure(StrictModel):
 
 class NetworkConfiguration(StrictModel):
     schema_version: int = 1
-    manager: EndpointExposure = Field(
-        default_factory=lambda: EndpointExposure(port=0)
-    )
-    application: EndpointExposure = Field(
-        default_factory=lambda: EndpointExposure(port=8097)
-    )
+    manager: EndpointExposure = Field(default_factory=lambda: EndpointExposure(port=0))
+    application: EndpointExposure = Field(default_factory=lambda: EndpointExposure(port=8097))
 
 
 def private_network_candidates(port: int) -> tuple[dict[str, str], ...]:
@@ -277,9 +264,7 @@ def _environment_endpoint(
         touched = True
     trusted = environment.get(f"{prefix}_TRUSTED_HOSTS")
     if trusted is not None:
-        values["trusted_hosts"] = tuple(
-            item.strip() for item in trusted.split(",") if item.strip()
-        )
+        values["trusted_hosts"] = tuple(item.strip() for item in trusted.split(",") if item.strip())
         touched = True
     insecure = environment.get(f"{prefix}_ALLOW_INSECURE_REMOTE")
     if insecure is not None:
@@ -307,9 +292,7 @@ def load_network_configuration(
     except FileNotFoundError:
         configured = NetworkConfiguration()
     except (OSError, ValueError, json.JSONDecodeError) as error:
-        raise RuntimeError(
-            f"Manager network configuration is invalid: {error}"
-        ) from error
+        raise RuntimeError(f"Manager network configuration is invalid: {error}") from error
     selected_environment = os.environ if environment is None else environment
     return NetworkConfiguration(
         manager=_environment_endpoint(

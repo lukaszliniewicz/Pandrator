@@ -14,16 +14,16 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import event, func, select, text
 
-from pandrator.web import models as m
 from pandrator.web.access.contracts import AccessDenied
 from pandrator.web.access.session_policy import SessionNotFound
 from pandrator.web.access.source_preparation_policy import require_source_cleaning_access
 from pandrator.web.accounts.execution_actor import HostActor, execution_actor_scope
 from pandrator.web.accounts.models import WorkspaceMembership
-from pandrator.web.job_execution import current_job_lease
+from pandrator.web.db import models as m
+from pandrator.web.db.job_execution import current_job_lease
 from pandrator.web.projects.models import ProjectMembership
-from pandrator.web.workflow_source import clean_source
-from pandrator.web.workflow_source_cleaning import _load_source
+from pandrator.web.sources.workflow_source_cleaning import _load_source
+from pandrator.web.workflow.workflow_source import clean_source
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_provider_workspace_access import model, provider
 from tests.test_provider_workspace_access import no_network as no_network  # noqa: F401
@@ -69,7 +69,8 @@ def _payload(target, source, **extra):
 def _fake_pipeline(monkeypatch):
     from pandrator.logic import source_cleaning
     from pandrator.logic.source_cleaning.models import PhaseResult, PipelineResult
-    from pandrator.web import provider_settings, source_cleaning_llm
+    from pandrator.web.providers import provider_settings
+    from pandrator.web.sources import source_cleaning_llm
 
     settings = Mock(return_value=(SimpleNamespace(), "synthetic"))
     monkeypatch.setattr(provider_settings, "build_llm_settings", settings)
@@ -83,7 +84,7 @@ def test_non_actor_failure_receipt_uses_the_payload_job_id(library, monkeypatch)
     from pandrator.logic import source_cleaning
     from pandrator.logic.llm_handler import ChatCompletionResult
     from pandrator.logic.source_cleaning.agent import SourceCleaningModelError
-    from pandrator.web import provider_settings
+    from pandrator.web.providers import provider_settings
 
     f, u = library, library.u
     target = _project(u.alice, u.ah, u.workspace_id)
@@ -422,7 +423,12 @@ def test_member_cleans_after_creator_departure_with_baseline_bytes_and_edges(lib
         unit.delete(unit.get_one(WorkspaceMembership, (u.workspace_id, u.alice_id)))
     actor = _actor(f.case, u.bob_id, workspaces=(u.workspace_id,))
     with execution_actor_scope(actor):
-        result = clean_source(_context(f), _payload(target, source, settings={"remove_footnotes": False}), Mock(), threading.Event())
+        result = clean_source(
+            _context(f),
+            _payload(target, source, settings={"remove_footnotes": False}),
+            Mock(),
+            threading.Event(),
+        )
     assert path.read_bytes() == original
     assert f.services.paths.managed_path(result["path"]).read_bytes() == original
     with f.case.database.snapshot_session() as unit:

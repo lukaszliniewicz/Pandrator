@@ -403,9 +403,7 @@ def test_gpu_probe_errors_fail_closed(monkeypatch, tmp_path, error):
 )
 def test_gpu_unload_errors_fail_closed(monkeypatch, tmp_path, error):
     calls = _responses(monkeypatch, {"data": [{"id": "active", "loaded": True}]}, error)
-    with pytest.raises(
-        guard.AudioCppExecutionError, match="stop its service or choose CPU"
-    ):
+    with pytest.raises(guard.AudioCppExecutionError, match="stop its service or choose CPU"):
         with guard.native_audio_cpp_guard(_command(tmp_path)):
             pass
     assert len(calls) == 2

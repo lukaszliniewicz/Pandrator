@@ -34,9 +34,7 @@ class DubbingAudioSyncTests(unittest.TestCase):
         self.assertEqual(2, preview_mix.count("-ss"))
         self.assertEqual("42.000", preview_mix[preview_mix.index("-ss") + 1])
         self.assertEqual("12.000", preview_mix[preview_mix.index("-t") + 1])
-        self.assertTrue(
-            any("threshold=0.012589" in str(item) for item in preview_mix)
-        )
+        self.assertTrue(any("threshold=0.012589" in str(item) for item in preview_mix))
         self.assertEqual("preview.wav", preview_mix[-1])
 
         self.assertTrue(
@@ -97,7 +95,11 @@ class DubbingAudioSyncTests(unittest.TestCase):
 
         self.assertEqual(1.0, decision.speed_factor)
         caught_up = audio_sync.alignment_adjustment(
-            1005, 1000, 60, delay_start_ms=0, max_speed_factor=1.15,
+            1005,
+            1000,
+            60,
+            delay_start_ms=0,
+            max_speed_factor=1.15,
         )
         self.assertGreater(caught_up.speed_factor, 1.0)
         self.assertEqual(0, caught_up.start_delay_ms)
@@ -243,10 +245,9 @@ class DubbingAudioSyncTests(unittest.TestCase):
             ]
 
             diagnostics = {}
+
             def write_oversized_candidate(_source, destination, _factor, **_kwargs):
-                AudioSegment.silent(duration=1900).export(
-                    destination, format="wav"
-                ).close()
+                AudioSegment.silent(duration=1900).export(destination, format="wav").close()
 
             with patch.object(
                 audio_sync,
@@ -272,8 +273,7 @@ class DubbingAudioSyncTests(unittest.TestCase):
             self.assertEqual(0, diagnostics["slowed_block_count"])
             self.assertEqual(6000, len(AudioSegment.from_wav(output)))
             placements = [
-                (item["speech_start_ms"], item["speech_end_ms"])
-                for item in diagnostics["blocks"]
+                (item["speech_start_ms"], item["speech_end_ms"]) for item in diagnostics["blocks"]
             ]
 
         # The first block's overrun pushes the second one late.
@@ -332,10 +332,14 @@ class DubbingAudioSyncTests(unittest.TestCase):
             self.assertLess(enabled_details[1]["effective_speed_factor"], 1.0)
             self.assertGreater(enabled_details[2]["effective_speed_factor"], 1.0)
             self.assertEqual(
-                [disabled_details[0]["requested_speed_factor"],
-                 disabled_details[2]["requested_speed_factor"]],
-                [enabled_details[0]["requested_speed_factor"],
-                 enabled_details[2]["requested_speed_factor"]],
+                [
+                    disabled_details[0]["requested_speed_factor"],
+                    disabled_details[2]["requested_speed_factor"],
+                ],
+                [
+                    enabled_details[0]["requested_speed_factor"],
+                    enabled_details[2]["requested_speed_factor"],
+                ],
             )
 
     @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg qualification requires ffmpeg")
@@ -449,9 +453,7 @@ class DubbingAudioSyncTests(unittest.TestCase):
 
     def test_very_strong_ducking_has_a_distinct_lower_detector_threshold(self):
         strong = audio_sync.build_mix_filter_complex(ducking="strong")
-        very_strong = audio_sync.build_mix_filter_complex(
-            ducking="very_strong"
-        )
+        very_strong = audio_sync.build_mix_filter_complex(ducking="very_strong")
 
         self.assertIn("threshold=0.025119", strong)
         self.assertIn("threshold=0.012589", very_strong)
@@ -487,17 +489,11 @@ class DubbingAudioSyncTests(unittest.TestCase):
             samples = window.get_array_of_samples()[:: window.channels]
             count = len(samples)
             cosine = sum(
-                sample
-                * math.cos(
-                    2 * math.pi * frequency * index / window.frame_rate
-                )
+                sample * math.cos(2 * math.pi * frequency * index / window.frame_rate)
                 for index, sample in enumerate(samples)
             )
             sine = sum(
-                sample
-                * math.sin(
-                    2 * math.pi * frequency * index / window.frame_rate
-                )
+                sample * math.sin(2 * math.pi * frequency * index / window.frame_rate)
                 for index, sample in enumerate(samples)
             )
             return 2 * math.hypot(cosine, sine) / count
@@ -505,16 +501,12 @@ class DubbingAudioSyncTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             source_path = Path(temp_dir, "source.wav")
             voice_path = Path(temp_dir, "voice.wav")
-            Sine(220, sample_rate=48000).to_audio_segment(
-                duration=6000
-            ).apply_gain(-18).set_channels(2).export(
-                source_path, format="wav"
-            ).close()
+            Sine(220, sample_rate=48000).to_audio_segment(duration=6000).apply_gain(
+                -18
+            ).set_channels(2).export(source_path, format="wav").close()
             voice = (
                 AudioSegment.silent(duration=2000, frame_rate=48000)
-                + Sine(1000, sample_rate=48000)
-                .to_audio_segment(duration=2000)
-                .apply_gain(-12)
+                + Sine(1000, sample_rate=48000).to_audio_segment(duration=2000).apply_gain(-12)
                 + AudioSegment.silent(duration=2000, frame_rate=48000)
             ).set_channels(2)
             voice.export(voice_path, format="wav").close()
@@ -568,8 +560,14 @@ class DubbingAudioSyncTests(unittest.TestCase):
             # limiter; the voice track is intentionally longer than source.
             from pydub.generators import Sine
 
-            Sine(220).to_audio_segment(duration=1000).apply_gain(-4).export(original_path, format="wav").close()
-            voice = AudioSegment.silent(duration=250) + Sine(660).to_audio_segment(duration=700).apply_gain(-8) + AudioSegment.silent(duration=550)
+            Sine(220).to_audio_segment(duration=1000).apply_gain(-4).export(
+                original_path, format="wav"
+            ).close()
+            voice = (
+                AudioSegment.silent(duration=250)
+                + Sine(660).to_audio_segment(duration=700).apply_gain(-8)
+                + AudioSegment.silent(duration=550)
+            )
             voice.export(voice_path, format="wav").close()
             subprocess.run(
                 audio_sync.build_mix_preview_command(
@@ -588,6 +586,7 @@ class DubbingAudioSyncTests(unittest.TestCase):
             self.assertLessEqual(abs(len(mixed) - 1000), 20)
             self.assertLessEqual(mixed.max_dBFS, -1.8)
 
+
 class DubbingSlowdownDefaultTests(unittest.TestCase):
     """Gentle slowdown is ON by default; catch-up and cue fit still win."""
 
@@ -595,29 +594,21 @@ class DubbingSlowdownDefaultTests(unittest.TestCase):
         self.assertTrue(audio_sync.slowdown_enabled_from_settings({}))
         self.assertTrue(audio_sync.slowdown_enabled_from_settings(None))
         self.assertTrue(
-            audio_sync.slowdown_enabled_from_settings(
-                {"synchronization_slowdown_enabled": None}
-            )
+            audio_sync.slowdown_enabled_from_settings({"synchronization_slowdown_enabled": None})
         )
         self.assertTrue(
-            audio_sync.slowdown_enabled_from_settings(
-                {"synchronization_slowdown_enabled": True}
-            )
+            audio_sync.slowdown_enabled_from_settings({"synchronization_slowdown_enabled": True})
         )
 
     def test_explicit_false_slowdown_setting_is_preserved(self):
         self.assertFalse(
-            audio_sync.slowdown_enabled_from_settings(
-                {"synchronization_slowdown_enabled": False}
-            )
+            audio_sync.slowdown_enabled_from_settings({"synchronization_slowdown_enabled": False})
         )
 
     def test_builtin_default_enables_slowdown(self):
-        from pandrator.web.settings_policy import BUILTIN_DEFAULTS
+        from pandrator.web.settings.settings_policy import BUILTIN_DEFAULTS
 
-        self.assertTrue(
-            BUILTIN_DEFAULTS["audio"]["synchronization_slowdown_enabled"]
-        )
+        self.assertTrue(BUILTIN_DEFAULTS["audio"]["synchronization_slowdown_enabled"])
 
     def test_streamed_and_legacy_fitter_default_to_slowdown_on(self):
         for function in (
@@ -626,11 +617,7 @@ class DubbingSlowdownDefaultTests(unittest.TestCase):
             audio_sync._align_audio_blocks_streaming,
         ):
             with self.subTest(function=function.__name__):
-                self.assertTrue(
-                    inspect.signature(function)
-                    .parameters["allow_slowdown"]
-                    .default
-                )
+                self.assertTrue(inspect.signature(function).parameters["allow_slowdown"].default)
 
     def test_slowdown_accounts_for_accumulated_delay_within_own_cue(self):
         for drift_ms in (1, 400):
@@ -707,16 +694,12 @@ class DubbingSlowdownDefaultTests(unittest.TestCase):
     def test_zero_sentence_gap_is_preserved(self):
         self.assertEqual(
             0,
-            audio_sync.sentence_gap_ms_from_settings(
-                {"synchronization_sentence_gap_ms": 0}
-            ),
+            audio_sync.sentence_gap_ms_from_settings({"synchronization_sentence_gap_ms": 0}),
         )
         self.assertEqual(100, audio_sync.sentence_gap_ms_from_settings({}))
         self.assertEqual(
             100,
-            audio_sync.sentence_gap_ms_from_settings(
-                {"synchronization_sentence_gap_ms": None}
-            ),
+            audio_sync.sentence_gap_ms_from_settings({"synchronization_sentence_gap_ms": None}),
         )
 
     def test_minimum_block_gap_settings_default_clamp_and_explicit_zero(self):
@@ -732,21 +715,15 @@ class DubbingSlowdownDefaultTests(unittest.TestCase):
                 )
         self.assertEqual(
             0,
-            audio_sync.min_block_gap_ms_from_settings(
-                {"synchronization_min_block_gap_ms": 0}
-            ),
+            audio_sync.min_block_gap_ms_from_settings({"synchronization_min_block_gap_ms": 0}),
         )
         self.assertEqual(
             5000,
-            audio_sync.min_block_gap_ms_from_settings(
-                {"synchronization_min_block_gap_ms": 6000}
-            ),
+            audio_sync.min_block_gap_ms_from_settings({"synchronization_min_block_gap_ms": 6000}),
         )
         self.assertEqual(
             0,
-            audio_sync.min_block_gap_ms_from_settings(
-                {"synchronization_min_block_gap_ms": -25}
-            ),
+            audio_sync.min_block_gap_ms_from_settings({"synchronization_min_block_gap_ms": -25}),
         )
 
 

@@ -40,13 +40,8 @@ def merge_audio_cpp_voice_catalogues(
     """Overlay saved maps by model, refreshing only the exact old generated maps."""
     raw_catalogues = dict(raw_voice_catalogues)
     raw_defaults = dict(raw_default_voices)
-    if (
-        raw_catalogues == _LEGACY_VOICE_CATALOGUES
-        and raw_defaults == _LEGACY_DEFAULT_VOICES
-    ):
-        return deepcopy(dict(builtin_voice_catalogues)), deepcopy(
-            dict(builtin_default_voices)
-        )
+    if raw_catalogues == _LEGACY_VOICE_CATALOGUES and raw_defaults == _LEGACY_DEFAULT_VOICES:
+        return deepcopy(dict(builtin_voice_catalogues)), deepcopy(dict(builtin_default_voices))
 
     catalogues = deepcopy(dict(builtin_voice_catalogues))
     defaults = deepcopy(dict(builtin_default_voices))

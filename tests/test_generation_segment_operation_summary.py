@@ -9,8 +9,8 @@ from __future__ import annotations
 import json
 import uuid
 
-from pandrator.web import models as m
-from pandrator.web.generation_segment_reads import summarize_operation
+from pandrator.web.db import models as m
+from pandrator.web.generation.generation_segment_reads import summarize_operation
 from tests.test_performance_plans import case as case  # noqa: F401
 
 
@@ -69,11 +69,15 @@ def test_an_unknown_operation_value_is_refused(case):  # noqa: F811
 def test_small_operations_and_empty_plans_lose_nothing(case):  # noqa: F811
     body = _page(case).get_json()
     assert body["operation_json_omitted"] == []
-    created = case["client"].post(
-        "/api/v1/sessions",
-        json={"name": f"No plan {uuid.uuid4().hex[:8]}", "workflow_kind": "audiobook"},
-        headers=case["headers"],
-    ).get_json()
+    created = (
+        case["client"]
+        .post(
+            "/api/v1/sessions",
+            json={"name": f"No plan {uuid.uuid4().hex[:8]}", "workflow_kind": "audiobook"},
+            headers=case["headers"],
+        )
+        .get_json()
+    )
     empty = case["client"].get(f"/api/v1/sessions/{created['id']}/generation-segments").get_json()
     assert (empty["operation_json"], empty["operation_json_omitted"]) == ({}, [])
 
@@ -119,7 +123,9 @@ def _mcp_listing(payload: dict, **arguments):
 SUMMARY_PAGE = {
     "items": [],
     "operation_json": {
-        "action": "restore", "reason": "Restore", "batch": {"id": "b"},
+        "action": "restore",
+        "reason": "Restore",
+        "batch": {"id": "b"},
         "target_revision_id": "target",
     },
     "operation_json_omitted": ["lineage", "mapping"],
@@ -142,7 +148,9 @@ def test_mcp_full_view_passes_the_server_summary_and_its_omissions():
 def test_mcp_short_views_name_every_key_they_leave_out():
     listed, _options = _mcp_listing(SUMMARY_PAGE, view="compact")
     assert listed["operation_json"] == {
-        "action": "restore", "batch": {"id": "b"}, "target_revision_id": "target",
+        "action": "restore",
+        "batch": {"id": "b"},
+        "target_revision_id": "target",
     }
     assert listed["operation_json_omitted"] == ["lineage", "mapping", "reason"]
 
@@ -151,7 +159,8 @@ def test_mcp_full_operation_is_kept_whole_in_a_short_view():
     whole = {**SUMMARY_PAGE["operation_json"], "mapping": {"a": "b"}}
     listed, _options = _mcp_listing(
         {"items": [], "operation_json": whole, "operation_json_omitted": []},
-        view="compact", operation="full",
+        view="compact",
+        operation="full",
     )
     assert listed["operation_json"] == whole
     assert listed["operation_json_omitted"] == []

@@ -12,14 +12,15 @@ from pandrator.logic.speech_performance import (
     compile_performance,
     validate_annotation,
 )
-from pandrator.web import plan_blocks, speech_selection
-from pandrator.web.generation_controls import save_generation_controls
-from pandrator.web.speech_selection import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.cast.generation_controls import save_generation_controls
+from pandrator.web.plans import speech_selection
+from pandrator.web.plans.speech_selection import (
     apply_speech_selection,
     get_speech_selection_context,
     preview_speech_selection,
 )
-from pandrator.web.speech_selection_schemas import SpeechSelectionDelivery
+from pandrator.web.plans.speech_selection_schemas import SpeechSelectionDelivery
 from pandrator_mcp.schemas.audiobook import SpeechSelectionDeliveryInput
 from tests.test_performance_plans import case as case  # noqa: PLC0414
 
@@ -48,9 +49,7 @@ def _index(delivery: dict, *, enabled: bool = True):
 
 
 def _markup_scope(xml: str, text: str) -> dict:
-    parsed = parse_speech_markup(
-        xml, expected_segment_id="s", expected_text=text
-    )
+    parsed = parse_speech_markup(xml, expected_segment_id="s", expected_text=text)
     return {
         "root_delivery": parsed.root_delivery,
         "spans": [
@@ -76,15 +75,11 @@ def _azure(delivery: dict, *, voice: str = AZURE_VOICE):
 def test_delivery_intensity_is_optional_finite_bounded_and_requires_emotion():
     assert Delivery().emotion_intensity is None
     for value in (0, 0.5, 1, 2):
-        parsed = Delivery.model_validate(
-            {"emotion": "frustrated", "emotion_intensity": value}
-        )
+        parsed = Delivery.model_validate({"emotion": "frustrated", "emotion_intensity": value})
         assert parsed.emotion_intensity == value
     for value in (-0.01, 2.01, math.nan, math.inf, -math.inf):
         with pytest.raises(ValueError):
-            Delivery.model_validate(
-                {"emotion": "frustrated", "emotion_intensity": value}
-            )
+            Delivery.model_validate({"emotion": "frustrated", "emotion_intensity": value})
     with pytest.raises(ValueError, match="requires a non-empty emotion"):
         Delivery.model_validate({"emotion_intensity": 0})
     with pytest.raises(ValueError, match="requires a non-empty emotion"):
@@ -93,9 +88,9 @@ def test_delivery_intensity_is_optional_finite_bounded_and_requires_emotion():
 
 def test_selection_delivery_schemas_accept_zero_and_reject_nonfinite_values():
     for schema in (SpeechSelectionDelivery, SpeechSelectionDeliveryInput):
-        assert schema.model_validate(
-            {"emotion": "sad", "emotion_intensity": 0}
-        ).emotion_intensity == 0
+        assert (
+            schema.model_validate({"emotion": "sad", "emotion_intensity": 0}).emotion_intensity == 0
+        )
         with pytest.raises(ValueError):
             schema.model_validate({"emotion_intensity": math.inf})
         with pytest.raises(ValueError):
@@ -118,18 +113,19 @@ def test_index_tts2_exposes_only_its_native_request_intensity_metadata():
         "semantics": profile["emotion"]["intensity"]["semantics"],
     }
     assert "IndexTTS2" in profile["emotion"]["intensity"]["semantics"]
-    assert "default" not in capabilities_for_endpoint_model(
-        "neutts_2e_orig",
-        {"id": "audio_cpp", "adapter": "audio_cpp"},
-        family="neutts",
-    )["emotion"]
+    assert (
+        "default"
+        not in capabilities_for_endpoint_model(
+            "neutts_2e_orig",
+            {"id": "audio_cpp", "adapter": "audio_cpp"},
+            family="neutts",
+        )["emotion"]
+    )
 
 
 @pytest.mark.parametrize("intensity", [0.0, 0.5, 1.0])
 def test_index_tts2_emits_explicit_intensity_values_including_zero(intensity):
-    compiled = _index(
-        {"emotion": "quiet delight", "emotion_intensity": intensity}
-    )
+    compiled = _index({"emotion": "quiet delight", "emotion_intensity": intensity})
     assert compiled.request_options == {
         "emotion_text": "quiet delight",
         "use_emotion_text": True,
@@ -148,9 +144,7 @@ def test_native_intensity_absence_bounds_and_disabled_performance_do_not_add_def
         "use_emotion_text": True,
     }
 
-    outside_native_range = _index(
-        {"emotion": "quiet delight", "emotion_intensity": 1.1}
-    )
+    outside_native_range = _index({"emotion": "quiet delight", "emotion_intensity": 1.1})
     assert "emotion_alpha" not in outside_native_range.request_options
     assert any(
         row["status"] == "unsupported"
@@ -167,18 +161,14 @@ def test_native_intensity_absence_bounds_and_disabled_performance_do_not_add_def
     )
     assert retained["delivery"]["emotion_intensity"] == 1.1
 
-    disabled = _index(
-        {"emotion": "quiet delight", "emotion_intensity": 0.5}, enabled=False
-    )
+    disabled = _index({"emotion": "quiet delight", "emotion_intensity": 0.5}, enabled=False)
     assert disabled.request_options == {}
     assert not any(row["control"] == "emotion_intensity" for row in disabled.report)
 
 
 @pytest.mark.parametrize("intensity", [0.01, 1.0, 2.0])
 def test_azure_selected_voice_emits_documented_style_degree(intensity):
-    profile = capabilities_for_endpoint_model(
-        AZURE_MODEL, AZURE_ENDPOINT, voice=AZURE_VOICE
-    )
+    profile = capabilities_for_endpoint_model(AZURE_MODEL, AZURE_ENDPOINT, voice=AZURE_VOICE)
     assert profile["emotion"]["intensity"] == {
         "min": 0.01,
         "max": 2.0,
@@ -206,9 +196,7 @@ def test_azure_style_degree_requires_an_exact_supported_selected_voice_style():
     assert "intensity" not in no_voice["emotion"]
     assert "intensity" not in unknown_voice["emotion"]
 
-    compiled = _azure(
-        {"emotion": "educational", "emotion_intensity": 1.0}
-    )
+    compiled = _azure({"emotion": "educational", "emotion_intensity": 1.0})
     assert compiled.request_options == {}
     assert any(row["control"] == "emotion" for row in compiled.report)
     assert any(
@@ -216,9 +204,7 @@ def test_azure_style_degree_requires_an_exact_supported_selected_voice_style():
         for row in compiled.report
     )
 
-    below_native_minimum = _azure(
-        {"emotion": "happy", "emotion_intensity": 0.0}
-    )
+    below_native_minimum = _azure({"emotion": "happy", "emotion_intensity": 0.0})
     assert below_native_minimum.request_options == {"azure_speech_style": "happy"}
     assert any(
         row["status"] == "unsupported" and row["control"] == "emotion_intensity"
@@ -282,8 +268,7 @@ def test_uniform_markup_applies_root_intensity_and_differing_phrase_values_stay_
     assert compiled.request_options["emotion_alpha"] == 0.5
     assert compiled.request_options["emotion_alpha"] != 0.8
     assert any(
-        row["status"] == "unsupported" and row["control"] == "emotion"
-        for row in compiled.report
+        row["status"] == "unsupported" and row["control"] == "emotion" for row in compiled.report
     )
     assert any(
         row["status"] == "unsupported" and row["control"] == "emotion_intensity"
@@ -312,7 +297,9 @@ def test_phrase_annotation_intensity_is_not_promoted_to_request_scope():
     )
     assert compiled.request_options["emotion_text"] == "happy"
     assert compiled.request_options["emotion_alpha"] == 0.5
-    assert any(row["status"] == "unsupported" and row["control"] == "emotion" for row in compiled.report)
+    assert any(
+        row["status"] == "unsupported" and row["control"] == "emotion" for row in compiled.report
+    )
     assert any(
         row["status"] == "unsupported" and row["control"] == "emotion_intensity"
         for row in compiled.report
@@ -324,12 +311,18 @@ def test_xml_intensity_roundtrip_preserves_inheritance_local_override_and_clear(
     xml = (
         '<segment id="s"><em intensity="0">frustrated</em>Before '
         '<span><em intensity="0.4">annoyed</em>local</span> '
-        '<span><em>calm</em>reset</span> '
-        '<span><em/>neutral</span> after</segment>'
+        "<span><em>calm</em>reset</span> "
+        "<span><em/>neutral</span> after</segment>"
     )
     parsed = parse_speech_markup(xml, expected_segment_id="s", expected_text=text)
     assert [span.delivery.get("emotion_intensity") for span in parsed.spans] == [
-        0.0, 0.4, 0.0, None, 0.0, None, 0.0
+        0.0,
+        0.4,
+        0.0,
+        None,
+        0.0,
+        None,
+        0.0,
     ]
     assert [span.delivery["emotion"] for span in parsed.spans] == [
         "frustrated",
@@ -374,9 +367,7 @@ def test_selection_edit_clearing_emotion_clears_intensity_and_zero_is_kept():
         end=len(text),
         delivery={"emotion": "", "emotion_intensity": 0.8},
     )
-    parsed_clear = parse_speech_markup(
-        cleared, expected_segment_id="s", expected_text=text
-    )
+    parsed_clear = parse_speech_markup(cleared, expected_segment_id="s", expected_text=text)
     assert all(span.delivery["emotion"] == "" for span in parsed_clear.spans)
     assert all(span.delivery.get("emotion_intensity") is None for span in parsed_clear.spans)
     assert parsed_clear.transcript == text
@@ -390,9 +381,7 @@ def test_selection_edit_clearing_emotion_clears_intensity_and_zero_is_kept():
         end=len(text),
         delivery={"emotion_intensity": 0},
     )
-    parsed_zero = parse_speech_markup(
-        zero, expected_segment_id="s", expected_text=text
-    )
+    parsed_zero = parse_speech_markup(zero, expected_segment_id="s", expected_text=text)
     assert all(span.delivery["emotion"] == "happy" for span in parsed_zero.spans)
     assert all(span.delivery["emotion_intensity"] == 0 for span in parsed_zero.spans)
     assert parsed_zero.transcript == text
@@ -428,17 +417,13 @@ def test_xml_intensity_is_emotion_only_and_unknown_em_attributes_stay_rejected()
 
 def test_native_intensity_changes_compiled_fingerprint_without_absent_default():
     without = _index({"emotion": "quiet delight"})
-    with_intensity = _index(
-        {"emotion": "quiet delight", "emotion_intensity": 0.5}
-    )
+    with_intensity = _index({"emotion": "quiet delight", "emotion_intensity": 0.5})
     assert without.fingerprint != with_intensity.fingerprint
     assert "emotion_alpha" not in without.request_options
     assert "emotion_alpha" in with_intensity.request_options
 
 
-def test_applied_emotion_intensity_roundtrips_through_selection_context(
-    case, monkeypatch
-):
+def test_applied_emotion_intensity_roundtrips_through_selection_context(case, monkeypatch):
     services = case["services"]
     segment_id = case["segment_ids"][0]
     text = "Zero Half Unset"
@@ -460,16 +445,14 @@ def test_applied_emotion_intensity_roundtrips_through_selection_context(
         )
         segment = plan_blocks.block_by_id(session, segment_id)
         segment.text = text
-        segment.speech_plan_json = {
-            "speech_xml": f'<segment id="{segment_id}">{text}</segment>'
-        }
+        segment.speech_plan_json = {"speech_xml": f'<segment id="{segment_id}">{text}</segment>'}
         segment_revision = segment.revision
 
     candidate_xml = (
         f'<segment id="{segment_id}"><speaker ref="alice">'
         '<em intensity="0">calm</em>Zero '
         '<span><em intensity="0.5">calm</em>Half</span> '
-        '<span><em>calm</em>Unset</span>'
+        "<span><em>calm</em>Unset</span>"
         "</speaker></segment>"
     )
     request = {
@@ -483,9 +466,7 @@ def test_applied_emotion_intensity_roundtrips_through_selection_context(
     }
     monkeypatch.setattr(speech_selection.plans, "preview_segment", lambda *_a, **_k: None)
     with services["database"].session() as session:
-        preview = preview_speech_selection(
-            services, session, case["session_id"], request
-        )
+        preview = preview_speech_selection(services, session, case["session_id"], request)
     with services["database"].immediate_session() as session:
         apply_speech_selection(
             services,
@@ -531,9 +512,7 @@ def test_applied_emotion_intensity_roundtrips_through_selection_context(
     assert inherited[0]["delivery"]["emotion_intensity"] == 0.25
 
 
-def test_selection_context_handles_absent_intensity_and_character_default(
-    case, monkeypatch
-):
+def test_selection_context_handles_absent_intensity_and_character_default(case, monkeypatch):
     services = case["services"]
     segment_id = case["segment_ids"][0]
     text = "Calm text"

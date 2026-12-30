@@ -14,8 +14,8 @@ from pandrator.web.accounts.credential_resources import CredentialOwner, resourc
 from pandrator.web.accounts.models import Workspace, WorkspaceMembership
 from pandrator.web.accounts.workspace_commands import WorkspaceCommands
 from pandrator.web.accounts.workspace_contracts import WorkspaceCommandError
-from pandrator.web.model_base import new_id, utcnow
-from pandrator.web.models import ApiToken, AutomationClient, AutomationEnrollmentGrant
+from pandrator.web.db.model_base import new_id, utcnow
+from pandrator.web.db.models import ApiToken, AutomationClient, AutomationEnrollmentGrant
 from pandrator.web.projects.models import Project, ProjectMembership
 from tests.test_credential_resource_storage import GRANTS
 from tests.test_workspace_policy import SCOPES, CoreCase, audit, browser, present, snapshot, token

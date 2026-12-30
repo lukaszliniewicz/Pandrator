@@ -5,8 +5,8 @@ from unittest.mock import patch
 
 import pytest
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -57,8 +57,8 @@ def test_audit_failure_has_same_request_correlation(error_app, caplog):
         side_effect=RuntimeError("Injected audit failure"),
     ):
         response = client.get(
-            "/api/v1/health", headers={"X-Request-ID": "audit-correlation-001"}
+            "/api/v1/credentials", headers={"X-Request-ID": "audit-correlation-001"}
         )
     assert response.status_code == 200
     assert "Audit projection failed" in caplog.text
-    assert "request_id=audit-correlation-001 method=GET route=/api/v1/health" in caplog.text
+    assert "request_id=audit-correlation-001 method=GET route=/api/v1/credentials" in caplog.text

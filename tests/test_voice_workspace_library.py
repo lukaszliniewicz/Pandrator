@@ -18,12 +18,19 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from pandrator.runtime import DataPaths
-from pandrator.web import generation_voice_references, voice_library
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database, sqlite_url
-from pandrator.web.models import Artifact, Voice, VoiceSample, Workspace
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.cast import generation_voice_references
+from pandrator.web.db.database import Database, sqlite_url
+from pandrator.web.db.models import Artifact, Voice, VoiceSample, Workspace
+from pandrator.web.ownership.voice_queries import (
+    voice_in_workspace,
+    voice_name_owner,
+    voice_sample_in_workspace,
+    voices_in_workspace,
+)
 from pandrator.web.projects.identity import initial_personal_workspace
-from pandrator.web.voice_library import (
+from pandrator.web.voices import voice_library
+from pandrator.web.voices.voice_library import (
     BUNDLED_SAMPLE_TRANSCRIPT,
     BUNDLED_VOICE_KEY,
     BUNDLED_VOICE_NAME,
@@ -33,12 +40,6 @@ from pandrator.web.voice_library import (
     voice_payload,
     voice_payloads,
     voice_sample_payload,
-)
-from pandrator.web.voice_queries import (
-    voice_in_workspace,
-    voice_name_owner,
-    voice_sample_in_workspace,
-    voices_in_workspace,
 )
 from tests.legacy_schema_support import prepare_read_only_pinned_schema
 from tests.web_test_support import prepare_web_test_data_root
@@ -338,6 +339,39 @@ def test_voice_projections_reject_mixed_scope_records_before_file_projection(
                     samples=[alpha_foreign_sample],
                     workspace_id=alpha_workspace,
                 )
+
+
+def test_voice_payloads_checks_sample_ownership_with_bounded_statements(
+    voice_harness: VoiceHarness,
+) -> None:
+    from sqlalchemy import event
+
+    harness = voice_harness
+    workspace_id = harness.workspaces["alpha"]
+    voice_ids = []
+    for index in range(20):
+        voice_id = _new_voice(harness, workspace_id, f"Bounded narrator {index}")
+        voice_ids.append(voice_id)
+        for sample_index in range(2):
+            artifact = _new_sample_artifact(
+                harness, workspace_id, f"bounded-{index}-{sample_index}"
+            )
+            _new_sample(harness, workspace_id, voice_id, artifact.id)
+    with harness.database.session() as session:
+        voices = [session.get(Voice, voice_id) for voice_id in voice_ids]
+        statements: list[str] = []
+
+        def count_statement(*_args: object, **_kwargs: object) -> None:
+            statements.append("sql")
+
+        event.listen(harness.database.engine, "before_cursor_execute", count_statement)
+        try:
+            payloads = voice_payloads(session, harness.paths, voices, workspace_id=workspace_id)
+        finally:
+            event.remove(harness.database.engine, "before_cursor_execute", count_statement)
+    assert len(payloads) == 20
+    assert all(row["sample_count"] == 2 and row["available_sample_count"] == 2 for row in payloads)
+    assert len(statements) <= 10
 
 
 def test_voice_payloads_reject_a_malformed_cross_workspace_sample_before_file_access(

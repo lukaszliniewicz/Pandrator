@@ -51,6 +51,17 @@ function pdfjsFiles(): Plugin {
 
 export default defineConfig({
   plugins: [tailwindcss(), sveltekit(), pdfjsFiles()],
+  build: {
+    rollupOptions: {
+      output: {
+        // One file for all icons: they are a few hundred bytes each, and nearly
+        // half of the scripts of a page were single ones. Vite 8 (Rolldown)
+        // calls this `advancedChunks`.
+        manualChunks: (id) =>
+          id.includes('/node_modules/@lucide/svelte/') ? 'icons' : undefined
+      }
+    }
+  },
   server: {
     proxy: {
       '/api': 'http://127.0.0.1:8097'

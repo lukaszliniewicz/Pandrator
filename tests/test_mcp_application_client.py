@@ -47,9 +47,7 @@ class FakeResponse:
         headers: dict[str, str] | None = None,
     ) -> None:
         self.status_code = status_code
-        self.body = (
-            body if body is not None else json.dumps(payload or {}).encode("utf-8")
-        )
+        self.body = body if body is not None else json.dumps(payload or {}).encode("utf-8")
         self.headers = headers or {}
         self.closed = False
 
@@ -245,9 +243,7 @@ def create_test_ca(directory: Path) -> tuple[Path, Path, Path]:
     certificate_path = directory / "server.pem"
     key_path = directory / "server-key.pem"
     ca_path.write_bytes(ca_certificate.public_bytes(serialization.Encoding.PEM))
-    certificate_path.write_bytes(
-        server_certificate.public_bytes(serialization.Encoding.PEM)
-    )
+    certificate_path.write_bytes(server_certificate.public_bytes(serialization.Encoding.PEM))
     key_path.write_bytes(
         server_key.private_bytes(
             serialization.Encoding.PEM,
@@ -300,7 +296,9 @@ class ApplicationClientTests(unittest.TestCase):
                 "error": {
                     "code": "validation_error",
                     "message": "name: should have at most 255 characters",
-                    "details": [{"loc": ["name"], "msg": "String should have at most 255 characters"}],
+                    "details": [
+                        {"loc": ["name"], "msg": "String should have at most 255 characters"}
+                    ],
                 }
             },
         )
@@ -332,12 +330,8 @@ class ApplicationClientTests(unittest.TestCase):
         client.list_generation_runs("session-1", limit=1, include_repairs=False)
         client.list_generation_runs("session-1", limit=2, include_repairs=True)
         client.list_generation_runs("session-1", limit=1, view="compact")
-        self.assertEqual(
-            {"limit": 1, "include_repairs": "false"}, session.calls[0]["params"]
-        )
-        self.assertEqual(
-            {"limit": 2, "include_repairs": "true"}, session.calls[1]["params"]
-        )
+        self.assertEqual({"limit": 1, "include_repairs": "false"}, session.calls[0]["params"])
+        self.assertEqual({"limit": 2, "include_repairs": "true"}, session.calls[1]["params"])
         self.assertEqual({"limit": 1, "view": "compact"}, session.calls[2]["params"])
 
     def test_artifact_list_offset_reaches_the_http_request_only_when_positive(self):
@@ -425,9 +419,7 @@ class ApplicationClientTests(unittest.TestCase):
         self.assertEqual("b" * 64, chunk["headers"]["X-Chunk-SHA256"])
         self.assertTrue(completed["url"].endswith("/api/v1/uploads/upload-1/complete"))
         self.assertEqual({"service_id": "audio_cpp", "view": "summary"}, catalog["params"])
-        self.assertTrue(
-            runs["url"].endswith("/api/v1/sessions/session-1/generation-runs")
-        )
+        self.assertTrue(runs["url"].endswith("/api/v1/sessions/session-1/generation-runs"))
         self.assertIsNone(runs["params"])
 
     def test_artifact_download_resumes_and_rejects_symlink_partials(self):
@@ -895,20 +887,14 @@ class ApplicationClientTests(unittest.TestCase):
         self.assertEqual('"2"', attach["headers"]["If-Match"])
 
         self.assertEqual("PUT", settings["method"])
-        self.assertTrue(
-            settings["url"].endswith("/api/v1/sessions/session-1/settings/tts")
-        )
+        self.assertTrue(settings["url"].endswith("/api/v1/sessions/session-1/settings/tts"))
         self.assertEqual(
             {"value": {"model": "model-1"}},
             json.loads(settings["data"]),
         )
         self.assertEqual('"0"', settings["headers"]["If-Match"])
         self.assertEqual("PATCH", settings_patch["method"])
-        self.assertTrue(
-            settings_patch["url"].endswith(
-                "/api/v1/sessions/session-1/settings/tts"
-            )
-        )
+        self.assertTrue(settings_patch["url"].endswith("/api/v1/sessions/session-1/settings/tts"))
         self.assertEqual(
             {"value": {"performance_enabled": False}},
             json.loads(settings_patch["data"]),
@@ -958,9 +944,7 @@ class ApplicationClientTests(unittest.TestCase):
 
     def test_speech_block_topology_maps_revision_and_typed_operation(self):
         origin = "http://127.0.0.1:8097"
-        session = FakeSession(
-            [FakeResponse(201, {"plan_revision_id": "plan-revision-4"})]
-        )
+        session = FakeSession([FakeResponse(201, {"plan_revision_id": "plan-revision-4"})])
         client = ApplicationClient(
             local_registry(origin).bind("local"),
             CredentialResolver(()),
@@ -982,9 +966,7 @@ class ApplicationClientTests(unittest.TestCase):
         request = session.calls[0]
         self.assertEqual("POST", request["method"])
         self.assertTrue(
-            request["url"].endswith(
-                "/api/v1/sessions/session-1/generation-plan/topology"
-            )
+            request["url"].endswith("/api/v1/sessions/session-1/generation-plan/topology")
         )
         self.assertEqual(
             {
@@ -1068,9 +1050,7 @@ class ApplicationClientTests(unittest.TestCase):
         self.assertEqual("PATCH", restore["method"])
         self.assertEqual({"removed": False}, json.loads(restore["data"]))
         self.assertEqual("PATCH", batch["method"])
-        self.assertTrue(
-            batch["url"].endswith("/api/v1/sessions/session-1/generation-segments")
-        )
+        self.assertTrue(batch["url"].endswith("/api/v1/sessions/session-1/generation-segments"))
         self.assertEqual({"updates": updates}, json.loads(batch["data"]))
         self.assertEqual("generation-batch:1", batch["headers"]["Idempotency-Key"])
 
@@ -1086,9 +1066,7 @@ class ApplicationClientTests(unittest.TestCase):
         )
         for key, retryable in (("same-request:1", True), (None, False)):
             with self.subTest(key=key), self.assertRaises(PandratorMcpError) as refused:
-                client._request_json(
-                    "/api/v1/test", method="POST", body={}, idempotency_key=key
-                )
+                client._request_json("/api/v1/test", method="POST", body={}, idempotency_key=key)
             self.assertEqual("application_unavailable", refused.exception.code)
             self.assertIn("Check whether your change was saved", str(refused.exception))
             self.assertEqual("database_busy", refused.exception.details["reason"])
@@ -1162,16 +1140,25 @@ class ApplicationClientTests(unittest.TestCase):
             client.list_generation_segments("session-1")
         self.assertEqual("application_unavailable", connection_error.exception.code)
         self.assertTrue(connection_error.exception.retryable)
-        self.assertEqual({
-            "operation_outcome": "not_applicable", "retry_policy": "safe_to_retry_read",
-        }, connection_error.exception.details)
+        self.assertEqual(
+            {
+                "operation_outcome": "not_applicable",
+                "retry_policy": "safe_to_retry_read",
+            },
+            connection_error.exception.details,
+        )
         self.assertEqual(1, len(session.calls))
 
         client, session = client_for(requests.exceptions.Timeout("slow compilation"))
         with self.assertRaises(PandratorMcpError) as preview_timeout:
-            client.performance_plan_request("preview", {
-                "session_id": "s", "plan_id": "p", "segment_id": "segment",
-            })
+            client.performance_plan_request(
+                "preview",
+                {
+                    "session_id": "s",
+                    "plan_id": "p",
+                    "segment_id": "segment",
+                },
+            )
         self.assertTrue(preview_timeout.exception.retryable)
         self.assertEqual("safe_to_retry_read", preview_timeout.exception.details["retry_policy"])
         self.assertEqual("not_applicable", preview_timeout.exception.details["operation_outcome"])
@@ -1360,7 +1347,11 @@ class ApplicationClientTests(unittest.TestCase):
                     partial.write_bytes(b"download")
                     destination.unlink(missing_ok=True)
                     refusal = None if links else OSError("no hard links here")
-                    with patch("pandrator_mcp.clients.application.os.link", side_effect=refusal, wraps=os.link):
+                    with patch(
+                        "pandrator_mcp.clients.application.os.link",
+                        side_effect=refusal,
+                        wraps=os.link,
+                    ):
                         ApplicationClient._publish_download(partial, destination)
                         self.assertEqual(b"download", destination.read_bytes())
                         self.assertFalse(partial.exists())
@@ -1448,9 +1439,7 @@ class ApplicationClientTests(unittest.TestCase):
         )
 
         client.preview_session_deletion("session-1")
-        client.delete_session_permanently(
-            "session-1", expected_revision=4, impact_token="a" * 64
-        )
+        client.delete_session_permanently("session-1", expected_revision=4, impact_token="a" * 64)
         client._request_json(
             "/api/v1/test",
             authenticated=False,
@@ -1523,9 +1512,7 @@ class ApplicationClientTests(unittest.TestCase):
 
     def test_local_auth_retry_preserves_extended_request_timeout_limit(self):
         origin = "http://127.0.0.1:8097"
-        session = FakeSession(
-            [FakeResponse(401, {"error": "expired"}), FakeResponse(200, {})]
-        )
+        session = FakeSession([FakeResponse(401, {"error": "expired"}), FakeResponse(200, {})])
         client = ApplicationClient(
             local_registry(origin).bind("local"),
             CredentialResolver(()),
@@ -1622,9 +1609,7 @@ class ApplicationClientTests(unittest.TestCase):
             "speech_plan_revision_id": "plan-revision-3",
             "request_id": "request-1",
         }
-        session = FakeSession(
-            [FakeResponse(202, admission), FakeResponse(202, admission)]
-        )
+        session = FakeSession([FakeResponse(202, admission), FakeResponse(202, admission)])
         client = ApplicationClient(
             local_registry(origin).bind("local"),
             CredentialResolver(()),
@@ -1656,9 +1641,7 @@ class ApplicationClientTests(unittest.TestCase):
             with self.subTest(url=request["url"]):
                 self.assertEqual("POST", request["method"])
                 self.assertTrue(
-                    request["url"].endswith(
-                        "/api/v1/sessions/session-1/generation-admissions"
-                    )
+                    request["url"].endswith("/api/v1/sessions/session-1/generation-admissions")
                 )
                 self.assertEqual(
                     {
@@ -1781,9 +1764,7 @@ class ApplicationClientTests(unittest.TestCase):
         )
         self.assertEqual("dispatch:create:1", create["headers"]["Idempotency-Key"])
         self.assertEqual("GET", listed.get("method", "GET"))
-        self.assertTrue(
-            listed["url"].endswith("/api/v1/sessions/session-1/dispatch-runs")
-        )
+        self.assertTrue(listed["url"].endswith("/api/v1/sessions/session-1/dispatch-runs"))
         self.assertEqual({"limit": 20}, listed["params"])
         self.assertTrue(fetched["url"].endswith("/api/v1/dispatch-runs/run-1"))
         self.assertEqual("POST", claim["method"])
@@ -1795,15 +1776,9 @@ class ApplicationClientTests(unittest.TestCase):
             {"lease_token": "lease-capability", "lease_seconds": 600},
             json.loads(renew["data"]),
         )
-        self.assertTrue(
-            release["url"].endswith("/api/v1/dispatch-batches/batch-1/release")
-        )
-        self.assertEqual(
-            {"lease_token": "lease-capability"}, json.loads(release["data"])
-        )
-        self.assertTrue(
-            submit["url"].endswith("/api/v1/dispatch-batches/batch-1/submit")
-        )
+        self.assertTrue(release["url"].endswith("/api/v1/dispatch-batches/batch-1/release"))
+        self.assertEqual({"lease_token": "lease-capability"}, json.loads(release["data"]))
+        self.assertTrue(submit["url"].endswith("/api/v1/dispatch-batches/batch-1/submit"))
         self.assertEqual(
             {
                 "lease_token": "lease-capability",
@@ -1900,22 +1875,16 @@ class ApplicationClientTests(unittest.TestCase):
             json.loads(create["data"]),
         )
         self.assertTrue(
-            create["url"].endswith(
-                "/api/v1/sessions/session-1/speech-optimization-dispatch-runs"
-            )
+            create["url"].endswith("/api/v1/sessions/session-1/speech-optimization-dispatch-runs")
         )
         self.assertEqual({"limit": 30}, listed["params"])
-        self.assertTrue(
-            fetched["url"].endswith("/api/v1/speech-optimization-dispatch-runs/run-1")
-        )
+        self.assertTrue(fetched["url"].endswith("/api/v1/speech-optimization-dispatch-runs/run-1"))
         self.assertEqual({"lease_seconds": 900}, json.loads(claim["data"]))
         self.assertEqual(
             {"lease_token": "lease-capability", "lease_seconds": 600},
             json.loads(renew["data"]),
         )
-        self.assertEqual(
-            {"lease_token": "lease-capability"}, json.loads(release["data"])
-        )
+        self.assertEqual({"lease_token": "lease-capability"}, json.loads(release["data"]))
         self.assertEqual(
             {
                 "lease_token": "lease-capability",
@@ -2040,23 +2009,46 @@ class ApplicationClientTests(unittest.TestCase):
             "timing. Keep or remove the whole cue."
         )
         server_details = {
-            "partial": 1, "unavailable": 0, "complete": 0,
-            "issues_total": 1, "truncated": False,
-            "issues": [{"cue_id": "cue-17", "status": "partial",
-                        "missing_text": "leading text", "missing_text_truncated": False}],
+            "partial": 1,
+            "unavailable": 0,
+            "complete": 0,
+            "issues_total": 1,
+            "truncated": False,
+            "issues": [
+                {
+                    "cue_id": "cue-17",
+                    "status": "partial",
+                    "missing_text": "leading text",
+                    "missing_text_truncated": False,
+                }
+            ],
         }
-        session = FakeSession([FakeResponse(422, {"error": {
-            "code": "media_edit_word_timing_incomplete",
-            "message": server_message, "details": server_details,
-        }})])
+        session = FakeSession(
+            [
+                FakeResponse(
+                    422,
+                    {
+                        "error": {
+                            "code": "media_edit_word_timing_incomplete",
+                            "message": server_message,
+                            "details": server_details,
+                        }
+                    },
+                )
+            ]
+        )
         client = ApplicationClient(
             local_registry("http://127.0.0.1:8097").bind("local"),
-            CredentialResolver(()), session=session,
+            CredentialResolver(()),
+            session=session,
             local_bootstrap=lambda _target, _session: "csrf-value",
         )
         with self.assertRaises(PandratorMcpError) as caught:
-            client._request_json("/api/v1/sessions/session-1/media-edit/render",
-                                 method="POST", body={"revision": 1, "subtitles_only": True})
+            client._request_json(
+                "/api/v1/sessions/session-1/media-edit/render",
+                method="POST",
+                body={"revision": 1, "subtitles_only": True},
+            )
         self.assertEqual("media_edit_word_timing_incomplete", caught.exception.code)
         self.assertEqual(server_message, str(caught.exception))
         self.assertEqual({**server_details, "status": 422}, caught.exception.details)
@@ -2064,16 +2056,24 @@ class ApplicationClientTests(unittest.TestCase):
         self.assertEqual(1, len(session.calls))
 
     def test_evidence_project_scope_revision_and_conflict_survive_transport(self):
-        session = FakeSession([
-            FakeResponse(200, {"routes": [], "audio_models": [{"id": "team-model"}]}),
-            FakeResponse(409, {"error": {
-                "code": "evidence_revision_conflict",
-                "message": "This evidence decision changed. Refresh it before saving.",
-            }}),
-        ])
+        session = FakeSession(
+            [
+                FakeResponse(200, {"routes": [], "audio_models": [{"id": "team-model"}]}),
+                FakeResponse(
+                    409,
+                    {
+                        "error": {
+                            "code": "evidence_revision_conflict",
+                            "message": "This evidence decision changed. Refresh it before saving.",
+                        }
+                    },
+                ),
+            ]
+        )
         client = ApplicationClient(
             local_registry("http://127.0.0.1:8097").bind("local"),
-            CredentialResolver(()), session=session,
+            CredentialResolver(()),
+            session=session,
             local_bootstrap=lambda _target, _session: "csrf-value",
         )
         choices = client.get_subtitle_evidence_routes(session_id="team-source", language="de")
@@ -2081,8 +2081,13 @@ class ApplicationClientTests(unittest.TestCase):
         self.assertEqual("team-source", session.calls[0]["params"]["session_id"])
         with self.assertRaises(PandratorMcpError) as caught:
             client.resolve_subtitle_evidence(
-                "team-source", "evidence-1", action="dismissed", candidate_id=None,
-                text=None, note="Keep the original.", expected_revision="a" * 64,
+                "team-source",
+                "evidence-1",
+                action="dismissed",
+                candidate_id=None,
+                text=None,
+                note="Keep the original.",
+                expected_revision="a" * 64,
                 idempotency_key="evidence:transport-conflict",
             )
         self.assertEqual("evidence_revision_conflict", caught.exception.code)
@@ -2095,18 +2100,28 @@ class ApplicationClientTests(unittest.TestCase):
     def test_unmodelled_conflict_keeps_the_application_reason(self):
         reason = "Timing repair requires a completed voiceover on its active speech plan."
         host_path = "/home/operator/Pandrator/sessions/a/output.wav"
-        session = FakeSession([
-            FakeResponse(409, {"error": {"code": "invalid_state", "message": reason}}),
-            FakeResponse(409, {}),
-            FakeResponse(409, {"error": {
-                "code": "artifact_delete_failed",
-                "message": f"The output file could not be removed: {host_path}",
-            }}),
-            FakeResponse(409, {"error": {"code": "new_code", "message": "The run has been replaced."}}),
-        ])
+        session = FakeSession(
+            [
+                FakeResponse(409, {"error": {"code": "invalid_state", "message": reason}}),
+                FakeResponse(409, {}),
+                FakeResponse(
+                    409,
+                    {
+                        "error": {
+                            "code": "artifact_delete_failed",
+                            "message": f"The output file could not be removed: {host_path}",
+                        }
+                    },
+                ),
+                FakeResponse(
+                    409, {"error": {"code": "new_code", "message": "The run has been replaced."}}
+                ),
+            ]
+        )
         client = ApplicationClient(
             local_registry("http://127.0.0.1:8097").bind("local"),
-            CredentialResolver(()), session=session,
+            CredentialResolver(()),
+            session=session,
             local_bootstrap=lambda _target, _session: "csrf-value",
         )
         with self.assertRaises(PandratorMcpError) as caught:
@@ -2135,28 +2150,39 @@ class ApplicationClientTests(unittest.TestCase):
             client.repair_generation_timing("run-1", preview=True)
         self.assertEqual("state_conflict", unknown.exception.code)
         self.assertEqual("The run has been replaced.", str(unknown.exception))
-        self.assertEqual(
-            {"status": 409, "downstream_code": "new_code"}, unknown.exception.details
-        )
+        self.assertEqual({"status": 409, "downstream_code": "new_code"}, unknown.exception.details)
 
     def test_workflow_plan_preflight_conflict_keeps_the_application_reason(self):
         reason = (
             "This workflow needs a prepared speech plan before it can run. "
             "Prepare the speech plan and plan the workflow again."
         )
-        session = FakeSession([
-            FakeResponse(409, {"error": {
-                "code": "generation_preflight_required",
-                "message": reason,
-            }}),
-            FakeResponse(409, {"error": {
-                "code": "generation_preflight_required",
-                "message": reason,
-            }}),
-        ])
+        session = FakeSession(
+            [
+                FakeResponse(
+                    409,
+                    {
+                        "error": {
+                            "code": "generation_preflight_required",
+                            "message": reason,
+                        }
+                    },
+                ),
+                FakeResponse(
+                    409,
+                    {
+                        "error": {
+                            "code": "generation_preflight_required",
+                            "message": reason,
+                        }
+                    },
+                ),
+            ]
+        )
         client = ApplicationClient(
             local_registry("http://127.0.0.1:8097").bind("local"),
-            CredentialResolver(()), session=session,
+            CredentialResolver(()),
+            session=session,
             local_bootstrap=lambda _target, _session: "csrf-value",
         )
         with self.assertRaises(PandratorMcpError) as caught:
@@ -2272,9 +2298,7 @@ class ApplicationClientTests(unittest.TestCase):
             local_registry(origin).bind("local"),
             CredentialResolver(()),
             session=session,
-            local_bootstrap=lambda target, _session: bootstraps.append(
-                target.application.origin
-            ),
+            local_bootstrap=lambda target, _session: bootstraps.append(target.application.origin),
         )
 
         self.assertEqual(identity, client.identity())
@@ -2314,9 +2338,7 @@ class ApplicationClientTests(unittest.TestCase):
                     local_bootstrap=lambda _target, _session: None,
                     maximum_response_bytes=64 * 1024,
                 )
-                method = (
-                    client.health if code != "scope_denied" else client.capabilities
-                )
+                method = client.health if code != "scope_denied" else client.capabilities
                 with self.assertRaises(PandratorMcpError) as caught:
                     method()
                 self.assertEqual(code, caught.exception.code)
@@ -2340,9 +2362,13 @@ class ApplicationClientTests(unittest.TestCase):
                 )
                 with self.assertRaises(PandratorMcpError) as caught:
                     client.import_voice_reference(
-                        "voice-1", artifact_id="artifact-1", transcript=None,
-                        language="en", transcript_reviewed=False,
-                        expected_voice_revision=1, idempotency_key="reference-import-1",
+                        "voice-1",
+                        artifact_id="artifact-1",
+                        transcript=None,
+                        language="en",
+                        transcript_reviewed=False,
+                        expected_voice_revision=1,
+                        idempotency_key="reference-import-1",
                     )
                 self.assertEqual(code, caught.exception.code)
                 self.assertEqual(status, caught.exception.details["status"])
@@ -2444,9 +2470,7 @@ class ApplicationClientTests(unittest.TestCase):
             "session-1",
             "transcribe",
             expected_revision=1,
-            segments=[
-                {"start_ms": 0, "end_ms": 2500, "text": "Hello world", "speaker": "A"}
-            ],
+            segments=[{"start_ms": 0, "end_ms": 2500, "text": "Hello world", "speaker": "A"}],
             idempotency_key="sub-key-1",
         )
         self.assertEqual(2, saved["revision"])
@@ -2463,9 +2487,7 @@ class ApplicationClientTests(unittest.TestCase):
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
                 captured["host"] = str(self.headers.get("Host") or "")
-                body = json.dumps({"status": "ok", "service": "pandrator"}).encode(
-                    "utf-8"
-                )
+                body = json.dumps({"status": "ok", "service": "pandrator"}).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))
@@ -2499,9 +2521,7 @@ class ApplicationClientTests(unittest.TestCase):
 
             class Handler(BaseHTTPRequestHandler):
                 def do_GET(self):
-                    body = json.dumps({"status": "ok", "service": "pandrator"}).encode(
-                        "utf-8"
-                    )
+                    body = json.dumps({"status": "ok", "service": "pandrator"}).encode("utf-8")
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json")
                     self.send_header("Content-Length", str(len(body)))
@@ -2580,9 +2600,7 @@ class RecoveryManagerGatewayTests(unittest.TestCase):
         )
         gateway = RecoveryManagerGateway(
             self.binding(),
-            CredentialResolver(
-                (MemoryCredentialBackend({"manager/recovery": "recovery-secret"}),)
-            ),
+            CredentialResolver((MemoryCredentialBackend({"manager/recovery": "recovery-secret"}),)),
             session=session,
         )
 
@@ -2669,9 +2687,7 @@ class RecoveryManagerGatewayTests(unittest.TestCase):
         )
         gateway = RecoveryManagerGateway(
             self.binding(),
-            CredentialResolver(
-                (MemoryCredentialBackend({"manager/recovery": "recovery-secret"}),)
-            ),
+            CredentialResolver((MemoryCredentialBackend({"manager/recovery": "recovery-secret"}),)),
             session=session,
         )
 
@@ -2761,7 +2777,6 @@ def test_rejected_credential_message_names_expiry_and_login():
     message = _credential_rejection_message(current)
     assert "expires at 2030-01-01T00:00:00+00:00" in message
     assert "pandrator-mcp target login team" in message
-
 
     local = SimpleNamespace(profile_name="local", mode=TargetMode.LOCAL_MANAGED)
     message = _credential_rejection_message(local)

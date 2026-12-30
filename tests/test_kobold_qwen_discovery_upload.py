@@ -177,8 +177,6 @@ def test_catalogue_all_failure_returns_exact_nine_presets_and_kobo(controlled_ge
     assert key_resolver == [((), {})]
 
 
-
-
 @pytest.mark.parametrize("explicit_key", ["", " wrapper-fixture-key "])
 def test_qwen_upload_wrapper_preserves_paths_and_exact_shared_helper_arguments(
     monkeypatch, key_resolver, explicit_key
@@ -458,10 +456,6 @@ def test_invalid_upload_paths_raise_before_http(tmp_path, key_resolver, upload_t
 
     assert records.calls == []
     assert key_resolver == [((), {})]
-
-
-
-
 
 
 def test_catalogue_keeps_provider_seeds_live_after_http(monkeypatch, key_resolver):

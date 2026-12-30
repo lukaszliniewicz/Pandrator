@@ -9,8 +9,8 @@ from ..accounts.administration import AdministratorRequired
 from ..accounts.credential_resources import credential_project_clause
 from ..accounts.execution_actor import HostActor, UserActor, current_execution_actor
 from ..accounts.job_authorization import require_execution_actor_in_session
-from ..job_execution import current_job_lease
-from ..models import Job, SessionPurge, SessionRecord
+from ..db.job_execution import current_job_lease
+from ..db.models import Job, SessionPurge, SessionRecord
 from ..projects.models import Project
 from .contracts import AccessDenied, ProjectAction
 from .current_session_policy import require_current_session_access

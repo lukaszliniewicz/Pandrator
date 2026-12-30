@@ -65,9 +65,7 @@ def _write_audio_cpp_archive(
     packages_by_family: dict[str, list[dict[str, object]]] = {}
     for package_id in package_ids:
         package = MODEL_PACKAGES[package_id]
-        packages_by_family.setdefault(package.family, []).append(
-            {"id": package.id, "download": {}}
-        )
+        packages_by_family.setdefault(package.family, []).append({"id": package.id, "download": {}})
     with zipfile.ZipFile(archive, "w") as output:
         output.writestr(server_name, "#!/bin/sh\n")
         output.writestr(server_name.replace("server", "cli"), "#!/bin/sh\n")
@@ -156,9 +154,7 @@ def _prepare_speech_slot(
     changed_from: str | None = None,
 ) -> Path:
     active = (
-        component_container(application.context.layout, "audio_cpp")
-        / "versions"
-        / "speech-fixture"
+        component_container(application.context.layout, "audio_cpp") / "versions" / "speech-fixture"
     )
     active.mkdir(parents=True, exist_ok=True)
     pointer = component_pointer(application.context.layout, "audio_cpp")
@@ -289,11 +285,7 @@ def _speech_check_execution(application, supervisor, operation_id: str, model_id
         supervisor=supervisor,
         operation=operation,
         plan=SimpleNamespace(
-            desired={
-                "audio_cpp": DesiredComponentState(
-                    options={"models": [model_id]}
-                )
-            }
+            desired={"audio_cpp": DesiredComponentState(options={"models": [model_id]})}
         ),
         prior_results={},
         cancellation=CancellationToken(),
@@ -332,19 +324,13 @@ class AudioCppManagerTests(unittest.TestCase):
         package = MODEL_PACKAGES["qwen3_tts_1_7b_voicedesign_q8_0"]
         presentation = PRESENTATIONS["audio_cpp"]
         voicedesign = next(
-            item
-            for item in presentation.models
-            if item.id == "qwen3_tts_1_7b_voicedesign_q8_0"
+            item for item in presentation.models if item.id == "qwen3_tts_1_7b_voicedesign_q8_0"
         )
 
         self.assertIn(package.id, SUPPORTED_MODEL_IDS)
         self.assertEqual("qwen3_tts", package.family)
-        self.assertEqual(
-            "Qwen3-TTS-12Hz-1.7B-VoiceDesign-GGUF", package.target_directory
-        )
-        self.assertEqual(
-            ("qwen3-tts-12hz-1.7b-voicedesign-q8_0.gguf",), package.files
-        )
+        self.assertEqual("Qwen3-TTS-12Hz-1.7B-VoiceDesign-GGUF", package.target_directory)
+        self.assertEqual(("qwen3-tts-12hz-1.7b-voicedesign-q8_0.gguf",), package.files)
         self.assertEqual("vdes", package.task)
         self.assertEqual(
             "1bcef9a8c021072fca40e00498e00af9091fbe6d3ae4f87567cfee885d6c7554",
@@ -372,9 +358,7 @@ class AudioCppManagerTests(unittest.TestCase):
     def test_breeze_package_is_pinned_and_discloses_noncommercial_terms(self):
         package = MODEL_PACKAGES["breeze_tts_2_q8_0"]
         presentation = PRESENTATIONS["audio_cpp"]
-        breeze = next(
-            item for item in presentation.models if item.id == "breeze_tts_2_q8_0"
-        )
+        breeze = next(item for item in presentation.models if item.id == "breeze_tts_2_q8_0")
 
         self.assertIn(package.id, SUPPORTED_MODEL_IDS)
         self.assertEqual("breeze_tts", package.family)
@@ -399,20 +383,12 @@ class AudioCppManagerTests(unittest.TestCase):
         self.assertFalse(config["ui_management"])
         self.assertTrue(config["lazy_load"])
         self.assertEqual(1, config["max_loaded_models"])
-        self.assertEqual(
-            list(SUPPORTED_MODEL_IDS), [item["id"] for item in config["models"]]
-        )
-        pocket = next(
-            item for item in config["models"] if item["id"].startswith("pocket_tts")
-        )
+        self.assertEqual(list(SUPPORTED_MODEL_IDS), [item["id"] for item in config["models"]])
+        pocket = next(item for item in config["models"] if item["id"].startswith("pocket_tts"))
         self.assertEqual("english", pocket["load_options"]["language"])
-        firered = next(
-            item for item in config["models"] if item["id"].startswith("fireredtts3")
-        )
+        firered = next(item for item in config["models"] if item["id"].startswith("fireredtts3"))
         self.assertEqual("clon", firered["task"])
-        breeze = next(
-            item for item in config["models"] if item["id"].startswith("breeze_tts")
-        )
+        breeze = next(item for item in config["models"] if item["id"].startswith("breeze_tts"))
         self.assertEqual("breeze_tts", breeze["family"])
         self.assertEqual("tts", breeze["task"])
 
@@ -456,9 +432,7 @@ class AudioCppManagerTests(unittest.TestCase):
         )
         self.assertEqual("0.9.9", assets[0].version)
         self.assertEqual(AUDIO_CPP_RELEASE_BASE, assets[0].release_base)
-        self.assertEqual(
-            f"{assets[0].release_base}/{assets[0].name}", assets[0].url
-        )
+        self.assertEqual(f"{assets[0].release_base}/{assets[0].name}", assets[0].url)
 
     def test_plan_requires_model_selection(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -468,9 +442,7 @@ class AudioCppManagerTests(unittest.TestCase):
             ):
                 application.plan(
                     kind=OperationKind.INSTALL,
-                    desired={
-                        "audio_cpp": DesiredComponentState(compute=ComputeVariant.CPU)
-                    },
+                    desired={"audio_cpp": DesiredComponentState(compute=ComputeVariant.CPU)},
                     persist=False,
                 )
 
@@ -706,7 +678,10 @@ class AudioCppManagerTests(unittest.TestCase):
     def test_update_budgets_retained_model_when_receipt_is_missing_invalid_or_nonobject(self):
         model_id = "qwen3_tts_1_7b_base_q8_0"
         for receipt_case in ("missing", "malformed", "nonobject"):
-            with self.subTest(receipt_case=receipt_case), tempfile.TemporaryDirectory() as directory:
+            with (
+                self.subTest(receipt_case=receipt_case),
+                tempfile.TemporaryDirectory() as directory,
+            ):
                 application = create_application(directory)
                 definition, driver, inspection = _present_audio_cpp_inspection(
                     application.context,
@@ -838,9 +813,7 @@ class AudioCppManagerTests(unittest.TestCase):
                         "package_id": package.id,
                         "provenance": {
                             "digest_verified": True,
-                            "sha256": {
-                                filename: "0" * 64 for filename in package.files
-                            },
+                            "sha256": {filename: "0" * 64 for filename in package.files},
                         },
                     }
                 },
@@ -848,17 +821,11 @@ class AudioCppManagerTests(unittest.TestCase):
             plan = self._refresh_plan(application, inspection, model_id)
 
         downloads = [
-            confirmation
-            for confirmation in plan.confirmations
-            if confirmation.kind == "download"
+            confirmation for confirmation in plan.confirmations if confirmation.kind == "download"
         ]
         self.assertEqual(1, len(downloads))
         self.assertEqual("refresh-models:audio_cpp", downloads[0].key)
-        model = next(
-            item
-            for item in presentation_for("audio_cpp").models
-            if item.id == model_id
-        )
+        model = next(item for item in presentation_for("audio_cpp").models if item.id == model_id)
         size = _approximate_size(int(model.estimated_download_bytes or 0))
         self.assertIn(
             f"Download again 1 installed {definition.label} model whose files "
@@ -1020,24 +987,14 @@ class AudioCppManagerTests(unittest.TestCase):
                 self.assertTrue(cli.is_file())
                 if application.context.system.casefold() != "windows":
                     self.assertTrue(cli.stat().st_mode & 0o111)
-                config = json.loads(
-                    (target / "server.json").read_text(encoding="utf-8")
-                )
-                marker = MODEL_PACKAGES["qwen3_tts_1_7b_base_q8_0"].marker_path(
-                    target / "models"
-                )
-                provenance = json.loads(marker.read_text(encoding="utf-8"))[
-                    "provenance"
-                ]
+                config = json.loads((target / "server.json").read_text(encoding="utf-8"))
+                marker = MODEL_PACKAGES["qwen3_tts_1_7b_base_q8_0"].marker_path(target / "models")
+                provenance = json.loads(marker.read_text(encoding="utf-8"))["provenance"]
                 self.assertEqual("qwen3_tts_1_7b_base_q8_0", config["models"][0]["id"])
                 self.assertTrue(provenance["digest_verified"])
-                self.assertEqual(
-                    AUDIO_CPP_MODEL_REVISION, provenance["requested_revision"]
-                )
+                self.assertEqual(AUDIO_CPP_MODEL_REVISION, provenance["requested_revision"])
                 staged_spec = json.loads(
-                    (target / "model_specs" / "qwen3_tts.json").read_text(
-                        encoding="utf-8"
-                    )
+                    (target / "model_specs" / "qwen3_tts.json").read_text(encoding="utf-8")
                 )
                 self.assertEqual(
                     AUDIO_CPP_MODEL_REVISION,
@@ -1143,12 +1100,15 @@ class AudioCppManagerTests(unittest.TestCase):
             self.assertEqual([model.id], [entry["id"] for entry in config["models"]])
             self.assertEqual(
                 {
-                    "miotts.codec_model_path":
-                        "models/MioCodec-25Hz-44.1kHz-v2-GGUF/miocodec-25hz-44khz-v2-q8_0.gguf"
+                    "miotts.codec_model_path": "models/MioCodec-25Hz-44.1kHz-v2-GGUF/miocodec-25hz-44khz-v2-q8_0.gguf"
                 },
                 config["models"][0]["session_options"],
             )
-            self.assertTrue((target / config["models"][0]["session_options"]["miotts.codec_model_path"]).is_file())
+            self.assertTrue(
+                (
+                    target / config["models"][0]["session_options"]["miotts.codec_model_path"]
+                ).is_file()
+            )
             install = json.loads((target / "install.json").read_text(encoding="utf-8"))
             self.assertEqual(([model.id], [codec.id]), (install["models"], install["components"]))
             receipt = json.loads(codec.marker_path(target / "models").read_text(encoding="utf-8"))
@@ -1193,10 +1153,7 @@ class AudioCppManagerTests(unittest.TestCase):
                         {
                             "schema_version": 1,
                             "resolved_revision": "fixture-revision",
-                            "files": {
-                                filename: {"etag": "fixture"}
-                                for filename in package.files
-                            },
+                            "files": {filename: {"etag": "fixture"} for filename in package.files},
                         }
                     ),
                     encoding="utf-8",
@@ -1214,9 +1171,7 @@ class AudioCppManagerTests(unittest.TestCase):
                 prior_results={},
                 cancellation=CancellationToken(),
             )
-            expected_sha256 = MODEL_PACKAGES[
-                "qwen3_tts_1_7b_base_q8_0"
-            ].sha256[0]
+            expected_sha256 = MODEL_PACKAGES["qwen3_tts_1_7b_base_q8_0"].sha256[0]
             with (
                 mock.patch(
                     "pandrator_manager.operations.handlers.ArtifactDownloader.download",
@@ -1245,10 +1200,7 @@ class AudioCppManagerTests(unittest.TestCase):
 
             second_operation_id = "audio-cpp-second"
             second_target = (
-                application.context.layout.staging
-                / second_operation_id
-                / "audio_cpp"
-                / "source"
+                application.context.layout.staging / second_operation_id / "audio_cpp" / "source"
             )
             shutil.copytree(fresh["staged_path"], second_target)
             second_execution = OperationTaskContext(
@@ -1371,10 +1323,7 @@ class AudioCppManagerTests(unittest.TestCase):
                         {
                             "schema_version": 1,
                             "resolved_revision": "fixture-revision",
-                            "files": {
-                                filename: {"etag": "fixture"}
-                                for filename in package.files
-                            },
+                            "files": {filename: {"etag": "fixture"} for filename in package.files},
                         }
                     ),
                     encoding="utf-8",
@@ -1430,9 +1379,11 @@ class AudioCppManagerTests(unittest.TestCase):
             )
             config = json.loads((active / "server.json").read_text(encoding="utf-8"))
             self.assertEqual(package_ids, [item["id"] for item in config["models"]])
-            self.assertTrue(old_model.samefile(
-                MODEL_PACKAGES["qwen3_tts_1_7b_base_q8_0"].required_paths(active / "models")[0]
-            ))
+            self.assertTrue(
+                old_model.samefile(
+                    MODEL_PACKAGES["qwen3_tts_1_7b_base_q8_0"].required_paths(active / "models")[0]
+                )
+            )
             for package_id in package_ids:
                 for required in MODEL_PACKAGES[package_id].required_paths(active / "models"):
                     self.assertTrue(required.is_file())
@@ -1442,7 +1393,9 @@ class AudioCppManagerTests(unittest.TestCase):
             self.assertEqual(b"old-qwen-model", old_model.read_bytes())
 
             handler.rollback(execution, activate, repeated)
-            self.assertEqual(old_slot, active_component_path(application.context.layout, "audio_cpp"))
+            self.assertEqual(
+                old_slot, active_component_path(application.context.layout, "audio_cpp")
+            )
             self.assertEqual(old_config, json.loads((old_slot / "server.json").read_text()))
             self.assertEqual(b"old-qwen-model", old_model.read_bytes())
             self.assertFalse(Path(activated["active_path"]).exists())
@@ -1565,9 +1518,7 @@ class AudioCppManagerTests(unittest.TestCase):
             self.assertNotEqual(fake_launcher, executed_commands[0][0])
 
 
-def test_pandrator_is_installed_before_the_engines_that_need_its_python(
-    tmp_path, monkeypatch
-):
+def test_pandrator_is_installed_before_the_engines_that_need_its_python(tmp_path, monkeypatch):
     monkeypatch.setattr(host, "host_glibc_version", lambda *_args, **_kwargs: (2, 43))
     application = create_application(tmp_path / "workspace")
     wanted = {
@@ -1684,23 +1635,16 @@ class FirstSentenceTests(unittest.TestCase):
             self.assertEqual(result["status"], operation.recovery["speech_check"]["status"])
             self.assertEqual(result["status"], updates[-1]["status"])
             audio = (
-                application.context.layout.state
-                / "operations"
-                / "speech-op"
-                / "speech-check.wav"
+                application.context.layout.state / "operations" / "speech-op" / "speech-check.wav"
             )
             self.assertTrue(audio.is_file())
             self.assertTrue(audio.read_bytes().startswith(b"RIFF"))
-            request = json.loads(
-                (active / "speech-request.json").read_text(encoding="utf-8")
-            )
+            request = json.loads((active / "speech-request.json").read_text(encoding="utf-8"))
             self.assertEqual(model_id, request["model"])
             self.assertEqual("Aiden", request["voice"])
             self.assertEqual("Hello! This is your new voice.", request["input"])
             self.assertEqual("English", request["language"])
-            service = next(
-                item for item in supervisor.snapshot() if item.id == "tts.audio_cpp"
-            )
+            service = next(item for item in supervisor.snapshot() if item.id == "tts.audio_cpp")
             self.assertIsNone(service.process)
 
             secret = "s" * 43
@@ -1742,9 +1686,7 @@ class FirstSentenceTests(unittest.TestCase):
             self.assertIn("no voice for this model", result["reason"])
             self.assertIn("Open Pandrator", result["reason"])
             self.assertIsNone(result["audio_url"])
-            self.assertEqual(
-                "failed", operation.recovery["speech_check"]["status"]
-            )
+            self.assertEqual("failed", operation.recovery["speech_check"]["status"])
             self.assertFalse(
                 (
                     application.context.layout.state
@@ -1770,9 +1712,7 @@ class FirstSentenceTests(unittest.TestCase):
                 connection.execute(
                     "CREATE TABLE generation_runs(id TEXT, status TEXT, created_at REAL)"
                 )
-                connection.execute(
-                    "INSERT INTO generation_runs VALUES ('run', 'running', 1)"
-                )
+                connection.execute("INSERT INTO generation_runs VALUES ('run', 'running', 1)")
             supervisor = self._supervisor(application)
             supervisor.register(_standin_speech_spec(active, _free_port()))
             execution, task, operation, _updates = _speech_check_execution(
@@ -1797,9 +1737,7 @@ class FirstSentenceTests(unittest.TestCase):
                 application, supervisor, "slow-op", model_id
             )
             said: list[tuple[float | None, str | None]] = []
-            execution.report_progress = lambda fraction, detail: said.append(
-                (fraction, detail)
-            )
+            execution.report_progress = lambda fraction, detail: said.append((fraction, detail))
             with (
                 mock.patch(
                     "pandrator_manager.operations.service_tasks.SPEECH_CHECK_LIMIT_SECONDS",
@@ -1822,8 +1760,7 @@ class FirstSentenceTests(unittest.TestCase):
             self.assertIn(
                 (
                     None,
-                    "Trying your new voice. A large model can take a few "
-                    "minutes the first time",
+                    "Trying your new voice. A large model can take a few minutes the first time",
                 ),
                 said,
             )
@@ -1864,9 +1801,7 @@ class FirstSentenceTests(unittest.TestCase):
             self.assertIn("stopped", result["reason"])
             self.assertTrue(result["keep_installation"])
             self.assertEqual("skipped", operation.recovery["speech_check"]["status"])
-            service = next(
-                item for item in supervisor.snapshot() if item.id == "tts.audio_cpp"
-            )
+            service = next(item for item in supervisor.snapshot() if item.id == "tts.audio_cpp")
             self.assertIsNone(service.process)
 
     def _stage_audio_cpp(self, *, compute: ComputeVariant, devices: dict):
@@ -1894,12 +1829,8 @@ class FirstSentenceTests(unittest.TestCase):
                     return_value=[],
                 ),
             ):
-                inspection = driver.inspect(
-                    application.context, definition, desired
-                )
-                tasks = driver.plan_install(
-                    application.context, definition, desired, inspection
-                )
+                inspection = driver.inspect(application.context, definition, desired)
+                tasks = driver.plan_install(application.context, definition, desired, inspection)
             stage = next(task for task in tasks if task.kind == "stage_audio_cpp")
             archive = root / "audio-cpp-runtime.zip"
             _write_audio_cpp_archive(archive, application.context.system, [model_id])
@@ -1946,12 +1877,8 @@ class FirstSentenceTests(unittest.TestCase):
                 target = Path(result["staged_path"])
                 return (
                     result,
-                    json.loads(
-                        (target / "server.json").read_text(encoding="utf-8")
-                    ),
-                    json.loads(
-                        (target / "install.json").read_text(encoding="utf-8")
-                    ),
+                    json.loads((target / "server.json").read_text(encoding="utf-8")),
+                    json.loads((target / "install.json").read_text(encoding="utf-8")),
                 )
 
     def test_a_backend_without_a_device_falls_back_to_the_processor(self):
@@ -1977,7 +1904,6 @@ class FirstSentenceTests(unittest.TestCase):
                     "devices": [{"backend": "cpu", "index": 0}],
                 },
             )
-
 
 
 class ManagerPlanSizeFormattingTests(unittest.TestCase):

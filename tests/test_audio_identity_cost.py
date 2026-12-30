@@ -53,35 +53,32 @@ from pandrator.logic import (
     tts_language_preflight,
     tts_service_catalogue,
 )
-from pandrator.web import (
-    generation_audio_identity,
-    generation_controls,
-    generation_performance_snapshot,
-    generation_rendering,
-    performance_entries,
-    performance_plans,
-    plan_blocks,
-    speech_inputs,
-)
-from pandrator.web import generation_cast_runtime as cast_runtime
-from pandrator.web import models as m
 from pandrator.web.access.contracts import AccessDenied
 from pandrator.web.accounts.execution_actor import execution_actor_scope
-from pandrator.web.generation_audio_identity import (
+from pandrator.web.cast import generation_cast_runtime as cast_runtime
+from pandrator.web.cast import generation_controls, generation_rendering, plan_blocks, speech_inputs
+from pandrator.web.db import models as m
+from pandrator.web.plans import (
+    generation_audio_identity,
+    generation_performance_snapshot,
+    performance_entries,
+    performance_plans,
+)
+from pandrator.web.plans.generation_audio_identity import (
     IDENTITY_KEY,
     AudioIdentityContext,
     plan_audio_identities,
 )
-from pandrator.web.generation_performance_snapshot import (
+from pandrator.web.plans.generation_performance_snapshot import (
     freeze_generation_performance_snapshot,
     frozen_semantic_contexts,
     performance_runtime_settings,
     segment_performance_settings,
 )
-from pandrator.web.performance_validity import REVIEW_MESSAGE
+from pandrator.web.plans.performance_validity import REVIEW_MESSAGE
+from pandrator.web.plans.speech_plan_workspace import freeze_speech_snapshot
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
-from pandrator.web.settings_policy import stable_hash
-from pandrator.web.speech_plan_workspace import freeze_speech_snapshot
+from pandrator.web.settings.settings_policy import stable_hash
 from tests.test_cast_retention_integration import cast_project as cast_project  # noqa: F401
 from tests.test_evidence_access_routes import body, headers
 from tests.test_project_tts_retention import case as case  # noqa: F401
@@ -123,7 +120,10 @@ class Plan:
 
     def run(self, session, segment_ids=None):
         return plan_audio_identities(
-            session, self.revision_id, self.snapshot, segment_ids=segment_ids,
+            session,
+            self.revision_id,
+            self.snapshot,
+            segment_ids=segment_ids,
         )
 
 
@@ -133,21 +133,30 @@ def varied_plan(cast_project):  # noqa: F811
     p, r = c.p, c.r
     # A character the plan can name but the cast never assigns a voice to.
     controls = body(p.r.f.users.alice.get(f"/api/v1/sessions/{p.source['id']}/generation-controls"))
-    body(p.r.f.users.alice.put(
-        f"/api/v1/sessions/{p.source['id']}/generation-controls",
-        json={"expected_revision": controls["revision"], "characters": [
-            {"id": "fred", "display_name": "Fred"}, {"id": "wilma", "display_name": "Wilma"},
-            {"id": "zed", "display_name": "Zed"},
-        ]},
-        headers=headers(p.r.f.users.ah, "uncast-character"),
-    ))
+    body(
+        p.r.f.users.alice.put(
+            f"/api/v1/sessions/{p.source['id']}/generation-controls",
+            json={
+                "expected_revision": controls["revision"],
+                "characters": [
+                    {"id": "fred", "display_name": "Fred"},
+                    {"id": "wilma", "display_name": "Wilma"},
+                    {"id": "zed", "display_name": "Zed"},
+                ],
+            },
+            headers=headers(p.r.f.users.ah, "uncast-character"),
+        )
+    )
     texts = [_segment_text(kind, index) for index, kind in enumerate(KINDS)]
     segments = [
         {"text": text, **({"language": "de"} if kind == "german" else {})}
         for text, kind in zip(texts, KINDS, strict=True)
     ]
     plan = r.f.services.generation.create_plan(
-        p.source["id"], source_revision_id=None, settings={}, segments=segments,
+        p.source["id"],
+        source_revision_id=None,
+        settings={},
+        segments=segments,
     )
     ids = [row["id"] for row in r.f.services.generation.list_segments(p.source["id"])["items"]]
     assert len(ids) == len(KINDS)
@@ -160,7 +169,8 @@ def varied_plan(cast_project):  # noqa: F811
     actor, _token = api_actor(r.f.case, r.f.users.alice_id, r.f.users.workspace_id)
     with execution_actor_scope(actor), r.f.case.database.immediate_session() as session:
         snapshot, _digest = r.f.services.workspace_settings.resolve_in_session(
-            session, p.source["id"],
+            session,
+            p.source["id"],
         )
         freeze_speech_snapshot(session, plan["active_revision_id"], snapshot)
     return Plan(c, plan["active_revision_id"], ids, snapshot), actor
@@ -212,7 +222,9 @@ def directed_plan(varied_plan, request):
     plan, actor = varied_plan
     _settings_patch(plan, "audio", {"voice_change_silence_ms": 300})
     _settings_patch(
-        plan, "tts", {"performance_enabled": True, "tts_context_mode": request.param},
+        plan,
+        "tts",
+        {"performance_enabled": True, "tts_context_mode": request.param},
     )
     _adopt_performance_plan(plan)
     return plan, actor
@@ -224,7 +236,9 @@ def _review_block(plan: Plan, index: int) -> str:
     with plan.c.r.f.case.database.immediate_session() as session:
         revision = plan_blocks.block_by_id(session, segment_id).revision
     edited = plan.c.r.f.services.generation.update_segment(
-        segment_id, revision, {"node_kind": "heading"},
+        segment_id,
+        revision,
+        {"node_kind": "heading"},
     )
     assert edited["id"] == segment_id
     return segment_id
@@ -253,7 +267,15 @@ def _uncached(*args, **kwargs):
 
 
 def _without_proof_memo(
-    session, session_id, binding, settings, resolved, *args, _proofs=None, _registry=None, **kwargs,
+    session,
+    session_id,
+    binding,
+    settings,
+    resolved,
+    *args,
+    _proofs=None,
+    _registry=None,
+    **kwargs,
 ):
     """The retained-pin validator as it behaved before proofs were remembered
     and before a pass shared one provider registry across its checks."""
@@ -307,27 +329,37 @@ def _copy_record_by_deepcopy(record, memo=None):
 
 def _reference_patches(stack: ExitStack) -> None:
     stack.enter_context(patch.object(cast_runtime, "dict", _CopyingDict, create=True))
-    stack.enter_context(
-        patch.object(speech_performance, "copy_record", _copy_record_by_deepcopy)
-    )
+    stack.enter_context(patch.object(speech_performance, "copy_record", _copy_record_by_deepcopy))
     stack.enter_context(
         patch.object(generation_audio_identity, "copy_record", _copy_record_by_deepcopy)
     )
     stack.enter_context(patch.object(cast_runtime, "resolve_capabilities", _uncached))
-    stack.enter_context(patch.object(
-        tts_language_preflight, "resolve_tts_language_support", _language_support_without_memo,
-    ))
-    stack.enter_context(patch.object(
-        generation_rendering, "build_render_parts", _build_render_parts_copying_controls,
-    ))
+    stack.enter_context(
+        patch.object(
+            tts_language_preflight,
+            "resolve_tts_language_support",
+            _language_support_without_memo,
+        )
+    )
+    stack.enter_context(
+        patch.object(
+            generation_rendering,
+            "build_render_parts",
+            _build_render_parts_copying_controls,
+        )
+    )
     stack.enter_context(
         patch.object(cast_runtime, "validate_retained_cast_resolution", _without_proof_memo)
     )
     # The reference models a process whose catalogue memo does not serve a
     # second read, so its builds are the pre-memo ones.
-    stack.enter_context(patch.object(
-        tts_service_catalogue, "_service_catalogue_memo", ForgetfulCatalogueMemo(),
-    ))
+    stack.enter_context(
+        patch.object(
+            tts_service_catalogue,
+            "_service_catalogue_memo",
+            ForgetfulCatalogueMemo(),
+        )
+    )
 
 
 class ForgetfulCatalogueMemo(dict):
@@ -412,7 +444,9 @@ def reference_pass(plan: Plan, actor, session_factory, *, one_at_a_time=True):
         for segment_id in plan.ids:
             segment = plan_blocks.block_by_id(session, segment_id)
             context = AudioIdentityContext(
-                session, plan.snapshot, _live_cast_material=False,
+                session,
+                plan.snapshot,
+                _live_cast_material=False,
             )
             result[segment_id] = context.for_segment(segment)
     return result
@@ -427,8 +461,7 @@ def measured_pass(plan: Plan, actor, session_factory, segment_ids=None):
     engine = plan.c.r.f.case.database.engine
     event.listen(engine, "before_cursor_execute", record)
     try:
-        with execution_actor_scope(actor), _count_builds() as build, \
-                session_factory() as session:
+        with execution_actor_scope(actor), _count_builds() as build, session_factory() as session:
             identities = plan.run(session, segment_ids)
     finally:
         event.remove(engine, "before_cursor_execute", record)
@@ -477,9 +510,13 @@ def measured_listing(plan: Plan, **kwargs: Any) -> Listing:
     event.listen(engine, "before_cursor_execute", record)
     try:
         with ExitStack() as stack:
-            parts = stack.enter_context(patch.object(
-                generation_rendering, "build_render_parts", wraps=_build_render_parts,
-            ))
+            parts = stack.enter_context(
+                patch.object(
+                    generation_rendering,
+                    "build_render_parts",
+                    wraps=_build_render_parts,
+                )
+            )
             stack.enter_context(patch.object(cast_runtime, "freeze_cast_snapshot", counting_freeze))
             stack.enter_context(
                 patch.object(AudioIdentityContext, "for_segment", counting_for_segment)
@@ -528,7 +565,10 @@ def test_identity_pass_cost_stays_bounded(varied_plan):
     plan, actor = varied_plan
     _identities, builds, full = measured_pass(plan, actor, _factory(plan))
     _identities, _builds, half = measured_pass(
-        plan, actor, _factory(plan), segment_ids=plan.ids[:6],
+        plan,
+        actor,
+        _factory(plan),
+        segment_ids=plan.ids[:6],
     )
     # The catalogue is built once per distinct settings input, never per span.
     assert builds <= 2, builds
@@ -550,7 +590,8 @@ def test_deleted_pin_fails_identically_for_every_user_of_it(varied_plan):
     # their identity.
     assert identities == whole
     users = [
-        segment_id for segment_id, kind in zip(plan.ids, KINDS, strict=True)
+        segment_id
+        for segment_id, kind in zip(plan.ids, KINDS, strict=True)
         if kind in {"fred", "both", "german"}
     ]
     assert len(users) == 6
@@ -568,7 +609,8 @@ def _live_snapshot(plan: Plan, actor) -> dict[str, Any]:
     """The unfrozen settings a listing resolves, so identity passes freeze the cast."""
     with execution_actor_scope(actor):
         snapshot, _digest = plan.c.r.f.services.workspace_settings.resolve(
-            plan.c.p.source["id"], sections=["tts", "audio"],
+            plan.c.p.source["id"],
+            sections=["tts", "audio"],
         )
     assert "generation_control_snapshot" not in snapshot
     return snapshot
@@ -664,13 +706,9 @@ def _count_plan_reads():
             ("unit_map", reads.unit_maps),
             ("annotations", reads.annotations),
         ):
-            stack.enter_context(
-                patch.object(performance_entries, name, recorder(name, calls))
-            )
+            stack.enter_context(patch.object(performance_entries, name, recorder(name, calls)))
         stack.enter_context(
-            patch.object(
-                generation_performance_snapshot, "semantic_context_units", contexts
-            )
+            patch.object(generation_performance_snapshot, "semantic_context_units", contexts)
         )
         yield reads
 
@@ -710,18 +748,27 @@ def _add_matching_takes(plan: Plan, actor) -> None:
         ownership = resolve_artifact_ownership(session, session_id=sid)
         for segment_id in plan.ids:
             artifact = m.Artifact(
-                session_id=sid, workspace_id=ownership.workspace_id,
-                project_id=ownership.project_id, kind="audio", role="generation_take",
-                relative_path=f"test/{segment_id}.wav", content_hash="a" * 64,
+                session_id=sid,
+                workspace_id=ownership.workspace_id,
+                project_id=ownership.project_id,
+                kind="audio",
+                role="generation_take",
+                relative_path=f"test/{segment_id}.wav",
+                content_hash="a" * 64,
                 metadata_json={IDENTITY_KEY: identities[segment_id]},
             )
             session.add(artifact)
             session.flush()
             plan_blocks.block_by_id(session, segment_id).status = "completed"
-            session.add(m.AudioTake(
-                generation_segment_id=segment_id, artifact_id=artifact.id,
-                status="completed", is_active=True, duration_ms=100,
-            ))
+            session.add(
+                m.AudioTake(
+                    generation_segment_id=segment_id,
+                    artifact_id=artifact.id,
+                    status="completed",
+                    is_active=True,
+                    duration_ms=100,
+                )
+            )
 
 
 def _counted_stale_only_start(plan: Plan, actor) -> tuple[dict[str, Any], int]:
@@ -734,8 +781,10 @@ def _counted_stale_only_start(plan: Plan, actor) -> tuple[dict[str, Any], int]:
         return real_for_segment(self, segment)
 
     service = plan.c.r.f.services.generation
-    with patch.object(AudioIdentityContext, "for_segment", counting_for_segment), \
-            execution_actor_scope(actor):
+    with (
+        patch.object(AudioIdentityContext, "for_segment", counting_for_segment),
+        execution_actor_scope(actor),
+    ):
         prepared = service.prepare_start(plan.c.p.source["id"], stale_only=True)
     service.cleanup_prepared_start(prepared)
     return prepared, calls[0]
@@ -770,7 +819,7 @@ def test_scoped_identities_equal_the_whole_plan_identities(directed_plan):
     assert "scope" not in whole_pinned["generation_control_snapshot"]
     assert "targets" not in whole_pinned["semantic_context_snapshot"]
     pages = [[segment_id] for segment_id in plan.ids]
-    pages += [plan.ids[start:start + 6] for start in range(6)]
+    pages += [plan.ids[start : start + 6] for start in range(6)]
     for page in pages:
         scoped, context = _context_identities(plan, actor, page, scope=page)
         assert scoped == {segment_id: whole[segment_id] for segment_id in page}
@@ -786,7 +835,7 @@ def test_scoped_identities_equal_the_whole_plan_identities(directed_plan):
         assert pinned["semantic_context_snapshot"]["targets"] == sorted(page)
         units = {unit["id"] for unit in pinned["semantic_context_snapshot"]["units"]}
         assert units <= set(
-            plan.ids[max(0, plan.ids.index(page[0]) - 2):plan.ids.index(page[-1]) + 2]
+            plan.ids[max(0, plan.ids.index(page[0]) - 2) : plan.ids.index(page[-1]) + 2]
         )
 
 
@@ -849,8 +898,11 @@ def test_default_and_compact_listings_equal_the_whole_plan_listing(directed_plan
     _add_matching_takes(plan, actor)
     service = plan.c.r.f.services.generation
     sid = plan.c.p.source["id"]
-    pages = [*((index, 1) for index in range(len(KINDS))), (0, 50),
-             *((index, 6) for index in range(6))]
+    pages = [
+        *((index, 1) for index in range(len(KINDS))),
+        (0, 50),
+        *((index, 6) for index in range(6)),
+    ]
     for cursor, limit in pages:
         with _frozen_scopes() as freezes:
             listing = service.list_segments(sid, cursor=cursor, limit=limit, view=view)
@@ -874,7 +926,8 @@ def test_a_page_whose_plan_no_longer_fits_equals_the_whole_plan(directed_edited_
     assert whole[reviewed]["performance_error"] == REVIEW_MESSAGE
     assert all(
         "performance_error" not in value
-        for segment_id, value in whole.items() if segment_id != reviewed
+        for segment_id, value in whole.items()
+        if segment_id != reviewed
     ), whole
     pages = [[reviewed], plan.ids[2:5], plan.ids, plan.ids[5:]]
     for page in pages:
@@ -885,9 +938,7 @@ def test_a_page_whose_plan_no_longer_fits_equals_the_whole_plan(directed_edited_
         # Only the page's own blocks are judged and frozen, so the review list
         # holds the page's review blocks and no other.
         assert performance["scope"] == sorted(page)
-        assert set(performance.get("review_segment_ids") or []) == (
-            {reviewed} & set(page)
-        )
+        assert set(performance.get("review_segment_ids") or []) == ({reviewed} & set(page))
         assert set(performance["annotations"]) <= set(page)
         assert pinned["semantic_context_snapshot"]["targets"] == sorted(page)
 
@@ -898,19 +949,28 @@ def test_a_scoped_snapshot_refuses_a_block_outside_its_scope(directed_plan):
         snapshot = copy.deepcopy(_live_snapshot(plan, actor))
         scoped = copy.deepcopy(snapshot)
         freeze_generation_performance_snapshot(
-            session, plan.revision_id, scoped, _freeze_segment_ids=plan.ids[:2],
+            session,
+            plan.revision_id,
+            scoped,
+            _freeze_segment_ids=plan.ids[:2],
         )
         # Performance entries are not at issue here: a block outside a scoped
         # snapshot already has no entry, and the context window is what this
         # test asks about.
         settings = {**performance_runtime_settings(scoped), "performance_enabled": False}
         assert "_semantic_context" in segment_performance_settings(
-            settings, scoped, plan.ids[0], "Line 0 here.",
+            settings,
+            scoped,
+            plan.ids[0],
+            "Line 0 here.",
             contexts=frozen_semantic_contexts(scoped),
         )
         with pytest.raises(RuntimeError, match="outside the frozen scope"):
             segment_performance_settings(
-                settings, scoped, plan.ids[2], "Line 2 here.",
+                settings,
+                scoped,
+                plan.ids[2],
+                "Line 2 here.",
                 contexts=frozen_semantic_contexts(scoped),
             )
         # The same block has its window in a whole-revision snapshot.
@@ -918,7 +978,10 @@ def test_a_scoped_snapshot_refuses_a_block_outside_its_scope(directed_plan):
         freeze_generation_performance_snapshot(session, plan.revision_id, whole)
         for segment_id in plan.ids:
             assert "_semantic_context" in segment_performance_settings(
-                settings, whole, segment_id, "Line here.",
+                settings,
+                whole,
+                segment_id,
+                "Line here.",
                 contexts=frozen_semantic_contexts(whole),
             ), segment_id
 
@@ -943,9 +1006,7 @@ def test_a_page_reads_only_its_own_blocks(directed_plan, edited):
         assert reads.unit_maps
     assert reads.contexts, reads.contexts
     assert all(call.get("around") is not None for call in reads.contexts), reads.contexts
-    assert all(
-        set(map(str, call["around"])) <= allowed for call in reads.contexts
-    ), reads.contexts
+    assert all(set(map(str, call["around"])) <= allowed for call in reads.contexts), reads.contexts
 
 
 def test_a_page_without_a_reuse_field_runs_no_identity_pass(varied_plan):
@@ -976,7 +1037,9 @@ def test_a_page_without_a_reuse_field_runs_no_identity_pass(varied_plan):
 def test_an_empty_page_builds_no_identity_context(varied_plan):
     plan, _actor = varied_plan
     with patch.object(
-        generation_audio_identity, "AudioIdentityContext", wraps=AudioIdentityContext,
+        generation_audio_identity,
+        "AudioIdentityContext",
+        wraps=AudioIdentityContext,
     ) as context:
         listing = measured_listing(plan, cursor=len(KINDS), limit=5)
         assert listing.payload["items"] == []
@@ -1087,25 +1150,39 @@ def test_a_failure_after_a_past_runs_freeze_stays_with_its_own_rows(varied_plan)
     assert all("performance_error" not in value for value in identities.values()), identities
     with plan.c.r.f.case.database.immediate_session() as session:
         ownership = resolve_artifact_ownership(session, session_id=sid)
-        run = m.GenerationRun(session_id=sid, plan_revision_id=plan.revision_id,
-            sequence_number=1, status="completed", settings_snapshot_json=copy.deepcopy(plan.snapshot))
+        run = m.GenerationRun(
+            session_id=sid,
+            plan_revision_id=plan.revision_id,
+            sequence_number=1,
+            status="completed",
+            settings_snapshot_json=copy.deepcopy(plan.snapshot),
+        )
         session.add(run)
         session.flush()
         for segment_id in plan.ids:
             artifact = m.Artifact(
-                session_id=sid, workspace_id=ownership.workspace_id,
-                project_id=ownership.project_id, kind="audio", role="generation_take",
-                relative_path=f"test/{segment_id}.wav", content_hash="a" * 64,
+                session_id=sid,
+                workspace_id=ownership.workspace_id,
+                project_id=ownership.project_id,
+                kind="audio",
+                role="generation_take",
+                relative_path=f"test/{segment_id}.wav",
+                content_hash="a" * 64,
                 metadata_json={IDENTITY_KEY: identities[segment_id]},
             )
             session.add(artifact)
             session.flush()
             plan_blocks.block_by_id(session, segment_id).status = "completed"
-            session.add(m.AudioTake(
-                generation_segment_id=segment_id, artifact_id=artifact.id,
-                status="completed", is_active=True, duration_ms=100,
-                generation_run_id=run.id,
-            ))
+            session.add(
+                m.AudioTake(
+                    generation_segment_id=segment_id,
+                    artifact_id=artifact.id,
+                    status="completed",
+                    is_active=True,
+                    duration_ms=100,
+                    generation_run_id=run.id,
+                )
+            )
         session.flush()
         run_id = run.id
     service = plan.c.r.f.services.generation
@@ -1121,9 +1198,14 @@ def test_a_failure_after_a_past_runs_freeze_stays_with_its_own_rows(varied_plan)
     assert after == expected, list(zip(KINDS, after, strict=True))
     # Each row answers the same on a page of its own.
     for cursor, reason in enumerate(expected):
-        assert _reasons(service.list_segments(
-            sid, generation_run_id=run_id, cursor=cursor, limit=1,
-        )) == [reason], (cursor, KINDS[cursor])
+        assert _reasons(
+            service.list_segments(
+                sid,
+                generation_run_id=run_id,
+                cursor=cursor,
+                limit=1,
+            )
+        ) == [reason], (cursor, KINDS[cursor])
 
 
 FRED_SLOT = 'cast:["characters","fred"]'
@@ -1132,7 +1214,11 @@ FRED_SLOT = 'cast:["characters","fred"]'
 def _fred_resolution(plan: Plan, session):
     settings = performance_runtime_settings(plan.snapshot)
     resolved = cast_runtime.resolve_project_cast_binding(
-        session, plan.c.p.source["id"], plan.c.binding, settings, FRED_SLOT,
+        session,
+        plan.c.p.source["id"],
+        plan.c.binding,
+        settings,
+        FRED_SLOT,
     )
     assert resolved is not None
     return settings, resolved
@@ -1145,18 +1231,33 @@ def test_proof_memo_skips_only_repeated_successful_proofs(varied_plan):
         settings, resolved = _fred_resolution(plan, session)
         proofs: set = set()
         first = cast_runtime.validate_retained_cast_resolution(
-            session, sid, plan.c.binding, settings, resolved, {}, _proofs=proofs,
+            session,
+            sid,
+            plan.c.binding,
+            settings,
+            resolved,
+            {},
+            _proofs=proofs,
         )
         assert {key[0] for key in proofs} == {"access", "input"}
-        with patch(
-            "pandrator.web.speech_inputs.check_speech_input",
-            side_effect=AssertionError("a proven pin was checked again"),
-        ), patch(
-            "pandrator.web.access.current_session_policy.require_current_session_access",
-            side_effect=AssertionError("a proven session was checked again"),
+        with (
+            patch(
+                "pandrator.web.cast.speech_inputs.check_speech_input",
+                side_effect=AssertionError("a proven pin was checked again"),
+            ),
+            patch(
+                "pandrator.web.access.current_session_policy.require_current_session_access",
+                side_effect=AssertionError("a proven session was checked again"),
+            ),
         ):
             again = cast_runtime.validate_retained_cast_resolution(
-                session, sid, plan.c.binding, settings, resolved, {}, _proofs=proofs,
+                session,
+                sid,
+                plan.c.binding,
+                settings,
+                resolved,
+                {},
+                _proofs=proofs,
             )
         assert again == first
 
@@ -1168,13 +1269,25 @@ def test_proof_memo_never_hides_a_settings_mismatch(varied_plan):
         settings, resolved = _fred_resolution(plan, session)
         proofs: set = set()
         cast_runtime.validate_retained_cast_resolution(
-            session, sid, plan.c.binding, settings, resolved, {}, _proofs=proofs,
+            session,
+            sid,
+            plan.c.binding,
+            settings,
+            resolved,
+            {},
+            _proofs=proofs,
         )
         other = {**settings, "model": "another-model", "xtts_model": "another-model"}
         for memo in (None, proofs):
             with pytest.raises(ValueError, match="incompatible"):
                 cast_runtime.validate_retained_cast_resolution(
-                    session, sid, plan.c.binding, other, resolved, {}, _proofs=memo,
+                    session,
+                    sid,
+                    plan.c.binding,
+                    other,
+                    resolved,
+                    {},
+                    _proofs=memo,
                 )
 
 
@@ -1191,7 +1304,13 @@ def test_failed_access_and_pin_proofs_are_not_remembered(varied_plan):
             for _attempt in range(2):
                 with pytest.raises(AccessDenied):
                     cast_runtime.validate_retained_cast_resolution(
-                        session, sid, plan.c.binding, settings, resolved, {}, _proofs=proofs,
+                        session,
+                        sid,
+                        plan.c.binding,
+                        settings,
+                        resolved,
+                        {},
+                        _proofs=proofs,
                     )
         assert access.call_count == 2 and proofs == set()
         session.get_one(m.Artifact, plan.c.fred.pin["artifact_id"]).state = "deleted"
@@ -1200,7 +1319,13 @@ def test_failed_access_and_pin_proofs_are_not_remembered(varied_plan):
         for _attempt in range(2):
             with pytest.raises(ValueError) as raised:
                 cast_runtime.validate_retained_cast_resolution(
-                    session, sid, plan.c.binding, settings, resolved, {}, _proofs=proofs,
+                    session,
+                    sid,
+                    plan.c.binding,
+                    settings,
+                    resolved,
+                    {},
+                    _proofs=proofs,
                 )
             errors.append(str(raised.value))
         assert errors[0] == errors[1]
@@ -1208,7 +1333,12 @@ def test_failed_access_and_pin_proofs_are_not_remembered(varied_plan):
 
 
 def _freeze_fresh(
-    plan: Plan, actor, *, reference: bool, carried=None, work_out: list[Work] | None = None,
+    plan: Plan,
+    actor,
+    *,
+    reference: bool,
+    carried=None,
+    work_out: list[Work] | None = None,
 ):
     """Freeze the revision once from a fresh snapshot; return it, its builds and pin proofs.
 
@@ -1221,20 +1351,26 @@ def _freeze_fresh(
         stack.enter_context(execution_actor_scope(actor))
         session = stack.enter_context(r.f.case.database.immediate_session())
         snapshot, _digest = r.f.services.workspace_settings.resolve_in_session(
-            session, plan.c.p.source["id"],
+            session,
+            plan.c.p.source["id"],
         )
         build = stack.enter_context(_count_builds())
-        proof = stack.enter_context(patch(
-            "pandrator.web.speech_inputs.check_speech_input",
-            wraps=speech_inputs.check_speech_input,
-        ))
+        proof = stack.enter_context(
+            patch(
+                "pandrator.web.cast.speech_inputs.check_speech_input",
+                wraps=speech_inputs.check_speech_input,
+            )
+        )
         if reference:
             _reference_patches(stack)
         work = stack.enter_context(_count_work())
         if work_out is not None:
             work_out.append(work)
         freeze_speech_snapshot(
-            session, plan.revision_id, snapshot, _carried_cast_snapshot=carried,
+            session,
+            plan.revision_id,
+            snapshot,
+            _carried_cast_snapshot=carried,
         )
     return snapshot, build.call_count, proof.call_count
 
@@ -1244,7 +1380,10 @@ def test_cast_freeze_matches_the_uncached_reference(varied_plan, carry):
     plan, actor = varied_plan
     carried = plan.snapshot["generation_control_snapshot"] if carry else None
     reference, reference_builds, reference_proofs = _freeze_fresh(
-        plan, actor, reference=True, carried=carried,
+        plan,
+        actor,
+        reference=True,
+        carried=carried,
     )
     frozen, builds, proofs = _freeze_fresh(plan, actor, reference=False, carried=carried)
     # The freeze writes no timestamp or generated id into the snapshot, so every
@@ -1274,7 +1413,9 @@ def _with_segment_voices(plan: Plan) -> dict[str, Any]:
         resolutions = entry.get("resolved_bindings", frozen["resolved_bindings"])
         fred = resolutions.get(fred_key) or frozen["resolved_bindings"][fred_key]
         slot = cast_runtime.cast_resolution_key(
-            plan.c.binding, f"segment:{segment_id}", schema_version=2,
+            plan.c.binding,
+            f"segment:{segment_id}",
+            schema_version=2,
         )
         resolutions[slot] = deepcopy(fred)
         entry["voice_binding"] = dict(plan.c.binding)
@@ -1294,7 +1435,7 @@ def test_segment_voices_build_the_catalogue_once_per_pass(varied_plan):
 def test_voice_change_pauses_build_the_catalogue_once(varied_plan):
     from copy import deepcopy
 
-    from pandrator.web.speech_boundaries import freeze_boundaries
+    from pandrator.web.plans.speech_boundaries import freeze_boundaries
 
     plan, actor = varied_plan
     snapshot = deepcopy(plan.snapshot)
@@ -1307,9 +1448,7 @@ def test_voice_change_pauses_build_the_catalogue_once(varied_plan):
         with _count_builds() as build:
             freeze_boundaries(session, plan.revision_id, snapshot)
     assert snapshot["speech_boundaries"] == reference["speech_boundaries"]
-    assert any(
-        entry["silence_after_ms"] >= 250 for entry in snapshot["speech_boundaries"].values()
-    )
+    assert any(entry["silence_after_ms"] >= 250 for entry in snapshot["speech_boundaries"].values())
     assert build.call_count <= 1, build.call_count
 
 
@@ -1326,15 +1465,25 @@ def test_proof_memo_consults_a_pending_proof_once_per_revision(varied_plan):
         settings, resolved = _fred_resolution(plan, session)
         proofs: set = set()
         with patch(
-            "pandrator.web.speech_inputs.check_speech_input",
+            "pandrator.web.cast.speech_inputs.check_speech_input",
             wraps=speech_inputs.check_speech_input,
         ) as graph:
             for revision_id in (
-                "proven-revision", "proven-revision", "other-revision", "other-revision",
+                "proven-revision",
+                "proven-revision",
+                "other-revision",
+                "other-revision",
             ):
                 cast_runtime.validate_retained_cast_resolution(
-                    session, sid, plan.c.binding, settings, resolved, {},
-                    _pending_proof=pending, _pending_revision_id=revision_id, _proofs=proofs,
+                    session,
+                    sid,
+                    plan.c.binding,
+                    settings,
+                    resolved,
+                    {},
+                    _pending_proof=pending,
+                    _pending_revision_id=revision_id,
+                    _proofs=proofs,
                 )
     # A hit skips the pending proof, another revision is proven on its own, and
     # a pending proof that declines falls through to the graph check once.
@@ -1414,7 +1563,9 @@ def _unshared(stack: ExitStack) -> None:
         kwargs["_parsed_markup"] = None
         return _build_render_parts(*args, **kwargs)
 
-    stack.enter_context(patch.object(generation_rendering, "build_render_parts", build_render_parts))
+    stack.enter_context(
+        patch.object(generation_rendering, "build_render_parts", build_render_parts)
+    )
     stack.enter_context(
         patch.object(cast_runtime, "validate_retained_cast_resolution", _without_proof_memo)
     )
@@ -1422,7 +1573,8 @@ def _unshared(stack: ExitStack) -> None:
 
 @pytest.mark.parametrize("scoped", [False, True])
 def test_a_context_freeze_shares_its_parse_and_registry_without_changing_identities(
-    varied_plan, scoped,
+    varied_plan,
+    scoped,
 ):
     plan, actor = varied_plan
     ids = plan.ids[2:8] if scoped else plan.ids
@@ -1460,19 +1612,28 @@ def test_revision_detail_reuses_takes_stamped_by_the_unshared_pass(varied_plan):
         ownership = resolve_artifact_ownership(session, session_id=sid)
         for segment_id in plan.ids:
             artifact = m.Artifact(
-                session_id=sid, workspace_id=ownership.workspace_id,
-                project_id=ownership.project_id, kind="audio", role="generation_take",
-                relative_path=f"test/{segment_id}.wav", content_hash="a" * 64,
+                session_id=sid,
+                workspace_id=ownership.workspace_id,
+                project_id=ownership.project_id,
+                kind="audio",
+                role="generation_take",
+                relative_path=f"test/{segment_id}.wav",
+                content_hash="a" * 64,
                 metadata_json={IDENTITY_KEY: stamped[segment_id]},
             )
             session.add(artifact)
             session.flush()
             plan_blocks.block_by_id(session, segment_id).status = "completed"
-            session.add(m.AudioTake(
-                generation_segment_id=segment_id, artifact_id=artifact.id,
-                status="completed", is_active=True, duration_ms=100,
-            ))
-    from pandrator.web.generation_review import revision_detail
+            session.add(
+                m.AudioTake(
+                    generation_segment_id=segment_id,
+                    artifact_id=artifact.id,
+                    status="completed",
+                    is_active=True,
+                    duration_ms=100,
+                )
+            )
+    from pandrator.web.generation.generation_review import revision_detail
 
     with execution_actor_scope(actor), _count_shared_work() as work:
         detail = revision_detail(plan.c.r.f.case.database, sid, plan.revision_id)["revision"]
@@ -1484,7 +1645,7 @@ def test_revision_detail_reuses_takes_stamped_by_the_unshared_pass(varied_plan):
 def test_freezing_neither_mutates_the_controls_nor_changes_the_snapshot(varied_plan):
     from copy import deepcopy
 
-    from pandrator.web.generation_controls import get_generation_controls
+    from pandrator.web.cast.generation_controls import get_generation_controls
 
     plan, actor = varied_plan
     sid = plan.c.p.source["id"]
@@ -1506,7 +1667,11 @@ def test_freezing_neither_mutates_the_controls_nor_changes_the_snapshot(varied_p
             snapshot = deepcopy(plan.snapshot)
             with patch.object(cast_runtime, "get_generation_controls", recording):
                 cast_runtime.freeze_cast_snapshot(
-                    session, plan.revision_id, snapshot, settings, controls_by_segment=scoped,
+                    session,
+                    plan.revision_id,
+                    snapshot,
+                    settings,
+                    controls_by_segment=scoped,
                 )
             frozen.append(snapshot["generation_control_snapshot"])
         # The object each freeze actually received is untouched by it.
@@ -1540,24 +1705,32 @@ def test_unknown_models_and_missing_models_are_remembered_with_their_record():
         {"service": "future-service"},
     ):
         first = tts_language_preflight.resolve_tts_language_support(
-            settings, _service_config_cache=cache,
+            settings,
+            _service_config_cache=cache,
         )
         again = tts_language_preflight.resolve_tts_language_support(
-            settings, _service_config_cache=cache,
+            settings,
+            _service_config_cache=cache,
         )
         assert first == again == tts_language_preflight.resolve_tts_language_support(settings)
     with patch.object(
-        tts_language_preflight, "_selected_endpoint",
+        tts_language_preflight,
+        "_selected_endpoint",
         side_effect=AssertionError("a remembered lookup was repeated"),
     ):
         tts_language_preflight.resolve_tts_language_support(
-            {"service": "future-service"}, _service_config_cache=cache,
+            {"service": "future-service"},
+            _service_config_cache=cache,
         )
 
 
 _ENDPOINTS = [
-    {"id": name, "api_base": f"http://{name}.example/v1", "adapter": "openai_compatible",
-     "default_model": f"model-{name}"}
+    {
+        "id": name,
+        "api_base": f"http://{name}.example/v1",
+        "adapter": "openai_compatible",
+        "default_model": f"model-{name}",
+    }
     for name in ("alpha", "beta")
 ]
 # Alpha's model moved: the same selectors, different catalogue inputs.
@@ -1590,7 +1763,8 @@ def _remember_variants() -> tuple[int, dict]:
     cache: dict = {}
     for settings in _LANGUAGE_VARIANTS:
         remembered = tts_language_preflight.resolve_tts_language_support(
-            settings, _service_config_cache=cache,
+            settings,
+            _service_config_cache=cache,
         )
         assert remembered == tts_language_preflight.resolve_tts_language_support(settings)
     return len({key for key in cache if key[0] == "tts_language_support"}), cache
@@ -1616,14 +1790,17 @@ def test_language_support_is_keyed_by_every_setting_it_reads():
             _service_config_cache=cache,
         )["model_id"]
         for name, configs in (
-            ("alpha", _ENDPOINTS), ("beta", _ENDPOINTS), ("alpha", _MOVED_ENDPOINTS),
+            ("alpha", _ENDPOINTS),
+            ("beta", _ENDPOINTS),
+            ("alpha", _MOVED_ENDPOINTS),
         )
     ]
     assert by_endpoint == ["model-alpha", "model-beta", "model-gamma"]
 
 
 @pytest.mark.parametrize(
-    "dropped", [*tts_language_preflight._LANGUAGE_SUPPORT_SETTING_KEYS, "catalogue"],
+    "dropped",
+    [*tts_language_preflight._LANGUAGE_SUPPORT_SETTING_KEYS, "catalogue"],
 )
 def test_language_variants_notice_any_key_component_dropped(dropped):
     """Without any one key component, two variants share a memo entry."""
@@ -1631,9 +1808,11 @@ def test_language_variants_notice_any_key_component_dropped(dropped):
         narrowed = patch.object(tts_language_preflight, "catalogue", _NoCatalogueKey())
     else:
         narrowed = patch.object(
-            tts_language_preflight, "_LANGUAGE_SUPPORT_SETTING_KEYS",
+            tts_language_preflight,
+            "_LANGUAGE_SUPPORT_SETTING_KEYS",
             tuple(
-                name for name in tts_language_preflight._LANGUAGE_SUPPORT_SETTING_KEYS
+                name
+                for name in tts_language_preflight._LANGUAGE_SUPPORT_SETTING_KEYS
                 if name != dropped
             ),
         )
@@ -1646,23 +1825,29 @@ def test_a_remembered_language_support_is_a_private_copy():
     cache: dict = {}
     settings = {"service": "audio.cpp", "model": "qwen3_tts_1_7b_base_q8_0"}
     first = tts_language_preflight.resolve_tts_language_support(
-        settings, _service_config_cache=cache,
+        settings,
+        _service_config_cache=cache,
     )
     assert first
     expected = copy.deepcopy(first)
     first.clear()
     again = tts_language_preflight.resolve_tts_language_support(
-        settings, _service_config_cache=cache,
+        settings,
+        _service_config_cache=cache,
     )
     assert again == expected
     again.clear()
-    assert tts_language_preflight.resolve_tts_language_support(
-        settings, _service_config_cache=cache,
-    ) == expected
+    assert (
+        tts_language_preflight.resolve_tts_language_support(
+            settings,
+            _service_config_cache=cache,
+        )
+        == expected
+    )
 
 
 def test_cast_voice_resolution_remembers_validated_controls_by_identity():
-    from pandrator.web.generation_controls import resolve_cast_voice
+    from pandrator.web.cast.generation_controls import resolve_cast_voice
 
     controls = {
         "characters": [{"id": "fred", "display_name": "Fred"}],
@@ -1679,14 +1864,18 @@ def test_cast_voice_resolution_remembers_validated_controls_by_identity():
     first["binding"]["voice"] = "changed"
     assert resolve_cast_voice(controls, speaker_id="fred", _validated=memo) == again
     # Another characters list is validated on its own, whatever the memo holds.
-    other = {**controls, "characters": [{"id": "wilma", "display_name": "Wilma"}], "cast": controls["cast"]}
+    other = {
+        **controls,
+        "characters": [{"id": "wilma", "display_name": "Wilma"}],
+        "cast": controls["cast"],
+    }
     with pytest.raises(ValueError, match="Unknown character ID: fred"):
         resolve_cast_voice(other, speaker_id="fred", _validated=memo)
     assert resolve_cast_voice(other, speaker_id="wilma", _validated=memo)["source"] == "narrator"
 
 
 def test_cast_voice_resolution_does_not_remember_a_failed_validation():
-    from pandrator.web.generation_controls import resolve_cast_voice
+    from pandrator.web.cast.generation_controls import resolve_cast_voice
 
     controls = {"characters": [{"id": "fred", "display_name": "Fred"}] * 2, "cast": {}}
     memo: dict = {}
@@ -1694,7 +1883,10 @@ def test_cast_voice_resolution_does_not_remember_a_failed_validation():
         with pytest.raises(ValueError, match="Duplicate character ID: fred"):
             resolve_cast_voice(controls, _validated=memo)
     assert memo == {}
-    controls = {"characters": [{"id": "fred", "display_name": "Fred"}], "cast": {"narrator": "not a binding"}}
+    controls = {
+        "characters": [{"id": "fred", "display_name": "Fred"}],
+        "cast": {"narrator": "not a binding"},
+    }
     for _attempt in range(2):
         with pytest.raises(ValueError):
             resolve_cast_voice(controls, _validated=memo)

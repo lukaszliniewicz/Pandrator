@@ -63,8 +63,7 @@ def _wheel_from_directory(path: Path) -> Path:
     wheels = sorted(directory.glob("pandrator_manager-*.whl"))
     if len(wheels) != 1:
         raise RuntimeError(
-            f"Expected exactly one pandrator-manager wheel in {directory}; "
-            f"found {len(wheels)}."
+            f"Expected exactly one pandrator-manager wheel in {directory}; found {len(wheels)}."
         )
     return _regular_wheel(wheels[0])
 
@@ -90,17 +89,14 @@ def _stage_wheel_source(repo_root: Path, destination: Path) -> Path:
         if candidate.relative_to(source_root).parts[0] in excluded_root_names:
             continue
         if candidate.is_symlink():
-            raise RuntimeError(
-                f"Manager wheel source contains a symlink: {candidate}"
-            )
+            raise RuntimeError(f"Manager wheel source contains a symlink: {candidate}")
 
     def ignored(directory: str, names: list[str]) -> set[str]:
         current = Path(directory).resolve(strict=True)
         excluded = {
             name
             for name in names
-            if name == "__pycache__"
-            or name.endswith((".pyc", ".pyo", ".egg-info"))
+            if name == "__pycache__" or name.endswith((".pyc", ".pyo", ".egg-info"))
         }
         if current == source_root:
             excluded.update(name for name in names if name in excluded_root_names)
@@ -144,20 +140,14 @@ def _extract_wheel(wheel: Path, destination: Path) -> None:
                 or Path(member.filename).is_absolute()
                 or any(part in {"", ".", ".."} for part in parts)
             ):
-                raise RuntimeError(
-                    f"Wheel contains an unsafe member: {member.filename!r}"
-                )
+                raise RuntimeError(f"Wheel contains an unsafe member: {member.filename!r}")
             mode = member.external_attr >> 16
             if mode and stat.S_IFMT(mode) not in {0, stat.S_IFREG, stat.S_IFDIR}:
-                raise RuntimeError(
-                    f"Wheel contains a non-regular member: {member.filename!r}"
-                )
+                raise RuntimeError(f"Wheel contains a non-regular member: {member.filename!r}")
             target = destination.joinpath(*parts)
             resolved = target.resolve(strict=False)
             if not resolved.is_relative_to(destination_root):
-                raise RuntimeError(
-                    f"Wheel member escapes the extraction root: {member.filename!r}"
-                )
+                raise RuntimeError(f"Wheel member escapes the extraction root: {member.filename!r}")
             if member.is_dir():
                 target.mkdir(parents=True, exist_ok=True)
                 continue
@@ -195,9 +185,7 @@ def _verify_wheel_provenance(
         if not value.casefold().endswith(".py"):
             continue
         candidate = Path(value).resolve(strict=False)
-        if "pandrator_manager" not in {
-            part.casefold() for part in candidate.parts
-        }:
+        if "pandrator_manager" not in {part.casefold() for part in candidate.parts}:
             continue
         manager_sources.append(candidate)
     if not manager_sources or not any(
@@ -207,8 +195,7 @@ def _verify_wheel_provenance(
     leaked = [
         path
         for path in manager_sources
-        if path.is_relative_to(source_package)
-        and not path.is_relative_to(wheel_package)
+        if path.is_relative_to(source_package) and not path.is_relative_to(wheel_package)
     ]
     if leaked:
         raise RuntimeError(
@@ -225,15 +212,11 @@ def main(argv: list[str] | None = None) -> int:
         temporary = Path(raw).resolve(strict=True)
         if args.wheel is not None:
             wheel = _regular_wheel(
-                args.wheel
-                if args.wheel.is_absolute()
-                else repo_root / args.wheel
+                args.wheel if args.wheel.is_absolute() else repo_root / args.wheel
             )
         elif args.wheel_dir is not None:
             wheel = _wheel_from_directory(
-                args.wheel_dir
-                if args.wheel_dir.is_absolute()
-                else repo_root / args.wheel_dir
+                args.wheel_dir if args.wheel_dir.is_absolute() else repo_root / args.wheel_dir
             )
         else:
             wheel = _build_temporary_wheel(repo_root, temporary / "wheel")
@@ -251,9 +234,7 @@ def main(argv: list[str] | None = None) -> int:
         environment = os.environ.copy()
         environment["PANDRATOR_MANAGER_WHEEL_ROOT"] = str(wheel_root)
         environment["PANDRATOR_MANAGER_BOOTSTRAP_ENTRY"] = str(entrypoint)
-        environment["PYINSTALLER_CONFIG_DIR"] = str(
-            temporary / "pyinstaller-config"
-        )
+        environment["PYINSTALLER_CONFIG_DIR"] = str(temporary / "pyinstaller-config")
         subprocess.run(
             [
                 sys.executable,

@@ -16,14 +16,11 @@ from sqlalchemy import select
 
 from pandrator.logic import audio_cpp_sfx
 from pandrator.runtime import DataPaths
-from pandrator.web import google_voice_design_routes
-from pandrator.web import jobs as jobs_module
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.models import User, Workspace, WorkspaceMembership
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.database import sqlite_url
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import (
+from pandrator.web.db.database import sqlite_url
+from pandrator.web.db.models import (
     Artifact,
     Job,
     SoundVariant,
@@ -31,8 +28,11 @@ from pandrator.web.models import (
     VoiceSample,
     WorkspaceSetting,
 )
+from pandrator.web.jobs import jobs as jobs_module
+from pandrator.web.jobs.jobs import JobQueue
 from pandrator.web.projects.models import Project
-from pandrator.web.sound_service import SoundService
+from pandrator.web.sounds.sound_service import SoundService
+from pandrator.web.voices import google_voice_design_routes
 from tests.legacy_schema_support import prepare_read_only_pinned_schema
 from tests.web_test_support import prepare_web_test_data_root
 
@@ -102,9 +102,7 @@ def library_case(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         # team is reached through the real owner membership and request scope.
         for identifier in (workspace_id, other_workspace_id):
             session.add(
-                WorkspaceMembership(
-                    workspace_id=identifier, user_id=owner.id, role="owner"
-                )
+                WorkspaceMembership(workspace_id=identifier, user_id=owner.id, role="owner")
             )
     monkeypatch.setattr(jobs_module, "ensure_app_job_allowed", lambda _path: None)
 

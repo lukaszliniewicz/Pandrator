@@ -10,10 +10,10 @@ from alembic import command
 from alembic.config import Config
 from sqlalchemy import select
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.database import Database, sqlite_url, upgrade_database
-from pandrator.web.models import (
+from pandrator.web.db.database import Database, sqlite_url, upgrade_database
+from pandrator.web.db.models import (
     Artifact,
     SessionRecord,
     SessionSetting,
@@ -36,9 +36,7 @@ def _alembic_config(database_path: Path) -> Config:
 
 
 def _attach_media(services, session_id: str) -> Artifact:
-    database, paths, artifacts = (
-        services[key] for key in ("database", "paths", "artifacts")
-    )
+    database, paths, artifacts = (services[key] for key in ("database", "paths", "artifacts"))
     with database.session() as db:
         record = db.get(SessionRecord, session_id)
         directory = paths.sessions / record.storage_key
@@ -53,28 +51,29 @@ def _attach_media(services, session_id: str) -> Artifact:
         metadata={"original_filename": "source.mp4"},
     )
     asset = services["source_library"].ensure_for_artifact(
-        artifact.id, display_name="source.mp4", kind="mp4",
+        artifact.id,
+        display_name="source.mp4",
+        kind="mp4",
     )
     services["source_library"].attach(session_id, asset.id)
     return artifact
 
 
 def _reviewed_correction(services, session_id: str) -> Artifact:
-    from pandrator.web.models import Document, DocumentRevision
+    from pandrator.web.db.models import Document, DocumentRevision
 
-    database, paths, artifacts = (
-        services[key] for key in ("database", "paths", "artifacts")
-    )
+    database, paths, artifacts = (services[key] for key in ("database", "paths", "artifacts"))
     with database.session() as db:
         record = db.get(SessionRecord, session_id)
         directory = paths.sessions / record.storage_key
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / "correction.srt"
-    path.write_text(
-        "1\n00:00:00,000 --> 00:00:01,000\nHello.\n", encoding="utf-8"
-    )
+    path.write_text("1\n00:00:00,000 --> 00:00:01,000\nHello.\n", encoding="utf-8")
     checkpoint = artifacts.register(
-        path, kind="srt", role="correction", session_id=session_id,
+        path,
+        kind="srt",
+        role="correction",
+        session_id=session_id,
         metadata={"language": "en"},
     )
     with database.session() as db:
@@ -133,9 +132,9 @@ def test_upgrade_unstamps_only_untouched_translation_branches():
         tokens = BootstrapTokenStore()
         app = create_app(data_root=root, testing=True, bootstrap_tokens=tokens)
         client = app.test_client()
-        csrf = client.post(
-            "/api/v1/auth/bootstrap", json={"token": tokens.issue()}
-        ).get_json()["csrf_token"]
+        csrf = client.post("/api/v1/auth/bootstrap", json={"token": tokens.issue()}).get_json()[
+            "csrf_token"
+        ]
         headers = {"X-CSRF-Token": csrf}
         services = app.extensions["pandrator"]
         database = services["database"]
@@ -223,15 +222,19 @@ def test_upgrade_unstamps_only_untouched_translation_branches():
                 kept = db.get(SessionSetting, (edited, "output"))
                 assert kept.value_json["audio_mode"] == "dubbing_only"
                 assert kept.revision == 1
-                assert db.get(SessionSetting, (plain["id"], "output")).value_json[
-                    "audio_mode"
-                ] == "dubbing_only"
-                assert len(
-                    db.scalars(
-                        select(TranslationProjectBranch).where(
-                            TranslationProjectBranch.session_id == edited
-                        )
-                    ).all()
-                ) == 1
+                assert (
+                    db.get(SessionSetting, (plain["id"], "output")).value_json["audio_mode"]
+                    == "dubbing_only"
+                )
+                assert (
+                    len(
+                        db.scalars(
+                            select(TranslationProjectBranch).where(
+                                TranslationProjectBranch.session_id == edited
+                            )
+                        ).all()
+                    )
+                    == 1
+                )
         finally:
             upgraded.dispose()

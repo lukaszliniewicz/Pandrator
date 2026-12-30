@@ -12,13 +12,13 @@ from sqlalchemy import select, update
 
 from pandrator.runtime import DataPaths
 
-from .database import Database
-from .maintenance import apply_retention, forget_deleted_text
-from .maintenance_threads import MaintenanceThread
-from .models import AppSetting, Artifact, DispatchBatch, DispatchRun, utcnow
-from .session_purge import SessionPurgeService
-from .source_management import cleanup_reset_files
-from .uploads import ChunkUploadService
+from .artifacts.uploads import ChunkUploadService
+from .db.database import Database
+from .db.maintenance import apply_retention, forget_deleted_text
+from .db.maintenance_threads import MaintenanceThread
+from .db.models import AppSetting, Artifact, DispatchBatch, DispatchRun, utcnow
+from .sessions.session_purge import SessionPurgeService
+from .sources.source_management import cleanup_reset_files
 
 
 @dataclass(slots=True)
@@ -68,11 +68,7 @@ class StartupMaintenance:
         try:
             with self.database.session() as session:
                 record = session.get(AppSetting, "web.preferences")
-                value = (
-                    record.value_json
-                    if record and isinstance(record.value_json, dict)
-                    else {}
-                )
+                value = record.value_json if record and isinstance(record.value_json, dict) else {}
         except Exception:
             self.logger.exception("Background maintenance could not read preferences")
         try:
@@ -136,9 +132,7 @@ class StartupMaintenance:
                                 select(Artifact.session_id)
                                 .where(
                                     Artifact.state == "deleted",
-                                    Artifact.metadata_json[
-                                        "source_reset_cleanup_pending"
-                                    ]
+                                    Artifact.metadata_json["source_reset_cleanup_pending"]
                                     .as_boolean()
                                     .is_(True),
                                 )
@@ -147,8 +141,7 @@ class StartupMaintenance:
                             if session_id
                         ]
                     result["source_reset_cleanup"] = {
-                        session_id: cleanup_reset_files(self, session_id)
-                        for session_id in pending
+                        session_id: cleanup_reset_files(self, session_id) for session_id in pending
                     }
                 except Exception:
                     self.logger.exception("Background source reset cleanup failed")

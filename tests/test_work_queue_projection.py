@@ -11,21 +11,17 @@ import time
 import wave
 from datetime import timedelta
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
+from unittest.mock import Mock, patch
 
 import pytest
 import requests
+from sqlalchemy import event, true, update
 
 from pandrator.logic import tts_handler
-from pandrator.web.credentials import SecretRedactor
-from pandrator.web.database import Database
-from pandrator.web.generation_estimates import block_count, plan_time_estimate
-from pandrator.web.generation_progress import (
-    RetryTracker,
-    open_job_progress_state,
-)
-from pandrator.web.jobs import JobQueue, Worker
-from pandrator.web.models import (
+from pandrator.web.credentials.credentials import SecretRedactor
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     AudioTake,
     GenerationPlan,
     GenerationPlanRevision,
@@ -35,14 +31,20 @@ from pandrator.web.models import (
     JobEvent,
     utcnow,
 )
-from pandrator.web.sessions import SessionService
-from pandrator.web.settings_identity import settings_workspace_id
-from pandrator.web.tts_providers import (
+from pandrator.web.generation.generation_estimates import block_count, plan_time_estimate
+from pandrator.web.jobs.generation_progress import (
+    RetryTracker,
+    open_job_progress_state,
+)
+from pandrator.web.jobs.jobs import JobQueue, Worker
+from pandrator.web.jobs.work import WorkService
+from pandrator.web.ownership.settings_identity import settings_workspace_id
+from pandrator.web.providers.tts_providers import (
     TtsBatchItem,
     TtsProviderRegistry,
 )
-from pandrator.web.work import WorkService
-from pandrator.web.workflow_plans import WorkflowExecutionPlanService
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.workflow.workflow_plans import WorkflowExecutionPlanService
 from pandrator_mcp.schemas.work import GetWorkInput, ListWorkInput
 from pandrator_mcp.tools import work as work_tools
 from tests.web_test_support import prepare_web_test_data_root
@@ -75,9 +77,7 @@ def case(tmp_path):
 
 
 def running_job(case, session_id: str | None, keys: list[str], kind: str = "generation.run"):
-    job = case.jobs.enqueue(
-        kind, session_id=session_id, resource_keys=keys, max_attempts=2
-    )
+    job = case.jobs.enqueue(kind, session_id=session_id, resource_keys=keys, max_attempts=2)
     claimed = case.jobs.claim("holder", kinds={kind})
     assert claimed is not None and claimed.id == job.id
     assert case.jobs.acquire_resources(
@@ -88,6 +88,156 @@ def running_job(case, session_id: str | None, keys: list[str], kind: str = "gene
 
 def views_by_id(case) -> dict[str, dict[str, Any]]:
     return {view.id: view.model_dump(mode="json") for view in case.work.list(limit=20)}
+
+
+def _without_monitor(monkeypatch) -> None:
+    """Only the handler of the test drives the heartbeat."""
+    monkeypatch.setattr(
+        "pandrator.web.jobs.job_heartbeat.threading.Thread",
+        lambda *_args, **_kwargs: SimpleNamespace(start=lambda: None, ident=None),
+    )
+
+
+def test_five_thousand_reports_in_ten_seconds_make_about_twenty_writes(case, monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr("pandrator.web.jobs.job_heartbeat.time.monotonic", lambda: clock[0])
+    _without_monitor(monkeypatch)
+    writes = Mock(wraps=case.jobs.heartbeat)
+    monkeypatch.setattr(case.jobs, "heartbeat", writes)
+
+    def handler(_payload, progress, _cancel_event):
+        for index in range(5_000):
+            clock[0] += 0.002
+            progress(index / 5_000, f"Streamed audio segment {index + 1} of 5000")
+        progress(1.0, "Finalizing assembled audio")
+        return {}
+
+    job = case.jobs.enqueue("noop", max_attempts=1)
+    assert Worker(case.jobs, "worker", {"noop": handler}).run_once()
+    assert 15 <= writes.call_count <= 25
+    # A stream of reports does not keep a job alive whose monitor has gone.
+    assert not any(call.kwargs["renew_lease"] for call in writes.call_args_list)
+    stored = case.jobs.get(job.id)
+    assert (stored.progress, stored.progress_detail) == (1.0, "Finalizing assembled audio")
+
+
+def test_a_report_that_waits_is_shown_without_another_one(case):
+    seen: list[Any] = []
+
+    def handler(payload, progress, _cancel_event):
+        progress(0.1, "Encoding part 1 of 9")
+        progress(0.9, "Encoding part 9 of 9")
+        seen.append(case.jobs.get(payload["_job_id"]).progress)
+        # The last part takes a while and says nothing meanwhile.
+        deadline = time.monotonic() + 30
+        while case.jobs.get(payload["_job_id"]).progress < 0.9 and time.monotonic() < deadline:
+            time.sleep(0.05)
+        seen.append(case.jobs.get(payload["_job_id"]).progress_detail)
+        return {}
+
+    case.jobs.enqueue("noop", max_attempts=1)
+    assert Worker(case.jobs, "worker", {"noop": handler}).run_once()
+    assert seen == [0.1, "Encoding part 9 of 9"]
+
+
+def test_a_last_report_that_cannot_be_written_does_not_undo_the_work(case, monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr("pandrator.web.jobs.job_heartbeat.time.monotonic", lambda: clock[0])
+    _without_monitor(monkeypatch)
+    original = case.jobs.heartbeat
+
+    def heartbeat(*args, **kwargs):
+        if kwargs.get("progress") == 1.0:
+            raise RuntimeError("The disk is full.")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(case.jobs, "heartbeat", heartbeat)
+
+    def handler(_payload, progress, _cancel_event):
+        progress(0.5, "Part 1 of 2")
+        progress(1.0, "Part 2 of 2")
+        return {}
+
+    job = case.jobs.enqueue("noop", max_attempts=1)
+    assert Worker(case.jobs, "worker", {"noop": handler}).run_once()
+    assert case.jobs.get(job.id).status == "succeeded"
+
+
+def test_should_cancel_reads_only_the_lease_columns(case):
+    job = case.jobs.enqueue("noop", {"blob": "x" * 2_000_000}, max_attempts=1)
+    claimed = case.jobs.claim("worker", kinds={"noop"})
+    assert claimed is not None and claimed.id == job.id
+    statements: list[str] = []
+
+    def capture(
+        _connection,
+        _cursor,
+        statement: str,
+        _parameters,
+        _context,
+        _executemany: bool,
+    ) -> None:
+        statements.append(statement.lower())
+
+    event.listen(case.database.engine, "before_cursor_execute", capture)
+    try:
+        assert (
+            case.jobs.should_cancel(job.id, "worker", lease_generation=claimed.lease_generation)
+            is False
+        )
+        with case.database.immediate_session() as session:
+            session.execute(update(Job).where(Job.id == job.id).values(status="cancel_requested"))
+        assert (
+            case.jobs.should_cancel(job.id, "worker", lease_generation=claimed.lease_generation)
+            is True
+        )
+    finally:
+        event.remove(case.database.engine, "before_cursor_execute", capture)
+    selects = [statement for statement in statements if statement.startswith("select ")]
+    assert len(selects) == 2
+    assert all(
+        "payload_json" not in statement and "result_json" not in statement for statement in selects
+    )
+    assert all(
+        "jobs.status" in statement
+        and "jobs.lease_owner" in statement
+        and "jobs.lease_generation" in statement
+        for statement in selects
+    )
+
+
+def test_a_short_list_of_jobs_reads_no_payload_and_no_result(case):
+    from pandrator.web.http.http_serialization import job_payload
+
+    jobs = [
+        case.jobs.enqueue(kind, {"blob": "x" * 100_000, "generation_run_id": run}, max_attempts=1)
+        for kind, run in (("generation.run", "a-run"), ("noop", "not-a-run"))
+    ]
+    statements: list[str] = []
+
+    def capture(_connection, _cursor, statement: str, *_rest) -> None:
+        statements.append(statement.lower())
+
+    with (
+        patch("pandrator.web.jobs.work.job_visibility_clause", return_value=true()),
+        case.database.snapshot_session() as session,
+    ):
+        event.listen(case.database.engine, "before_cursor_execute", capture)
+        try:
+            listed = case.work.diagnostic_list_in_session(
+                session, cast(Any, None), include_details=False
+            )
+            runs = case.work.run_ids_in_session(session, listed)
+            shown = {
+                job.id: job_payload(job, include_details=False, generation_run_id=runs.get(job.id))
+                for job in listed
+            }
+        finally:
+            event.remove(case.database.engine, "before_cursor_execute", capture)
+    assert [shown[job.id]["generation_run_id"] for job in jobs] == ["a-run", None]
+    # Only the one field is taken out of the payload, where it lies.
+    whole = [text.replace("json_extract(jobs.payload_json", "") for text in statements]
+    assert not any("jobs.payload_json" in text or "jobs.result_json" in text for text in whole)
 
 
 def test_queue_names_the_blocker_and_its_position(case):
@@ -174,9 +324,7 @@ def test_evidence_beside_a_render_is_not_reported_as_session_busy(case):
 
 def test_queue_reports_a_busy_lane_and_a_scheduled_retry(case):
     holder_session = case.sessions.create("Generating").id
-    running_job(
-        case, holder_session, [f"session:{holder_session}", "service:tts:xtts"]
-    )
+    running_job(case, holder_session, [f"session:{holder_session}", "service:tts:xtts"])
     export_session = case.sessions.create("Exporting").id
     export = case.jobs.enqueue(
         "export.create", session_id=export_session, resource_keys=[f"session:{export_session}"]
@@ -316,7 +464,7 @@ def test_retry_detail_is_written_when_its_progress_value_does_not_move(case):
 def test_a_late_progress_value_keeps_the_detail_of_the_value_shown(case, monkeypatch):
     # Only this handler drives heartbeats.
     monkeypatch.setattr(
-        "pandrator.web.jobs.threading.Thread",
+        "pandrator.web.jobs.jobs.threading.Thread",
         lambda *_args, **_kwargs: SimpleNamespace(start=lambda: None),
     )
     seen: list[tuple[float, str | None]] = []
@@ -355,7 +503,7 @@ def test_a_late_progress_value_keeps_the_detail_of_the_value_shown(case, monkeyp
 def test_an_expired_retry_detail_is_cleared_with_its_structured_state(case, monkeypatch):
     # Only this handler drives heartbeats, so the expiry below is unambiguous.
     monkeypatch.setattr(
-        "pandrator.web.jobs.threading.Thread",
+        "pandrator.web.jobs.jobs.threading.Thread",
         lambda *_args, **_kwargs: SimpleNamespace(start=lambda: None),
     )
     seen: list[Any] = []
@@ -363,9 +511,7 @@ def test_an_expired_retry_detail_is_cleared_with_its_structured_state(case, monk
 
     def handler(payload, progress, _cancel):
         job_id = payload["_job_id"]
-        attempt_starts.append(
-            case.jobs.get(job_id).progress_state_json["attempt_started_at"]
-        )
+        attempt_starts.append(case.jobs.get(job_id).progress_state_json["attempt_started_at"])
         with open_job_progress_state(job_id) as state:
             assert state is not None
             state.retry.record(
@@ -398,7 +544,7 @@ def test_an_expired_retry_detail_is_cleared_with_its_structured_state(case, monk
 
 def test_a_busy_heartbeat_keeps_the_pending_progress_state(case, monkeypatch):
     monkeypatch.setattr(
-        "pandrator.web.jobs.threading.Thread",
+        "pandrator.web.jobs.jobs.threading.Thread",
         lambda *_args, **_kwargs: SimpleNamespace(start=lambda: None),
     )
     original = case.jobs.heartbeat
@@ -444,7 +590,7 @@ def test_a_second_heartbeat_waits_for_the_first_to_acknowledge(case, monkeypatch
     # otherwise add a heartbeat of its own.
     real_thread = threading.Thread
     monkeypatch.setattr(
-        "pandrator.web.jobs.threading.Thread",
+        "pandrator.web.jobs.jobs.threading.Thread",
         lambda *_args, **_kwargs: SimpleNamespace(start=lambda: None),
     )
     original = case.jobs.heartbeat
@@ -528,9 +674,7 @@ def test_clearing_structured_progress_keeps_the_attempt_start(case):
     )
     # The cleared state drops every count but keeps the claim's attempt start,
     # so a reclaimed job still measures its own pace.
-    assert case.jobs.get(job.id).progress_state_json == {
-        "attempt_started_at": started
-    }
+    assert case.jobs.get(job.id).progress_state_json == {"attempt_started_at": started}
 
 
 def wav_bytes() -> bytes:
@@ -623,9 +767,7 @@ def test_parallel_batch_records_vertex_rate_limit_retries(monkeypatch):
         return vertex_response(audio)
 
     monkeypatch.setattr(tts_handler.requests, "post", post)
-    monkeypatch.setattr(
-        tts_handler, "_vertex_access_token", lambda *_a, **_k: ("token", PROJECT)
-    )
+    monkeypatch.setattr(tts_handler, "_vertex_access_token", lambda *_a, **_k: ("token", PROJECT))
     registry = TtsProviderRegistry()
     tracker = RecordingTracker()
     try:
@@ -647,10 +789,6 @@ def test_parallel_batch_records_vertex_rate_limit_retries(monkeypatch):
     assert first["attempt_limit"] == 4
     assert first["provider"] == "Google Vertex AI"
     assert first["reason"] == "rate_limited"
-
-
-
-
 
 
 def test_running_estimate_needs_ten_blocks_or_two_minutes(case):
@@ -727,7 +865,7 @@ def test_a_reclaimed_job_estimates_from_its_current_attempt(case):
 def test_plan_pace_measures_parallel_waves_not_single_gaps():
     from datetime import UTC, datetime
 
-    from pandrator.web.generation_estimates import _seconds_per_block
+    from pandrator.web.generation.generation_estimates import _seconds_per_block
 
     start = datetime(2026, 11, 17, 14, 0, tzinfo=UTC)
     # Three requests at a time: each wave commits three takes within 20 ms,
@@ -925,12 +1063,14 @@ def test_generation_step_carries_the_plan_estimate(case):
     assert "12 takes" in estimate["estimate_basis"]
 
     service = WorkflowExecutionPlanService(
-        case.database, None, None, None, None  # type: ignore[arg-type]
+        case.database,
+        None,
+        None,
+        None,
+        None,  # type: ignore[arg-type]
     )
     steps = [{"order": 1, "stage": "generate_audio", "decision": "run"}]
-    service._apply_generation_estimate(
-        steps, session_id=session_id, speech=SETTINGS["tts"]
-    )
+    service._apply_generation_estimate(steps, session_id=session_id, speech=SETTINGS["tts"])
     assert steps[0]["estimated_seconds"] == estimate["estimated_seconds"]
     assert steps[0]["estimate_basis"] == estimate["estimate_basis"]
 
@@ -959,7 +1099,10 @@ def test_queue_positions_follow_quick_work(case):
     views = views_by_id(case)
 
     assert [views[job.id]["queue"]["position"] for job in (old, quick, long, behind_long)] == [
-        1, 2, 3, 4,
+        1,
+        2,
+        3,
+        4,
     ]
     assert case.work.get(quick.id).queue.position == 2
 

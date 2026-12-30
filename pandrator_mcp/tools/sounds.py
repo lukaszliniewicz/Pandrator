@@ -9,7 +9,6 @@ from typing import Annotated, Any
 
 from pydantic.experimental.missing_sentinel import MISSING
 
-from ..clients.application_sounds import MAX_AUDIO_IMPORT_BYTES
 from ..context import McpRuntime
 from ..results import ToolOutcome
 from ..schemas.sounds import (
@@ -20,25 +19,16 @@ from ..schemas.sounds import (
     SoundCatalogueInput,
     SoundLibraryInput,
 )
-from .e2e import _named_source_root, _open_contained_file, _relative_parts
-from .project_sounds import (
-    _safe_project_cue,
-    _safe_project_job_receipt,
-    _safe_project_reply,
-    project_sounds,
-)
-from .sound_audio_import import _read_approved_audio, import_audio_reference
+from .project_sounds import project_sounds
+from .sound_audio_import import import_audio_reference
 from .sound_results import (
     _application,
-    _mapping,
     _safe_candidate,
     _safe_catalogue,
     _safe_generation_result,
-    _safe_provenance,
     _safe_sound_detail,
     _safe_sound_item,
     _safe_sound_page,
-    _safe_variant,
 )
 
 
@@ -67,9 +57,7 @@ def generate_sound(runtime: McpRuntime, arguments: GenerateSoundInput) -> ToolOu
     if duration_seconds is None and arguments.model_id == DEFAULT_SOUND_MODEL_ID:
         duration_seconds = 4.0
     workspace_kwargs = (
-        {"workspace_id": arguments.workspace_id}
-        if arguments.workspace_id is not None
-        else {}
+        {"workspace_id": arguments.workspace_id} if arguments.workspace_id is not None else {}
     )
     payload = _application(runtime).generate_sound(
         prompt=arguments.prompt,
@@ -95,9 +83,7 @@ def sound_library(
     application = _application(runtime)
     action = arguments.action
     workspace_kwargs = (
-        {"workspace_id": arguments.workspace_id}
-        if arguments.workspace_id is not None
-        else {}
+        {"workspace_id": arguments.workspace_id} if arguments.workspace_id is not None else {}
     )
     if action == "list":
         result = application.list_sounds(
@@ -221,7 +207,9 @@ def register_sound_tools(
 
         def invoke(*, _handler=handler, _model=model, **values) -> dict[str, Any]:
             return validated_call(
-                _handler, runtime, _model,
+                _handler,
+                runtime,
+                _model,
                 {key: value for key, value in values.items() if value is not MISSING},
             )
 
@@ -253,24 +241,6 @@ def register_sound_tools(
 
 
 __all__ = [
-    "MAX_AUDIO_IMPORT_BYTES",
-    "_application",
-    "_mapping",
-    "_named_source_root",
-    "_open_contained_file",
-    "_read_approved_audio",
-    "_relative_parts",
-    "_safe_candidate",
-    "_safe_catalogue",
-    "_safe_generation_result",
-    "_safe_provenance",
-    "_safe_project_cue",
-    "_safe_project_job_receipt",
-    "_safe_project_reply",
-    "_safe_sound_detail",
-    "_safe_sound_item",
-    "_safe_sound_page",
-    "_safe_variant",
     "generate_sound",
     "import_audio_reference",
     "project_sounds",

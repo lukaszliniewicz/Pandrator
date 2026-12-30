@@ -13,7 +13,7 @@ from ..headings import (  # noqa: F401 - re-exported for the older callers
     is_explicit_chapter_heading_text,
 )
 
-NUM_PATTERN = r'^(?:[0-9]{1,3}|[IVXLCDM]{1,12})(?:$|\s*[\.\):–—-]\s*(?=\S))'
+NUM_PATTERN = r"^(?:[0-9]{1,3}|[IVXLCDM]{1,12})(?:$|\s*[\.\):–—-]\s*(?=\S))"
 _REGEX_CACHE = {}
 STANDALONE_CHAPTER_NUMBER_RE = re.compile(r"^(?:[0-9]{1,4}|[IVXLCDM]{1,12})[.)]?$", re.IGNORECASE)
 STANDALONE_ROMAN_CHAPTER_NUMBER_RE = re.compile(
@@ -36,16 +36,43 @@ HEADING_FRAGMENT_RE = re.compile(
 HEADING_TAGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
 
 CHAPTER_EPUB_TYPES = {
-    "chapter", "doc-chapter", "part", "doc-part", "division", "volume", "book",
-    "prologue", "epilogue", "appendix", "introduction", "preface",
-    "foreword", "afterword",
+    "chapter",
+    "doc-chapter",
+    "part",
+    "doc-part",
+    "division",
+    "volume",
+    "book",
+    "prologue",
+    "epilogue",
+    "appendix",
+    "introduction",
+    "preface",
+    "foreword",
+    "afterword",
 }
 
 NON_CHAPTER_EPUB_TYPES = {
-    "toc", "doc-toc", "cover", "doc-cover", "titlepage", "halftitlepage",
-    "halftitle", "copyright-page", "copyright", "doc-index", "index",
-    "bibliography", "notes", "footnotes", "endnotes", "glossary", "colophon",
-    "acknowledgments", "acknowledgements", "dedication",
+    "toc",
+    "doc-toc",
+    "cover",
+    "doc-cover",
+    "titlepage",
+    "halftitlepage",
+    "halftitle",
+    "copyright-page",
+    "copyright",
+    "doc-index",
+    "index",
+    "bibliography",
+    "notes",
+    "footnotes",
+    "endnotes",
+    "glossary",
+    "colophon",
+    "acknowledgments",
+    "acknowledgements",
+    "dedication",
 }
 
 NON_CHAPTER_TEXT_RE = re.compile(
@@ -77,13 +104,41 @@ BOILERPLATE_TEXT_RE = re.compile(
 )
 
 CHAPTER_CLASS_EXACT = {
-    "chapter", "chap", "chapters", "chapter-title", "chaptertitle",
-    "chapter-head", "chapterhead", "chapterheada", "chapter-heading",
-    "chapterheading", "chapter-number", "chapternumber",
-    "chap-num", "chapnum", "chap_no", "chap-no", "ch-title", "chtitle",
-    "chap-title", "chaptitle", "part", "part-title", "parttitle", "partno",
-    "book-title", "booktitle", "volume-title", "vol-title", "stave",
-    "cn", "ct", "cct", "ccn", "ctag", "ctag2",
+    "chapter",
+    "chap",
+    "chapters",
+    "chapter-title",
+    "chaptertitle",
+    "chapter-head",
+    "chapterhead",
+    "chapterheada",
+    "chapter-heading",
+    "chapterheading",
+    "chapter-number",
+    "chapternumber",
+    "chap-num",
+    "chapnum",
+    "chap_no",
+    "chap-no",
+    "ch-title",
+    "chtitle",
+    "chap-title",
+    "chaptitle",
+    "part",
+    "part-title",
+    "parttitle",
+    "partno",
+    "book-title",
+    "booktitle",
+    "volume-title",
+    "vol-title",
+    "stave",
+    "cn",
+    "ct",
+    "cct",
+    "ccn",
+    "ctag",
+    "ctag2",
 }
 
 CHAPTER_CLASS_COMPONENTS = {
@@ -118,8 +173,9 @@ CHAPTER_ID_RE = re.compile(
 def get_chapter_regex(lang: str) -> re.Pattern:
     if lang not in _REGEX_CACHE:
         from .footnotes import LANGUAGE_REGISTRY
+
         en_pattern = LANGUAGE_REGISTRY["en"]["chapter_patterns"]
-        
+
         if lang != "en" and lang in LANGUAGE_REGISTRY:
             lang_pattern = LANGUAGE_REGISTRY[lang]["chapter_patterns"]
             if lang in ("zh", "ja"):
@@ -130,14 +186,16 @@ def get_chapter_regex(lang: str) -> re.Pattern:
                 pat = f"^(?:{en_pattern}|{lang_pattern})\\b|{NUM_PATTERN}"
         else:
             pat = f"^(?:{en_pattern})\\b|{NUM_PATTERN}"
-            
+
         _REGEX_CACHE[lang] = re.compile(pat, re.IGNORECASE)
     return _REGEX_CACHE[lang]
+
 
 REFERENCE_STYLE_CHAPTER_LABEL_RE = re.compile(
     r"^(?:cap|ch|chapter)\.?\s+[ivxlcdm]+\.\d+$",
     re.IGNORECASE,
 )
+
 
 def is_non_chapter_heading_text(text: str) -> bool:
     normalized = re.sub(r"\s+", " ", text or "").strip()
@@ -145,7 +203,10 @@ def is_non_chapter_heading_text(text: str) -> bool:
         return True
     if re.search(r"\b(?:publishing|press|publisher)\W*$", normalized, re.IGNORECASE):
         return True
-    if re.match(r"^for\s+.{2,80}[.!?]$", normalized, re.IGNORECASE) and len(normalized.split()) <= 10:
+    if (
+        re.match(r"^for\s+.{2,80}[.!?]$", normalized, re.IGNORECASE)
+        and len(normalized.split()) <= 10
+    ):
         return True
     return bool(NON_CHAPTER_TEXT_RE.match(normalized) or BOILERPLATE_TEXT_RE.search(normalized))
 
@@ -324,8 +385,7 @@ def has_direct_chapter_semantics(block: dict) -> bool:
     # chapter title. Treating the word "chapter" inside that layout class as
     # structural semantics can turn a short opening sentence into a marker.
     if tag == "p" and any(
-        "chapter-start" in value and ("body" in value or "text" in value)
-        for value in class_values
+        "chapter-start" in value and ("body" in value or "text" in value) for value in class_values
     ):
         return False
 
@@ -340,9 +400,7 @@ def has_direct_chapter_semantics(block: dict) -> bool:
     # internal headings, neither of which is a chapter boundary.
     for value in class_values:
         parts = set(re.split(r"[^0-9a-zA-Z]+", value))
-        if value in CHAPTER_CLASS_EXACT or parts.intersection(
-            CHAPTER_CLASS_COMPONENTS
-        ):
+        if value in CHAPTER_CLASS_EXACT or parts.intersection(CHAPTER_CLASS_COMPONENTS):
             return True
         if CHAPTER_CLASS_RE.search(value):
             return True
@@ -367,7 +425,7 @@ def is_chapter_block(
     """
     tag = block.get("tag", "").lower()
     text = block.get("text", "").strip()
-    
+
     if not text:
         return False
 
@@ -386,21 +444,18 @@ def is_chapter_block(
     plausible = is_plausible_heading_text(text) or numbered_heading
 
     if is_standalone_chapter_number(text):
-        return bool(
-            plausible
-            and has_direct_chapter_semantics(block)
-        )
+        return bool(plausible and has_direct_chapter_semantics(block))
 
     # 1. Explicit EPUB semantics and known real-world chapter IDs/classes.
     if plausible and has_direct_chapter_semantics(block):
         return True
-        
+
     # 2. CJK chapter headings are safe anywhere; alphabetical labels require
     # an explicit chapter number or a standalone chapter-word match below.
     if plausible and lang in ("zh", "ja"):
         if get_chapter_regex(lang).match(text):
             return True
-            
+
     # 3. Deep chapter keyword checks are safe anywhere if short and explicit.
     if plausible and is_explicit_chapter_title(text, lang=lang):
         return True
@@ -421,5 +476,5 @@ def is_chapter_block(
     # navigation or semantic signal to rely on.
     if allow_heading_fallback and plausible and tag in HEADING_TAGS:
         return True
-            
+
     return False

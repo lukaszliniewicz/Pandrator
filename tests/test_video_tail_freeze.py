@@ -17,7 +17,7 @@ from pandrator.logic.dubbing.video_muxing import (
     build_video_tail_extension_command,
     video_tail_extension_seconds,
 )
-from pandrator.web.soundtrack_export import (
+from pandrator.web.exports.soundtrack_export import (
     VideoTailExtensionRequired,
     resolve_video_tail_extension_ms,
 )
@@ -55,8 +55,11 @@ class TailMathTests(unittest.TestCase):
 
     def test_invalid_policy_is_rejected_even_when_timeline_fits(self):
         for bad in (None, "", "askk", 0, [], True):
-            with self.subTest(value=bad), self.assertRaisesRegex(
-                ValueError, r"video_tail_extension_policy must be ask or extend\."
+            with (
+                self.subTest(value=bad),
+                self.assertRaisesRegex(
+                    ValueError, r"video_tail_extension_policy must be ask or extend\."
+                ),
             ):
                 resolve_video_tail_extension_ms(
                     reference_duration=3.0,
@@ -112,9 +115,7 @@ class TailCommandTests(unittest.TestCase):
         command = build_replace_video_audio_command("v.mp4", "a.wav", "o.mp4")
         self.assertNotIn("-shortest", command)
         self.assertNotIn("-t", command)
-        padded = build_replace_video_audio_command(
-            "v.mp4", "a.wav", "o.mp4", duration_seconds=42.5
-        )
+        padded = build_replace_video_audio_command("v.mp4", "a.wav", "o.mp4", duration_seconds=42.5)
         self.assertNotIn("-shortest", padded)
         self.assertIn("apad", padded[padded.index("-af") + 1])
         self.assertEqual("42.500000", padded[padded.index("-t") + 1])
@@ -127,15 +128,13 @@ class ExportChainingAndTailIntegrationTests(unittest.TestCase):
     """Tiny real-ffmpeg runs: no user exports, no models, seconds-long media."""
 
     def setUp(self):
+        from pandrator.web.accounts.auth import BootstrapTokenStore
         from pandrator.web.api import create_app
-        from pandrator.web.auth import BootstrapTokenStore
 
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         bootstrap = BootstrapTokenStore()
-        self.app = create_app(
-            data_root=self.temp.name, testing=True, bootstrap_tokens=bootstrap
-        )
+        self.app = create_app(data_root=self.temp.name, testing=True, bootstrap_tokens=bootstrap)
         self.addCleanup(self.app.extensions["pandrator"]["database"].dispose)
         self.client = self.app.test_client()
         # Start the token lifetime after potentially slow app setup.
@@ -158,12 +157,8 @@ class ExportChainingAndTailIntegrationTests(unittest.TestCase):
         return sid
 
     def _attach_upload(self, sid, path, role="upload", display="recording.mp4"):
-        artifact = self.services.artifacts.register(
-            path, kind="mp4", role=role, session_id=sid
-        )
-        asset = self.services.source_library.ensure_for_artifact(
-            artifact.id, display_name=display
-        )
+        artifact = self.services.artifacts.register(path, kind="mp4", role=role, session_id=sid)
+        asset = self.services.source_library.ensure_for_artifact(artifact.id, display_name=display)
         self.services.source_library.attach(
             sid, asset["id"] if isinstance(asset, dict) else asset.id
         )
@@ -172,15 +167,24 @@ class ExportChainingAndTailIntegrationTests(unittest.TestCase):
     @staticmethod
     def _make_video(path, duration, with_audio=True):
         command = [
-            "ffmpeg", "-v", "error", "-y",
-            "-f", "lavfi", "-i",
+            "ffmpeg",
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
             f"color=black:s=64x64:r=25:d={duration}",
         ]
         if with_audio:
             command += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
         command += [
-            "-t", str(duration),
-            "-c:v", "libx264", "-pix_fmt", "yuv420p",
+            "-t",
+            str(duration),
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
         ]
         if with_audio:
             command += ["-c:a", "aac"]
@@ -214,7 +218,7 @@ class ExportChainingAndTailIntegrationTests(unittest.TestCase):
         )
 
     def _export_result(self, sid, settings):
-        from pandrator.web.models import Artifact
+        from pandrator.web.db.models import Artifact
 
         settings = {"video_tail_extension_policy": "extend", **settings}
         result = self.handlers.export(
@@ -231,7 +235,7 @@ class ExportChainingAndTailIntegrationTests(unittest.TestCase):
         return metadata, relative
 
     def test_resolve_stage_routes_export_with_run_to_variant(self):
-        from pandrator.web.models import (
+        from pandrator.web.db.models import (
             GenerationPlan,
             GenerationPlanRevision,
             GenerationRun,
@@ -284,23 +288,21 @@ class ExportChainingAndTailIntegrationTests(unittest.TestCase):
                     },
                 )
                 self.assertEqual(routed.job_kind, expected_kind)
-                self.assertEqual(
-                    routed.payload["settings"]["generation_run_id"], run_id
-                )
+                self.assertEqual(routed.payload["settings"]["generation_run_id"], run_id)
         direct = self.workflows.resolve_stage(
             sid, "export", {"export_mode": "media", "audio_mode": "mixed"}
         )
         self.assertEqual(direct.job_kind, "export.create")
 
     def test_dubbed_tail_freeze_covers_small_overrun(self):
-        from pandrator.web.soundtrack_export import probe_soundtrack_media
+        from pandrator.web.exports.soundtrack_export import probe_soundtrack_media
 
         sid = self._voiceover_session()
         video = self.services.paths.uploads / "tail-source.mp4"
         self._make_video(video, 2)
         self._attach_upload(sid, video)
         speech = self._register_speech(sid, 2.6)
-        _record, speech_path = self.handlers._resolve_input(speech.id)
+        _record, speech_path = self.handlers.files.resolve_input(speech.id)
         reference = probe_soundtrack_media(video)
         generated = probe_soundtrack_media(speech_path)
         expected_tail = resolve_video_tail_extension_ms(
@@ -330,14 +332,14 @@ class ExportChainingAndTailIntegrationTests(unittest.TestCase):
         self.assertGreaterEqual(info["duration"], generated["duration"] - 0.05)
 
     def test_dubbed_tail_fallback_full_transcode_when_fast_rejected(self):
-        from pandrator.web.soundtrack_export import probe_soundtrack_media
+        from pandrator.web.exports.soundtrack_export import probe_soundtrack_media
 
         sid = self._voiceover_session(name="Tail fallback")
         video = self.services.paths.uploads / "tail-fallback-source.mp4"
         self._make_video(video, 2)
         self._attach_upload(sid, video)
         speech = self._register_speech(sid, 2.6)
-        _record, speech_path = self.handlers._resolve_input(speech.id)
+        _record, speech_path = self.handlers.files.resolve_input(speech.id)
         reference = probe_soundtrack_media(video)
         generated = probe_soundtrack_media(speech_path)
         expected_tail = resolve_video_tail_extension_ms(
@@ -348,7 +350,7 @@ class ExportChainingAndTailIntegrationTests(unittest.TestCase):
         )
         self.assertGreater(expected_tail, 0)
         with mock.patch(
-            "pandrator.web.export_video.try_fast_video_tail", return_value=False
+            "pandrator.web.exports.export_video.try_fast_video_tail", return_value=False
         ):
             metadata, relative = self._export_result(
                 sid,
@@ -367,7 +369,7 @@ class ExportChainingAndTailIntegrationTests(unittest.TestCase):
         self.assertGreaterEqual(info["duration"], generated["duration"] - 0.05)
 
     def test_mixed_tail_freeze_with_default_cap(self):
-        from pandrator.web.soundtrack_export import probe_soundtrack_media
+        from pandrator.web.exports.soundtrack_export import probe_soundtrack_media
 
         sid = self._voiceover_session()
         video = self.services.paths.uploads / "mixed-source.mp4"
@@ -391,7 +393,7 @@ class ExportChainingAndTailIntegrationTests(unittest.TestCase):
         self.assertGreaterEqual(info["duration"], 2.51)
 
     def test_sub_tolerance_overrun_keeps_all_speech_without_freeze(self):
-        from pandrator.web.soundtrack_export import probe_soundtrack_media
+        from pandrator.web.exports.soundtrack_export import probe_soundtrack_media
 
         for audio_mode in ("dubbing_only", "mixed"):
             with self.subTest(audio_mode=audio_mode):
@@ -400,7 +402,7 @@ class ExportChainingAndTailIntegrationTests(unittest.TestCase):
                 self._make_video(video, 3)
                 self._attach_upload(sid, video)
                 speech = self._register_speech(sid, 3.03)
-                _record, speech_path = self.handlers._resolve_input(speech.id)
+                _record, speech_path = self.handlers.files.resolve_input(speech.id)
                 reference = probe_soundtrack_media(video)
                 generated = probe_soundtrack_media(speech_path)
                 overrun = generated["duration"] - (
@@ -418,17 +420,13 @@ class ExportChainingAndTailIntegrationTests(unittest.TestCase):
                 )
                 self.assertEqual(metadata["tail_extension_ms"], 0)
                 self.assertFalse(metadata["video_transcoded"])
-                info = probe_soundtrack_media(
-                    self.services.paths.managed_path(relative)
-                )
+                info = probe_soundtrack_media(self.services.paths.managed_path(relative))
                 # probe "duration" tracks the VIDEO stream when one exists, so a
                 # sub-tolerance mux (frozen-length video + full speech audio)
                 # reports the video length there. Speech survival is proven by
                 # the AUDIO stream duration: the -shortest trim gives ~2.99s
                 # here and must keep failing this bound.
-                self.assertGreaterEqual(
-                    info["audio_duration"], generated["duration"] - 0.01
-                )
+                self.assertGreaterEqual(info["audio_duration"], generated["duration"] - 0.01)
                 if audio_mode == "mixed":
                     # Content guard: the mixed master must carry real speech
                     # past the reference length, not apad silence backfill
@@ -440,7 +438,7 @@ class ExportChainingAndTailIntegrationTests(unittest.TestCase):
                     # (100000 / 2**23 ~= 0.0119) in float units.
                     from sqlalchemy import select
 
-                    from pandrator.web.models import Artifact
+                    from pandrator.web.db.models import Artifact
 
                     with self.services.database.session() as session:
                         master = session.scalars(
@@ -453,9 +451,7 @@ class ExportChainingAndTailIntegrationTests(unittest.TestCase):
                             .order_by(Artifact.created_at.desc())
                         ).first()
                         assert master is not None
-                        master_path = self.services.paths.managed_path(
-                            master.relative_path
-                        )
+                        master_path = self.services.paths.managed_path(master.relative_path)
                     tail_info = probe_soundtrack_media(master_path)
                     tail_start = max(0.0, tail_info["duration"] - 0.1)
                     raw = subprocess.run(
@@ -482,10 +478,7 @@ class ExportChainingAndTailIntegrationTests(unittest.TestCase):
                         capture_output=True,
                     ).stdout
                     samples = struct.unpack("<" + "f" * (len(raw) // 4), raw)
-                    rms = (
-                        sum(sample * sample for sample in samples)
-                        / max(1, len(samples))
-                    ) ** 0.5
+                    rms = (sum(sample * sample for sample in samples) / max(1, len(samples))) ** 0.5
                     self.assertGreater(rms, 0.01)
 
     def test_no_overrun_keeps_stream_copy_fast_path(self):
@@ -506,7 +499,7 @@ class ExportChainingAndTailIntegrationTests(unittest.TestCase):
         self.assertFalse(metadata["video_transcoded"])
 
     def test_silent_source_without_audio_still_freezes_tail(self):
-        from pandrator.web.soundtrack_export import probe_soundtrack_media
+        from pandrator.web.exports.soundtrack_export import probe_soundtrack_media
 
         sid = self._voiceover_session()
         video = self.services.paths.uploads / "silent-source.mp4"
@@ -549,7 +542,7 @@ class ExportChainingAndTailIntegrationTests(unittest.TestCase):
             )
         from sqlalchemy import select
 
-        from pandrator.web.models import Artifact
+        from pandrator.web.db.models import Artifact
 
         with self.services.database.session() as session:
             self.assertIsNone(
@@ -588,7 +581,7 @@ class ExportChainingAndTailIntegrationTests(unittest.TestCase):
             )
         from sqlalchemy import select
 
-        from pandrator.web.models import Artifact
+        from pandrator.web.db.models import Artifact
 
         with self.services.database.session() as session:
             self.assertIsNone(
@@ -607,11 +600,11 @@ class ExportChainingAndTailIntegrationTests(unittest.TestCase):
         self._make_video(video, 3)
         source = self._attach_upload(sid, video)
         speech = self._register_speech(sid, 4.0)
-        from pandrator.web.soundtrack_export import ensure_soundtrack_master
+        from pandrator.web.exports.soundtrack_export import ensure_soundtrack_master
 
         with self.assertRaisesRegex(ValueError, "exceeds the recording"):
             ensure_soundtrack_master(
-                self.handlers,
+                self.handlers.delivery.context(),
                 session_id=sid,
                 source=source,
                 speech=speech,

@@ -8,8 +8,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+from pandrator.web.accounts.auth import ALL_SCOPES, BootstrapTokenStore
 from pandrator.web.api import create_app as create_web_app
-from pandrator.web.auth import ALL_SCOPES, BootstrapTokenStore
 from pandrator_manager.api import create_api
 from pandrator_manager.application import create_application
 from pandrator_manager.components.runtime_bootstrap import generated_runtime_files
@@ -35,19 +35,12 @@ class GuidedCatalogueTests(unittest.TestCase):
         self.assertEqual("pandrator", items[0]["definition"]["id"])
         self.assertEqual("core", items[0]["definition"]["section"])
 
-        qwen = next(
-            item
-            for item in items
-            if item["definition"]["id"] == "qwen_tts"
-        )
+        qwen = next(item for item in items if item["definition"]["id"] == "qwen_tts")
         self.assertEqual("text_to_speech", qwen["definition"]["section"])
         self.assertTrue(qwen["definition"]["models"])
         self.assertEqual(
             ["initial_model", "model_size", "quantization"],
-            [
-                option["key"]
-                for option in qwen["definition"]["install_options"]
-            ],
+            [option["key"] for option in qwen["definition"]["install_options"]],
         )
         self.assertIn(
             "voice_cloning",
@@ -57,42 +50,24 @@ class GuidedCatalogueTests(unittest.TestCase):
                 if capability["available"]
             },
         )
-        qwen_options = {
-            option["key"]: option
-            for option in qwen["definition"]["install_options"]
-        }
+        qwen_options = {option["key"]: option for option in qwen["definition"]["install_options"]}
         self.assertEqual("1.7b", qwen_options["model_size"]["default"])
 
-        crisp = next(
-            item
-            for item in items
-            if item["definition"]["id"] == "crispasr"
-        )
+        crisp = next(item for item in items if item["definition"]["id"] == "crispasr")
         self.assertIn("install", crisp["definition"]["supported_actions"])
         self.assertEqual(3, len(crisp["definition"]["models"]))
         self.assertEqual("estimate", crisp["definition"]["size_provenance"])
-        crisp_options = {
-            option["key"]: option
-            for option in crisp["definition"]["install_options"]
-        }
+        crisp_options = {option["key"]: option for option in crisp["definition"]["install_options"]}
         self.assertEqual(
             "parakeet-tdt-0.6b-v3",
             crisp_options["engine"]["default"],
         )
         self.assertEqual("q8_0", crisp_options["quantization"]["default"])
 
-        kokoro = next(
-            item
-            for item in items
-            if item["definition"]["id"] == "kokoro"
-        )
+        kokoro = next(item for item in items if item["definition"]["id"] == "kokoro")
         self.assertIn("estimate", kokoro["definition"]["size_note"].lower())
         self.assertIn("install", kokoro["definition"]["supported_actions"])
-        voxcpm = next(
-            item
-            for item in items
-            if item["definition"]["id"] == "voxcpm"
-        )
+        voxcpm = next(item for item in items if item["definition"]["id"] == "voxcpm")
         self.assertIn("install", voxcpm["definition"]["supported_actions"])
         self.assertEqual(
             ["cpu", "cuda"],
@@ -100,11 +75,7 @@ class GuidedCatalogueTests(unittest.TestCase):
         )
         self.assertIn(
             "cuda_recommended",
-            {
-                item["id"]
-                for item in voxcpm["definition"]["capabilities"]
-                if item["available"]
-            },
+            {item["id"] for item in voxcpm["definition"]["capabilities"] if item["available"]},
         )
 
     def test_manager_owned_runtime_adapters_are_valid_python(self):
@@ -291,9 +262,7 @@ class ManagedApplicationLaunchTests(unittest.TestCase):
 
             def start_without_spawning(service_id, **_options):
                 return next(
-                    service
-                    for service in supervisor.snapshot()
-                    if service.id == service_id
+                    service for service in supervisor.snapshot() if service.id == service_id
                 )
 
             with mock.patch.object(
@@ -695,12 +664,7 @@ class ManagedApplicationLaunchTests(unittest.TestCase):
 
         self.assertIsNotNone(kokoro)
         self.assertEqual((8880,), kokoro.ports)
-        self.assertTrue(
-            any(
-                Path(argument).name == "pixi.toml"
-                for argument in kokoro.arguments
-            )
-        )
+        self.assertTrue(any(Path(argument).name == "pixi.toml" for argument in kokoro.arguments))
         self.assertEqual(
             str(layout.state / "services" / "kokoro"),
             kokoro.environment["PANDRATOR_KOKORO_STATE_DIR"],
@@ -762,9 +726,7 @@ class ManagerBootstrapSecurityTests(unittest.TestCase):
                         401,
                         client.post(
                             "/api/v1/auth/manager-browser-bootstrap",
-                            headers={
-                                "Authorization": "Bearer manager-secret"
-                            },
+                            headers={"Authorization": "Bearer manager-secret"},
                             environ_overrides={"REMOTE_ADDR": "192.0.2.20"},
                         ).status_code,
                     )
@@ -780,11 +742,7 @@ class ManagerBootstrapSecurityTests(unittest.TestCase):
                         403,
                         client.post(
                             "/api/v1/auth/manager-bootstrap",
-                            headers={
-                                "Authorization": (
-                                    "Bearer manager-secret"
-                                )
-                            },
+                            headers={"Authorization": ("Bearer manager-secret")},
                             json={"scopes": ["app.admin"]},
                         ).status_code,
                     )
@@ -812,9 +770,7 @@ class ManagerBootstrapSecurityTests(unittest.TestCase):
                             json={"token": token},
                         ).status_code,
                     )
-                    principal = client.get(
-                        "/api/v1/auth/status"
-                    ).get_json()["principal"]
+                    principal = client.get("/api/v1/auth/status").get_json()["principal"]
                     self.assertEqual(
                         "manager_bootstrap",
                         principal["kind"],
@@ -847,9 +803,9 @@ class ManagerBootstrapSecurityTests(unittest.TestCase):
                         json={"token": browser_grant.get_json()["token"]},
                     )
                     self.assertEqual(200, browser_exchange.status_code)
-                    browser_principal = browser_client.get(
-                        "/api/v1/auth/status"
-                    ).get_json()["principal"]
+                    browser_principal = browser_client.get("/api/v1/auth/status").get_json()[
+                        "principal"
+                    ]
                     self.assertEqual("owner_session", browser_principal["kind"])
                     self.assertEqual("owner", browser_principal["subject"])
                     self.assertEqual(
@@ -866,11 +822,7 @@ class ManagerBootstrapSecurityTests(unittest.TestCase):
                     )
                     created = browser_client.post(
                         "/api/v1/providers",
-                        headers={
-                            "X-CSRF-Token": browser_exchange.get_json()[
-                                "csrf_token"
-                            ]
-                        },
+                        headers={"X-CSRF-Token": browser_exchange.get_json()["csrf_token"]},
                         json={
                             "provider_key": "openai",
                             "label": "Browser-owned provider",

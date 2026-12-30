@@ -1,12 +1,10 @@
 import tempfile
 import unittest
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.artifact_selection import choose_artifact
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.jobs import JobQueue
-from pandrator.web.media_edit import MediaEditService
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifact_selection import choose_artifact
+from pandrator.web.db.models import (
     Artifact,
     ArtifactEdge,
     OutcomePlan,
@@ -15,9 +13,11 @@ from pandrator.web.models import (
     SessionStageSelection,
     SourceAsset,
 )
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.media_edit.media_edit import MediaEditService
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
-from pandrator.web.workflow_stages import _correction_output_descends_from
-from pandrator.web.workflows import WorkflowService
+from pandrator.web.settings.workflow_stages import _correction_output_descends_from
+from pandrator.web.workflow.workflows import WorkflowService
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -75,7 +75,7 @@ class CorrectionChainFreshnessTests(unittest.TestCase):
             session_id=session_id,
             parent_ids=parent_ids,
         )
-        self.extension["workflow_handlers"]._store_srt_document(
+        self.extension["workflow_handlers"].subtitles.store_srt_document(
             session_id,
             artifact,
             role,
@@ -407,9 +407,7 @@ class CorrectionChainFreshnessTests(unittest.TestCase):
         external_session_id = self._session()
         with self.database.session() as session:
             owner = resolve_artifact_ownership(session, session_id=session_id)
-            external_owner = resolve_artifact_ownership(
-                session, session_id=external_session_id
-            )
+            external_owner = resolve_artifact_ownership(session, session_id=external_session_id)
 
             def add(artifact_owner, artifact_session_id, name):
                 artifact = Artifact(
@@ -424,12 +422,9 @@ class CorrectionChainFreshnessTests(unittest.TestCase):
                 session.flush()
                 return artifact
 
-            parents = [
-                add(owner, session_id, f"parent-{index}") for index in range(513)
-            ]
+            parents = [add(owner, session_id, f"parent-{index}") for index in range(513)]
             external_parents = [
-                add(external_owner, external_session_id, f"external-{index}")
-                for index in range(8)
+                add(external_owner, external_session_id, f"external-{index}") for index in range(8)
             ]
             ancestor = parents[0]
             within = add(owner, session_id, "within-limit")

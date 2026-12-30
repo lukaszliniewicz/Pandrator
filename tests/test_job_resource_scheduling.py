@@ -7,10 +7,10 @@ from threading import Event
 import pytest
 from sqlalchemy import event
 
-from pandrator.web.database import Database
-from pandrator.web.jobs import JobQueue, Worker
-from pandrator.web.models import Job, ResourceClaim, utcnow
-from pandrator.web.sessions import SessionService
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import Job, ResourceClaim, utcnow
+from pandrator.web.jobs.jobs import JobQueue, Worker
+from pandrator.web.sessions.sessions import SessionService
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -100,21 +100,33 @@ def test_empty_queue_retains_one_read_and_no_writer_or_resource_scan(queue):
     assert "BEGIN IMMEDIATE" not in statements
 
 
-@pytest.mark.parametrize("held_key,requested_key", [
-    ("gpu:cuda", "gpu:vulkan"), ("gpu:0", "gpu:default"),
-    ("gpu:metal", "gpu:0"), ("service:tts:Audio.cpp", "service:tts:audio_cpp"),
-])
+@pytest.mark.parametrize(
+    "held_key,requested_key",
+    [
+        ("gpu:cuda", "gpu:vulkan"),
+        ("gpu:0", "gpu:default"),
+        ("gpu:metal", "gpu:0"),
+        ("service:tts:Audio.cpp", "service:tts:audio_cpp"),
+    ],
+)
 def test_aliases_cannot_acquire_one_device_or_service_twice(queue, held_key, requested_key):
     jobs, _database = queue
     holder = jobs.enqueue("first", resource_keys=[held_key])
     contender = jobs.enqueue("second", resource_keys=[requested_key])
     first, second = jobs.claim("first"), jobs.claim("second")
     assert first is not None and second is not None
-    assert jobs.acquire_resources(holder.id, "first", [held_key], lease_generation=first.lease_generation)
-    assert not jobs.acquire_resources(
-        contender.id, "second", [requested_key], lease_generation=second.lease_generation,
+    assert jobs.acquire_resources(
+        holder.id, "first", [held_key], lease_generation=first.lease_generation
     )
-    assert jobs.defer_for_resources(contender.id, "second", lease_generation=second.lease_generation, retry_delay_seconds=0)
+    assert not jobs.acquire_resources(
+        contender.id,
+        "second",
+        [requested_key],
+        lease_generation=second.lease_generation,
+    )
+    assert jobs.defer_for_resources(
+        contender.id, "second", lease_generation=second.lease_generation, retry_delay_seconds=0
+    )
     assert jobs.claim("second") is None
 
 
@@ -126,7 +138,9 @@ def test_released_claim_does_not_hide_queued_work(queue):
     chosen = jobs.claim("next-worker")
     assert chosen is not None and chosen.id == waiter.id
     assert jobs.acquire_resources(
-        chosen.id, "next-worker", chosen.resource_keys_json,
+        chosen.id,
+        "next-worker",
+        chosen.resource_keys_json,
         lease_generation=chosen.lease_generation,
     )
 
@@ -143,7 +157,9 @@ def test_reclaim_preserves_generation_fence_even_with_own_old_claim(queue):
     assert replacement.lease_generation == owner.lease_generation + 1
     assert not jobs.heartbeat(owner.id, "holder", lease_generation=owner.lease_generation)
     assert jobs.acquire_resources(
-        owner.id, "replacement", replacement.resource_keys_json,
+        owner.id,
+        "replacement",
+        replacement.resource_keys_json,
         lease_generation=replacement.lease_generation,
     )
 
@@ -235,7 +251,9 @@ def test_delivery_lane_exports_beside_a_long_generation(queue):
 
     main = Worker(jobs, "main", {"generation.run": generate})
     lane = Worker(
-        JobQueue(other_database), "main.delivery", {"export.create": lambda *_: {}},
+        JobQueue(other_database),
+        "main.delivery",
+        {"export.create": lambda *_: {}},
         kinds={"export.create"},
     )
     try:
@@ -249,7 +267,8 @@ def test_delivery_lane_exports_beside_a_long_generation(queue):
                 # One project's jobs still run one at a time.
                 assert not lane.run_once()
                 assert (jobs.get(same_project.id).status, jobs.get(same_project.id).attempts) == (
-                    "queued", 0,
+                    "queued",
+                    0,
                 )
             finally:
                 finish.set()
@@ -281,7 +300,7 @@ def test_delivery_lane_never_overtakes_older_work_in_its_session(queue):
 
 
 def test_a_timing_preview_waits_only_for_its_own_project(queue):
-    from pandrator.web.job_lane_kinds import DELIVERY_LANE_JOB_KINDS
+    from pandrator.web.jobs.job_lane_kinds import DELIVERY_LANE_JOB_KINDS
 
     jobs, database = queue
     sessions = SessionService(database)
@@ -319,14 +338,19 @@ def test_delivery_lane_waits_for_older_work_with_a_lapsed_lease(queue):
     jobs, database = queue
     project = SessionService(database).create("Assembly lease lapsed").id
     assemble = jobs.enqueue(
-        "generation.assemble", session_id=project, max_attempts=2,
+        "generation.assemble",
+        session_id=project,
+        max_attempts=2,
         resource_keys=[f"session:{project}"],
     )
     export = jobs.enqueue("export.create", session_id=project)
     claimed = jobs.claim("crashed")
     assert claimed is not None and claimed.id == assemble.id
     assert jobs.acquire_resources(
-        assemble.id, "crashed", [f"session:{project}"], lease_generation=claimed.lease_generation,
+        assemble.id,
+        "crashed",
+        [f"session:{project}"],
+        lease_generation=claimed.lease_generation,
     )
     expired = utcnow() - timedelta(seconds=1)
     with database.immediate_session() as unit:
@@ -344,9 +368,9 @@ def test_delivery_lane_waits_for_older_work_with_a_lapsed_lease(queue):
 
 def test_worker_delivery_lane_handles_every_delivery_kind(tmp_path):
     from pandrator.web.cli import _delivery_lane
-    from pandrator.web.comparison_exports import COMPARISON_EXPORT_JOB_KIND
-    from pandrator.web.job_handler_domains import DELIVERY_LANE_JOB_KINDS
-    from pandrator.web.tts_providers import TtsProviderRegistry
+    from pandrator.web.exports.comparison_exports import COMPARISON_EXPORT_JOB_KIND
+    from pandrator.web.providers.tts_providers import TtsProviderRegistry
+    from pandrator.web.workflow.job_handler_domains import DELIVERY_LANE_JOB_KINDS
 
     paths = prepare_web_test_data_root(tmp_path)
     database = Database(paths.database)
@@ -389,7 +413,9 @@ def test_jobs_released_together_show_only_the_one_that_really_started(queue):
     running = jobs.claim("holder")
     assert running is not None and running.id == holder.id
     assert jobs.acquire_resources(
-        holder.id, "holder", list(running.resource_keys_json or []),
+        holder.id,
+        "holder",
+        list(running.resource_keys_json or []),
         lease_generation=running.lease_generation,
     )
     # The running job is cancelled but keeps its lease and claim until it stops.
@@ -424,7 +450,7 @@ def test_a_deferred_claim_does_not_claim_to_have_started(queue):
 
 def test_service_display_name_and_alias_share_one_resource_key(queue):
     jobs, database = queue
-    from pandrator.web.resource_keys import canonical_resource_key
+    from pandrator.web.jobs.resource_keys import canonical_resource_key
 
     assert (
         canonical_resource_key("service:tts:Google Vertex AI")
@@ -441,11 +467,15 @@ def test_service_display_name_and_alias_share_one_resource_key(queue):
     second = jobs.claim("second")
     assert first is not None and second is not None
     assert jobs.acquire_resources(
-        holder.id, "first", ["service:tts:Google Vertex AI"],
+        holder.id,
+        "first",
+        ["service:tts:Google Vertex AI"],
         lease_generation=first.lease_generation,
     )
     assert not jobs.acquire_resources(
-        contender.id, "second", ["service:tts:vertex_ai"],
+        contender.id,
+        "second",
+        ["service:tts:vertex_ai"],
         lease_generation=second.lease_generation,
     )
     # A row written before the alias existed still blocks the same service.
@@ -454,7 +484,9 @@ def test_service_display_name_and_alias_share_one_resource_key(queue):
         assert claim is not None
         claim.resource_key = "service:tts:google_vertex_ai"
     assert not jobs.acquire_resources(
-        contender.id, "second", ["service:tts:vertex_ai"],
+        contender.id,
+        "second",
+        ["service:tts:vertex_ai"],
         lease_generation=second.lease_generation,
     )
 
@@ -581,17 +613,19 @@ def test_quick_work_waits_for_an_occupied_card_without_blocking_others(queue):
 
 
 def test_speech_preparation_runs_beside_a_voice_run(queue):
-    from pandrator.web.job_lane_kinds import DELIVERY_LANE_JOB_KINDS
+    from pandrator.web.jobs.job_lane_kinds import DELIVERY_LANE_JOB_KINDS
 
     jobs, database = queue
     dutch, german, french = _projects(database, "Voicing", "Cloud model", "Local model")
     owner = hold(jobs, [f"session:{dutch}", "gpu:default"])
     local = jobs.enqueue(
-        "speech.prepare", session_id=french,
+        "speech.prepare",
+        session_id=french,
         resource_keys=[f"session:{french}", "service:llm", "gpu:default"],
     )
     cloud = jobs.enqueue(
-        "speech.prepare", session_id=german,
+        "speech.prepare",
+        session_id=german,
         resource_keys=[f"session:{german}", "service:llm"],
     )
     chosen = jobs.claim("main.delivery", kinds=DELIVERY_LANE_JOB_KINDS)

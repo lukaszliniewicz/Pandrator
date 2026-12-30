@@ -12,8 +12,8 @@ import pytest
 import requests
 from mcp import Client
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
 from pandrator_mcp.clients.application import ApplicationClient
 from pandrator_mcp.context import build_runtime
 from pandrator_mcp.credentials import CredentialResolver
@@ -59,9 +59,7 @@ def subtitle_app(tmp_path: Path):
     token = tokens.issue()
     app = create_app(data_root=paths.root, testing=True, bootstrap_tokens=tokens)
     http = app.test_client()
-    csrf = http.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
-        "csrf_token"
-    ]
+    csrf = http.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()["csrf_token"]
     client = ApplicationClient(
         local_registry("http://127.0.0.1:8097").bind("local"),
         CredentialResolver(()),
@@ -92,9 +90,7 @@ def _invoke(
     runtime: object, calls: list[tuple[str, dict[str, object]]]
 ) -> list[tuple[bool, dict[str, object]]]:
     async def run() -> list[tuple[bool, dict[str, object]]]:
-        async with Client(
-            build_server(runtime), mode="auto", raise_exceptions=False
-        ) as client:
+        async with Client(build_server(runtime), mode="auto", raise_exceptions=False) as client:
             outcomes = []
             for name, arguments in calls:
                 result = await client.call_tool(name, arguments)
@@ -116,8 +112,7 @@ def _srt(captions: list[tuple[str, str, str]]) -> str:
         return f"{hours:02}:{minutes:02}:{seconds:02},{millis:03}"
 
     return "\n\n".join(
-        f"{index}\n{timestamp(index * 3_000)} --> "
-        f"{timestamp(index * 3_000 + 2_500)}\n{text}"
+        f"{index}\n{timestamp(index * 3_000)} --> {timestamp(index * 3_000 + 2_500)}\n{text}"
         for index, text in enumerate(captions, start=1)
     )
 
@@ -171,10 +166,7 @@ def test_short_webvtt_times_are_read_completely(subtitle_app):
             "2\n00:00:0x,000 --> 00:00:04,000\nmistyped\n\n"
             "3\n00:00:05,000 --> 00:00:06,000\nthree\n"
         ),
-        (
-            "1\n00:00:01,000 --> 00:00:02,000\nfirst line\n\n"
-            "second line\n"
-        ),
+        ("1\n00:00:01,000 --> 00:00:02,000\nfirst line\n\nsecond line\n"),
         (
             "WEBVTT\n\n00:01.000 --> 00:02.000\none\n\n"
             "00:99.000 --> 01:40.000\nninety-nine seconds\n"
@@ -328,10 +320,7 @@ def test_a_patch_that_changes_nothing_saves_no_revision(subtitle_app):
     assert changed[0] is False
     assert changed[1]["result"]["patched_count"] == 1
     assert changed[1]["result"]["revision"] == 2
-    assert any(
-        "preview_metadata" in warning["message"]
-        for warning in changed[1]["warnings"]
-    )
+    assert any("preview_metadata" in warning["message"] for warning in changed[1]["warnings"])
 
 
 def test_a_document_of_5000_captions_imports_and_patches(subtitle_app):
@@ -386,9 +375,7 @@ def test_a_document_of_5000_captions_imports_and_patches(subtitle_app):
     assert patched[1]["result"]["revision"] == 2
     assert preview[0] is False
     assert preview[1]["result"]["total_cues"] == 5_000
-    assert preview[1]["result"]["cues"][0]["text"] == (
-        "This caption has one word corrected."
-    )
+    assert preview[1]["result"]["cues"][0]["text"] == ("This caption has one word corrected.")
 
 
 def test_a_first_caption_right_after_the_header_is_not_dropped():

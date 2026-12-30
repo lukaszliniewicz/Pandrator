@@ -17,19 +17,10 @@ from sqlalchemy import CheckConstraint, Table, event, select
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.orm import Session
 
-from pandrator.web import project_speech_references as speech_reference_store
-from pandrator.web import speech_inputs
 from pandrator.web.access.contracts import AccessDenied
-from pandrator.web.database import SCHEMA_HEAD, Database
-from pandrator.web.model_base import Base, new_id
-from pandrator.web.models import (
-    AppSetting,
-    Artifact,
-    ArtifactEdge,
-    SessionRecord,
-    Workspace,
-)
-from pandrator.web.project_speech_references import (
+from pandrator.web.cast import project_speech_references as speech_reference_store
+from pandrator.web.cast import speech_inputs
+from pandrator.web.cast.project_speech_references import (
     clear_project_speech_reference,
     get_project_speech_reference,
     normalize_speech_reference_binding,
@@ -38,14 +29,23 @@ from pandrator.web.project_speech_references import (
     speech_reference_selector,
     speech_reference_selector_hash,
 )
-from pandrator.web.projects.identity import create_session_project
-from pandrator.web.projects.speech_reference_models import ProjectSpeechReference
-from pandrator.web.settings_policy import RevisionConflict
-from pandrator.web.speech_input_contracts import (
+from pandrator.web.cast.speech_input_contracts import (
     SpeechInputError,
     SpeechInputOwner,
     canonical_json,
 )
+from pandrator.web.db.database import SCHEMA_HEAD, Database
+from pandrator.web.db.model_base import Base, new_id
+from pandrator.web.db.models import (
+    AppSetting,
+    Artifact,
+    ArtifactEdge,
+    SessionRecord,
+    Workspace,
+)
+from pandrator.web.projects.identity import create_session_project
+from pandrator.web.projects.speech_reference_models import ProjectSpeechReference
+from pandrator.web.settings.settings_policy import RevisionConflict
 from tests.web_test_support import prepare_web_test_data_root
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -116,8 +116,7 @@ def _snapshot_existing_schema_and_rows(path: Path) -> tuple[object, ...]:
             (
                 table,
                 tuple(
-                    tuple(row)
-                    for row in connection.execute(f'PRAGMA foreign_key_list("{table}")')
+                    tuple(row) for row in connection.execute(f'PRAGMA foreign_key_list("{table}")')
                 ),
             )
             for table in tables
@@ -161,9 +160,7 @@ def _add_root(session: Session, name: str) -> RootedOwner:
     session.add(workspace)
     session.flush()
     record = SessionRecord(id=new_id(), name=f"{name} session")
-    project = create_session_project(
-        session, record, workspace_id=workspace.id, legacy=True
-    )
+    project = create_session_project(session, record, workspace_id=workspace.id, legacy=True)
     speech_owner = SpeechInputOwner(
         workspace_id=workspace.id,
         project_id=project.id,
@@ -229,7 +226,6 @@ class StoreHarness:
 
 
 @pytest.fixture
-
 def store_harness(tmp_path: Path) -> Iterator[StoreHarness]:
     paths = prepare_web_test_data_root(tmp_path)
     database = Database(paths.database)
@@ -291,14 +287,17 @@ def test_slot_selector_and_selector_hash_contract() -> None:
 
 
 def test_public_binding_normalizer_is_strict_and_finite() -> None:
-    assert normalize_speech_reference_binding(
-        {
-            "adapter": " audio_cpp ",
-            "model": " model-one ",
-            "voice": " voice-one ",
-            "display_name": " Voice One ",
-        }
-    ) == _BINDING
+    assert (
+        normalize_speech_reference_binding(
+            {
+                "adapter": " audio_cpp ",
+                "model": " model-one ",
+                "voice": " voice-one ",
+                "display_name": " Voice One ",
+            }
+        )
+        == _BINDING
+    )
     for value in (
         {**_BINDING, "credential": "secret"},
         {key: item for key, item in _BINDING.items() if key != "display_name"},
@@ -316,23 +315,27 @@ def test_fresh_0084_defers_table_and_0085_creates_it(tmp_path: Path) -> None:
     path = tmp_path / "fresh-schema.sqlite3"
     command.upgrade(_migration_config(path), PREVIOUS)
     with _sqlite(path) as connection:
-        assert connection.execute(
-            "SELECT version_num FROM alembic_version"
-        ).fetchone()[0] == PREVIOUS
-        assert connection.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' "
-            "AND name='project_speech_references'"
-        ).fetchone() is None
+        assert (
+            connection.execute("SELECT version_num FROM alembic_version").fetchone()[0] == PREVIOUS
+        )
+        assert (
+            connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' "
+                "AND name='project_speech_references'"
+            ).fetchone()
+            is None
+        )
 
     command.upgrade(_migration_config(path), TARGET)
     with _sqlite(path) as connection:
-        assert connection.execute(
-            "SELECT version_num FROM alembic_version"
-        ).fetchone()[0] == TARGET
-        assert connection.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' "
-            "AND name='project_speech_references'"
-        ).fetchone() is not None
+        assert connection.execute("SELECT version_num FROM alembic_version").fetchone()[0] == TARGET
+        assert (
+            connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' "
+                "AND name='project_speech_references'"
+            ).fetchone()
+            is not None
+        )
         assert not connection.execute("PRAGMA foreign_key_check").fetchall()
 
 
@@ -344,9 +347,7 @@ def test_upgrade_preserves_existing_rows_triggers_and_foreign_keys(tmp_path: Pat
             "INSERT INTO app_settings(key,value_json,revision,updated_at) "
             "VALUES('packet.preservation','{}',1,'2026-10-26T00:00:00Z')"
         )
-        connection.execute(
-            "CREATE TABLE packet_preservation_probe (event TEXT NOT NULL)"
-        )
+        connection.execute("CREATE TABLE packet_preservation_probe (event TEXT NOT NULL)")
         connection.execute(
             "CREATE TRIGGER packet_preservation_trigger AFTER UPDATE ON app_settings "
             "WHEN NEW.key='packet.preservation' BEGIN "
@@ -363,14 +364,10 @@ def test_upgrade_preserves_existing_rows_triggers_and_foreign_keys(tmp_path: Pat
         )
         assert [
             row[0]
-            for row in connection.execute(
-                "SELECT event FROM packet_preservation_probe"
-            ).fetchall()
+            for row in connection.execute("SELECT event FROM packet_preservation_probe").fetchall()
         ] == ["updated"]
         assert not connection.execute("PRAGMA foreign_key_check").fetchall()
-        assert connection.execute(
-            "SELECT version_num FROM alembic_version"
-        ).fetchone()[0] == TARGET
+        assert connection.execute("SELECT version_num FROM alembic_version").fetchone()[0] == TARGET
 
 
 def test_migration_matches_model_columns_indexes_checks_and_foreign_keys(
@@ -380,9 +377,7 @@ def test_migration_matches_model_columns_indexes_checks_and_foreign_keys(
     _new_database(path)
     model = cast(Table, ProjectSpeechReference.__table__)
     with _sqlite(path) as connection:
-        table_info = connection.execute(
-            'PRAGMA table_info("project_speech_references")'
-        ).fetchall()
+        table_info = connection.execute('PRAGMA table_info("project_speech_references")').fetchall()
         assert [row["name"] for row in table_info] == [column.name for column in model.columns]
         assert {row["name"] for row in table_info if row["notnull"]} == {
             column.name for column in model.columns if not column.nullable
@@ -394,9 +389,7 @@ def test_migration_matches_model_columns_indexes_checks_and_foreign_keys(
 
         actual_fks = {
             (row["from"], row["table"], row["to"], row["on_delete"].upper())
-            for row in connection.execute(
-                'PRAGMA foreign_key_list("project_speech_references")'
-            )
+            for row in connection.execute('PRAGMA foreign_key_list("project_speech_references")')
         }
         expected_fks = {
             (
@@ -412,24 +405,18 @@ def test_migration_matches_model_columns_indexes_checks_and_foreign_keys(
         actual_indexes = {
             row["name"]: tuple(
                 index_row["name"]
-                for index_row in connection.execute(
-                    f'PRAGMA index_info("{row["name"]}")'
-                )
+                for index_row in connection.execute(f'PRAGMA index_info("{row["name"]}")')
             )
-            for row in connection.execute(
-                'PRAGMA index_list("project_speech_references")'
-            )
+            for row in connection.execute('PRAGMA index_list("project_speech_references")')
             if not row["unique"]
         }
         expected_indexes = {
-            index.name: tuple(column.name for column in index.columns)
-            for index in model.indexes
+            index.name: tuple(column.name for column in index.columns) for index in model.indexes
         }
         assert actual_indexes == expected_indexes
 
         create_sql = connection.execute(
-            "SELECT sql FROM sqlite_master WHERE type='table' "
-            "AND name='project_speech_references'"
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='project_speech_references'"
         ).fetchone()[0]
         assert create_sql is not None
         checks = [
@@ -472,9 +459,10 @@ def test_unsafe_downgrade_retains_reference_and_empty_downgrade_works(
     assert _snapshot_existing_schema_and_rows(paths.database) == before
     with _sqlite(paths.database) as connection:
         # The aborted downgrade leaves the head revision untouched.
-        assert connection.execute(
-            "SELECT version_num FROM alembic_version"
-        ).fetchone()[0] == SCHEMA_HEAD
+        assert (
+            connection.execute("SELECT version_num FROM alembic_version").fetchone()[0]
+            == SCHEMA_HEAD
+        )
 
     empty_path = tmp_path / "empty-downgrade.sqlite3"
     _new_database(empty_path)
@@ -482,13 +470,16 @@ def test_unsafe_downgrade_retains_reference_and_empty_downgrade_works(
     command.downgrade(_migration_config(empty_path), PREVIOUS)
     assert _snapshot_existing_schema_and_rows(empty_path) == before_empty
     with _sqlite(empty_path) as connection:
-        assert connection.execute(
-            "SELECT version_num FROM alembic_version"
-        ).fetchone()[0] == PREVIOUS
-        assert connection.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' "
-            "AND name='project_speech_references'"
-        ).fetchone() is None
+        assert (
+            connection.execute("SELECT version_num FROM alembic_version").fetchone()[0] == PREVIOUS
+        )
+        assert (
+            connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' "
+                "AND name='project_speech_references'"
+            ).fetchone()
+            is None
+        )
         assert not connection.execute("PRAGMA foreign_key_check").fetchall()
 
 
@@ -511,6 +502,7 @@ def test_guard_is_first_and_denial_does_not_autoflush(
 
             event.listen(h.database.engine, "before_cursor_execute", capture)
             try:
+
                 def deny(_session: Session, _events=events) -> None:
                     _events.append("guard")
                     raise AccessDenied()
@@ -562,15 +554,19 @@ def test_guard_precedes_root_and_reference_queries_and_missing_roots_deny(
     event.listen(h.database.engine, "before_cursor_execute", capture)
     try:
         with h.database.snapshot_session() as session:
+
             def allow(_session: Session) -> None:
                 events.append(("guard", ""))
 
-            assert get_project_speech_reference(
-                session,
-                h.owner.session_id,
-                "tts",
-                authorization_guard=allow,
-            ) is None
+            assert (
+                get_project_speech_reference(
+                    session,
+                    h.owner.session_id,
+                    "tts",
+                    authorization_guard=allow,
+                )
+                is None
+            )
             assert events[0] == ("guard", "")
             assert len([event for event in events if event[0] == "sql"]) == 2
             assert "sessions" in events[1][1]
@@ -664,18 +660,30 @@ def test_strict_binding_and_pin_values_reject_without_writing(
                     authorization_guard=lambda _session: None,
                 )
         with h.database.snapshot_session() as session:
-            assert get_project_speech_reference(
-                session,
-                h.owner.session_id,
-                slot_key,
-                authorization_guard=lambda _session: None,
-            ) is None
+            assert (
+                get_project_speech_reference(
+                    session,
+                    h.owner.session_id,
+                    slot_key,
+                    authorization_guard=lambda _session: None,
+                )
+                is None
+            )
 
     for bad_pin in (
-        {"version": True, "artifact_id": h.pin["artifact_id"], "content_hash": h.pin["content_hash"]},
+        {
+            "version": True,
+            "artifact_id": h.pin["artifact_id"],
+            "content_hash": h.pin["content_hash"],
+        },
         {"version": 1, "artifact_id": "not-a-uuid", "content_hash": h.pin["content_hash"]},
         {"version": 1, "artifact_id": h.pin["artifact_id"], "content_hash": "x" * 64},
-        {"version": 1, "artifact_id": h.pin["artifact_id"], "content_hash": h.pin["content_hash"], "path": "secret.wav"},
+        {
+            "version": 1,
+            "artifact_id": h.pin["artifact_id"],
+            "content_hash": h.pin["content_hash"],
+            "path": "secret.wav",
+        },
     ):
         with h.database.session() as session:
             with pytest.raises(SpeechInputError):
@@ -690,12 +698,15 @@ def test_strict_binding_and_pin_values_reject_without_writing(
                     authorization_guard=lambda _session: None,
                 )
     with h.database.snapshot_session() as session:
-        assert get_project_speech_reference(
-            session,
-            h.owner.session_id,
-            "tts",
-            authorization_guard=lambda _session: None,
-        ) is None
+        assert (
+            get_project_speech_reference(
+                session,
+                h.owner.session_id,
+                "tts",
+                authorization_guard=lambda _session: None,
+            )
+            is None
+        )
 
     for bad_revision in (True, -1, 0.0):
         with h.database.session() as session:
@@ -771,12 +782,15 @@ def test_valid_graph_saves_but_foreign_owner_and_wrong_hash_fail_without_io(
                         authorization_guard=lambda _session: None,
                     )
             with h.database.snapshot_session() as session:
-                assert get_project_speech_reference(
-                    session,
-                    h.owner.session_id,
-                    slot_key,
-                    authorization_guard=lambda _session: None,
-                ) is None
+                assert (
+                    get_project_speech_reference(
+                        session,
+                        h.owner.session_id,
+                        slot_key,
+                        authorization_guard=lambda _session: None,
+                    )
+                    is None
+                )
     finally:
         event.remove(h.database.engine, "before_cursor_execute", capture)
     assert file_reads == []
@@ -801,9 +815,7 @@ def test_get_is_metadata_only_and_cas_clear_preserves_retained_artifacts(
         assert inserted.revision == 1
     with h.database.session() as session:
         edge = session.scalar(
-            select(ArtifactEdge).where(
-                ArtifactEdge.child_artifact_id == h.pin["artifact_id"]
-            )
+            select(ArtifactEdge).where(ArtifactEdge.child_artifact_id == h.pin["artifact_id"])
         )
         assert edge is not None
         session.delete(edge)
@@ -816,9 +828,7 @@ def test_get_is_metadata_only_and_cas_clear_preserves_retained_artifacts(
         )
         assert detached is not None and detached.pin == h.pin
         with pytest.raises(SpeechInputError):
-            speech_inputs.check_speech_input(
-                session, h.pin, owner=h.owner.speech_owner
-            )
+            speech_inputs.check_speech_input(session, h.pin, owner=h.owner.speech_owner)
 
     with h.database.snapshot_session() as session:
         artifact_count_before = len(session.scalars(select(Artifact.id)).all())
@@ -829,9 +839,7 @@ def test_get_is_metadata_only_and_cas_clear_preserves_retained_artifacts(
             authorization_guard=lambda _session: None,
         )
         assert saved is not None
-        original_row = session.get(
-            ProjectSpeechReference, (h.owner.session_id, "tts")
-        )
+        original_row = session.get(ProjectSpeechReference, (h.owner.session_id, "tts"))
         assert original_row is not None
         original_created_at = original_row.created_at
         original_updated_at = original_row.updated_at
@@ -867,9 +875,7 @@ def test_get_is_metadata_only_and_cas_clear_preserves_retained_artifacts(
         session.rollback()
 
     fixed_update_time = datetime.now(UTC) + timedelta(days=1)
-    monkeypatch.setattr(
-        speech_reference_store, "utcnow", lambda: fixed_update_time
-    )
+    monkeypatch.setattr(speech_reference_store, "utcnow", lambda: fixed_update_time)
     with h.database.session() as session:
         updated = put_project_speech_reference(
             session,
@@ -934,9 +940,7 @@ def test_get_is_metadata_only_and_cas_clear_preserves_retained_artifacts(
             authorization_guard=lambda _session: None,
         )
         assert still_saved is not None and still_saved.revision == 2
-        current_row = session.get(
-            ProjectSpeechReference, (h.owner.session_id, "tts")
-        )
+        current_row = session.get(ProjectSpeechReference, (h.owner.session_id, "tts"))
         assert current_row is not None
         assert current_row.updated_at == updated_at
 
@@ -957,12 +961,15 @@ def test_get_is_metadata_only_and_cas_clear_preserves_retained_artifacts(
             authorization_guard=lambda _session: None,
         )
     with h.database.snapshot_session() as session:
-        assert get_project_speech_reference(
-            session,
-            h.owner.session_id,
-            "tts",
-            authorization_guard=lambda _session: None,
-        ) is None
+        assert (
+            get_project_speech_reference(
+                session,
+                h.owner.session_id,
+                "tts",
+                authorization_guard=lambda _session: None,
+            )
+            is None
+        )
         assert len(session.scalars(select(Artifact.id)).all()) == artifact_count_before
         assert session.get(Artifact, h.pin["artifact_id"]) is not None
 

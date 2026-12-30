@@ -4,17 +4,17 @@ import unittest
 from unittest import mock
 
 from pandrator.logic.llm_handler import ModelDiscoveryResult
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.credentials import (
+from pandrator.web.credentials.credentials import (
     hydrate_stt_settings,
     secret_file_reference,
     shared_provider_credential_key,
     stt_service_credential_key,
 )
-from pandrator.web.models import StoredCredential
-from pandrator.web.provider_settings import build_llm_settings
+from pandrator.web.db.models import StoredCredential
+from pandrator.web.providers.provider_settings import build_llm_settings
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -28,9 +28,9 @@ class ProviderApiTests(unittest.TestCase):
             data_root=self.temporary.name, testing=True, bootstrap_tokens=bootstrap
         )
         self.client = self.app.test_client()
-        self.csrf = self.client.post(
-            "/api/v1/auth/bootstrap", json={"token": token}
-        ).get_json()["csrf_token"]
+        self.csrf = self.client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
+            "csrf_token"
+        ]
         self.headers = {"X-CSRF-Token": self.csrf}
 
     def tearDown(self):
@@ -79,9 +79,7 @@ class ProviderApiTests(unittest.TestCase):
             headers=self.headers,
         )
         self.assertEqual(removed.status_code, 204)
-        records = self.client.get(
-            f"/api/v1/providers/{provider['id']}/models"
-        ).get_json()["items"]
+        records = self.client.get(f"/api/v1/providers/{provider['id']}/models").get_json()["items"]
         remaining = next(item for item in records if item["id"] == second["id"])
         self.assertTrue(remaining["is_active"])
         self.assertTrue(remaining["is_default"])
@@ -121,9 +119,7 @@ class ProviderApiTests(unittest.TestCase):
         self.assertEqual(result.status_code, 200)
         self.assertEqual(result.get_json()["added"], ["discovered"])
         self.assertEqual(result.get_json()["source"], "endpoint")
-        records = self.client.get(
-            f"/api/v1/providers/{provider['id']}/models"
-        ).get_json()["items"]
+        records = self.client.get(f"/api/v1/providers/{provider['id']}/models").get_json()["items"]
         manual = next(item for item in records if item["model_id"] == "manual")
         discovered = next(item for item in records if item["model_id"] == "discovered")
         self.assertEqual(manual["default_reasoning_effort"], "custom-fast")
@@ -172,13 +168,9 @@ class ProviderApiTests(unittest.TestCase):
                 headers=self.headers,
             )
 
-        records = self.client.get(
-            f"/api/v1/providers/{provider['id']}/models"
-        ).get_json()["items"]
+        records = self.client.get(f"/api/v1/providers/{provider['id']}/models").get_json()["items"]
         self.assertFalse(manual["is_active"])
-        self.assertTrue(
-            all(not item["is_active"] and not item["is_default"] for item in records)
-        )
+        self.assertTrue(all(not item["is_active"] and not item["is_default"] for item in records))
 
     def test_provider_profiles_update_and_global_default_selection(self):
         profiles = self.client.get("/api/v1/providers/profiles").get_json()["items"]
@@ -215,9 +207,7 @@ class ProviderApiTests(unittest.TestCase):
             f"/api/v1/providers/{first_provider['id']}/models"
         ).get_json()["items"]
         self.assertFalse(
-            next(item for item in refreshed_first if item["id"] == first_model["id"])[
-                "is_default"
-            ]
+            next(item for item in refreshed_first if item["id"] == first_model["id"])["is_default"]
         )
         updated = self.client.patch(
             f"/api/v1/providers/{first_provider['id']}",
@@ -242,9 +232,9 @@ class ProviderApiTests(unittest.TestCase):
             headers=self.headers,
         )
         self.assertEqual(removed.status_code, 204)
-        remaining = self.client.get(
-            f"/api/v1/providers/{first_provider['id']}/models"
-        ).get_json()["items"]
+        remaining = self.client.get(f"/api/v1/providers/{first_provider['id']}/models").get_json()[
+            "items"
+        ]
         self.assertTrue(remaining[0]["is_default"])
 
     def test_database_api_key_is_write_only_replaceable_and_removable(self):
@@ -265,7 +255,8 @@ class ProviderApiTests(unittest.TestCase):
         database = self.app.extensions["pandrator"]["database"]
         with database.session() as session:
             stored = session.get(
-                StoredCredential, (initial_personal_workspace(session).id, shared_provider_credential_key("openai"))
+                StoredCredential,
+                (initial_personal_workspace(session).id, shared_provider_credential_key("openai")),
             )
             self.assertEqual(secret, stored.secret_value)
 
@@ -279,9 +270,7 @@ class ProviderApiTests(unittest.TestCase):
             f"/api/v1/providers/{created['id']}",
             json={
                 "options": {
-                    "request_options": {
-                        "headers": {"Authorization": "Bearer inline-secret"}
-                    }
+                    "request_options": {"headers": {"Authorization": "Bearer inline-secret"}}
                 }
             },
             headers={**self.headers, "If-Match": f'"{created["revision"]}"'},
@@ -296,7 +285,13 @@ class ProviderApiTests(unittest.TestCase):
         self.assertFalse(removed.get_json()["credential_configured"])
         with database.session() as session:
             self.assertIsNone(
-                session.get(StoredCredential, (initial_personal_workspace(session).id, shared_provider_credential_key("openai")))
+                session.get(
+                    StoredCredential,
+                    (
+                        initial_personal_workspace(session).id,
+                        shared_provider_credential_key("openai"),
+                    ),
+                )
             )
 
     def test_vertex_service_account_json_is_validated_and_hydrated_for_litellm(self):
@@ -342,9 +337,7 @@ class ProviderApiTests(unittest.TestCase):
         )
 
         extension = self.app.extensions["pandrator"]
-        settings, model_name = build_llm_settings(
-            extension["database"], extension["paths"]
-        )
+        settings, model_name = build_llm_settings(extension["database"], extension["paths"])
         vertex = settings.provider_configs[0]
         self.assertEqual(f"custom:{created['id']}/gemini-2.5-flash", model_name)
         self.assertEqual("", vertex["api_key"])
@@ -366,9 +359,7 @@ class ProviderApiTests(unittest.TestCase):
         self.assertEqual(200, saved.status_code, saved.get_json())
         self.assertEqual("database", saved.get_json()["credential_source"])
         self.assertNotIn(secret, json.dumps(saved.get_json()))
-        self.assertNotIn(
-            secret, json.dumps(self.client.get("/api/v1/credentials").get_json())
-        )
+        self.assertNotIn(secret, json.dumps(self.client.get("/api/v1/credentials").get_json()))
 
         invalid_secret = "must-not-be-echoed-" + ("x" * 65536)
         rejected = self.client.put(
@@ -384,9 +375,7 @@ class ProviderApiTests(unittest.TestCase):
         self.assertEqual(200, catalogue_response.status_code)
         catalogue = catalogue_response.get_json()
         profile = next(
-            item
-            for item in catalogue["profiles"]
-            if item["id"] == "azure_mai_transcribe_1_5"
+            item for item in catalogue["profiles"] if item["id"] == "azure_mai_transcribe_1_5"
         )
         self.assertTrue(profile["word_timestamps"])
         self.assertFalse(profile["diarization"])
@@ -423,7 +412,10 @@ class ProviderApiTests(unittest.TestCase):
         with extension["database"].session() as session:
             stored = session.get(
                 StoredCredential,
-                (initial_personal_workspace(session).id, stt_service_credential_key("azure_mai_transcribe_1_5")),
+                (
+                    initial_personal_workspace(session).id,
+                    stt_service_credential_key("azure_mai_transcribe_1_5"),
+                ),
             )
             self.assertEqual(secret, stored.secret_value)
 
@@ -446,7 +438,6 @@ class ProviderApiTests(unittest.TestCase):
             headers={**self.headers, "If-Match": '"1"'},
         )
         self.assertEqual(422, rejected_endpoint.status_code)
-
 
     def test_duplicate_connection_and_model_names_answer_409_with_the_name(self):
         first = self.client.post(
@@ -635,9 +626,7 @@ class ProviderApiTests(unittest.TestCase):
             json={"model_id": "good-model", "is_default": True},
             headers=self.headers,
         )
-        missing = secret_file_reference(
-            f"{self.temporary.name}/missing-provider-key.secret"
-        )
+        missing = secret_file_reference(f"{self.temporary.name}/missing-provider-key.secret")
         broken = self.client.post(
             "/api/v1/providers",
             json={
@@ -654,9 +643,7 @@ class ProviderApiTests(unittest.TestCase):
             headers=self.headers,
         )
         extension = self.app.extensions["pandrator"]
-        settings, selected = build_llm_settings(
-            extension["database"], extension["paths"]
-        )
+        settings, selected = build_llm_settings(extension["database"], extension["paths"])
         self.assertEqual(f"custom:{good['id']}/good-model", selected)
         configs = {item["id"]: item for item in settings.provider_configs}
         self.assertEqual(str(configs[good["id"]]["api_key"]), "sk-good-secret-key-123456")
@@ -683,7 +670,6 @@ class ProviderApiTests(unittest.TestCase):
         self.assertEqual(refresh.status_code, 422, refresh.get_json())
         self.assertEqual(refresh.get_json()["error"]["code"], "credential_unavailable")
         self.assertIn("Broken", refresh.get_json()["error"]["message"])
-
 
 
 if __name__ == "__main__":

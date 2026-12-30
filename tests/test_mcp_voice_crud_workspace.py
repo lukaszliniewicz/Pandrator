@@ -87,7 +87,11 @@ def _voice_payload(
         "voice_category": "female",
         "revision": 4,
         "profile": {"schema_version": 1, "pitch": "mid", "private_extension": "secret-sentinel"},
-        "reference": {"kind": "managed", "voice_id": "voice-1", "provider_token": "secret-sentinel"},
+        "reference": {
+            "kind": "managed",
+            "voice_id": "voice-1",
+            "provider_token": "secret-sentinel",
+        },
         "provider_secret": "secret-sentinel",
         "path": "/private/voice.json",
         "backend_extension": "secret-sentinel",
@@ -139,7 +143,7 @@ def test_real_voice_request_builders_scope_only_the_three_fixed_routes():
         voice_category="female",
         profile={"pitch": "mid"},
         idempotency_key="voice:create:1",
-        workspace_id="  workspace-1  ",
+        workspace_id="workspace-1",
     )
     application.get_voice_samples("voice/a", workspace_id="workspace-1")
     application.voice_metadata_request(
@@ -148,7 +152,7 @@ def test_real_voice_request_builders_scope_only_the_three_fixed_routes():
             "voice_id": "voice/a",
             "expected_revision": 7,
             "changes": {"name": "Updated", "profile": {"schema_version": 1}},
-            "workspace_id": " workspace-1 ",
+            "workspace_id": "workspace-1",
         },
     )
 
@@ -179,7 +183,6 @@ def test_real_voice_request_builders_scope_only_the_three_fixed_routes():
                 "method": "PATCH",
                 "body": {"name": "Updated", "profile": {"schema_version": 1}},
                 "if_match_revision": 7,
-                "maximum_body_bytes": 64 * 1024,
                 "parameters": {"workspace_id": "workspace-1"},
             },
         ),
@@ -213,7 +216,6 @@ def test_legacy_voice_request_builder_calls_keep_scope_omitted():
     assert "parameters" not in application.calls[0][1]
     assert application.calls[1] == ("/api/v1/voices/voice-1/samples", {})
     assert "parameters" not in application.calls[2][1]
-    assert application.calls[2][1]["maximum_body_bytes"] == 32 * 1024
     assert application.calls[2][1]["if_match_revision"] == 3
 
 
@@ -264,8 +266,16 @@ def test_direct_client_methods_reject_invalid_workspace_roots_before_transport()
 @pytest.mark.parametrize(
     ("backend_workspace", "requested_workspace", "expected_next_arguments"),
     (
-        ("backend-workspace", "requested-workspace", {"query": "voice-1", "kind": "managed", "workspace_id": "backend-workspace"}),
-        (None, "requested-workspace", {"query": "voice-1", "kind": "managed", "workspace_id": "requested-workspace"}),
+        (
+            "backend-workspace",
+            "requested-workspace",
+            {"query": "voice-1", "kind": "managed", "workspace_id": "backend-workspace"},
+        ),
+        (
+            None,
+            "requested-workspace",
+            {"query": "voice-1", "kind": "managed", "workspace_id": "requested-workspace"},
+        ),
         (None, None, {"query": "voice-1", "kind": "managed"}),
     ),
 )
@@ -355,9 +365,7 @@ def test_legacy_voice_responses_do_not_invent_workspace_scope():
 
     created = create_voice(_runtime(application), _voice_create_input())
     metadata = update_voice_metadata(_runtime(application), _voice_metadata_input())
-    samples = get_voice_samples(
-        _runtime(application), GetVoiceSamplesInput(voice_id="voice-1")
-    )
+    samples = get_voice_samples(_runtime(application), GetVoiceSamplesInput(voice_id="voice-1"))
 
     for result in (created.result, metadata.result, samples):
         assert "workspace_id" not in result
@@ -371,9 +379,12 @@ def test_legacy_voice_responses_do_not_invent_workspace_scope():
 
 
 def test_scope_projection_omits_malformed_backend_fields():
-    assert safe_scope_projection(
-        {"workspace_id": 7, "can_edit": "true", "provider_secret": "secret-sentinel"}
-    ) == {}
+    assert (
+        safe_scope_projection(
+            {"workspace_id": 7, "can_edit": "true", "provider_secret": "secret-sentinel"}
+        )
+        == {}
+    )
     assert safe_scope_projection({"workspace_id": " ", "can_edit": 1}) == {}
 
 

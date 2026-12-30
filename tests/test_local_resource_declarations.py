@@ -6,16 +6,16 @@ import time
 
 import pytest
 
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database
-from pandrator.web.generation_scheduling import generation_resource_keys
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import Artifact, SessionSource, SourceAsset
-from pandrator.web.resource_keys import canonical_resource_key, tts_resource_keys
-from pandrator.web.sessions import SessionService
-from pandrator.web.stt_resources import stt_resource_keys
-from pandrator.web.workflow_stages import resource_keys
-from pandrator.web.workflows import WorkflowService
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import Artifact, SessionSource, SourceAsset
+from pandrator.web.jobs.generation_scheduling import generation_resource_keys
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.jobs.resource_keys import canonical_resource_key, tts_resource_keys
+from pandrator.web.jobs.stt_resources import stt_resource_keys
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.settings.workflow_stages import resource_keys
+from pandrator.web.workflow.workflows import WorkflowService
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -27,9 +27,7 @@ def _workflow_tts_resources(settings):
     return resource_keys("fixture-session", "generate_audio", settings)[1:]
 
 
-@pytest.mark.parametrize(
-    "declaration", [_generation_tts_resources, _workflow_tts_resources]
-)
+@pytest.mark.parametrize("declaration", [_generation_tts_resources, _workflow_tts_resources])
 def test_local_and_api_tts_resource_sets_are_disjoint(declaration):
     local = declaration({"service": "audio_cpp", "compute_backend": "auto"})
     api = declaration({"service": "openai", "compute_backend": "cuda"})
@@ -39,9 +37,7 @@ def test_local_and_api_tts_resource_sets_are_disjoint(declaration):
     assert set(local).isdisjoint(api)
 
 
-@pytest.mark.parametrize(
-    "declaration", [_generation_tts_resources, _workflow_tts_resources]
-)
+@pytest.mark.parametrize("declaration", [_generation_tts_resources, _workflow_tts_resources])
 def test_local_backend_labels_share_default_gpu_resource(declaration):
     cuda = declaration({"service": "audio_cpp", "compute_backend": "cuda"})
     vulkan = declaration({"service": "audio_cpp", "device": "vulkan"})
@@ -50,9 +46,7 @@ def test_local_backend_labels_share_default_gpu_resource(declaration):
     assert vulkan == cuda
 
 
-@pytest.mark.parametrize(
-    "declaration", [_generation_tts_resources, _workflow_tts_resources]
-)
+@pytest.mark.parametrize("declaration", [_generation_tts_resources, _workflow_tts_resources])
 def test_explicit_cpu_local_tts_does_not_claim_gpu(declaration):
     keys = declaration({"service": "audio_cpp", "compute_backend": " CPU "})
 
@@ -60,20 +54,16 @@ def test_explicit_cpu_local_tts_does_not_claim_gpu(declaration):
     assert set(keys).isdisjoint({"gpu:default"})
 
 
-@pytest.mark.parametrize(
-    "declaration", [_generation_tts_resources, _workflow_tts_resources]
-)
+@pytest.mark.parametrize("declaration", [_generation_tts_resources, _workflow_tts_resources])
 def test_cloud_tts_ignores_stale_local_compute_setting(declaration):
-    assert declaration({"service": "openai", "compute_backend": "cuda"}) == [
-        "service:tts:openai"
-    ]
+    assert declaration({"service": "openai", "compute_backend": "cuda"}) == ["service:tts:openai"]
 
 
 def test_unknown_tts_service_keeps_legacy_identity_without_locality():
     assert tts_resource_keys({}) == ["service:tts:tts"]
-    assert tts_resource_keys(
-        {"service": "unlisted-endpoint", "compute_backend": "cuda"}
-    ) == ["service:tts:unlisted_endpoint"]
+    assert tts_resource_keys({"service": "unlisted-endpoint", "compute_backend": "cuda"}) == [
+        "service:tts:unlisted_endpoint"
+    ]
 
 
 @pytest.mark.parametrize(
@@ -109,13 +99,9 @@ def test_explicit_gpu_device_resource_stays_distinct():
     assert canonical_resource_key("gpu:1") != canonical_resource_key("gpu:2")
 
 
-@pytest.mark.parametrize(
-    "backend", ["cuda", "vulkan", "metal", "gpu", "mps", "rocm", "hip", "dml"]
-)
+@pytest.mark.parametrize("backend", ["cuda", "vulkan", "metal", "gpu", "mps", "rocm", "hip", "dml"])
 def test_other_workflow_backends_use_default_gpu_resource(backend):
-    keys = resource_keys(
-        "fixture-session", "correct", {"compute_backend": backend}
-    )
+    keys = resource_keys("fixture-session", "correct", {"compute_backend": backend})
 
     assert keys == ["session:fixture-session", "service:llm", "gpu:default"]
 
@@ -163,9 +149,7 @@ def test_non_video_export_modes_ignore_hardware_encoder_setting(mode):
 
 def test_workflow_transcription_uses_conservative_stt_resources():
     automatic = resource_keys("fixture-session", "transcribe", {})
-    cpu = resource_keys(
-        "fixture-session", "transcribe", {"stt_compute_backend": "cpu"}
-    )
+    cpu = resource_keys("fixture-session", "transcribe", {"stt_compute_backend": "cpu"})
     mixed_native = resource_keys(
         "fixture-session",
         "transcribe",
@@ -204,9 +188,10 @@ def test_tts_catalogue_metadata_lookup_does_not_connect_to_network(monkeypatch):
         return get_service_config(*args, **kwargs)
 
     monkeypatch.setattr(tts_service_catalogue, "get_service_config", record_projection)
-    assert tts_resource_keys(
-        {"service": "audio_cpp", "compute_backend": "auto"}
-    ) == ["service:tts:audio_cpp", "gpu:default"]
+    assert tts_resource_keys({"service": "audio_cpp", "compute_backend": "auto"}) == [
+        "service:tts:audio_cpp",
+        "gpu:default",
+    ]
     assert projected_fields == [frozenset({"id", "kind"})]
 
 

@@ -33,15 +33,14 @@ from werkzeug.wsgi import get_host
 from pandrator.runtime import startup_status
 from pandrator.version import PANDRATOR_VERSION
 
+from .accounts.auth import ALL_SCOPES, BOOTSTRAP_TOKEN_SECONDS
 from .api import DEFAULT_TRUSTED_HOSTS
-from .auth import ALL_SCOPES, BOOTSTRAP_TOKEN_SECONDS
-from .manager_credential import manager_credential_refusal
+from .credentials.manager_credential import manager_credential_refusal
 
 # What the app's error envelope says while the app itself cannot answer.
 STARTING_CODE = "starting"
 STARTING_MESSAGE = (
-    "Pandrator is getting ready (its library is being prepared). "
-    "Try again in a moment."
+    "Pandrator is getting ready (its library is being prepared). Try again in a moment."
 )
 WAITING_TEXT = "Pandrator is getting ready."
 RETRY_AFTER_SECONDS = "5"
@@ -90,9 +89,7 @@ def elapsed_s(started_at: Any) -> float | None:
 def startup_payload(record: dict[str, Any] | None, *, remote: bool) -> dict[str, Any]:
     """What the page renders, from the record or from a server with none yet."""
 
-    source: dict[str, Any] = (
-        record if record is not None else {"phase": startup_status.PREPARING}
-    )
+    source: dict[str, Any] = record if record is not None else {"phase": startup_status.PREPARING}
     started_at = source.get("started_at")
     return {
         "phase": source.get("phase"),
@@ -156,17 +153,13 @@ class StartupGate:
                 grant_pending(pending)
             self._app = app
 
-    def __call__(
-        self, environ: WSGIEnvironment, start_response: StartResponse
-    ) -> Iterable[bytes]:
+    def __call__(self, environ: WSGIEnvironment, start_response: StartResponse) -> Iterable[bytes]:
         app = self._app
         if app is not None:
             return app(environ, start_response)
         return self._hold(environ, start_response)
 
-    def _hold(
-        self, environ: WSGIEnvironment, start_response: StartResponse
-    ) -> Iterable[bytes]:
+    def _hold(self, environ: WSGIEnvironment, start_response: StartResponse) -> Iterable[bytes]:
         try:
             # The same host rule the app applies to every request it serves.
             get_host(environ, trusted_hosts=self._trusted_hosts)
@@ -182,11 +175,7 @@ class StartupGate:
         read = method in {"GET", "HEAD"}
         if read and path == "/api/v1/health":
             return self._send(environ, start_response, self._health())
-        if (
-            self.manager_handoff
-            and method == "POST"
-            and path == MANAGER_BROWSER_BOOTSTRAP_PATH
-        ):
+        if self.manager_handoff and method == "POST" and path == MANAGER_BROWSER_BOOTSTRAP_PATH:
             return self._manager_browser_handoff(environ, start_response)
         if path.startswith("/api/"):
             return self._send(environ, start_response, self._starting())
@@ -240,9 +229,7 @@ class StartupGate:
         )
         if refusal is not None:
             code, message, status = refusal
-            return self._send(
-                environ, start_response, self._error(code, message, status)
-            )
+            return self._send(environ, start_response, self._error(code, message, status))
         token = secrets.token_urlsafe(32)
         with self._lock:
             app = self._app

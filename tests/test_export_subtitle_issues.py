@@ -10,20 +10,18 @@ from pandrator.logic.dubbing.subtitle_finalization import (
     finalize_srt_file,
 )
 from pandrator.logic.dubbing.subtitle_integrity import subtitle_text_integrity
-from pandrator.web.export_subtitles import (
+from pandrator.web.db.models import Job
+from pandrator.web.jobs.work import WorkService
+from pandrator.web.subtitles.export_subtitles import (
     subtitle_export_diagnostics,
     subtitle_issue_summary,
 )
-from pandrator.web.models import Job
-from pandrator.web.work import WorkService
 
 
 def _srt(cues):
     blocks = []
     for index, (start_ms, end_ms, text) in enumerate(cues, start=1):
-        blocks.append(
-            f"{index}\n{_timestamp(start_ms)} --> {_timestamp(end_ms)}\n{text}\n"
-        )
+        blocks.append(f"{index}\n{_timestamp(start_ms)} --> {_timestamp(end_ms)}\n{text}\n")
     return "\n".join(blocks)
 
 
@@ -111,9 +109,7 @@ def test_subtitle_issues_survive_the_work_projection():
     assert "overlap" in first_issue[3]
     # The nested diagnostics are still truncation-shaped; the flat block is the
     # evidence a model can actually read.
-    nested = projected["subtitle_diagnostics"][0]["subtitle_diagnostics"]["final"][
-        "issues"
-    ]
+    nested = projected["subtitle_diagnostics"][0]["subtitle_diagnostics"]["final"]["issues"]
     assert "[TRUNCATED]" in str(nested)
 
 
@@ -160,13 +156,9 @@ def test_clamp_overlaps_removes_every_overlap_and_keeps_the_text(tmp_path: Path)
     assert self_check["overlapping_cues"] == 0
     assert report["overlaps_clamped"] == 15
     assert report["overlaps_unresolved"] == 0
-    assert subtitle_text_integrity(source.read_text(encoding="utf-8"), finalized)[
-        "matches"
-    ]
+    assert subtitle_text_integrity(source.read_text(encoding="utf-8"), finalized)["matches"]
     assert (
-        subtitle_text_integrity(source.read_text(encoding="utf-8"), finalized)[
-            "final_sha256"
-        ]
+        subtitle_text_integrity(source.read_text(encoding="utf-8"), finalized)["final_sha256"]
         == subtitle_text_integrity(
             source.read_text(encoding="utf-8"), source.read_text(encoding="utf-8")
         )["source_sha256"]
@@ -195,9 +187,10 @@ def test_clamp_leaves_a_cue_that_cannot_keep_its_minimum_duration(tmp_path: Path
 
     assert report["overlaps_clamped"] == 0
     assert report["overlaps_unresolved"] == 1
-    assert diagnose_srt_content(
-        destination.read_text(encoding="utf-8"), settings
-    )["overlapping_cues"] == 1
+    assert (
+        diagnose_srt_content(destination.read_text(encoding="utf-8"), settings)["overlapping_cues"]
+        == 1
+    )
 
 
 @pytest.mark.parametrize("overlap", [True, False])
@@ -210,7 +203,9 @@ def test_clamping_keeps_approved_captions_to_the_letter(tmp_path: Path, overlap:
     )
     source.write_text(content, encoding="utf-8")
     finalize_srt_file(
-        source, destination, {"subtitle_language": "pl", "clamp_overlaps": True},
+        source,
+        destination,
+        {"subtitle_language": "pl", "clamp_overlaps": True},
         keep_captions=True,
     )
     finalized = destination.read_text(encoding="utf-8")
@@ -229,6 +224,7 @@ def test_clamp_is_off_by_default(tmp_path: Path):
     finalize_srt_file(source, destination, settings, report=report)
 
     assert report == {"overlaps_clamped": 0, "overlaps_unresolved": 0}
-    assert diagnose_srt_content(
-        destination.read_text(encoding="utf-8"), settings
-    )["overlapping_cues"] == 15
+    assert (
+        diagnose_srt_content(destination.read_text(encoding="utf-8"), settings)["overlapping_cues"]
+        == 15
+    )

@@ -11,9 +11,9 @@ from sqlalchemy import event, func, select
 
 from pandrator.logic.book_timing import AlignedBookText, BookWord
 from pandrator.logic.model_acquisition import require_model_acquisition
-from pandrator.web import models as m
-from pandrator.web import sound_resolution_worker
-from pandrator.web.jobs import Worker
+from pandrator.web.db import models as m
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.sounds import sound_resolution_worker
 from tests.test_evidence_access_routes import body, headers
 from tests.test_project_sound_copy import _base
 from tests.test_project_sound_workspace_access import add, cue, source
@@ -25,8 +25,10 @@ from tests.test_sound_library_workspace_http import no_network as no_network  # 
 
 @pytest.fixture(autouse=True)
 def alignment_binary(monkeypatch, tmp_path):
-    monkeypatch.setattr("pandrator.logic.dubbing.crispasr.resolve_executable",
-        lambda *_args, **_kwargs: str(tmp_path / "fake-crispasr"))
+    monkeypatch.setattr(
+        "pandrator.logic.dubbing.crispasr.resolve_executable",
+        lambda *_args, **_kwargs: str(tmp_path / "fake-crispasr"),
+    )
 
 
 def scene(f, *, words=False):
@@ -41,24 +43,41 @@ def scene(f, *, words=False):
             unit.add(plan)
             unit.flush()
             revision = m.GenerationPlanRevision(
-                plan_id=plan.id, revision_number=1, content_hash="sound-execution-fixture")
+                plan_id=plan.id, revision_number=1, content_hash="sound-execution-fixture"
+            )
             unit.add(revision)
             unit.flush()
             plan.active_revision_id = revision.id
-            segment = m.GenerationSegment(plan_revision_id=revision.id, ordinal=0,
-                text="Hello world", language="en")
+            segment = m.GenerationSegment(
+                plan_revision_id=revision.id, ordinal=0, text="Hello world", language="en"
+            )
             unit.add(segment)
             unit.flush()
-            take = m.AudioTake(generation_segment_id=segment.id, artifact_id=base.id,
-                status="completed", is_active=True, duration_ms=2000)
+            take = m.AudioTake(
+                generation_segment_id=segment.id,
+                artifact_id=base.id,
+                status="completed",
+                is_active=True,
+                duration_ms=2000,
+            )
             unit.add(take)
             take_segment = segment.id
         with f.case.database.immediate_session() as unit:
             unit.get_one(m.Artifact, base.id).metadata_json = {
-                **base.metadata_json, "synthesized_text": "Hello world"}
-        request = {"expected_revision": 0, "variant_id": f.shared[0]["id"],
-            "anchor": {"kind": "after_word", "segment_id": take_segment,
-                "quote": "Hello", "occurrence": 1}, "playback": {"mode": "overlay"}}
+                **base.metadata_json,
+                "synthesized_text": "Hello world",
+            }
+        request = {
+            "expected_revision": 0,
+            "variant_id": f.shared[0]["id"],
+            "anchor": {
+                "kind": "after_word",
+                "segment_id": take_segment,
+                "quote": "Hello",
+                "occurrence": 1,
+            },
+            "playback": {"mode": "overlay"},
+        }
     else:
         request = cue(f.shared[0]["id"])
     saved = body(add(u.alice, u.ah, record, request, f"execution-cue-{uuid4()}"), 201)
@@ -70,20 +89,25 @@ def submit(f, p, action, *, client=None, csrf=None, key=None):
     if action == "render":
         values["base_artifact_id"] = p.base.id
     return (client or f.users.alice).post(
-        f"/api/v1/sessions/{p.record['id']}/sound-plan/{action}", json=values,
-        headers=headers(csrf or f.users.ah, key or f"sound-execution-{action}"))
+        f"/api/v1/sessions/{p.record['id']}/sound-plan/{action}",
+        json=values,
+        headers=headers(csrf or f.users.ah, key or f"sound-execution-{action}"),
+    )
 
 
 def run(f, queued):
-    assert Worker(f.services.jobs, "scoped-sound-execution-worker",
-        f.services.workflow_handlers.handlers()).run_once()
+    assert Worker(
+        f.services.jobs, "scoped-sound-execution-worker", f.services.workflow_handlers.handlers()
+    ).run_once()
     return f.services.jobs.get(queued["job_id"])
 
 
 def counts(f):
     with f.case.database.snapshot_session() as unit:
-        return {model.__tablename__: unit.scalar(select(func.count()).select_from(model))
-            for model in (m.Job, m.Artifact, m.ApiIdempotency)}
+        return {
+            model.__tablename__: unit.scalar(select(func.count()).select_from(model))
+            for model in (m.Job, m.Artifact, m.ApiIdempotency)
+        }
 
 
 def test_foreign_user_and_admin_denial_precedes_json_and_processing_bodies(library, monkeypatch):
@@ -105,13 +129,21 @@ def test_foreign_user_and_admin_denial_precedes_json_and_processing_bodies(libra
             root = f"/api/v1/sessions/{private['id']}/sound-plan"
             assert client.get(root + "/mix").status_code == 404
             for action in ("render", "resolve"):
-                assert client.post(root + "/" + action, json={},
-                    headers=headers(csrf, "foreign-sound-execution")).status_code == 404
+                assert (
+                    client.post(
+                        root + "/" + action,
+                        json={},
+                        headers=headers(csrf, "foreign-sound-execution"),
+                    ).status_code
+                    == 404
+                )
     finally:
         event.remove(f.case.database.engine, "before_cursor_execute", observed)
     assert counts(f) == before
-    assert not any("project_sound_cues.anchor_json" in sql
-        or "sound_variants.provenance_json" in sql for sql in statements)
+    assert not any(
+        "project_sound_cues.anchor_json" in sql or "sound_variants.provenance_json" in sql
+        for sql in statements
+    )
 
 
 def test_project_viewer_reads_status_but_cannot_start_sound_work(library, monkeypatch):
@@ -119,8 +151,7 @@ def test_project_viewer_reads_status_but_cannot_start_sound_work(library, monkey
     private = source(u.owner, u.oh)
     root = f"/api/v1/projects/{private['project_id']}/viewers"
     revision = body(u.owner.get(root))["revision"]
-    body(u.owner.put(root + "/" + u.alice_id,
-        json={"expected_revision": revision}, headers=u.oh))
+    body(u.owner.put(root + "/" + u.alice_id, json={"expected_revision": revision}, headers=u.oh))
     assert u.alice.get(f"/api/v1/sessions/{private['id']}/sound-plan/mix").status_code == 200
 
     def forbidden(*_a, **_kw):
@@ -128,8 +159,14 @@ def test_project_viewer_reads_status_but_cannot_start_sound_work(library, monkey
 
     monkeypatch.setattr(Request, "get_json", forbidden)
     for action in ("render", "resolve"):
-        assert u.alice.post(f"/api/v1/sessions/{private['id']}/sound-plan/{action}",
-            json={}, headers=headers(u.ah, "viewer-sound-work")).status_code == 403
+        assert (
+            u.alice.post(
+                f"/api/v1/sessions/{private['id']}/sound-plan/{action}",
+                json={},
+                headers=headers(u.ah, "viewer-sound-work"),
+            ).status_code
+            == 403
+        )
 
 
 @pytest.mark.parametrize("action", ["render", "resolve"])
@@ -155,23 +192,29 @@ def test_current_authority_precedes_saved_admission_replay(library, monkeypatch,
 def test_mix_scope_checks_and_real_registered_member_render(library):
     f, u = library, library.users
     p = scene(f)
-    _token, readonly = scoped_token(f.case, u.bob_id, {"app.read", "app.write"},
-        workspace=u.workspace_id)
+    _token, readonly = scoped_token(
+        f.case, u.bob_id, {"app.read", "app.write"}, workspace=u.workspace_id
+    )
     _token, blind_run = scoped_token(f.case, u.bob_id, {"app.run"}, workspace=u.workspace_id)
     api = f.case.app.test_client()
     assert submit(f, p, "render", client=api, csrf=readonly).status_code == 403
     assert submit(f, p, "render", client=api, csrf=blind_run).status_code == 403
-    _token, processing = scoped_token(f.case, u.bob_id, {"app.read", "app.run"},
-        workspace=u.workspace_id)
+    _token, processing = scoped_token(
+        f.case, u.bob_id, {"app.read", "app.run"}, workspace=u.workspace_id
+    )
     queued = body(submit(f, p, "render", client=api, csrf=processing), 202)
-    assert api.get(f"/api/v1/sessions/{p.record['id']}/sound-plan/mix",
-        headers=blind_run).status_code == 403
+    assert (
+        api.get(f"/api/v1/sessions/{p.record['id']}/sound-plan/mix", headers=blind_run).status_code
+        == 403
+    )
     with f.case.database.immediate_session() as unit:
         unit.delete(unit.get_one(m.WorkspaceMembership, (u.workspace_id, u.alice_id)))
     job = run(f, queued)
     assert job.status == "succeeded", job.error_message
     assert job.result_json["artifact_id"]
-    assert u.bob.get(f"/api/v1/artifacts/{job.result_json['artifact_id']}/content").status_code == 200
+    assert (
+        u.bob.get(f"/api/v1/artifacts/{job.result_json['artifact_id']}/content").status_code == 200
+    )
     assert u.alice.get(f"/api/v1/sessions/{p.record['id']}/sound-plan/mix").status_code == 404
 
 
@@ -179,8 +222,9 @@ def test_mix_scope_checks_and_real_registered_member_render(library):
 def test_mix_rechecks_before_native_work_and_publishes_no_stale_audio(library, monkeypatch, change):
     f, u = library, library.users
     p = scene(f)
-    token, bearer = scoped_token(f.case, u.bob_id, {"app.read", "app.run"},
-        workspace=u.workspace_id)
+    token, bearer = scoped_token(
+        f.case, u.bob_id, {"app.read", "app.run"}, workspace=u.workspace_id
+    )
     queued = body(submit(f, p, "render", client=f.case.app.test_client(), csrf=bearer), 202)
     with f.case.database.immediate_session() as unit:
         if change == "membership":
@@ -193,12 +237,18 @@ def test_mix_rechecks_before_native_work_and_publishes_no_stale_audio(library, m
         touched.append(True)
         pytest.fail("Revoked sound worker reached media preparation")
 
-    monkeypatch.setattr("pandrator.web.sound_mix_snapshot._base_geometry", forbidden)
+    monkeypatch.setattr("pandrator.web.sounds.sound_mix_snapshot._base_geometry", forbidden)
     job = run(f, queued)
     assert job.status != "succeeded" and touched == []
     with f.case.database.snapshot_session() as unit:
-        assert unit.scalar(select(m.Artifact.id).where(m.Artifact.session_id == p.record["id"],
-            m.Artifact.role == "sound_mix.audio")) is None
+        assert (
+            unit.scalar(
+                select(m.Artifact.id).where(
+                    m.Artifact.session_id == p.record["id"], m.Artifact.role == "sound_mix.audio"
+                )
+            )
+            is None
+        )
 
 
 @pytest.mark.parametrize("outcome", ["success", "model_denied", "revoked"])
@@ -219,18 +269,24 @@ def test_registered_resolution_fences_alignment_and_publication(library, monkeyp
             with f.case.database.immediate_session() as unit:
                 unit.delete(unit.get_one(m.WorkspaceMembership, (u.workspace_id, u.alice_id)))
             before_io()
-        return AlignedBookText(item.transcript,
+        return AlignedBookText(
+            item.transcript,
             (BookWord("Hello", 100, 600, 0, 5), BookWord("world", 700, 1200, 6, 11)),
-            item.identity["engine"], {"duration_ms": 2000, "identity": item.identity})
+            item.identity["engine"],
+            {"duration_ms": 2000, "identity": item.identity},
+        )
 
     monkeypatch.setattr(sound_resolution_worker, "align_take", align)
     job = run(f, queued)
     assert len(calls) == 1
     with f.case.database.snapshot_session() as unit:
-        from pandrator.web.sound_project_models import ProjectSoundPlan
+        from pandrator.web.sounds.sound_project_models import ProjectSoundPlan
 
-        revision = unit.scalar(select(func.max(ProjectSoundPlan.revision))
-            .where(ProjectSoundPlan.session_id == p.record["id"]))
+        revision = unit.scalar(
+            select(func.max(ProjectSoundPlan.revision)).where(
+                ProjectSoundPlan.session_id == p.record["id"]
+            )
+        )
     if outcome == "success":
         assert job.status == "succeeded", job.error_message
         assert revision == 2

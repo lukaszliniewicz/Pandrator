@@ -15,9 +15,7 @@ def _evidence(
     words = []
     for index, word_text in enumerate(word_texts):
         start_ms, end_ms = (
-            intervals[index]
-            if intervals is not None
-            else (100 + index * 200, 190 + index * 200)
+            intervals[index] if intervals is not None else (100 + index * 200, 190 + index * 200)
         )
         words.append(
             {
@@ -30,9 +28,7 @@ def _evidence(
     passage = {
         "text": text,
         "source_word_ids": (
-            source_word_ids
-            if source_word_ids is not None
-            else [word["id"] for word in words]
+            source_word_ids if source_word_ids is not None else [word["id"] for word in words]
         ),
         "start_ms": 0,
         "end_ms": 1000,

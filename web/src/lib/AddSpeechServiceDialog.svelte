@@ -254,6 +254,8 @@
                 ? 'Speak again'
                 : 'Hear a sample'}</button
           >
+          <!-- It plays because the person has just asked to hear it. -->
+          <!-- svelte-ignore a11y_autoplay -->
           {#if recording}<audio
               controls
               autoplay

@@ -114,9 +114,7 @@ def normalize_generation_mode(raw_value: Any) -> str:
     if not normalized:
         return DEFAULT_GENERATION_MODE
     if normalized not in GENERATION_MODES:
-        raise ValueError(
-            f"speech_block_generation_mode must be one of {list(GENERATION_MODES)}."
-        )
+        raise ValueError(f"speech_block_generation_mode must be one of {list(GENERATION_MODES)}.")
     return normalized
 
 
@@ -154,9 +152,7 @@ def normalize_regroup_settings(raw: Mapping[str, Any] | None) -> dict[str, Any]:
     normalized: dict[str, Any] = {}
     for key, spec in REGROUP_SPEC.items():
         if key == "speech_block_generation_mode":
-            normalized[key] = normalize_generation_mode(
-                source.get(key, spec["default"])
-            )
+            normalized[key] = normalize_generation_mode(source.get(key, spec["default"]))
         elif key == "speech_block_regroup_enabled":
             candidate = source.get(key, spec["default"])
             if not isinstance(candidate, bool):
@@ -182,9 +178,7 @@ def mismatch_allowance_ms(
 
     if source_span_ms <= 0:
         return 0
-    return min(
-        int(max_mismatch_ms), (int(source_span_ms) * int(max_mismatch_percent)) // 100
-    )
+    return min(int(max_mismatch_ms), (int(source_span_ms) * int(max_mismatch_percent)) // 100)
 
 
 @dataclass(frozen=True)
@@ -277,7 +271,7 @@ def select_second_pass(
 
     The web run list passes snapshots narrowed to the keys read here; a new
     key read here must join ``COMPACT_RUN_SNAPSHOT_KEYS`` in
-    ``pandrator.web.generation_history_reads``.
+    ``pandrator.web.generation.generation_history_reads``.
     """
 
     wanted, skipped = _second_pass_decision(
@@ -295,16 +289,11 @@ _SKIPPED_PASS_TEXT = {
 }
 _SKIP_REASON_TEXT = {
     "partial_selection": (
-        "this run voiced only some passages of a voiceover that had been "
-        "finished before."
+        "this run voiced only some passages of a voiceover that had been finished before."
     ),
     "pinned_plan": "a translation refresh keeps its speech plan.",
-    "speaker_plan": (
-        "that is not available with casting or performance directions."
-    ),
-    "context": (
-        "that is not available while neighbouring text is sent as context."
-    ),
+    "speaker_plan": ("that is not available with casting or performance directions."),
+    "context": ("that is not available while neighbouring text is sent as context."),
 }
 
 
@@ -422,11 +411,7 @@ def output_cut_positions_ms(
     cannot be trusted to reveal cuts.
     """
 
-    ordered = sorted(
-        (int(start), int(end))
-        for start, end in keep_ranges
-        if int(end) > int(start)
-    )
+    ordered = sorted((int(start), int(end)) for start, end in keep_ranges if int(end) > int(start))
     if not ordered:
         return []
     coalesced: list[list[int]] = []
@@ -539,10 +524,7 @@ def select_regroup_candidates(
     def fits_own_span(passage: RegroupPassage) -> bool:
         if passage.span_ms <= 0 or passage.take_duration_ms < 0:
             return False
-        return (
-            abs(int(passage.take_duration_ms) - passage.span_ms)
-            <= allowances[passage.key]
-        )
+        return abs(int(passage.take_duration_ms) - passage.span_ms) <= allowances[passage.key]
 
     def extend_refs(
         seen: set[int] | None, candidate: RegroupPassage
@@ -574,24 +556,18 @@ def select_regroup_candidates(
         # Known cut-derived input, unrecoverable cut mapping: regrouping
         # anywhere could bridge a removed section, so select nothing.
         for passage in ordered:
-            selection.rejected.append(
-                {"key": passage.key, "reason": "edited_source_cuts_unknown"}
-            )
+            selection.rejected.append({"key": passage.key, "reason": "edited_source_cuts_unknown"})
         return selection
     index = 0
     while index < len(ordered):
         first = ordered[index]
         if not fits_own_span(first):
-            selection.rejected.append(
-                {"key": first.key, "reason": "take_duration_misfit"}
-            )
+            selection.rejected.append({"key": first.key, "reason": "take_duration_misfit"})
             index += 1
             continue
         if cuts and _span_contains_cut(first.start_ms, first.end_ms, cuts):
             # The passage itself straddles a rendered edit join.
-            selection.rejected.append(
-                {"key": first.key, "reason": "source_cut_inside_passage"}
-            )
+            selection.rejected.append({"key": first.key, "reason": "source_cut_inside_passage"})
             index += 1
             continue
         members: list[RegroupPassage] = [first]
@@ -601,9 +577,7 @@ def select_regroup_candidates(
         refs_ok, seen_refs = extend_refs(None, first)
         if not refs_ok:
             # The passage itself spans a cut in its own references.
-            selection.rejected.append(
-                {"key": first.key, "reason": "source_reference_cut"}
-            )
+            selection.rejected.append({"key": first.key, "reason": "source_reference_cut"})
             index += 1
             continue
         cursor = index + 1
@@ -611,9 +585,7 @@ def select_regroup_candidates(
             candidate = ordered[cursor]
             previous = members[-1]
             if not fits_own_span(candidate):
-                selection.rejected.append(
-                    {"key": candidate.key, "reason": "take_duration_misfit"}
-                )
+                selection.rejected.append({"key": candidate.key, "reason": "take_duration_misfit"})
                 break
             rejection = _pair_rejection(
                 previous,
@@ -634,9 +606,7 @@ def select_regroup_candidates(
                 break
             extended_ok, extended_refs = extend_refs(seen_refs, candidate)
             if not extended_ok:
-                selection.rejected.append(
-                    {"key": candidate.key, "reason": "source_reference_cut"}
-                )
+                selection.rejected.append({"key": candidate.key, "reason": "source_reference_cut"})
                 break
             display_total += 1 + int(candidate.display_chars)
             speech_total += 1 + int(candidate.speech_chars)

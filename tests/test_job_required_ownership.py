@@ -15,11 +15,11 @@ from sqlalchemy.engine.default import DefaultExecutionContext
 
 from pandrator.web.accounts.execution_actor import HostActor, execution_actor_scope
 from pandrator.web.accounts.models import Workspace
-from pandrator.web.database import Database, upgrade_database
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import Job, JobActorRecord, JobEvent, SessionRecord
+from pandrator.web.db.database import Database, upgrade_database
+from pandrator.web.db.models import Job, JobActorRecord, JobEvent, SessionRecord
+from pandrator.web.jobs.jobs import JobQueue
 from pandrator.web.projects.models import Project
-from pandrator.web.sessions import SessionService
+from pandrator.web.sessions.sessions import SessionService
 
 
 @pytest.fixture

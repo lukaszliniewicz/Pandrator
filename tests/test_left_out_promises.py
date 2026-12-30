@@ -24,7 +24,7 @@ from pandrator.logic.source_cleaning.deterministic import extract_clean_epub_wit
 from pandrator.logic.source_cleaning.deterministic.parser import unpack_epub_structure
 from pandrator.logic.source_cleaning.left_out import before_blocks, finalize_left_out
 from pandrator.logic.source_cleaning.pdf_text_adapter import build_source_document_from_text
-from pandrator.web.source_left_out import insert_passages
+from pandrator.web.sources.source_left_out import insert_passages
 from tests.left_out_assertions import (
     WORD_RE,
     assert_before_matches_cleaned_text,
@@ -73,7 +73,9 @@ def random_document(rng: random.Random) -> SourceDocument:
                 f"{kind}continuation_join": mode,
             }
         blocks.append(
-            SourceBlock(f"b{number}", text, number, number, page=number // 3 + 1, attributes=attributes)
+            SourceBlock(
+                f"b{number}", text, number, number, page=number // 3 + 1, attributes=attributes
+            )
         )
     return SourceDocument("pdf_structured", "book.pdf", "book.pdf", blocks=blocks)
 
@@ -87,7 +89,9 @@ def random_operations(
 
     def shortened(targets: list[SourceBlock], fresh: str) -> str:
         # A model does not see what was deleted before.
-        gone = apply_cleaning_operations(document, operations, trusted_operations=99).deleted_block_ids
+        gone = apply_cleaning_operations(
+            document, operations, trusted_operations=99
+        ).deleted_block_ids
         words = " ".join(block.text for block in targets if block.block_id not in gone).split()
         kept = [word for word in words if rng.random() < rng.choice([0.5, 0.9, 1])]
         if rng.random() < 0.3:
@@ -102,7 +106,13 @@ def random_operations(
         target = targets[0]
         reason = rng.choice(["page number", "footnote", "a shorter wording", ""])
         kind = rng.choice(
-            ["delete_blocks", "delete_range", "delete_by_selector", "mark_chapter", "unmark_chapter"]
+            [
+                "delete_blocks",
+                "delete_range",
+                "delete_by_selector",
+                "mark_chapter",
+                "unmark_chapter",
+            ]
             + ["replace_block"]
             + ["replace_range", "replace_range", "merge"] * joining
         )
@@ -110,7 +120,9 @@ def random_operations(
             chosen = rng.sample(blocks, rng.randint(1, min(3, len(blocks))))
             operation = {"block_ids": [block.block_id for block in chosen]}
         elif kind == "delete_by_selector":
-            operation = {"selector": {"text_regex": rng.choice(["^Echo\\.$", "^The running", "^\\d+$"])}}
+            operation = {
+                "selector": {"text_regex": rng.choice(["^Echo\\.$", "^The running", "^\\d+$"])}
+            }
         elif kind in {"mark_chapter", "unmark_chapter"}:
             operation = {"block_id": target.block_id}
             if kind == "mark_chapter" and rng.random() < 0.6:
@@ -191,7 +203,9 @@ def test_with_everything_put_back_the_source_is_whole_again(seed):
         entries = finalize_left_out(
             [
                 LeftOut(
-                    rng.choice([f"Omitted{tag(n)}.", f"Omitted{tag(n)}.\n\nMore{tag(n)}.", "Echo."]),
+                    rng.choice(
+                        [f"Omitted{tag(n)}.", f"Omitted{tag(n)}.\n\nMore{tag(n)}.", "Echo."]
+                    ),
                     "publishing_details",
                     "",
                     before_index=index,
@@ -232,7 +246,9 @@ def random_book(rng: random.Random):
         return f'<a epub:type="noteref" id="r{name}" href="{href}#{name}">{sign}</a>'
 
     def note(name: str, back: str) -> str:
-        label = rng.choice([f"{number}. ", "1914. ", "[a] ", f'<a href="{back}#r{name}">{number}</a> ', ""])
+        label = rng.choice(
+            [f"{number}. ", "1914. ", "[a] ", f'<a href="{back}#r{name}">{number}</a> ', ""]
+        )
         body = rng.choice(
             [
                 f"This{tag(number)} means{tag(number)} that she had never gone home at all.",
@@ -247,19 +263,25 @@ def random_book(rng: random.Random):
     for chapter in range(1, rng.randint(2, 5)):
         href = f"c{chapter}.xhtml"
         title = f"Chapter {chapter}"
-        body = rng.choice([f'<h1 id="t">{title}</h1>', f'<h1 id="t">{title}: Water{tag(chapter)}</h1>', ""])
+        body = rng.choice(
+            [f'<h1 id="t">{title}</h1>', f'<h1 id="t">{title}: Water{tag(chapter)}</h1>', ""]
+        )
         for _paragraph in range(rng.randint(1, 5)):
             number += 1
             name = f"fn{number}"
             opening = 'class="chapter" id="t"' if not body else ""
-            kind = rng.choice(["plain", "plain", "aside", "heading", "endnote", "legal", "echo", "twice"])
+            kind = rng.choice(
+                ["plain", "plain", "aside", "heading", "endnote", "legal", "echo", "twice"]
+            )
             line = f"Line{tag(number)} of the story was long enough to be read aloud"
             if kind == "aside":
                 body += f"<p {opening}>{line}.{marker(name, '')}</p>"
                 body += f'<aside epub:type="footnote" id="{name}">{note(name, href)}</aside>'
             elif kind == "heading":
                 body += f"<p {opening}>{line}.{marker(name, '')}</p>"
-                body += f'<div epub:type="footnote" id="{name}"><h4>Notes</h4>{note(name, href)}</div>'
+                body += (
+                    f'<div epub:type="footnote" id="{name}"><h4>Notes</h4>{note(name, href)}</div>'
+                )
             elif kind in {"endnote", "twice"}:
                 markers = f"{marker(name, 'footnotes.xhtml')} " * (1 + (kind == "twice"))
                 body += f"<p {opening}>{line}.{markers}</p>"
@@ -305,7 +327,10 @@ def test_an_epub_keeps_both_promises_by_rules_and_after_a_model(seed, tmp_path):
         # Titles from the contents, and a kept note that is read at both its markers.
         added = [title for _href, title in contents]
         added += [note for note in twice if cleaned.count(ONE_OF_A_KIND.search(note)[0]) > 1]
-        rules = {"named_rules": ("footnote_marker",), "added": re.sub("<.*?>", " ", " ".join(added))}
+        rules = {
+            "named_rules": ("footnote_marker",),
+            "added": re.sub("<.*?>", " ", " ".join(added)),
+        }
         operations: list[dict] = []
         try:
             assert_words_accounted_for(source, cleaned, left_out, **rules)
@@ -321,4 +346,6 @@ def test_an_epub_keeps_both_promises_by_rules_and_after_a_model(seed, tmp_path):
             assert_before_matches_cleaned_text(cleaned, left_out)
             assert_each_goes_back_to_its_own_place(source, cleaned, left_out, seed=seed, **rules)
         except AssertionError as error:
-            raise AssertionError(f"{documents}\n{settings}\n{operations}\n{left_out}\n{cleaned!r}") from error
+            raise AssertionError(
+                f"{documents}\n{settings}\n{operations}\n{left_out}\n{cleaned!r}"
+            ) from error

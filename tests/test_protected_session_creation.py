@@ -20,16 +20,16 @@ from sqlalchemy.orm import Session
 from werkzeug.test import TestResponse
 
 from pandrator.runtime import DataPaths
+from pandrator.web.accounts.auth import AuthService, BootstrapTokenStore
 from pandrator.web.accounts.auth_models import UserCredential
 from pandrator.web.accounts.credential_resources import CredentialResources
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.accounts.models import User, Workspace, WorkspaceMembership
 from pandrator.web.accounts.resource_grant_models import ApiTokenWorkspaceGrant
 from pandrator.web.api import create_app
-from pandrator.web.auth import AuthService, BootstrapTokenStore
-from pandrator.web.database import Database
-from pandrator.web.model_base import new_id, utcnow
-from pandrator.web.models import (
+from pandrator.web.db.database import Database
+from pandrator.web.db.model_base import new_id, utcnow
+from pandrator.web.db.models import (
     ApiIdempotency,
     ApiToken,
     Artifact,
@@ -40,14 +40,14 @@ from pandrator.web.models import (
     TranslationProject,
     TranslationProjectBranch,
 )
-from pandrator.web.project_folders import (
+from pandrator.web.http.schemas import SessionCreate
+from pandrator.web.projects.models import Project, ProjectMembership
+from pandrator.web.projects.project_folders import (
     create_project_folder,
     delete_project_folder,
     replace_folder_projects,
     set_session_project_folders,
 )
-from pandrator.web.projects.models import Project, ProjectMembership
-from pandrator.web.schemas import SessionCreate
 from tests.web_test_support import prepare_web_test_data_root
 
 WRITE_SCOPES = frozenset({"app.read", "app.write", "app.run", "app.cancel"})
@@ -636,14 +636,11 @@ def test_session_create_assigns_initial_folder_and_replays_without_refencing(
             expected_revisions={folder["id"]: folder["revision"] + 1},
         )
         memberships = session.scalars(
-            select(ProjectFolderMembership).where(
-                ProjectFolderMembership.folder_id == folder["id"]
-            )
+            select(ProjectFolderMembership).where(ProjectFolderMembership.folder_id == folder["id"])
         ).all()
         current_folder = session.get(ProjectFolder, folder["id"])
         membership_values = [
-            (membership.project_session_id, membership.project_id)
-            for membership in memberships
+            (membership.project_session_id, membership.project_id) for membership in memberships
         ]
         current_folder_revision = current_folder.revision if current_folder is not None else None
 
@@ -666,11 +663,14 @@ def test_session_create_without_initial_folder_stays_unfiled(
 
     assert response.status_code == 201, response.get_json()
     with creation_case.database.snapshot_session() as session:
-        assert session.scalar(
-            select(ProjectFolderMembership).where(
-                ProjectFolderMembership.folder_id == folder["id"]
+        assert (
+            session.scalar(
+                select(ProjectFolderMembership).where(
+                    ProjectFolderMembership.folder_id == folder["id"]
+                )
             )
-        ) is None
+            is None
+        )
         current_folder = session.get(ProjectFolder, folder["id"])
         assert current_folder is not None and current_folder.revision == folder["revision"]
 
@@ -1625,7 +1625,7 @@ def test_directory_collision_rolls_back_without_removing_existing_empty_director
     before_storage = _storage_snapshot(creation_case)
     credential = _api_credential(creation_case, "manager", include_team=True)
     generated = iter((new_id(), collision_key))
-    monkeypatch.setattr("pandrator.web.session_routes.new_id", lambda: next(generated))
+    monkeypatch.setattr("pandrator.web.sessions.session_routes.new_id", lambda: next(generated))
     key = "existing-empty-directory-collision" if with_idempotency else None
 
     with pytest.raises(FileExistsError):

@@ -7,8 +7,8 @@ from types import SimpleNamespace
 
 from sqlalchemy import event, func, select
 
-from pandrator.web import models as m
-from pandrator.web.connection_fields import reach_fields
+from pandrator.web.db import models as m
+from pandrator.web.settings.connection_fields import reach_fields
 from tests.test_evidence_access_routes import body, headers
 from tests.test_google_design_workspace_http import MODEL
 from tests.test_google_design_workspace_http import case as case  # noqa: F401
@@ -395,9 +395,9 @@ def test_export_audio_route_matches_its_published_schema(design):
     p = project(f)
     path = f"/api/v1/sessions/{p.source['id']}/export-audio"
     document = build_openapi_document()
-    schema = document["paths"]["/api/v1/sessions/{sessionId}/export-audio"]["get"][
-        "responses"
-    ]["200"]["content"]["application/json"]["schema"]
+    schema = document["paths"]["/api/v1/sessions/{sessionId}/export-audio"]["get"]["responses"][
+        "200"
+    ]["content"]["application/json"]["schema"]
 
     def check(payload, node):
         assert set(payload) == set(node["required"]) == set(node["properties"])
@@ -408,7 +408,11 @@ def test_export_audio_route_matches_its_published_schema(design):
 
     revision = p.plan["active_revision_id"]
     add_assembly(
-        f, p, "first", run_id=p.run_id, plan_revision_id=revision,
+        f,
+        p,
+        "first",
+        run_id=p.run_id,
+        plan_revision_id=revision,
         created_at=datetime(2026, 11, 21, 10, 0, tzinfo=UTC),
     )
     named = body(f.users.owner.get(path))
@@ -419,7 +423,11 @@ def test_export_audio_route_matches_its_published_schema(design):
 
     # A second assembly on the active revision too: neither is singled out.
     add_assembly(
-        f, p, "second", run_id=None, plan_revision_id=revision,
+        f,
+        p,
+        "second",
+        run_id=None,
+        plan_revision_id=revision,
         created_at=datetime(2026, 11, 21, 11, 0, tzinfo=UTC),
     )
     ambiguous = body(f.users.owner.get(path))

@@ -21,17 +21,13 @@ from pandrator.logic.tts_service_catalogue import (
     get_service_config,
     resolve_openai_audio_endpoint,
 )
-from pandrator.web.tts_providers import AudioCppAdapter
+from pandrator.web.providers.tts_providers import AudioCppAdapter
 
 
 def _voice_id_values(family: str) -> list[str]:
     options = family_metadata(family).get("options", {}).get("request", [])
     return next(
-        (
-            list(option.get("values", []))
-            for option in options
-            if option.get("name") == "voice_id"
-        ),
+        (list(option.get("values", [])) for option in options if option.get("name") == "voice_id"),
         [],
     )
 
@@ -47,9 +43,7 @@ class AudioCppPresetCatalogueWiringTests(unittest.TestCase):
             self.assertEqual(list(AUDIO_CPP_KOKORO_VOICES), AUDIO_CPP_MODEL_PRESETS[model])
             self.assertEqual(54, len(AUDIO_CPP_MODEL_PRESETS[model]))
         qwen_customvoice = [
-            model
-            for model in models_by_family["qwen3_tts"]
-            if "customvoice" in model
+            model for model in models_by_family["qwen3_tts"] if "customvoice" in model
         ]
         self.assertTrue(qwen_customvoice)
         for model in qwen_customvoice:
@@ -62,9 +56,7 @@ class AudioCppPresetCatalogueWiringTests(unittest.TestCase):
         self.assertEqual(45, len(AUDIO_CPP_MODEL_PRESETS[models_by_family["magpie_tts"][0]]))
 
         english_pocket = [
-            model
-            for model in models_by_family["pocket_tts"]
-            if "pocket_tts_english_" in model
+            model for model in models_by_family["pocket_tts"] if "pocket_tts_english_" in model
         ]
         self.assertTrue(english_pocket)
         for model in english_pocket:
@@ -105,11 +97,7 @@ class AudioCppPresetCatalogueWiringTests(unittest.TestCase):
             self.assertEqual(_voice_id_values("neutts"), AUDIO_CPP_MODEL_PRESETS[model])
 
         for model in models_by_family["lfm2_audio"]:
-            expected = (
-                []
-                if "_jp_" in model
-                else ["us_male", "us_female", "uk_male", "uk_female"]
-            )
+            expected = [] if "_jp_" in model else ["us_male", "us_female", "uk_male", "uk_female"]
             self.assertEqual(expected, AUDIO_CPP_MODEL_PRESETS[model])
         for family in ("kitten_tts2", "kugelaudio"):
             family_voices = _voice_id_values(family)
@@ -220,17 +208,28 @@ class AudioCppPresetCatalogueWiringTests(unittest.TestCase):
         self.assertTrue(french["multilingual"])
         self.assertEqual("fr_female", french["id"])
         self.assertEqual(20, sum(key.startswith(f"{model}:") for key in metadata))
-        for voice in ("casual_female", "casual_male", "cheerful_female", "neutral_female", "neutral_male"):
+        for voice in (
+            "casual_female",
+            "casual_male",
+            "cheerful_female",
+            "neutral_female",
+            "neutral_male",
+        ):
             self.assertEqual("", metadata[f"{model}:{voice}"]["language_code"])
             self.assertTrue(metadata[f"{model}:{voice}"]["multilingual"])
         self.assertEqual("en", metadata["pocket_tts_english_safetensors:cosette"]["language_code"])
         self.assertEqual("fr", metadata["pocket_tts_french_q8_0:cosette"]["language_code"])
-        self.assertEqual("Peter Yearsley", metadata["pocket_tts_english_safetensors:peter_yearsley"]["display_name"])
+        self.assertEqual(
+            "Peter Yearsley",
+            metadata["pocket_tts_english_safetensors:peter_yearsley"]["display_name"],
+        )
         self.assertEqual("Heart", metadata["kokoro_82m_q8_0:af_heart"]["display_name"])
         self.assertEqual("en-us", metadata["kokoro_82m_q8_0:af_heart"]["language_code"])
         self.assertEqual(8, len(service["voice_catalogues"]["kitten_tts_mini_0_8_orig"]))
         self.assertEqual("Leo", metadata["kitten_tts_mini_0_8_orig:expr-voice-5-m"]["display_name"])
-        supertonic = next(item["id"] for item in AUDIO_CPP_MODEL_CATALOG if item["family"] == "supertonic")
+        supertonic = next(
+            item["id"] for item in AUDIO_CPP_MODEL_CATALOG if item["family"] == "supertonic"
+        )
         self.assertEqual("Female 1", metadata[f"{supertonic}:F1"]["display_name"])
         self.assertEqual({}, preset_voice_info("kitten_tts2", "kitten", "my-reference"))
         self.assertEqual({}, preset_voice_info("voxtral_tts", model, "ar_female"))
@@ -243,11 +242,23 @@ class AudioCppPresetCatalogueWiringTests(unittest.TestCase):
         from pandrator.logic.preset_voice_metadata import language_default_voice
 
         model = "voxtral_4b_tts_2603_q8_0"
-        service = get_service_config({"service_configs": [{
-            "id": "audio_cpp", "default_voices": {model: "neutral_female"},
-            "default_voices_by_language": {model: {"fr": "fr_female", "fr-CA": "casual_female"}},
-            "voice_metadata": {f"{model}:fr_female": {"display_name": "My French narrator"}},
-        }]}, "audio_cpp")
+        service = get_service_config(
+            {
+                "service_configs": [
+                    {
+                        "id": "audio_cpp",
+                        "default_voices": {model: "neutral_female"},
+                        "default_voices_by_language": {
+                            model: {"fr": "fr_female", "fr-CA": "casual_female"}
+                        },
+                        "voice_metadata": {
+                            f"{model}:fr_female": {"display_name": "My French narrator"}
+                        },
+                    }
+                ]
+            },
+            "audio_cpp",
+        )
         assert service is not None
         service = cast(dict[str, Any], service)
         defaults = service["default_voices_by_language"][model]
@@ -255,7 +266,9 @@ class AudioCppPresetCatalogueWiringTests(unittest.TestCase):
         self.assertEqual("casual_female", language_default_voice(defaults, "fr-CA"))
         self.assertIsNone(language_default_voice(defaults, "de-DE"))
         self.assertEqual("neutral_female", service["default_voices"][model])
-        self.assertEqual("French · Female", service["voice_metadata"][f"{model}:fr_female"]["display_name"])
+        self.assertEqual(
+            "French · Female", service["voice_metadata"][f"{model}:fr_female"]["display_name"]
+        )
 
     def test_resolved_audio_cpp_endpoint_keeps_language_defaults_for_speech_requests(self) -> None:
         model = "kokoro_82m_q8_0"
@@ -265,9 +278,7 @@ class AudioCppPresetCatalogueWiringTests(unittest.TestCase):
             "default_model": model,
             "default_voice": "af_heart",
             "default_voices": {model: "af_heart"},
-            "default_voices_by_language": {
-                model: {"fr": "ff_siwis", "en-GB": "bf_emma"}
-            },
+            "default_voices_by_language": {model: {"fr": "ff_siwis", "en-GB": "bf_emma"}},
         }
         settings = {
             "service": "audio_cpp",
@@ -332,10 +343,14 @@ class AudioCppPresetCatalogueWiringTests(unittest.TestCase):
         from pandrator.logic.preset_voice_metadata import decorate_preset_voices
 
         service = {
-            "id": "audio_cpp", "adapter": "audio_cpp", "models": ["base"],
+            "id": "audio_cpp",
+            "adapter": "audio_cpp",
+            "models": ["base"],
             "model_catalog": [{"id": "base", "family": "qwen3_tts", "voice_mode": "cloning"}],
             "voice_catalogues": {"base": ["Aiden"]},
-            "voice_metadata": {"base:Aiden": {"display_name": "My reference", "language_code": "fr"}},
+            "voice_metadata": {
+                "base:Aiden": {"display_name": "My reference", "language_code": "fr"}
+            },
         }
         before = copy.deepcopy(service)
         decorate_preset_voices(service)
@@ -346,7 +361,10 @@ class AudioCppPresetCatalogueWiringTests(unittest.TestCase):
 
         service = {"id": "custom", "models": ["model"], "voices": ["alloy", "opaque-id-42"]}
         decorate_preset_voices(service)
-        self.assertEqual({"display_name": "Alloy", "id": "alloy", "model": "model"}, service["voice_metadata"]["model:alloy"])
+        self.assertEqual(
+            {"display_name": "Alloy", "id": "alloy", "model": "model"},
+            service["voice_metadata"]["model:alloy"],
+        )
         self.assertNotIn("model:opaque-id-42", service["voice_metadata"])
 
     def test_builtin_adapter_does_not_spread_aggregate_or_global_voices(self) -> None:
@@ -377,17 +395,13 @@ class AudioCppPresetCatalogueWiringTests(unittest.TestCase):
                 ),
                 patch(
                     "pandrator.logic.tts_handler.get_audio_cpp_voice_catalog",
-                    side_effect=lambda _base, model, **_kwargs: native_voices.get(
-                        model, []
-                    ),
+                    side_effect=lambda _base, model, **_kwargs: native_voices.get(model, []),
                 ),
             ):
                 catalogues_by_default_model: dict[str, dict[str, Any]] = {}
                 for default_model in models:
                     service["default_model"] = default_model
-                    catalogues_by_default_model[default_model] = adapter.enrich_catalog(
-                        service
-                    )
+                    catalogues_by_default_model[default_model] = adapter.enrich_catalog(service)
         finally:
             adapter.close()
 
@@ -447,7 +461,10 @@ def test_measured_gender_fills_only_what_the_rules_leave_open(monkeypatch):
     assert presets.preset_voice_info("supertonic", "supertonic_3_q8_0", "F1")["gender"] == "female"
     assert presets.preset_voice_info("libra_tts", "libra_tts", "nina")["gender"] == "female"
     unknown = presets.preset_voice_info("ming3_tts", "ming3_tts", "灵小柔")
-    assert (unknown["gender"], unknown["language_label"]) == ("female", "Voice language not documented")
+    assert (unknown["gender"], unknown["language_label"]) == (
+        "female",
+        "Voice language not documented",
+    )
     # Amy lies between the pitches that decide, so she is left open.
     assert presets.preset_voice_info("kale_tts", "kale_tts_1_nano", "amy")["gender"] == ""
 

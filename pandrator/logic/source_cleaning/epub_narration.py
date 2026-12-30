@@ -21,8 +21,15 @@ _LABELS = {
     "de": ("Tabelle", "Ende der Tabelle", "Zeile", "Abbildung"),
 }
 _LANGUAGES = {
-    "eng": "en", "pol": "pl", "fra": "fr", "fre": "fr", "nld": "nl", "dut": "nl",
-    "jpn": "ja", "deu": "de", "ger": "de",
+    "eng": "en",
+    "pol": "pl",
+    "fra": "fr",
+    "fre": "fr",
+    "nld": "nl",
+    "dut": "nl",
+    "jpn": "ja",
+    "deu": "de",
+    "ger": "de",
 }
 _RELEVANT = re.compile(
     r"<(?:table|img|figure|figcaption)\b|"
@@ -46,7 +53,8 @@ _GENERIC = re.compile(
 )
 _FILE_LABEL = re.compile(
     r"(?:https?://\S+|www\.\S+|\S*[/\\]\S*|"
-    r"[^\s/\\]+\.(?:jpe?g|png|gif|svg|webp|bmp|tiff?|avif)(?:[?#]\S*)?)", re.I
+    r"[^\s/\\]+\.(?:jpe?g|png|gif|svg|webp|bmp|tiff?|avif)(?:[?#]\S*)?)",
+    re.I,
 )
 _AUTO_DESCRIPTION = re.compile(
     r"\s*Description automatically generated(?: with (?:low|medium|high) confidence)?\.?\s*$",
@@ -67,14 +75,19 @@ def _normalized(text: str) -> str:
 
 def _meaningful(text: str) -> bool:
     normalized = text.strip().strip("[]() .:;!?")
-    return bool(normalized) and not _GENERIC.fullmatch(normalized) and not _FILE_LABEL.fullmatch(normalized)
+    return (
+        bool(normalized)
+        and not _GENERIC.fullmatch(normalized)
+        and not _FILE_LABEL.fullmatch(normalized)
+    )
 
 
 def _visible_text(tag: Tag) -> str:
     # No spaces are inserted at inline boundaries (e.g. ruby base + suffix).
     return " ".join(
         "".join(
-            str(node) for node in tag.descendants
+            str(node)
+            for node in tag.descendants
             if isinstance(node, NavigableString)
             and node.find_parent(["rt", "rp", "rtc", "script", "style"]) is None
         ).split()
@@ -96,9 +109,9 @@ def _hidden(tag: Tag) -> bool:
     if tag.name == "img" and str(tag.get("role", "")).strip().lower() in {"presentation", "none"}:
         return True
     return any(
-        str(parent.get("aria-hidden", "")).strip().lower() == "true"
-        or parent.has_attr("hidden")
-        for parent in [tag, *tag.parents] if isinstance(parent, Tag)
+        str(parent.get("aria-hidden", "")).strip().lower() == "true" or parent.has_attr("hidden")
+        for parent in [tag, *tag.parents]
+        if isinstance(parent, Tag)
     )
 
 
@@ -129,11 +142,16 @@ def _replace_images(soup: BeautifulSoup, *, mode: str, label: str) -> None:
             image.decompose()
             continue
         alternative = _AUTO_DESCRIPTION.sub(
-            "", str(image.get("aria-label") or image.get("alt") or ""),
+            "",
+            str(image.get("aria-label") or image.get("alt") or ""),
         ).strip()
         block = image.find_parent(["p", "li", "dd", "dt", "td", "th"])
-        if (block is not None and len(alternative) == 1 and alternative.isalpha()
-                and _visible_text(block)):
+        if (
+            block is not None
+            and len(alternative) == 1
+            and alternative.isalpha()
+            and _visible_text(block)
+        ):
             # A dropcap supplies a letter of the narrative in every image
             # mode; filtering illustrations must never remove that letter.
             following = image.next_sibling
@@ -149,7 +167,10 @@ def _replace_images(soup: BeautifulSoup, *, mode: str, label: str) -> None:
             # position. Repeating them here would duplicate the source.
             referenced = [soup.find(id=token) for token in str(image["aria-labelledby"]).split()]
             unnarrated = [
-                tag for tag in referenced if tag is not None and not _hidden(tag)
+                tag
+                for tag in referenced
+                if tag is not None
+                and not _hidden(tag)
                 and tag.name not in {"p", "div", "li", "figcaption", "td", "th"}
                 and tag.find_parent(["p", "div", "li", "figcaption", "td", "th"]) is None
             ]
@@ -161,8 +182,10 @@ def _replace_images(soup: BeautifulSoup, *, mode: str, label: str) -> None:
         # paragraph rather than a figcaption. Narrate that source paragraph once.
         nearby = [image.find_previous_sibling(), image.find_next_sibling()]
         if any(
-            tag is not None and tag.name in {"p", "figcaption"}
-            and not _hidden(tag) and _normalized(alternative) == _normalized(_visible_text(tag))
+            tag is not None
+            and tag.name in {"p", "figcaption"}
+            and not _hidden(tag)
+            and _normalized(alternative) == _normalized(_visible_text(tag))
             for tag in nearby
         ):
             image.decompose()
@@ -170,7 +193,8 @@ def _replace_images(soup: BeautifulSoup, *, mode: str, label: str) -> None:
         figure = image.find_parent("figure")
         if figure is not None and any(
             _normalized(alternative) == _normalized(_visible_text(caption))
-            for caption in figure.find_all(True) if caption.get("data-pandrator-kind")
+            for caption in figure.find_all(True)
+            if caption.get("data-pandrator-kind")
         ):
             image.decompose()
             continue
@@ -193,7 +217,11 @@ def _replace_images(soup: BeautifulSoup, *, mode: str, label: str) -> None:
 
 
 def prepare_narration_html(
-    html: str, *, table_mode: str, image_mode: str, language: str,
+    html: str,
+    *,
+    table_mode: str,
+    image_mode: str,
+    language: str,
 ) -> str:
     """Return narration markup without modifying the EPUB or structural index."""
     validate_narration_modes(table_mode, image_mode)
@@ -210,9 +238,15 @@ def prepare_narration_html(
     table, end, row, image = _LABELS.get(base, _LABELS["en"])
     soup = BeautifulSoup(html, "html.parser")
     _replace_images(soup, mode=image_mode, label=image)
-    replace_tables(soup, mode=table_mode, labels={
-        "table": table, "end": end, "row": row,
-        "period": "。" if base == "ja" else ".",
-        "separator": "、" if base == "ja" else "; ",
-    })
+    replace_tables(
+        soup,
+        mode=table_mode,
+        labels={
+            "table": table,
+            "end": end,
+            "row": row,
+            "period": "。" if base == "ja" else ".",
+            "separator": "、" if base == "ja" else "; ",
+        },
+    )
     return str(soup)

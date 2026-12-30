@@ -17,20 +17,20 @@ from flask import Flask
 from flask.testing import FlaskClient
 from sqlalchemy import func, select
 
-from pandrator.web.accounts.auth_models import BrowserAuthSession, UserCredential
-from pandrator.web.accounts.commands import AccountActor, AccountCommandError
-from pandrator.web.accounts.passwords import mirror_initial_owner_password, verify_password
-from pandrator.web.api import create_app
-from pandrator.web.auth import (
+from pandrator.web.accounts.auth import (
     ALL_SCOPES,
     MCP_BOOTSTRAP_SCOPES,
     AuthService,
     BootstrapTokenStore,
     Principal,
 )
-from pandrator.web.automation_enrollment import EnrollmentError
-from pandrator.web.database import Database
-from pandrator.web.models import ApiToken, AutomationEnrollmentGrant, OwnerAccount, utcnow
+from pandrator.web.accounts.auth_models import BrowserAuthSession, UserCredential
+from pandrator.web.accounts.automation_enrollment import EnrollmentError
+from pandrator.web.accounts.commands import AccountActor, AccountCommandError
+from pandrator.web.accounts.passwords import mirror_initial_owner_password, verify_password
+from pandrator.web.api import create_app
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import ApiToken, AutomationEnrollmentGrant, OwnerAccount, utcnow
 from tests.web_test_support import AccountCommands, prepare_web_test_data_root
 
 
@@ -155,7 +155,9 @@ def test_cli_password_replacement_invalidates_browser_api_and_reset_credentials(
     copied = copied_cookie_client(case, current_cookie(case))
     case.auth.initialize_owner(new_password, replace=True)
     assert copied.get("/api/v1/auth/tokens").status_code == 401
-    assert case.auth.resolve_api_token(raw, network_zone="loopback", target_instance_id=None) is None
+    assert (
+        case.auth.resolve_api_token(raw, network_zone="loopback", target_instance_id=None) is None
+    )
     with pytest.raises(AccountCommandError, match="invalid or expired"):
         commands.redeem_password_reset(grant.raw_token, "synthetic reset replacement password")
     assert case.auth.authenticate_initial_password(old_password) is None
@@ -280,7 +282,9 @@ def test_concurrent_password_change_cannot_be_overwritten_by_successful_verifica
             credential.password_hash = "synthetic concurrent replacement"
         return verified
 
-    with patch("pandrator.web.auth.verify_password", side_effect=change_after_verification):
+    with patch(
+        "pandrator.web.accounts.auth.verify_password", side_effect=change_after_verification
+    ):
         assert case.auth.authenticate_initial_password(password) is None
     with case.database.session() as session:
         credential = session.get(UserCredential, actor.user_id)
@@ -356,10 +360,18 @@ def test_narrowing_client_approval_fences_old_tokens_and_unexchanged_codes(case:
     _other, unrelated = case.auth.create_api_token(
         "synthetic unrelated credential", scopes=["app.read"]
     )
-    assert case.auth.resolve_api_token(raw, network_zone="loopback", target_instance_id=None) is not None
+    assert (
+        case.auth.resolve_api_token(raw, network_zone="loopback", target_instance_id=None)
+        is not None
+    )
     enrollment.register(**registration, scopes=["app.read"])
-    assert case.auth.resolve_api_token(raw, network_zone="loopback", target_instance_id=None) is None
-    assert case.auth.resolve_api_token(unrelated, network_zone="loopback", target_instance_id=None) is not None
+    assert (
+        case.auth.resolve_api_token(raw, network_zone="loopback", target_instance_id=None) is None
+    )
+    assert (
+        case.auth.resolve_api_token(unrelated, network_zone="loopback", target_instance_id=None)
+        is not None
+    )
     with pytest.raises(EnrollmentError) as error:
         enrollment.exchange_code(
             **binding,
@@ -407,7 +419,7 @@ def test_enrollment_code_expiry_is_checked_after_writer_admission(case: AuthCase
         target_instance_id="synthetic-instance",
         canonical_origin="https://synthetic.example",
     )
-    clock_target = "pandrator.web.automation_enrollment.utcnow"
+    clock_target = "pandrator.web.accounts.automation_enrollment.utcnow"
 
     original_writer = case.database.immediate_session
 

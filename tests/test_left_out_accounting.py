@@ -28,11 +28,11 @@ from pandrator.logic.source_cleaning.left_out import (
     reason_code,
 )
 from pandrator.logic.source_cleaning.models import PhaseResult, PipelineResult
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database
-from pandrator.web.models import Artifact
-from pandrator.web.sessions import SessionService
-from pandrator.web.workflow_handlers import WorkflowHandlers
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import Artifact
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.left_out_assertions import (
     assert_before_matches_cleaned_text,
     assert_words_accounted_for,
@@ -48,13 +48,19 @@ def write_epub(path: Path) -> None:
         "<h1>Contents</h1><p>Chapter 1 .... 3</p>"
         "<h1>Chapter 1</h1>"
         "<p>The old harbour was quiet that winter, and the boats stayed at their moorings.</p>"
-        "<p>The treaty was signed in the spring.<a epub:type=\"noteref\" href=\"#fn1\">"
+        '<p>The treaty was signed in the spring.<a epub:type="noteref" href="#fn1">'
         "<sup>1</sup></a> Nobody expected it to hold.</p>"
         '<aside epub:type="footnote" id="fn1"><p>It was in fact signed twice, '
         "because the first copy was lost on the way to the capital.</p></aside>"
     )
     documents = [(f"p{index}.xhtml", FILL * 2) for index in range(3)]
-    documents.insert(0, ("front.xhtml", "<h1>Title Page</h1><p>Copyright 1901 by Example Press. All rights reserved.</p>"))
+    documents.insert(
+        0,
+        (
+            "front.xhtml",
+            "<h1>Title Page</h1><p>Copyright 1901 by Example Press. All rights reserved.</p>",
+        ),
+    )
     documents.append(("c.xhtml", body))
     documents.extend((f"q{index}.xhtml", FILL * 2) for index in range(3))
     manifest = "".join(
@@ -88,14 +94,10 @@ def test_epub_accounts_for_every_word_and_names_reader_reasons(tmp_path):
 
     path = tmp_path / "book.epub"
     write_epub(path)
-    cleaned, left_out = extract_text_from_epub_with_left_out(
-        str(path), remove_footnotes=True
-    )
+    cleaned, left_out = extract_text_from_epub_with_left_out(str(path), remove_footnotes=True)
     structure = unpack_epub_structure(str(path))
     source = "\n\n".join(
-        block["text"]
-        for doc in structure["parsed_documents"].values()
-        for block in doc["blocks"]
+        block["text"] for doc in structure["parsed_documents"].values() for block in doc["blocks"]
     )
     assert_words_accounted_for(source, cleaned, left_out, named_rules=("footnote_marker",))
     assert_before_matches_cleaned_text(cleaned, left_out)
@@ -104,7 +106,9 @@ def test_epub_accounts_for_every_word_and_names_reader_reasons(tmp_path):
     assert all(entry.reason in LEFT_OUT_REASONS for entry in left_out)
     assert all("/" not in entry.place for entry in left_out), [entry.place for entry in left_out]
     assert {entry.reason for entry in left_out} >= {
-        "publishing_details", "table_of_contents", "note"
+        "publishing_details",
+        "table_of_contents",
+        "note",
     }
 
 
@@ -124,12 +128,8 @@ def test_pdf_accounts_for_every_word_and_keeps_the_next_paragraph(tmp_path):
         page.insert_text((50, 130 + index * 14), line, fontsize=11)
     pdf.save(path)
     pdf.close()
-    document = build_source_document(
-        str(path), PDFIngestionConfig(ocr_mode="off", use_cache=False)
-    )
-    result = apply_cleaning_operations(
-        document, propose_deterministic_operations(document)
-    )
+    document = build_source_document(str(path), PDFIngestionConfig(ocr_mode="off", use_cache=False))
+    result = apply_cleaning_operations(document, propose_deterministic_operations(document))
     assert_words_accounted_for(document.plain_text(), result.cleaned_text, result.left_out)
     assert_before_matches_cleaned_text(result.cleaned_text, result.left_out)
     assert any(entry.reason == "page_number" and entry.text == "12" for entry in result.left_out)
@@ -144,9 +144,7 @@ def test_model_deletions_and_shortened_paragraphs_are_accounted_for():
     shortened = "The treaty was signed in the spring."
     text = (
         "Chapter One\n\nThe story begins beside the river.\n\n"
-        "Copyright 1901 by Example Press.\n\n"
-        + original
-        + "\n\nThe story ends in the old town.\n"
+        "Copyright 1901 by Example Press.\n\n" + original + "\n\nThe story ends in the old town.\n"
     )
     document = build_source_document_from_text(text, filename="story.txt")
     target = next(block for block in document.blocks if block.text == original)
@@ -177,7 +175,10 @@ def test_model_deletions_and_shortened_paragraphs_are_accounted_for():
     assert reason_code("stock list") == "model_left_out"
     assert reason_code("a note at the foot") == "note"
     assert reason_code("footnote marker") == "note"
-    assert human_place(chapter_title="Chapter 4: The Porter", page=17) == "Chapter 4: The Porter, page 17"
+    assert (
+        human_place(chapter_title="Chapter 4: The Porter", page=17)
+        == "Chapter 4: The Porter, page 17"
+    )
     assert human_place(at_start=True) == "before Chapter 1"
     assert human_place(at_end=True) == "at the end"
     assert "/" not in human_place(file="OEBPS/Text/c05.xhtml")
@@ -258,10 +259,16 @@ def test_whole_left_out_documents_get_the_paragraph_after_their_place(tmp_path):
     path = tmp_path / "foreword.epub"
     docs = [
         ("c1.xhtml", "<h1>Chapter 1</h1><p>The first chapter opens here with a quiet river.</p>"),
-        ("footnotes.xhtml", "<h1>Foreword notes</h1><p>The author wrote these lines in the winter of 1901.</p>"),
+        (
+            "footnotes.xhtml",
+            "<h1>Foreword notes</h1><p>The author wrote these lines in the winter of 1901.</p>",
+        ),
         ("c2.xhtml", "<h1>Chapter 2</h1><p>The second chapter opens here with a colder wind.</p>"),
         ("c3.xhtml", "<h1>Chapter 3</h1><p>The third chapter ends beside the harbour.</p>"),
-        ("index.xhtml", "<h1>Index</h1><p>These closing remarks were left for the end of the book.</p>"),
+        (
+            "index.xhtml",
+            "<h1>Index</h1><p>These closing remarks were left for the end of the book.</p>",
+        ),
     ]
     manifest = "".join(
         f'<item id="d{index}" href="{name}" media-type="application/xhtml+xml"/>'
@@ -288,9 +295,7 @@ def test_whole_left_out_documents_get_the_paragraph_after_their_place(tmp_path):
     assert_before_matches_cleaned_text(cleaned, left_out)
     structure = unpack_epub_structure(str(path))
     source = "\n\n".join(
-        block["text"]
-        for doc in structure["parsed_documents"].values()
-        for block in doc["blocks"]
+        block["text"] for doc in structure["parsed_documents"].values() for block in doc["blocks"]
     )
     assert_words_accounted_for(source, cleaned, left_out)
     foreword = next(entry for entry in left_out if "winter of 1901" in entry.text)
@@ -328,22 +333,24 @@ def test_exact_before_index_with_repeated_paragraphs_and_chapter_numbers(tmp_pat
     path = tmp_path / "chapters.epub"
     filler = "<p>This ordinary paragraph is long enough to be read aloud by the narrator.</p>"
     docs = [(f"p{index}.xhtml", filler * 3) for index in range(3)]
-    docs.extend([
-        (
-            "c1.xhtml",
-            "<h1>Chapter I</h1><p>Copyright 1901 by Example Press.</p>"
-            "<p>Yes. The river was cold that winter and the boats stayed at their moorings.</p>"
-            "<p>All rights reserved.</p>"
-            "<p>* * * She walked back through the empty market square.</p>",
-        ),
-        (
-            "c2.xhtml",
-            "<h1>Chapter II</h1><p>Copyright 1902 by Second Press.</p>"
-            "<p>Yes. The wind rose before dawn and carried snow across the harbour.</p>"
-            "<p>All rights reserved.</p>"
-            "<p>* * * Nobody remembered the old families by the river.</p>",
-        ),
-    ])
+    docs.extend(
+        [
+            (
+                "c1.xhtml",
+                "<h1>Chapter I</h1><p>Copyright 1901 by Example Press.</p>"
+                "<p>Yes. The river was cold that winter and the boats stayed at their moorings.</p>"
+                "<p>All rights reserved.</p>"
+                "<p>* * * She walked back through the empty market square.</p>",
+            ),
+            (
+                "c2.xhtml",
+                "<h1>Chapter II</h1><p>Copyright 1902 by Second Press.</p>"
+                "<p>Yes. The wind rose before dawn and carried snow across the harbour.</p>"
+                "<p>All rights reserved.</p>"
+                "<p>* * * Nobody remembered the old families by the river.</p>",
+            ),
+        ]
+    )
     manifest = "".join(
         f'<item id="d{index}" href="{name}" media-type="application/xhtml+xml"/>'
         for index, (name, _) in enumerate(docs)
@@ -383,12 +390,12 @@ def test_exact_before_index_with_repeated_paragraphs_and_chapter_numbers(tmp_pat
     by_text: dict[str, list[LeftOut]] = {}
     for entry in left_out:
         by_text.setdefault(entry.text, []).append(entry)
-    assert [
-        entry.before_index for entry in by_text["Copyright 1901 by Example Press."]
-    ] == [yes_indexes[0]]
-    assert [
-        entry.before_index for entry in by_text["Copyright 1902 by Second Press."]
-    ] == [yes_indexes[1]]
+    assert [entry.before_index for entry in by_text["Copyright 1901 by Example Press."]] == [
+        yes_indexes[0]
+    ]
+    assert [entry.before_index for entry in by_text["Copyright 1902 by Second Press."]] == [
+        yes_indexes[1]
+    ]
     assert sorted(entry.before_index for entry in by_text["All rights reserved."]) == sorted(
         star_indexes
     )
@@ -402,12 +409,12 @@ def test_removed_notes_stand_after_the_paragraph_with_their_marker(tmp_path):
         (
             "c.xhtml",
             "<h1>Chapter 1</h1>"
-            "<p>The treaty was signed in the spring.<a epub:type=\"noteref\" href=\"#fn1\">1</a>"
-            "<a epub:type=\"noteref\" href=\"#fn2\">（注1）</a> Nobody expected it to hold.</p>"
+            '<p>The treaty was signed in the spring.<a epub:type="noteref" href="#fn1">1</a>'
+            '<a epub:type="noteref" href="#fn2">（注1）</a> Nobody expected it to hold.</p>'
             '<aside epub:type="footnote" id="fn1"><p>It was signed twice in the capital.</p></aside>'
             '<aside epub:type="footnote" id="fn2"><p>The copy was lost on the way.</p></aside>'
             "<p>The river froze early that year.</p>"
-            "<p>The last note stood here.<a epub:type=\"noteref\" href=\"#fn3\">3</a></p>"
+            '<p>The last note stood here.<a epub:type="noteref" href="#fn3">3</a></p>'
             '<aside epub:type="footnote" id="fn3"><p>A last remark at the end.</p></aside>',
         )
     ]
@@ -447,7 +454,11 @@ def test_removed_notes_stand_after_the_paragraph_with_their_marker(tmp_path):
 
     paragraphs = cleaned_paragraphs(cleaned)
     marker_paragraph = next(i for i, text in enumerate(paragraphs) if "treaty was signed" in text)
-    notes = [entry for entry in left_out if "signed twice" in entry.text or "lost on the way" in entry.text]
+    notes = [
+        entry
+        for entry in left_out
+        if "signed twice" in entry.text or "lost on the way" in entry.text
+    ]
     assert len(notes) == 2
     assert all(entry.before_index == marker_paragraph + 1 for entry in notes)
     assert all("Chapter 1" in entry.place for entry in notes)
@@ -485,11 +496,12 @@ def test_full_model_trace_stays_out_of_the_artifact_and_job_result(tmp_path_fact
             llm_usage={"prompt_tokens": 10, "completion_tokens": 4},
         )
 
-    with patch(
-        "pandrator.logic.source_cleaning.run_cleaning_pipeline", side_effect=fake_pipeline
-    ), patch(
-        "pandrator.web.provider_settings.build_llm_settings",
-        return_value=(None, "openai/test"),
+    with (
+        patch("pandrator.logic.source_cleaning.run_cleaning_pipeline", side_effect=fake_pipeline),
+        patch(
+            "pandrator.web.providers.provider_settings.build_llm_settings",
+            return_value=(None, "openai/test"),
+        ),
     ):
         result = WorkflowHandlers(database, paths).clean_source(
             {

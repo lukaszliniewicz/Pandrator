@@ -2,10 +2,11 @@
 
 from sqlalchemy import select
 
-from pandrator.web import models as m
-from pandrator.web import performance_entries, plan_blocks, speech_sound_cues
-from pandrator.web.sound_project_commands import write_version
-from pandrator.web.sound_project_models import ProjectSoundCue, ProjectSoundPlan
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db import models as m
+from pandrator.web.plans import performance_entries, speech_sound_cues
+from pandrator.web.sounds.sound_project_commands import write_version
+from pandrator.web.sounds.sound_project_models import ProjectSoundCue, ProjectSoundPlan
 from tests.test_performance_plans import case as case  # noqa: PLC0414
 from tests.test_performance_plans import create
 
@@ -29,8 +30,9 @@ def _post(case, suffix, body, *, key=None):
     if key:
         headers["Idempotency-Key"] = key
     return case["client"].post(
-        f'/api/v1/sessions/{case["session_id"]}/speech-plan/{suffix}',
-        json=body, headers=headers,
+        f"/api/v1/sessions/{case['session_id']}/speech-plan/{suffix}",
+        json=body,
+        headers=headers,
     )
 
 
@@ -64,17 +66,29 @@ def test_three_edits_create_one_adopted_plan_and_replay(case):
 def test_same_segment_disjoint_fields_combine_and_conflicts_reject(case):
     first = _change(case, 0, speaker="narrator")
     second = _change(case, 0, delivery={"pace": "slower"})
-    preview = _post(case, "selection-batch-preview", {
-        "changes": [first, second], "detailed_preview": True,
-    })
+    preview = _post(
+        case,
+        "selection-batch-preview",
+        {
+            "changes": [first, second],
+            "detailed_preview": True,
+        },
+    )
     assert preview.status_code == 200, preview.get_json()
     xml = preview.get_json()["details"][0]["speech_xml"]
     assert "narrator" in xml and "slower" in xml
     conflict = _post(case, "selection-batch-preview", {"changes": [first, first]})
     assert conflict.status_code == 422
-    mismatch = _post(case, "selection-batch-preview", {
-        "changes": [first, {**second, "expected_segment_revision": second["expected_segment_revision"] + 1}],
-    })
+    mismatch = _post(
+        case,
+        "selection-batch-preview",
+        {
+            "changes": [
+                first,
+                {**second, "expected_segment_revision": second["expected_segment_revision"] + 1},
+            ],
+        },
+    )
     assert mismatch.status_code == 409
     with case["services"]["database"].session() as session:
         assert session.scalar(select(m.PerformancePlan.id)) is None
@@ -84,14 +98,30 @@ def test_invalid_xml_and_stale_token_leave_no_plan(case):
     change = _change(case, 0, speaker="narrator")
     preview = _post(case, "selection-batch-preview", {"changes": [change]})
     assert preview.status_code == 200, preview.get_json()
-    stale = _post(case, "selection-batch", {
-        "changes": [change], "expected_preview_revision": "0" * 64,
-    }, key="selection-batch-stale")
+    stale = _post(
+        case,
+        "selection-batch",
+        {
+            "changes": [change],
+            "expected_preview_revision": "0" * 64,
+        },
+        key="selection-batch-stale",
+    )
     assert stale.status_code == 409
-    invalid = _post(case, "selection-batch-preview", {"changes": [
-        {**change, "speaker": "unchanged", "end": 5,
-         "speech_xml": f'<segment id="{change["segment_id"]}">wrong words</segment>'},
-    ]})
+    invalid = _post(
+        case,
+        "selection-batch-preview",
+        {
+            "changes": [
+                {
+                    **change,
+                    "speaker": "unchanged",
+                    "end": 5,
+                    "speech_xml": f'<segment id="{change["segment_id"]}">wrong words</segment>',
+                },
+            ]
+        },
+    )
     assert invalid.status_code == 422
     with case["services"]["database"].session() as session:
         assert session.scalar(select(m.PerformancePlan.id)) is None
@@ -107,9 +137,14 @@ def test_missing_key_is_rejected(case):
     change = _change(case, 0, speaker="narrator")
     preview = _post(case, "selection-batch-preview", {"changes": [change]})
     assert preview.status_code == 200
-    result = _post(case, "selection-batch", {
-        "changes": [change], "expected_preview_revision": preview.get_json()["preview_revision"],
-    })
+    result = _post(
+        case,
+        "selection-batch",
+        {
+            "changes": [change],
+            "expected_preview_revision": preview.get_json()["preview_revision"],
+        },
+    )
     assert result.status_code == 422
 
 
@@ -118,25 +153,42 @@ def test_locked_change_requires_every_request_unlock(case):
     segment_id = case["segment_ids"][0]
     with case["services"]["database"].session() as session:
         text = plan_blocks.block_by_id(session, segment_id).text
-    edited = case["post"](f'/{source["id"]}', {
-        "expected_version": source["version"],
-        "items": [{"segment_id": segment_id,
-                   "speech_xml": f'<segment id="{segment_id}">{text}</segment>',
-                   "locked": True}],
-    }, method="patch")
+    edited = case["post"](
+        f"/{source['id']}",
+        {
+            "expected_version": source["version"],
+            "items": [
+                {
+                    "segment_id": segment_id,
+                    "speech_xml": f'<segment id="{segment_id}">{text}</segment>',
+                    "locked": True,
+                }
+            ],
+        },
+        method="patch",
+    )
     assert edited.status_code == 200, edited.get_json()
-    adopted = case["post"](f'/{source["id"]}/adopt', {
-        "expected_version": edited.get_json()["version"], "accept_unanalysed": True,
-    })
+    adopted = case["post"](
+        f"/{source['id']}/adopt",
+        {
+            "expected_version": edited.get_json()["version"],
+            "accept_unanalysed": True,
+        },
+    )
     assert adopted.status_code == 200, adopted.get_json()
     first = _change(case, 0, speaker="narrator", unlock_locked=True)
     second = _change(case, 0, delivery={"pace": "slower"})
     preview = _post(case, "selection-batch-preview", {"changes": [first, second]})
     assert preview.status_code == 200, preview.get_json()
-    denied = _post(case, "selection-batch", {
-        "changes": [first, second],
-        "expected_preview_revision": preview.get_json()["preview_revision"],
-    }, key="selection-batch-lock")
+    denied = _post(
+        case,
+        "selection-batch",
+        {
+            "changes": [first, second],
+            "expected_preview_revision": preview.get_json()["preview_revision"],
+        },
+        key="selection-batch-lock",
+    )
     assert denied.status_code == 409
     with case["services"]["database"].session() as session:
         rows = list(session.scalars(select(m.PerformancePlan)))
@@ -153,9 +205,15 @@ def test_optimized_speech_preserves_display_and_timing(case):
     change = _change(case, 0, end=6, speaker="narrator")
     preview = _post(case, "selection-batch-preview", {"changes": [change]})
     assert preview.status_code == 200, preview.get_json()
-    applied = _post(case, "selection-batch", {
-        "changes": [change], "expected_preview_revision": preview.get_json()["preview_revision"],
-    }, key="selection-batch-timing")
+    applied = _post(
+        case,
+        "selection-batch",
+        {
+            "changes": [change],
+            "expected_preview_revision": preview.get_json()["preview_revision"],
+        },
+        key="selection-batch-timing",
+    )
     assert applied.status_code == 200, applied.get_json()
     with case["services"]["database"].session() as session:
         segment = plan_blocks.block_by_id(session, segment_id)
@@ -195,13 +253,18 @@ def test_sound_xml_batch_writes_one_version_preserving_other_cues(case, monkeypa
 
         artifact = m.Artifact(
             workspace_id=initial_personal_workspace(session).id,
-            kind="audio", role="sound.original", relative_path="bell.wav", content_hash="bell",
+            kind="audio",
+            role="sound.original",
+            relative_path="bell.wav",
+            content_hash="bell",
         )
         session.add(artifact)
         session.flush()
         variant = m.SoundVariant(
             workspace_id=artifact.workspace_id,
-            artifact_id=artifact.id, state="ready", duration_seconds=1.0,
+            artifact_id=artifact.id,
+            state="ready",
+            duration_seconds=1.0,
             provenance_json={"display_name": "Bell"},
         )
         session.add(variant)
@@ -212,27 +275,41 @@ def test_sound_xml_batch_writes_one_version_preserving_other_cues(case, monkeypa
             for segment_id in (first_id, second_id)
         }
     with services["database"].immediate_session() as session:
-        write_version(session, case["session_id"], None, case["revision_id"], [{
-            "logical_id": kept_cue, "variant_id": variant_id,
-            "anchor_json": {"kind": "before_segment", "segment_id": third_id},
-            "playback_json": {"mode": "insert", "offset_ms": 0},
-            "included": True, "placement_status": "ready",
-        }])
+        write_version(
+            session,
+            case["session_id"],
+            None,
+            case["revision_id"],
+            [
+                {
+                    "logical_id": kept_cue,
+                    "variant_id": variant_id,
+                    "anchor_json": {"kind": "before_segment", "segment_id": third_id},
+                    "playback_json": {"mode": "insert", "offset_ms": 0},
+                    "included": True,
+                    "placement_status": "ready",
+                }
+            ],
+        )
     changes = []
     for segment_id, cue in ((first_id, first_cue), (second_id, second_cue)):
         with services["database"].session() as session:
             revision = plan_blocks.block_by_id(session, segment_id).revision
-        changes.append({
-            "revision_id": case["revision_id"], "segment_id": segment_id,
-            "expected_segment_revision": revision,
-            "start": 0, "end": len(texts[segment_id]),
-            "speech_xml": (
-                f'<segment id="{segment_id}"><sound cue="{cue}" '
-                f'variant="{variant_id}" placement="before"/>'
-                f'{texts[segment_id]}</segment>'
-            ),
-            "expected_sound_plan_revision": 1,
-        })
+        changes.append(
+            {
+                "revision_id": case["revision_id"],
+                "segment_id": segment_id,
+                "expected_segment_revision": revision,
+                "start": 0,
+                "end": len(texts[segment_id]),
+                "speech_xml": (
+                    f'<segment id="{segment_id}"><sound cue="{cue}" '
+                    f'variant="{variant_id}" placement="before"/>'
+                    f"{texts[segment_id]}</segment>"
+                ),
+                "expected_sound_plan_revision": 1,
+            }
+        )
     loads = 0
     # The batch reads the plan's cues once for each phase.
     original = speech_sound_cues.placed_cues
@@ -247,17 +324,27 @@ def test_sound_xml_batch_writes_one_version_preserving_other_cues(case, monkeypa
     assert preview.status_code == 200, preview.get_json()
     assert loads == 1
     assert set(preview.get_json()["sound_changes"]["added"]) == {first_cue, second_cue}
-    applied = _post(case, "selection-batch", {
-        "changes": changes, "expected_preview_revision": preview.get_json()["preview_revision"],
-    }, key="selection-batch-sounds")
+    applied = _post(
+        case,
+        "selection-batch",
+        {
+            "changes": changes,
+            "expected_preview_revision": preview.get_json()["preview_revision"],
+        },
+        key="selection-batch-sounds",
+    )
     assert applied.status_code == 200, applied.get_json()
     assert loads == 3  # Preview, apply preflight, and writer guard recheck.
     assert applied.get_json()["sound_plan_revision"] == 2
     with services["database"].session() as session:
-        sound_plans = list(session.scalars(select(ProjectSoundPlan).order_by(ProjectSoundPlan.revision)))
+        sound_plans = list(
+            session.scalars(select(ProjectSoundPlan).order_by(ProjectSoundPlan.revision))
+        )
         assert len(sound_plans) == 2
         latest = sound_plans[-1]
-        assert set(session.scalars(
-            select(ProjectSoundCue.logical_id).where(ProjectSoundCue.plan_id == latest.id)
-        )) == {first_cue, second_cue, kept_cue}
+        assert set(
+            session.scalars(
+                select(ProjectSoundCue.logical_id).where(ProjectSoundCue.plan_id == latest.id)
+            )
+        ) == {first_cue, second_cue, kept_cue}
         assert len(list(session.scalars(select(m.PerformancePlan)))) == 1

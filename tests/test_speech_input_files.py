@@ -10,8 +10,8 @@ from pathlib import Path
 import pytest
 
 from pandrator.runtime import DataPaths
-from pandrator.web.speech_input_contracts import SpeechInputError
-from pandrator.web.speech_input_files import (
+from pandrator.web.cast.speech_input_contracts import SpeechInputError
+from pandrator.web.cast.speech_input_files import (
     cleanup_files,
     create_staging_directory,
     file_identity,
@@ -52,7 +52,9 @@ def test_bounded_actual_hash_and_identity(tmp_path: Path) -> None:
     # updated filesystem timestamps or inode identity.
     with pytest.raises(SpeechInputError, match="hash"):
         read_verified_file(
-            paths, "uploads/source.wav", limit=len(data),
+            paths,
+            "uploads/source.wav",
+            limit=len(data),
             expected_hash=hashlib.sha256(data).hexdigest(),
         )
     # On Windows a same-size rewrite can retain the previous mtime within a

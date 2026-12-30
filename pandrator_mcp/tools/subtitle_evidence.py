@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import math
 import re
 from typing import Any, Literal
@@ -33,17 +32,13 @@ _EVIDENCE_KEYS = (
     "clip_end_ms",
     "reason",
     "routes",
-    "routes_json",
     "audio_model_ids",
-    "audio_model_ids_json",
     "status",
     "job_id",
     "job_status",
     "clip_artifact_id",
     "candidates",
-    "candidates_json",
     "resolution",
-    "resolution_json",
     "error_message",
     "created_at",
     "updated_at",
@@ -149,11 +144,7 @@ def _reused_from_summary(value: Any) -> dict[str, str] | None:
 
 
 def _candidate_summary(candidate: dict[str, Any]) -> dict[str, Any]:
-    result = {
-        key: candidate[key]
-        for key in _CANDIDATE_SUMMARY_KEYS
-        if key in candidate
-    }
+    result = {key: candidate[key] for key in _CANDIDATE_SUMMARY_KEYS if key in candidate}
     segments = candidate.get("segments")
     words = candidate.get("words")
     segment_items = segments if isinstance(segments, list) else []
@@ -180,28 +171,9 @@ def _candidate_summary(candidate: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-def _candidate_collection(value: Any) -> Any:
+def _candidate_collection(value: Any) -> list[dict[str, Any]]:
     if isinstance(value, list):
-        return [
-            _candidate_summary(candidate)
-            for candidate in value
-            if isinstance(candidate, dict)
-        ]
-    if isinstance(value, str):
-        try:
-            decoded = json.loads(value)
-        except (TypeError, ValueError):
-            return []
-        if isinstance(decoded, list):
-            return json.dumps(
-                [
-                    _candidate_summary(candidate)
-                    for candidate in decoded
-                    if isinstance(candidate, dict)
-                ],
-                ensure_ascii=False,
-                separators=(",", ":"),
-            )
+        return [_candidate_summary(candidate) for candidate in value if isinstance(candidate, dict)]
     return []
 
 
@@ -212,19 +184,11 @@ def _record(
 ) -> dict[str, Any]:
     source = payload.get("record")
     if not isinstance(source, dict):
-        source = payload.get("evidence")
-    if not isinstance(source, dict):
-        source = payload.get("request")
-    if not isinstance(source, dict):
         source = payload
     projected = {key: source[key] for key in _EVIDENCE_KEYS if key in source}
-    if detail == "summary":
-        for key in ("candidates", "candidates_json"):
-            if key in source:
-                projected[key] = _candidate_collection(source[key])
-    evidence_id = str(
-        projected.get("evidence_id") or projected.get("id") or ""
-    ).strip()
+    if detail == "summary" and "candidates" in source:
+        projected["candidates"] = _candidate_collection(source["candidates"])
+    evidence_id = str(projected.get("evidence_id") or projected.get("id") or "").strip()
     if evidence_id:
         projected["evidence_id"] = evidence_id
     job = payload.get("job")
@@ -232,11 +196,14 @@ def _record(
         projected.setdefault("job_id", job.get("id"))
         projected.setdefault("job_status", job.get("status"))
         if projected.get("status") in {"queued", "running"} and job.get("status") in {
-            "failed", "cancelled", "canceled",
+            "failed",
+            "cancelled",
+            "canceled",
         }:
             projected["status"] = "failed"
             projected["error_message"] = (
-                projected.get("error_message") or job.get("error_message")
+                projected.get("error_message")
+                or job.get("error_message")
                 or "The subtitle evidence job did not complete."
             )
     projected["schema_version"] = "1"
@@ -278,9 +245,12 @@ def request_subtitle_evidence(
     )
 
 
-def get_subtitle_evidence_routes(runtime: McpRuntime, arguments: GetSubtitleEvidenceRoutesInput) -> dict[str, Any]:
+def get_subtitle_evidence_routes(
+    runtime: McpRuntime, arguments: GetSubtitleEvidenceRoutesInput
+) -> dict[str, Any]:
     return runtime.require_application().get_subtitle_evidence_routes(
-        language=arguments.language, include_languages=arguments.include_languages,
+        language=arguments.language,
+        include_languages=arguments.include_languages,
         **({"session_id": arguments.session_id} if arguments.session_id is not None else {}),
     )
 
@@ -289,17 +259,13 @@ def get_subtitle_evidence(
     runtime: McpRuntime,
     arguments: GetSubtitleEvidenceInput,
 ) -> ToolOutcome:
-    payload = runtime.require_application().get_subtitle_evidence(
-        arguments.evidence_id
-    )
+    payload = runtime.require_application().get_subtitle_evidence(arguments.evidence_id)
     result = _record(payload, detail=arguments.detail)
     status = str(result.get("status") or "").strip().lower()
     return ToolOutcome(
         result=result,
         next_actions=(
-            [_status_action(arguments.evidence_id)]
-            if status in {"queued", "running"}
-            else []
+            [_status_action(arguments.evidence_id)] if status in {"queued", "running"} else []
         ),
     )
 
@@ -317,6 +283,10 @@ def resolve_subtitle_evidence(
             text=arguments.text,
             note=arguments.note,
             idempotency_key=arguments.idempotency_key,
-            **({"expected_revision": arguments.expected_revision} if arguments.expected_revision is not None else {}),
+            **(
+                {"expected_revision": arguments.expected_revision}
+                if arguments.expected_revision is not None
+                else {}
+            ),
         )
     )

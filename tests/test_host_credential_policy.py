@@ -13,12 +13,12 @@ import pytest
 from sqlalchemy import event, update
 
 from pandrator.runtime import DataPaths
-from pandrator.web import credentials
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.accounts.models import User, Workspace
-from pandrator.web.credential_identity import credential_namespace
-from pandrator.web.database import Database
-from pandrator.web.models import StoredCredential, WorkspaceSetting
+from pandrator.web.credentials import credentials
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import StoredCredential, WorkspaceSetting
+from pandrator.web.ownership.credential_identity import credential_namespace
 from tests.web_test_support import prepare_web_test_data_root
 
 

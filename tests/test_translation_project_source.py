@@ -5,11 +5,11 @@ from copy import deepcopy
 import pytest
 from sqlalchemy import select
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.artifacts import sha256_file
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.generation_controls import save_generation_controls
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifacts import sha256_file
+from pandrator.web.cast.generation_controls import save_generation_controls
+from pandrator.web.db.models import (
     Artifact,
     AudioTake,
     Base,
@@ -26,10 +26,13 @@ from pandrator.web.models import (
     TranslationProject,
     utcnow,
 )
-from pandrator.web.multilingual_setup import MultilingualSetup, deferred_source_outcome, write_setup
-from pandrator.web.project_readiness import enrich_project_payload
-from pandrator.web.settings_policy import RevisionConflict
-from pandrator.web.translation_projects import (
+from pandrator.web.languages.multilingual_setup import (
+    MultilingualSetup,
+    deferred_source_outcome,
+    write_setup,
+)
+from pandrator.web.languages.project_readiness import enrich_project_payload
+from pandrator.web.languages.translation_projects import (
     TranslationProjectConflict,
     _checkpoint,
     create_branches_in_session,
@@ -38,6 +41,7 @@ from pandrator.web.translation_projects import (
     get_session_project,
     update_project_source_in_session,
 )
+from pandrator.web.settings.settings_policy import RevisionConflict
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -173,9 +177,7 @@ def test_checkpoint_rejects_invalid_identity(source_case, defect):
     services, source = source_case
     checkpoint = _text(services, source)
     foreign = services.sessions.create("Other", source_language="en")
-    foreign_checkpoint_id = (
-        _text(services, foreign).id if defect == "foreign_artifact" else None
-    )
+    foreign_checkpoint_id = _text(services, foreign).id if defect == "foreign_artifact" else None
     with services.database.session() as db:
         artifact = db.get(Artifact, checkpoint.id)
         revision = db.get(DocumentRevision, artifact.metadata_json["revision_id"])
@@ -273,14 +275,17 @@ def test_correction_selected_requires_correction_checkpoint_for_setup_and_creati
         ready = get_session_project(db, source.id, paths=services.paths)
         assert ready["setup_state"] == "ready"
         assert ready["source_checkpoint_artifact_id"] == correction.id
-        assert create_project_in_session(
-            db,
-            source.id,
-            correction.id,
-            "Languages",
-            source.revision,
-            paths=services.paths,
-        )["project"]["checkpoint_artifact_id"] == correction.id
+        assert (
+            create_project_in_session(
+                db,
+                source.id,
+                correction.id,
+                "Languages",
+                source.revision,
+                paths=services.paths,
+            )["project"]["checkpoint_artifact_id"]
+            == correction.id
+        )
 
 
 def test_disabling_correction_allows_transcription_project_source(source_case):
@@ -325,6 +330,8 @@ def test_project_source_refresh_rejects_transcription_when_correction_selected(
                 source_revision,
                 paths=services.paths,
             )
+
+
 def test_source_status_tracks_transcription_then_later_correction_without_repinning(source_case):
     services, source = source_case
     checkpoint = _text(services, source)
@@ -409,10 +416,7 @@ def test_internal_transcription_fork_preserves_media_ancestry_guard(source_case)
             )
     message = str(rejected.value)
     assert "not derived from the active edited timeline" in message
-    assert (
-        f"artifact {rendered_ids['media_edit_subtitles']}, role media_edit_subtitles"
-        in message
-    )
+    assert f"artifact {rendered_ids['media_edit_subtitles']}, role media_edit_subtitles" in message
 
 
 def _refresh(services, source, project, checkpoint, **changes):
@@ -700,7 +704,10 @@ def test_project_source_refresh_http_replay_noop_and_openapi(source_case, source
         assert db.get(SessionRecord, source.id).revision == source.revision
         assert db.get(TranslationProject, project["id"]).revision == updated["revision"]
         assert db.get(TranslationProject, project["id"]).updated_at == updated_stamp
-    from pandrator.web.translation_project_routes import PROJECT_SCHEMAS, translation_project_paths
+    from pandrator.web.languages.translation_project_routes import (
+        PROJECT_SCHEMAS,
+        translation_project_paths,
+    )
 
     operation = translation_project_paths()["/api/v1/translation-projects/{projectId}/source"][
         "post"

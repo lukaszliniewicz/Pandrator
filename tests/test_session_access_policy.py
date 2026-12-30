@@ -25,9 +25,9 @@ from pandrator.web.accounts.resource_grant_models import (
     ApiTokenProjectGrant,
     ApiTokenWorkspaceGrant,
 )
-from pandrator.web.database import Database, sqlite_url
-from pandrator.web.model_base import Base, new_id, utcnow
-from pandrator.web.models import ApiToken, SessionRecord
+from pandrator.web.db.database import Database, sqlite_url
+from pandrator.web.db.model_base import Base, new_id, utcnow
+from pandrator.web.db.models import ApiToken, SessionRecord
 from pandrator.web.projects.identity import create_session_project
 from pandrator.web.projects.models import ProjectMembership
 from tests.web_test_support import prepare_web_test_data_root
@@ -183,7 +183,9 @@ def test_source_and_languages_share_visibility_before_pagination(case: Case) -> 
 def test_stale_session_and_membership_objects_cannot_preserve_access(case: Case) -> None:
     # Preserve defense against stale pre-contract roots without bypassing current constraints.
     config = Config()
-    config.set_main_option("script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations"))
+    config.set_main_option(
+        "script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations")
+    )
     config.set_main_option("sqlalchemy.url", sqlite_url(case.database.path))
     command.downgrade(config, "0075_mandatory_ownership")
     # This one deliberately corrupted policy fixture restores only the two

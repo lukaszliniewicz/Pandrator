@@ -10,13 +10,13 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy import event, func, select
 
-from pandrator.web import models as m
 from pandrator.web.accounts.execution_actor import actor_from_principal, execution_actor_scope
-from pandrator.web.jobs import Worker
-from pandrator.web.projects import copy_connections as connections
-from pandrator.web.projects import copy_jobs as domain
+from pandrator.web.db import models as m
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.project_copy import copy_connections as connections
+from pandrator.web.project_copy import copy_jobs as domain
 from pandrator.web.projects.copy_contracts import ProjectCopyError
-from pandrator.web.provider_settings import build_llm_settings
+from pandrator.web.providers.provider_settings import build_llm_settings
 from tests.test_project_copy_jobs import _none_published
 from tests.test_project_copy_jobs import copy_case as copy_case  # noqa: F401
 from tests.test_project_copy_jobs import no_network as no_network  # noqa: F401
@@ -298,7 +298,7 @@ def test_preview_is_no_secret_no_network_and_transient_options_are_not_enveloped
     event.listen(case.database.engine, "before_cursor_execute", query)
     try:
         with patch(
-            "pandrator.web.provider_settings.resolve_provider_credential",
+            "pandrator.web.providers.provider_settings.resolve_provider_credential",
             side_effect=AssertionError("credential resolution"),
         ):
             preview, choices = choose(case, model_ids=ids)
@@ -385,7 +385,7 @@ def test_unbound_private_selectors_unknown_connections_and_unused_choices_remain
 
 
 def test_foreign_destination_ids_and_changed_choices_are_not_reused(job_case):
-    from pandrator.web.idempotency import IdempotencyConflict
+    from pandrator.web.http.idempotency import IdempotencyConflict
 
     case = job_case
     first = provider(case, case.destination, model="first-model")

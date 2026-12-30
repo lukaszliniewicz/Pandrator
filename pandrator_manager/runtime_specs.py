@@ -27,7 +27,6 @@ from .models import (
     RestartPolicy,
 )
 from .network import EndpointExposure
-from .releases.bundles import active_release_bundle
 from .tls import ca_bundle_environment
 
 PANDRATOR_API_SERVICE = "pandrator.api"
@@ -35,9 +34,7 @@ PANDRATOR_MCP_SERVICE = "pandrator.mcp"
 PANDRATOR_WORKER_SERVICE = "pandrator.worker"
 PANDRATOR_WORKER_SERVICES = (PANDRATOR_WORKER_SERVICE, "pandrator.worker.2")
 PANDRATOR_MCP_PORT = 8099
-PANDRATOR_CORE_SERVICES = frozenset(
-    {PANDRATOR_API_SERVICE, PANDRATOR_WORKER_SERVICE}
-)
+PANDRATOR_CORE_SERVICES = frozenset({PANDRATOR_API_SERVICE, PANDRATOR_WORKER_SERVICE})
 PANDRATOR_SERVICE_START_ORDER = (
     PANDRATOR_API_SERVICE,
     *PANDRATOR_WORKER_SERVICES,
@@ -57,15 +54,10 @@ _FISHS2_MODEL_FILENAMES = {
 
 
 def _environment_python(environment: Path) -> Path:
-    return environment / (
-        "python.exe" if os.name == "nt" else "bin/python"
-    )
+    return environment / ("python.exe" if os.name == "nt" else "bin/python")
 
 
 def runtime_python(layout: WorkspaceLayout) -> Path:
-    release = active_release_bundle(layout)
-    if release is not None:
-        return release.python
     active = active_component_path(layout, "pandrator")
     candidates = (
         *(
@@ -73,24 +65,14 @@ def runtime_python(layout: WorkspaceLayout) -> Path:
             if active is not None
             else ()
         ),
+        _environment_python(layout.root / "Pandrator" / ".pixi" / "envs" / "default"),
+        _environment_python(layout.root / ".pixi" / "envs" / "default"),
         _environment_python(
-            layout.root / "Pandrator" / ".pixi" / "envs" / "default"
-        ),
-        _environment_python(
-            layout.root / ".pixi" / "envs" / "default"
-        ),
-        _environment_python(
-            layout.environments
-            / "pandrator_installer"
-            / ".pixi"
-            / "envs"
-            / "default"
+            layout.environments / "pandrator_installer" / ".pixi" / "envs" / "default"
         ),
         *((Path(sys.executable),) if not getattr(sys, "frozen", False) else ()),
     )
-    fallback = _environment_python(
-        layout.environments / "pandrator" / ".pixi" / "envs" / "default"
-    )
+    fallback = _environment_python(layout.environments / "pandrator" / ".pixi" / "envs" / "default")
     return next((candidate for candidate in candidates if candidate.is_file()), fallback)
 
 
@@ -192,9 +174,6 @@ def python_command(layout: WorkspaceLayout) -> tuple[str, ...]:
 
 
 def application_root(layout: WorkspaceLayout) -> Path:
-    release = active_release_bundle(layout)
-    if release is not None:
-        return release.application_root
     active = active_component_path(layout, "pandrator")
     if active is not None:
         return active
@@ -229,13 +208,8 @@ def _supports_managed_mcp(root: Path, python: Path) -> bool:
     if os.name == "nt":
         candidates = (python.parent / "Lib" / "site-packages",)
     else:
-        candidates = tuple(
-            (python.parent.parent / "lib").glob("python*/site-packages")
-        )
-    return any(
-        (candidate / "pandrator_mcp" / "__main__.py").is_file()
-        for candidate in candidates
-    )
+        candidates = tuple((python.parent.parent / "lib").glob("python*/site-packages"))
+    return any((candidate / "pandrator_mcp" / "__main__.py").is_file() for candidate in candidates)
 
 
 def pandrator_runtime_specs(
@@ -263,14 +237,10 @@ def pandrator_runtime_specs(
     if port == 0:
         raise ValueError("Pandrator requires a fixed application port.")
     root = application_root(layout)
-    release = active_release_bundle(layout)
     modern_serve_contract = _supports_serve_option(root, "--public-url")
     active = active_component_path(layout, "pandrator")
     manifest = root / "pixi.toml"
-    if release is not None:
-        executable = str(release.python)
-        command_prefix: tuple[str, ...] = ()
-    elif active is not None and manifest.is_file():
+    if active is not None and manifest.is_file():
         executable, *prefix = _pixi_python(layout, root)
         command_prefix = tuple(prefix)
     else:
@@ -307,15 +277,14 @@ def pandrator_runtime_specs(
         environment["PANDRATOR_BOOTSTRAP_TOKEN"] = bootstrap_token
     crispasr = active_component_path(layout, "crispasr")
     if crispasr is not None:
-        crispasr_executable = crispasr / (
-            "crispasr.exe" if os.name == "nt" else "crispasr"
-        )
+        crispasr_executable = crispasr / ("crispasr.exe" if os.name == "nt" else "crispasr")
         if crispasr_executable.is_file():
             environment["CRISPASR_EXECUTABLE"] = str(crispasr_executable)
     worker_environment = {
         key: value
         for key, value in environment.items()
-        if key not in {
+        if key
+        not in {
             "PANDRATOR_BOOTSTRAP_TOKEN",
             "PANDRATOR_OWNER_PASSWORD",
         }
@@ -341,10 +310,7 @@ def pandrator_runtime_specs(
                 "--proxy-hops",
                 str(selected_exposure.proxy_hops),
             )
-        if (
-            selected_exposure.public_url
-            and modern_serve_contract
-        ):
+        if selected_exposure.public_url and modern_serve_contract:
             api_arguments += (
                 "--public-url",
                 selected_exposure.public_url,
@@ -365,21 +331,9 @@ def pandrator_runtime_specs(
             readiness=HealthProbeSpec(
                 kind="http",
                 url=f"{probe_base_url}/api/v1/health",
-                expected_service=(
-                    "pandrator" if modern_serve_contract else None
-                ),
-                expected_protocol=(
-                    "v1" if modern_serve_contract else None
-                ),
-                expected_json=(
-                    {"version": release.metadata.version}
-                    if release is not None
-                    else (
-                        {}
-                        if modern_serve_contract
-                        else {"status": "ok"}
-                    )
-                ),
+                expected_service=("pandrator" if modern_serve_contract else None),
+                expected_protocol=("v1" if modern_serve_contract else None),
+                expected_json=({} if modern_serve_contract else {"status": "ok"}),
             ),
             # The first `pixi run` may have to create the private application
             # environment from the lock file before the HTTP server appears.
@@ -427,7 +381,7 @@ def pandrator_runtime_specs(
                 restart=RestartPolicy(maximum_restarts=3),
             )
         )
-    for index, service_id in enumerate(PANDRATOR_WORKER_SERVICES[:int(worker_count)], 1):
+    for index, service_id in enumerate(PANDRATOR_WORKER_SERVICES[: int(worker_count)], 1):
         specifications.append(
             ManagedProcessSpec(
                 service_id=service_id,
@@ -621,9 +575,7 @@ def component_runtime_spec(
                 "FISHS2_PORT": "8022",
                 "FISHS2_MODEL_PATH": str(fish_models / fish_model_filename),
                 "FISHS2_TOKENIZER_PATH": str(fish_models / "tokenizer.json"),
-                "FISHS2_RUNTIME_DIR": str(
-                    layout.data / "runtime" / "fish_speech"
-                ),
+                "FISHS2_RUNTIME_DIR": str(layout.data / "runtime" / "fish_speech"),
                 "FISHS2_VOICES_DIR": str(fish_state / "voices"),
                 "FISHS2_LOGS_DIR": str(layout.logs / "fish_speech"),
                 "FISHS2_TEMP_DIR": str(layout.cache / "fish_speech" / "tmp"),
@@ -668,12 +620,8 @@ def component_runtime_spec(
             ),
             environment={
                 "PANDRATOR_QWEN_STATE_DIR": str(qwen_state),
-                "PANDRATOR_QWEN_MODELS_DIR": str(
-                    layout.data / "models" / "qwen_tts"
-                ),
-                "PANDRATOR_QWEN_BIN_DIR": str(
-                    layout.data / "runtime" / "qwen_tts"
-                ),
+                "PANDRATOR_QWEN_MODELS_DIR": str(layout.data / "models" / "qwen_tts"),
+                "PANDRATOR_QWEN_BIN_DIR": str(layout.data / "runtime" / "qwen_tts"),
                 "PANDRATOR_QWEN_VOICES_DIR": str(qwen_state / "voices"),
             },
             # Qwen synthesis is delegated to a single KoboldCpp child and may
@@ -708,9 +656,7 @@ def component_runtime_spec(
         )
         prefix = (
             # Relative to cwd: cmd would drop the quotes of a path with spaces.
-            ("/d", "/s", "/c", r".\run.bat")
-            if os.name == "nt"
-            else (str(root / "run.sh"),)
+            ("/d", "/s", "/c", r".\run.bat") if os.name == "nt" else (str(root / "run.sh"),)
         )
         return ManagedProcessSpec(
             service_id="audio.rvc",
@@ -892,9 +838,7 @@ def component_runtime_spec(
             cwd=str(root),
             environment={
                 **common_environment,
-                "PANDRATOR_KOKORO_STATE_DIR": str(
-                    layout.state / "services" / "kokoro"
-                ),
+                "PANDRATOR_KOKORO_STATE_DIR": str(layout.state / "services" / "kokoro"),
             },
             ports=(8880,),
             # Kokoro performs CPU-bound synthesis in the API process. During a

@@ -30,12 +30,8 @@ CATALOGUE_ONLY_PACKAGES: Mapping[str, str] = {
     "longcat_audiodit2_nar_3_5b_dmdr_f16": (
         "with audio.cpp 0.9.9 it speaks noise in English, while the Q8 version reads well"
     ),
-    "qwen3_tts_0_6b_customvoice_bf16": (
-        "its weights live in a third party's repository"
-    ),
-    "qwen3_tts_0_6b_customvoice_q8_0": (
-        "its weights live in a third party's repository"
-    ),
+    "qwen3_tts_0_6b_customvoice_bf16": ("its weights live in a third party's repository"),
+    "qwen3_tts_0_6b_customvoice_q8_0": ("its weights live in a third party's repository"),
     "yue2_rs_ftw_4_6b_bf16": "its makers replaced it with version 2, which is offered",
     "yue2_rs_ftw_4_6b_q8_0": "its makers replaced it with version 2, which is offered",
 }
@@ -280,10 +276,7 @@ def _availability_is_available(value: Any) -> bool:
         return value.casefold() == "available"
     if isinstance(value, dict):
         status = value.get("status")
-        return (
-            isinstance(status, str)
-            and status.casefold() == "available"
-        ) or (
+        return (isinstance(status, str) and status.casefold() == "available") or (
             value.get("verified") is True
             and not value.get("missing_files")
             and value.get("unsupported_download") is not True
@@ -323,19 +316,13 @@ def _infer_task(package_id: str, family_id: str, tasks: set[str]) -> str:
     if tasks and tasks <= {"design", "vdes"}:
         return "vdes"
     lowered_id = package_id.casefold()
-    if (
-        "voicedesign" in lowered_id
-        or "voice_design" in lowered_id
-        or family_id == "moss_voicegen"
-    ):
+    if "voicedesign" in lowered_id or "voice_design" in lowered_id or family_id == "moss_voicegen":
         return "vdes"
     if (tasks - {"clone"}) and not (tasks & {"tts", "design", "vdes"}):
         return "clon"
     if "clone" in tasks and not (tasks & {"tts", "design", "vdes"}):
         return "clon"
-    if family_id == "chatterbox" or (
-        "chatterbox" in lowered_id and "turbo" not in lowered_id
-    ):
+    if family_id == "chatterbox" or ("chatterbox" in lowered_id and "turbo" not in lowered_id):
         return "clon"
     return "tts"
 
@@ -496,16 +483,16 @@ def _parse_package(
         raise InventoryError(f"Package {package_id!r} references an unknown family.")
     catalogue_only_reason = CATALOGUE_ONLY_PACKAGES.get(package_id)
     if catalogue_only_reason is not None:
-        raise InventoryError(
-            f"Package {package_id!r} is catalogued only: {catalogue_only_reason}"
-        )
+        raise InventoryError(f"Package {package_id!r} is catalogued only: {catalogue_only_reason}")
     role = row.get("entry_role", "model")
     if role not in {"model", "component"}:
         raise InventoryError(f"Package {package_id!r} has an invalid entry role.")
     if (role == "component") != (package_id in COMPONENT_IDS):
         raise InventoryError(f"Package {package_id!r} has an inconsistent entry role.")
     raw_tasks = row.get("tasks", family_row["tasks"])
-    if not isinstance(raw_tasks, list) or any(not isinstance(task, str) or not task for task in raw_tasks):
+    if not isinstance(raw_tasks, list) or any(
+        not isinstance(task, str) or not task for task in raw_tasks
+    ):
         raise InventoryError(f"Package {package_id!r} has invalid tasks.")
     tasks = {task.casefold() for task in raw_tasks}
     if role == "component" and (tasks or row.get("category") != "component"):
@@ -566,18 +553,22 @@ def _parse_package(
         raise InventoryError(f"Package {package_id!r}.files does not match its manifest.")
     if package_format != "gguf":
         raise InventoryError(f"Package {package_id!r} is not a GGUF package.")
-    if family == "yue2" and role == "model" and not (
-        _is_exact_yue2_main_layout(package_id, family, manifest_paths)
-        or manifest_paths == (YUE2_SINGLE_FILE_VARIANTS.get(package_id),)
+    if (
+        family == "yue2"
+        and role == "model"
+        and not (
+            _is_exact_yue2_main_layout(package_id, family, manifest_paths)
+            or manifest_paths == (YUE2_SINGLE_FILE_VARIANTS.get(package_id),)
+        )
     ):
         raise InventoryError(f"Package {package_id!r} does not match a reviewed YuE2 layout.")
-    if family == "minimax_h3" and role == "model" and not _is_exact_minimax_h3_layout(
-        package_id, family, manifest_paths
+    if (
+        family == "minimax_h3"
+        and role == "model"
+        and not _is_exact_minimax_h3_layout(package_id, family, manifest_paths)
     ):
         raise InventoryError(f"Package {package_id!r} does not match a reviewed MiniMax-H3 layout.")
-    if family == "xtts_v2" and not _is_exact_xtts_v2_layout(
-        package_id, family, manifest_paths
-    ):
+    if family == "xtts_v2" and not _is_exact_xtts_v2_layout(package_id, family, manifest_paths):
         raise InventoryError(f"Package {package_id!r} does not match a reviewed XTTS v2 layout.")
     if (
         family in MULTI_FILE_SPEECH_FAMILIES
@@ -589,10 +580,23 @@ def _parse_package(
     if not gguf_files:
         raise InventoryError(f"Package {package_id!r} has no GGUF file.")
     if len(gguf_files) > 1:
-        backbones = [path for path in gguf_files if not Path(path).name.startswith(("mmproj-", "vocoder-", "tokenizer-"))]
-        lfm_layout = family == "lfm2_audio" and len(backbones) == 1 and set(gguf_files) == {
-            backbones[0], *(str(Path(backbones[0]).with_name(prefix + Path(backbones[0]).name)) for prefix in ("mmproj-", "vocoder-", "tokenizer-"))
-        }
+        backbones = [
+            path
+            for path in gguf_files
+            if not Path(path).name.startswith(("mmproj-", "vocoder-", "tokenizer-"))
+        ]
+        lfm_layout = (
+            family == "lfm2_audio"
+            and len(backbones) == 1
+            and set(gguf_files)
+            == {
+                backbones[0],
+                *(
+                    str(Path(backbones[0]).with_name(prefix + Path(backbones[0]).name))
+                    for prefix in ("mmproj-", "vocoder-", "tokenizer-")
+                ),
+            }
+        )
         minimax_music3_layout = _is_exact_minimax_music3_layout(package_id, family, manifest_paths)
         yue2_layout = _is_exact_yue2_main_layout(package_id, family, manifest_paths)
         minimax_h3_layout = _is_exact_minimax_h3_layout(package_id, family, manifest_paths)
@@ -610,9 +614,13 @@ def _parse_package(
     if package_id.startswith("dots_tts_edit_"):
         raise InventoryError(f"Package {package_id!r} is an editing variant, catalogued only.")
     if package_id == "voxcpm2_vocalrender_pro":
-        raise InventoryError(f"Package {package_id!r} requires a score-conditioned singing workflow.")
-    if role == "model" and family not in GENERATION_FAMILIES and (
-        not tasks & SPEECH_TASKS or family in CATALOGUE_ONLY_FAMILIES
+        raise InventoryError(
+            f"Package {package_id!r} requires a score-conditioned singing workflow."
+        )
+    if (
+        role == "model"
+        and family not in GENERATION_FAMILIES
+        and (not tasks & SPEECH_TASKS or family in CATALOGUE_ONLY_FAMILIES)
     ):
         raise InventoryError(f"Package {package_id!r} is not a normal speech package.")
     available = _availability_is_available(availability)
@@ -661,8 +669,6 @@ def inventory() -> dict[str, Any]:
 
 
 @lru_cache(maxsize=1)
-
-
 def validated_inventory_packages(path: str | Path | None = None) -> tuple[InventoryPackage, ...]:
     """Return only package rows that satisfy the install eligibility contract."""
 

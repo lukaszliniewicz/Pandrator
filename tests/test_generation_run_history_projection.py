@@ -7,8 +7,8 @@ from copy import deepcopy
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
-from pandrator.web.generation_history_reads import project_generation_run
-from pandrator.web.generation_run_history import (
+from pandrator.web.generation.generation_history_reads import project_generation_run
+from pandrator.web.generation.generation_run_history import (
     GenerationRunHistory,
     build_generation_run_history,
 )
@@ -37,9 +37,7 @@ def _run(
         status=status,
         sequence_number=sequence_number,
         created_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
-        settings_snapshot_json=(
-            {"early_repair_parent_run_id": marker} if marker else {}
-        ),
+        settings_snapshot_json=({"early_repair_parent_run_id": marker} if marker else {}),
     )
 
 
@@ -57,11 +55,15 @@ def _revision(run, *, repair_status: str = "applied", source: str | None = None)
 class GenerationRunHistoryProjectionTests(unittest.TestCase):
     def test_compact_run_omits_nested_manifests_without_changing_full_history(self):
         assembly = {
-            "id": "assembly", "artifact_id": "audio", "status": "completed",
-            "settings_hash": "hash", "settings": {"takes": [{"id": "take"}]},
+            "id": "assembly",
+            "artifact_id": "audio",
+            "status": "completed",
+            "settings_hash": "hash",
+            "settings": {"takes": [{"id": "take"}]},
         }
         original = {
-            "id": "run", "settings_snapshot": {"tts": {"voice": "Narrator"}},
+            "id": "run",
+            "settings_snapshot": {"tts": {"voice": "Narrator"}},
             "assembly": assembly,
             "audio_version_assemblies": {"before": deepcopy(assembly)},
         }
@@ -126,13 +128,9 @@ class GenerationRunHistoryProjectionTests(unittest.TestCase):
             rejected.plan_revision_id: _revision(
                 rejected, repair_status="not_applied", source=root.id
             ),
-            failed.plan_revision_id: _revision(
-                failed, repair_status="applied", source=root.id
-            ),
+            failed.plan_revision_id: _revision(failed, repair_status="applied", source=root.id),
         }
-        histories = build_generation_run_history(
-            [root, first, rejected, failed], revisions
-        )
+        histories = build_generation_run_history([root, first, rejected, failed], revisions)
 
         history = histories[root.id]
         self.assertEqual(
@@ -242,14 +240,10 @@ class GenerationRunHistoryProjectionTests(unittest.TestCase):
         )
         raw = list_generation_runs(
             runtime,
-            ListGenerationRunsInput(
-                session_id="session-1", limit=2, include_repairs=True
-            ),
+            ListGenerationRunsInput(session_id="session-1", limit=2, include_repairs=True),
         )
         self.assertEqual(["root", "manual"], [item["id"] for item in default["items"]])
-        self.assertEqual(
-            ["repair-133", "repair-132"], [item["id"] for item in raw["items"]]
-        )
+        self.assertEqual(["repair-133", "repair-132"], [item["id"] for item in raw["items"]])
         self.assertEqual(
             [
                 ("session-1", {"limit": 2, "include_repairs": False, "view": "compact"}),
@@ -257,6 +251,59 @@ class GenerationRunHistoryProjectionTests(unittest.TestCase):
             ],
             requests,
         )
+
+    def test_assembly_payload_omits_settings(self):
+        from datetime import datetime, timezone
+
+        from pandrator.web.generation.generation_history_reads import GenerationHistoryReader
+
+        now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        settings = {"speech_boundaries": {"block": now.isoformat()}, "audio_version_side": "after"}
+        record = SimpleNamespace(
+            id="a1",
+            session_id="s1",
+            generation_run_id="r1",
+            job_id=None,
+            artifact_id="art",
+            status="completed",
+            settings_hash="hash",
+            error_message=None,
+            settings_json=settings,
+            created_at=now,
+            updated_at=now,
+        )
+        payload = GenerationHistoryReader._assembly_payload(record)
+        self.assertNotIn("settings", payload)
+        self.assertEqual("after", payload["audio_version_side"])
+
+    def test_compact_topology_receipt_keeps_only_changed_entries(self):
+        import json
+
+        from pandrator.web.plans.generation_topology import compact_topology_receipt
+
+        lineage = {f"block-{index}": [f"block-{index}"] for index in range(5000)}
+        lineage["block-7"] = ["block-7-a", "block-7-b"]
+        full = {
+            "id": "plan",
+            "plan_revision_id": "rev-2",
+            "lineage": lineage,
+            "unchanged_segment_ids": [f"block-{index}" for index in range(5000) if index != 7],
+            "segment_ids": [f"new-{index}" for index in range(5001)],
+            "operation_json": {"action": "split", "lineage": lineage},
+            "affected_segment_ids": ["block-7-a", "block-7-b"],
+            "review_required": {"performance": True, "changed_audio": 2},
+        }
+        compact = compact_topology_receipt(full)
+        self.assertEqual({"block-7": ["block-7-a", "block-7-b"]}, compact["changed_entries"])
+        self.assertEqual(1, compact["changed_entry_count"])
+        self.assertEqual(4999, compact["unchanged_count"])
+        self.assertEqual(5001, compact["segment_count"])
+        self.assertEqual({"action": "split"}, compact["operation_json"])
+        for omitted in ("lineage", "unchanged_segment_ids", "segment_ids"):
+            self.assertNotIn(omitted, compact)
+        self.assertLess(len(json.dumps(compact)), 500)
+        # The stored revision row keeps its full lineage.
+        self.assertEqual(5000, len(full["lineage"]))
 
 
 if __name__ == "__main__":

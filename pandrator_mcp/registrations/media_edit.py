@@ -8,7 +8,6 @@ from typing import Annotated, Any, Literal
 from pydantic import Field
 
 from ..context import McpRuntime
-from ..native_text import NativeNullableString
 from ..schemas import (
     ClaimMediaEditDispatchBatchInput,
     CreateMediaEditDispatchRunInput,
@@ -203,7 +202,7 @@ def register_media_edit_tools(
             ),
         ] = False,
         filename: Annotated[
-            NativeNullableString,
+            str | None,
             Field(
                 max_length=255,
                 description="Optional plain output filename; requires materialize=true.",
@@ -277,7 +276,7 @@ def register_media_edit_tools(
         expected_revision: Annotated[int, Field(ge=1)],
         keep_ranges: list[MediaEditKeepRange],
         idempotency_key: IdempotencyKey,
-        instructions: Annotated[NativeNullableString, Field(max_length=10_000)] = None,
+        instructions: Annotated[str | None, Field(max_length=10_000)] = None,
         reviewed: bool | None = None,
         view: Literal["summary", "full"] = "summary",
     ) -> dict[str, Any]:
@@ -339,7 +338,7 @@ def register_media_edit_tools(
         revision: Annotated[int, Field(ge=1)],
         instructions: Annotated[str, Field(min_length=1, max_length=10_000)],
         idempotency_key: IdempotencyKey,
-        model: Annotated[NativeNullableString, Field(max_length=512)] = None,
+        model: Annotated[str | None, Field(max_length=512)] = None,
         wait: bool = True,
         timeout_seconds: Annotated[int, Field(ge=0, le=3_600, description=WAIT_DESCRIPTION)] = 60,
     ) -> dict[str, Any]:
@@ -570,10 +569,10 @@ def register_media_edit_dispatch_tools(
     def media_edit_dispatch_terminate_tool(
         run_id: str,
         idempotency_key: IdempotencyKey,
-        expected_status: NativeNullableString = None,
+        expected_status: str | None = None,
         action: Literal["cancelled", "superseded"] = "cancelled",
         reason: str = "Cancelled.",
-        replacement_run_id: NativeNullableString = None,
+        replacement_run_id: str | None = None,
     ) -> dict[str, Any]:
         """Terminate an open media-edit run so the session can change sources or be deleted."""
 
@@ -587,6 +586,10 @@ def register_media_edit_dispatch_tools(
                 **({"expected_status": expected_status} if expected_status is not None else {}),
                 **({"action": action} if action != "cancelled" else {}),
                 **({"reason": reason} if reason != "Cancelled." else {}),
-                **({"replacement_run_id": replacement_run_id} if replacement_run_id is not None else {}),
+                **(
+                    {"replacement_run_id": replacement_run_id}
+                    if replacement_run_id is not None
+                    else {}
+                ),
             },
         )

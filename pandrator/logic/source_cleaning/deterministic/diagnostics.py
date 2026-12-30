@@ -130,9 +130,7 @@ def inspect_epub_source(
 
         encrypted_paths = _encrypted_paths(archive, names)
         encrypted_narrative = tuple(
-            path
-            for path in narrative_paths
-            if _matches_encrypted_resource(path, encrypted_paths)
+            path for path in narrative_paths if _matches_encrypted_resource(path, encrypted_paths)
         )
 
         raw_visible_text_chars = 0
@@ -143,9 +141,7 @@ def inspect_epub_source(
                 if not resource_name:
                     continue
                 raw = archive.read(resource_name)
-                image_count += len(
-                    re.findall(rb"<(?:img|image)\b", raw, flags=re.IGNORECASE)
-                )
+                image_count += len(re.findall(rb"<(?:img|image)\b", raw, flags=re.IGNORECASE))
                 decoded = raw.decode("utf-8", errors="ignore")
                 probe = _VisibleTextProbe()
                 try:

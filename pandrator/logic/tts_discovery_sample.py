@@ -161,9 +161,7 @@ def _read_bounded_response(response: requests.Response) -> bytes:
         except ReadTimeoutError as error:
             raise SpeechSampleError(_SAMPLE_TIMED_OUT) from error
         except HTTPError as error:
-            raise SpeechSampleError(
-                f"Could not read the service's answer: {error}"
-            ) from error
+            raise SpeechSampleError(f"Could not read the service's answer: {error}") from error
         if not chunk:
             break
         total += len(chunk)
@@ -218,9 +216,7 @@ def request_speech_sample(
     except (SpeechSampleError, AddressNotAllowed):
         raise
     except Exception as error:
-        raise SpeechSampleError(
-            str(error) or "The service could not produce a sample."
-        ) from error
+        raise SpeechSampleError(str(error) or "The service could not produce a sample.") from error
     finally:
         if response is not None:
             response.close()
@@ -234,7 +230,5 @@ def request_speech_sample(
         detail = _audio_response_error_detail(body, content_type, api_key)
         if detail:
             raise SpeechSampleError(f"The service answered 200: {detail}")
-        raise SpeechSampleError(
-            "The service answered 200, but did not return speech audio."
-        )
+        raise SpeechSampleError("The service answered 200, but did not return speech audio.")
     return SpeechSampleResult(audio=body, media_type=media_type)

@@ -6,13 +6,13 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import event, func, select
 
-from pandrator.web import models as m
-from pandrator.web import project_tts_settings as writer
-from pandrator.web import speech_inputs
 from pandrator.web.accounts.execution_actor import execution_actor_scope
-from pandrator.web.jobs import Worker
-from pandrator.web.session_purge import SessionPurgeService
-from pandrator.web.speech_input_contracts import SpeechInputOwner
+from pandrator.web.cast import project_tts_settings as writer
+from pandrator.web.cast import speech_inputs
+from pandrator.web.cast.speech_input_contracts import SpeechInputOwner
+from pandrator.web.db import models as m
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.sessions.session_purge import SessionPurgeService
 from tests.test_evidence_access_routes import body, headers
 from tests.test_provider_workspace_access import scoped_token
 from tests.test_retained_preview_workspace import MODEL, transport
@@ -37,10 +37,17 @@ def project(retained):
     return SimpleNamespace(r=r, source=source, path=f"/api/v1/sessions/{source['id']}/settings/tts")
 
 
-def save(p, value=None, *, revision=0, key="retained-project-voice", patch=False, client=None, auth=None):
+def save(
+    p, value=None, *, revision=0, key="retained-project-voice", patch=False, client=None, auth=None
+):
     r = p.r
     if value is None:
-        value = {"service": "audio_cpp", "model": MODEL, "voice": "workshop-reference", "language": "en"}
+        value = {
+            "service": "audio_cpp",
+            "model": MODEL,
+            "voice": "workshop-reference",
+            "language": "en",
+        }
     return (client or r.f.users.alice).open(
         p.path,
         method="PATCH" if patch else "PUT",
@@ -55,8 +62,12 @@ def reference(p):
         assert row is not None
         return SimpleNamespace(
             revision=row.revision,
-            pin=None if row.input_artifact_id is None else {
-                "version": 1, "artifact_id": row.input_artifact_id, "content_hash": row.input_content_hash,
+            pin=None
+            if row.input_artifact_id is None
+            else {
+                "version": 1,
+                "artifact_id": row.input_artifact_id,
+                "content_hash": row.input_content_hash,
             },
             binding=dict(row.binding_json),
         )
@@ -64,13 +75,17 @@ def reference(p):
 
 def input_paths(p):
     with p.r.f.case.database.snapshot_session() as session:
-        return session.scalars(select(m.Artifact.relative_path).where(
-            m.Artifact.session_id == p.source["id"],
-            m.Artifact.role.in_(["speech_input", "speech_reference_audio"]),
-        )).all()
+        return session.scalars(
+            select(m.Artifact.relative_path).where(
+                m.Artifact.session_id == p.source["id"],
+                m.Artifact.role.in_(["speech_input", "speech_reference_audio"]),
+            )
+        ).all()
 
 
-def test_member_save_peer_edit_and_exact_retry_survive_original_voice_deletion(project, monkeypatch):
+def test_member_save_peer_edit_and_exact_retry_survive_original_voice_deletion(
+    project, monkeypatch
+):
     p, r = project, project.r
     first = save(p)
     assert first.headers["ETag"] == '"1"'
@@ -83,17 +98,26 @@ def test_member_save_peer_edit_and_exact_retry_survive_original_voice_deletion(p
         session.delete(session.get_one(m.VoiceSample, r.sid))
         session.delete(session.get_one(m.Voice, r.voice["id"]))
     monkeypatch.setattr(
-        "pandrator.web.project_speech_reference_capture.capture_speech_input",
+        "pandrator.web.cast.project_speech_reference_capture.capture_speech_input",
         lambda *_a, **_k: pytest.fail("Saved project voice reread its original library"),
     )
-    peer = save(p, {"max_attempts": 2}, revision=1, patch=True,
-        key="peer-retained-project-edit", client=r.f.users.bob, auth=r.f.users.bh)
+    peer = save(
+        p,
+        {"max_attempts": 2},
+        revision=1,
+        patch=True,
+        key="peer-retained-project-edit",
+        client=r.f.users.bob,
+        auth=r.f.users.bh,
+    )
     assert body(peer)["revision"] == 2
     assert reference(p).pin == selected.pin and reference(p).revision == selected.revision
     replay = save(p)
     assert body(replay) == first_body and replay.headers["Idempotency-Replayed"] == "true"
     loaded = speech_inputs.load_speech_input(
-        r.f.case.database, r.f.services.paths, selected.pin,
+        r.f.case.database,
+        r.f.services.paths,
+        selected.pin,
         {"service": "audio_cpp", "model": MODEL, "voice": "workshop-reference"},
         owner=SpeechInputOwner(r.f.users.workspace_id, p.source["project_id"], p.source["id"]),
         before_io=lambda: None,
@@ -103,19 +127,39 @@ def test_member_save_peer_edit_and_exact_retry_survive_original_voice_deletion(p
     assert "speech_input" not in first_body and "binding_json" not in first_body
 
 
-def test_project_credential_reuses_retention_but_cannot_read_library_for_a_new_choice(project, monkeypatch):
+def test_project_credential_reuses_retention_but_cannot_read_library_for_a_new_choice(
+    project, monkeypatch
+):
     p, r = project, project.r
     body(save(p))
-    _token, bearer = scoped_token(r.f.case, r.f.users.alice_id,
-        {"app.read", "app.write"}, project=p.source["project_id"])
+    _token, bearer = scoped_token(
+        r.f.case, r.f.users.alice_id, {"app.read", "app.write"}, project=p.source["project_id"]
+    )
     monkeypatch.setattr(
-        "pandrator.web.project_speech_reference_capture.capture_speech_input",
+        "pandrator.web.cast.project_speech_reference_capture.capture_speech_input",
         lambda *_a, **_k: pytest.fail("Project credential reached a protected library body"),
     )
-    assert body(save(p, {"max_attempts": 2}, patch=True, revision=1,
-        key="project-token-retained", auth=bearer))["revision"] == 2
-    denied = save(p, {"voice": "a-new-reference"}, patch=True, revision=2,
-        key="project-token-new-reference", auth=bearer)
+    assert (
+        body(
+            save(
+                p,
+                {"max_attempts": 2},
+                patch=True,
+                revision=1,
+                key="project-token-retained",
+                auth=bearer,
+            )
+        )["revision"]
+        == 2
+    )
+    denied = save(
+        p,
+        {"voice": "a-new-reference"},
+        patch=True,
+        revision=2,
+        key="project-token-new-reference",
+        auth=bearer,
+    )
     assert denied.status_code == 404, denied.get_json()
     assert body(r.f.users.alice.get(p.path))["revision"] == 2
 
@@ -171,8 +215,11 @@ def test_committed_project_settings_and_files_survive_late_error_and_replay(proj
     assert reference(p).pin is not None
     assert len(input_paths(p)) == 2
     assert all(r.f.services.paths.managed_path(path).is_file() for path in input_paths(p))
-    monkeypatch.setattr(writer, "capture_project_speech_reference",
-        lambda *_a, **_k: pytest.fail("Committed retry touched the voice source"))
+    monkeypatch.setattr(
+        writer,
+        "capture_project_speech_reference",
+        lambda *_a, **_k: pytest.fail("Committed retry touched the voice source"),
+    )
     assert save(p).headers["Idempotency-Replayed"] == "true"
 
 
@@ -209,9 +256,13 @@ def test_no_reference_selection_stays_explicit_after_a_later_library_alias(proje
     with r.f.case.database.immediate_session() as session:
         voice = session.get_one(m.Voice, r.voice["id"])
         metadata = dict(voice.metadata_json)
-        metadata["providers"] = {"audio_cpp": {
-            "status": "ready", "resource_kind": "linked_reference", "voice_id": "future-reference",
-        }}
+        metadata["providers"] = {
+            "audio_cpp": {
+                "status": "ready",
+                "resource_kind": "linked_reference",
+                "voice_id": "future-reference",
+            }
+        }
         voice.metadata_json = metadata
     body(save(p, {"max_attempts": 2}, patch=True, revision=1, key="keep-no-reference"))
     assert reference(p).pin is None and input_paths(p) == []
@@ -221,18 +272,32 @@ def test_service_switch_clears_saved_binding_and_preserves_historical_inputs(pro
     p, r = project, project.r
     body(save(p))
     files = input_paths(p)
-    body(save(p, {"service": "gemini", "model": "gemini-3.8-flash-tts", "voice": "Kore"},
-        revision=1, key="switch-from-retained"))
+    body(
+        save(
+            p,
+            {"service": "gemini", "model": "gemini-3.8-flash-tts", "voice": "Kore"},
+            revision=1,
+            key="switch-from-retained",
+        )
+    )
     with r.f.case.database.snapshot_session() as session:
         assert session.get(m.ProjectSpeechReference, (p.source["id"], "tts")) is None
-    assert len(files) == 2 and all(r.f.services.paths.managed_path(path).is_file() for path in files)
+    assert len(files) == 2 and all(
+        r.f.services.paths.managed_path(path).is_file() for path in files
+    )
 
 
 def test_put_empty_restores_inherited_voice_without_reusing_the_replaced_override(project):
     p, r = project, project.r
-    body(put(r.f.users.owner, r.f.users.oh, "defaults.tts",
-        {"service": "audio_cpp", "model": MODEL, "voice": "workshop-reference"},
-        workspace=r.f.users.workspace_id))
+    body(
+        put(
+            r.f.users.owner,
+            r.f.users.oh,
+            "defaults.tts",
+            {"service": "audio_cpp", "model": MODEL, "voice": "workshop-reference"},
+            workspace=r.f.users.workspace_id,
+        )
+    )
     body(save(p, {"service": "audio_cpp", "model": MODEL, "voice": "temporary-voice"}))
     assert reference(p).pin is None
     restored = body(save(p, {}, revision=1, key="restore-inherited-voice"))
@@ -248,22 +313,32 @@ def test_put_empty_restores_inherited_voice_without_reusing_the_replaced_overrid
 def admit_generation(p):
     r = p.r
     plan = r.f.services.generation.create_plan(
-        p.source["id"], source_revision_id=None, settings={},
+        p.source["id"],
+        source_revision_id=None,
+        settings={},
         segments=[{"text": "A retained project narration sentence.", "language": "en"}],
     )
     handlers = r.f.case.app.extensions["pandrator"]["workflow_handlers"]
     worker = Worker(r.f.services.jobs, "retained-project-generation", handlers.handlers())
-    queued = body(r.f.users.alice.post(
-        f"/api/v1/sessions/{p.source['id']}/generation-admissions", json={},
-        headers=headers(r.f.users.ah, "retained-generation-admission"),
-    ), 202)
+    queued = body(
+        r.f.users.alice.post(
+            f"/api/v1/sessions/{p.source['id']}/generation-admissions",
+            json={},
+            headers=headers(r.f.users.ah, "retained-generation-admission"),
+        ),
+        202,
+    )
     assert worker.run_once()
     admission = r.f.services.jobs.get(queued["id"])
     assert admission.status == "succeeded", admission.error_message
-    return SimpleNamespace(worker=worker, handlers=handlers, plan=plan, result=admission.result_json)
+    return SimpleNamespace(
+        worker=worker, handlers=handlers, plan=plan, result=admission.result_json
+    )
 
 
-def test_registered_generation_uses_retained_bytes_after_original_voice_and_file_deletion(project, monkeypatch):
+def test_registered_generation_uses_retained_bytes_after_original_voice_and_file_deletion(
+    project, monkeypatch
+):
     p, r = project, project.r
     body(save(p))
     selected = reference(p)
@@ -272,19 +347,26 @@ def test_registered_generation_uses_retained_bytes_after_original_voice_and_file
         session.delete(session.get_one(m.VoiceSample, r.sid))
         session.delete(session.get_one(m.Voice, r.voice["id"]))
     r.path.unlink()
-    monkeypatch.setattr(g.handlers, "prepare_audio_cpp_voice_reference",
-        lambda *_a, **_k: pytest.fail("Retained generation called its legacy library reader"))
-    monkeypatch.setattr("pandrator.web.generation_audio_identity.voice_reference_index",
-        lambda *_a, **_k: pytest.fail("Retained generation indexed the live library"))
+    monkeypatch.setattr(
+        g.handlers.voice_references,
+        "prepare_audio_cpp",
+        lambda *_a, **_k: pytest.fail("Retained generation called its legacy library reader"),
+    )
+    monkeypatch.setattr(
+        "pandrator.web.plans.generation_audio_identity.voice_reference_index",
+        lambda *_a, **_k: pytest.fail("Retained generation indexed the live library"),
+    )
     calls = transport(monkeypatch)
     assert g.worker.run_once()
     result = r.f.services.jobs.get(g.result["job_id"])
     assert result.status == "succeeded", result.error_message
     assert len(calls) == 1
     with r.f.case.database.snapshot_session() as session:
-        take = session.scalar(select(m.AudioTake).where(
-            m.AudioTake.generation_run_id == g.result["generation_run_id"],
-        ))
+        take = session.scalar(
+            select(m.AudioTake).where(
+                m.AudioTake.generation_run_id == g.result["generation_run_id"],
+            )
+        )
         assert take is not None and take.artifact_id is not None
         assert selected.pin is not None
         edge = session.get(m.ArtifactEdge, (selected.pin["artifact_id"], take.artifact_id))
@@ -318,9 +400,14 @@ def test_retained_graph_retirement_prevents_new_take_publication(project, monkey
     assert result.status == "failed"
     assert len(calls) == (1 if when == "after_provider" else 0)
     with r.f.case.database.snapshot_session() as session:
-        assert session.scalar(select(m.AudioTake.id).where(
-            m.AudioTake.generation_run_id == g.result["generation_run_id"],
-        )) is None
+        assert (
+            session.scalar(
+                select(m.AudioTake.id).where(
+                    m.AudioTake.generation_run_id == g.result["generation_run_id"],
+                )
+            )
+            is None
+        )
 
 
 def test_project_purge_removes_its_retained_inputs_and_preserves_the_reusable_library(project):
@@ -346,15 +433,26 @@ def test_project_purge_removes_its_retained_inputs_and_preserves_the_reusable_li
 
 
 @pytest.mark.parametrize("retained_choice", [True, False])
-def test_admitted_generation_survives_logout_with_saved_or_legacy_reference(project, monkeypatch, retained_choice):
+def test_admitted_generation_survives_logout_with_saved_or_legacy_reference(
+    project, monkeypatch, retained_choice
+):
     p, r = project, project.r
     if retained_choice:
         body(save(p))
     else:
         # Trusted old-session fixture: bypass the new HTTP capture adapter to
         # exercise its explicit compatibility fallback under a captured actor.
-        r.f.services.workspace_settings.update(p.source["id"], "tts", 0,
-            {"service": "audio_cpp", "model": MODEL, "voice": "workshop-reference", "language": "en"})
+        r.f.services.workspace_settings.update(
+            p.source["id"],
+            "tts",
+            0,
+            {
+                "service": "audio_cpp",
+                "model": MODEL,
+                "voice": "workshop-reference",
+                "language": "en",
+            },
+        )
     g = admit_generation(p)
     assert r.f.users.alice.post("/api/v1/auth/logout", headers=r.f.users.ah).status_code == 200
     calls = transport(monkeypatch)
@@ -364,13 +462,23 @@ def test_admitted_generation_survives_logout_with_saved_or_legacy_reference(proj
     assert len(calls) == 1
 
 
-def test_project_only_admission_uses_owned_reference_without_workspace_voice_bodies(project, monkeypatch):
+def test_project_only_admission_uses_owned_reference_without_workspace_voice_bodies(
+    project, monkeypatch
+):
     p, r = project, project.r
     body(save(p))
-    r.f.services.generation.create_plan(p.source["id"], source_revision_id=None, settings={},
-        segments=[{"text": "A project credential boundary.", "language": "en"}])
-    _token, bearer = scoped_token(r.f.case, r.f.users.alice_id,
-        {"app.read", "app.write", "app.run"}, project=p.source["project_id"])
+    r.f.services.generation.create_plan(
+        p.source["id"],
+        source_revision_id=None,
+        settings={},
+        segments=[{"text": "A project credential boundary.", "language": "en"}],
+    )
+    _token, bearer = scoped_token(
+        r.f.case,
+        r.f.users.alice_id,
+        {"app.read", "app.write", "app.run"},
+        project=p.source["project_id"],
+    )
     protected_reads = []
 
     def observe(_connection, _cursor, statement, _parameters, _context, _many):
@@ -380,7 +488,8 @@ def test_project_only_admission_uses_owned_reference_without_workspace_voice_bod
     event.listen(r.f.case.database.engine, "before_cursor_execute", observe)
     try:
         response = r.f.users.alice.post(
-            f"/api/v1/sessions/{p.source['id']}/generation-admissions", json={},
+            f"/api/v1/sessions/{p.source['id']}/generation-admissions",
+            json={},
             headers=headers(bearer, "project-only-admission-source-boundary"),
         )
         queued = body(response, 202)
@@ -399,12 +508,24 @@ def test_project_only_admission_uses_owned_reference_without_workspace_voice_bod
     assert protected_reads == []
 
 
-def test_historical_managed_id_override_cannot_reuse_the_previous_voice_waveform(project, monkeypatch):
+def test_historical_managed_id_override_cannot_reuse_the_previous_voice_waveform(
+    project, monkeypatch
+):
     from uuid import uuid4
 
     p, r = project, project.r
-    body(save(p, {"service": "audio_cpp", "model": MODEL,
-        "voice_id": r.voice["id"], "voice": "workshop-reference", "language": "en"}))
+    body(
+        save(
+            p,
+            {
+                "service": "audio_cpp",
+                "model": MODEL,
+                "voice_id": r.voice["id"],
+                "voice": "workshop-reference",
+                "language": "en",
+            },
+        )
+    )
     g = admit_generation(p)
     calls = transport(monkeypatch)
     assert g.worker.run_once()
@@ -413,8 +534,12 @@ def test_historical_managed_id_override_cannot_reuse_the_previous_voice_waveform
     missing_voice_id = str(uuid4())
     response = r.f.users.alice.post(
         f"/api/v1/sessions/{p.source['id']}/generation-runs",
-        json={"settings_source": "run", "settings_source_run_id": g.result["generation_run_id"],
-            "segment_ids": [segment["id"]], "run_override": {"tts": {"voice_id": missing_voice_id}}},
+        json={
+            "settings_source": "run",
+            "settings_source_run_id": g.result["generation_run_id"],
+            "segment_ids": [segment["id"]],
+            "run_override": {"tts": {"voice_id": missing_voice_id}},
+        },
         headers=headers(r.f.users.ah, "different-historical-managed-reference"),
     )
     assert response.status_code == 409, response.get_json()
@@ -423,7 +548,9 @@ def test_historical_managed_id_override_cannot_reuse_the_previous_voice_waveform
     assert len(calls) == 1
 
 
-def test_historical_voice_pin_survives_current_project_reassignment_and_original_deletion(project, monkeypatch):
+def test_historical_voice_pin_survives_current_project_reassignment_and_original_deletion(
+    project, monkeypatch
+):
     p, r = project, project.r
     body(save(p))
     old = reference(p)
@@ -431,8 +558,15 @@ def test_historical_voice_pin_survives_current_project_reassignment_and_original
     calls = transport(monkeypatch)
     assert g.worker.run_once()
     assert r.f.services.jobs.get(g.result["job_id"]).status == "succeeded"
-    body(save(p, {"voice": "new-project-voice"}, revision=1, patch=True,
-        key="reassign-current-project-voice"))
+    body(
+        save(
+            p,
+            {"voice": "new-project-voice"},
+            revision=1,
+            patch=True,
+            key="reassign-current-project-voice",
+        )
+    )
     assert reference(p).pin is None
     with r.f.case.database.immediate_session() as session:
         session.delete(session.get_one(m.VoiceSample, r.sid))
@@ -441,8 +575,11 @@ def test_historical_voice_pin_survives_current_project_reassignment_and_original
     segment = r.f.services.generation.list_segments(p.source["id"])["items"][0]
     response = r.f.users.alice.post(
         f"/api/v1/sessions/{p.source['id']}/generation-runs",
-        json={"settings_source": "run", "settings_source_run_id": g.result["generation_run_id"],
-            "segment_ids": [segment["id"]]},
+        json={
+            "settings_source": "run",
+            "settings_source_run_id": g.result["generation_run_id"],
+            "segment_ids": [segment["id"]],
+        },
         headers=headers(r.f.users.ah, "retain-historical-project-voice"),
     )
     started = body(response, 202)

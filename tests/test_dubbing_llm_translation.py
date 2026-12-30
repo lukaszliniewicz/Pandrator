@@ -3,9 +3,11 @@ import os
 import tempfile
 import time
 import unittest
-from threading import Event, Lock
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Event, Lock, Thread
 from types import SimpleNamespace
 
+import deepl
 import pytest
 
 from pandrator.logic import llm_handler
@@ -193,19 +195,17 @@ hello = czesc
             )
 
     def test_structured_translation_does_not_reparse_text_or_glossary_markers(self):
-        translations, glossary, speakers = (
-            llm_translation.parse_translation_items_details(
-                [
-                    {
-                        "cue_id": 7,
-                        "text": "Say [GLOSSARY] literally.",
-                        "speaker": "Speaker 1",
-                    }
-                ],
-                expected_numbers=[7],
-                known_speakers={"Speaker 1"},
-                glossary={"source=term": "target\nterm"},
-            )
+        translations, glossary, speakers = llm_translation.parse_translation_items_details(
+            [
+                {
+                    "cue_id": 7,
+                    "text": "Say [GLOSSARY] literally.",
+                    "speaker": "Speaker 1",
+                }
+            ],
+            expected_numbers=[7],
+            known_speakers={"Speaker 1"},
+            glossary={"source=term": "target\nterm"},
         )
 
         self.assertEqual(["Say [GLOSSARY] literally."], translations)
@@ -247,9 +247,7 @@ hello = czesc
                 self.batches.append(list(text))
                 return [
                     SimpleNamespace(
-                        text=item.replace("Hello.", "Czesc.").replace(
-                            "Remove this.", "Usun to."
-                        )
+                        text=item.replace("Hello.", "Czesc.").replace("Remove this.", "Usun to.")
                     )
                     for item in text
                 ]
@@ -273,6 +271,76 @@ hello = czesc
         self.assertEqual(fake_translator.batches, [["Hello.", "Remove this."]])
         self.assertEqual(responses[0]["translation"], ["Czesc.", "Usun to."])
         self.assertEqual(responses[0]["original_indices"], [1, 2])
+
+    def test_the_deepl_library_sends_what_is_written_and_leaves_an_empty_caption(self):
+        """With the real client, whose rules change between its versions."""
+        requests = []
+
+        class Answer(BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                requests.append(
+                    {key: body[key] for key in ("text", "source_lang", "target_lang")}
+                    | {"path": self.path, "key": self.headers["Authorization"]}
+                )
+                answer = json.dumps(
+                    {
+                        "translations": [
+                            {"detected_source_language": "EN", "text": text.upper()}
+                            for text in body["text"]
+                        ]
+                    }
+                ).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(answer)))
+                self.end_headers()
+                self.wfile.write(answer)
+
+            def log_message(self, *_arguments):
+                pass
+
+        captions = [
+            {"index": 1, "text": "Hello."},
+            {"index": 2, "text": " "},
+            {"index": 3, "text": "Remove this."},
+        ]
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Answer)
+        Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            responses = llm_translation.translate_blocks_deepl(
+                [captions, [{"index": 4, "text": ""}]],
+                "English",
+                "pl",
+                "test-key",
+                translator_factory=lambda key: deepl.DeepLClient(
+                    key, server_url=f"http://127.0.0.1:{server.server_port}"
+                ),
+            )
+            only_empty = llm_translation.translate_blocks_deepl(
+                [[{"index": 1, "text": ""}]], "English", "pl", "test-key"
+            )
+        finally:
+            server.shutdown()
+            server.server_close()
+
+        self.assertEqual(
+            requests,
+            [
+                {
+                    "path": "/v2/translate",
+                    "key": "DeepL-Auth-Key test-key",
+                    "text": ["Hello.", "Remove this."],
+                    "source_lang": "EN",
+                    "target_lang": "PL",
+                }
+            ],
+        )
+        self.assertEqual(
+            [response["translation"] for response in responses],
+            [["HELLO.", "", "REMOVE THIS."], [""]],
+        )
+        self.assertEqual(only_empty[0]["translation"], [""])
 
     def test_translate_srt_content_uses_pandrator_llm_request_shape(self):
         calls = []
@@ -449,15 +517,10 @@ Three.
 
         self.assertGreaterEqual(maximum_active, 2)
         self.assertTrue(
-            all(
-                "final version of the previous subtitle block" not in prompt
-                for prompt in prompts
-            )
+            all("final version of the previous subtitle block" not in prompt for prompt in prompts)
         )
         self.assertTrue(all('"base": "basis"' in prompt for prompt in prompts))
-        self.assertFalse(
-            any('"term1"' in prompt or '"term2"' in prompt for prompt in prompts)
-        )
+        self.assertFalse(any('"term1"' in prompt or '"term2"' in prompt for prompt in prompts))
         self.assertEqual(
             ["T-One.", "T-Two.", "T-Three."],
             [segment.text for segment in srt_utils.parse_srt(result.srt_content)],
@@ -497,12 +560,10 @@ Three.
             completion_func=fake_completion,
         )
 
-        following = prompts[0].split("Following source cues", 1)[1].split(
-            "The subtitles:", 1
-        )[0]
-        previous = prompts[1].split("final version of the previous", 1)[1].split(
-            "The subtitles:", 1
-        )[0]
+        following = prompts[0].split("Following source cues", 1)[1].split("The subtitles:", 1)[0]
+        previous = (
+            prompts[1].split("final version of the previous", 1)[1].split("The subtitles:", 1)[0]
+        )
         self.assertIn('{"text": "Remove this."}', following)
         self.assertIn('{"text": "T-Hello."}', previous)
         self.assertNotIn("cue_id", following + previous)
@@ -525,9 +586,7 @@ Three.
                 self.request_text = list(text)
                 return [
                     SimpleNamespace(
-                        text=item.replace("Hello.", "Cześć.").replace(
-                            "Goodbye.", "Do widzenia."
-                        )
+                        text=item.replace("Hello.", "Cześć.").replace("Goodbye.", "Do widzenia.")
                     )
                     for item in text
                 ]
@@ -573,9 +632,7 @@ Three.
             srt_content,
             settings,
             completion_func=fake_completion,
-            progress_callback=lambda value, detail=None: progress_updates.append(
-                (value, detail)
-            ),
+            progress_callback=lambda value, detail=None: progress_updates.append((value, detail)),
         )
 
         self.assertEqual(prompt_batch_sizes, [2, 2, 1])
@@ -605,12 +662,12 @@ Three.
             "pl",
             "test-key",
             translator_factory=lambda _auth_key: FakeTranslator(),
-            progress_callback=lambda value, detail=None: updates.append(
-                (value, detail)
-            ),
+            progress_callback=lambda value, detail=None: updates.append((value, detail)),
         )
 
-        self.assertEqual(["ONE", "TWO"], [responses[0]["translation"][0], responses[1]["translation"][0]])
+        self.assertEqual(
+            ["ONE", "TWO"], [responses[0]["translation"][0], responses[1]["translation"][0]]
+        )
         completed = [
             (value, detail)
             for value, detail in updates
@@ -647,9 +704,7 @@ Three.
         self.assertEqual(2, result.response_count)
         self.assertAlmostEqual(0.03, result.cost)
         self.assertEqual(2, len(calls))
-        self.assertIn(
-            "previous response was rejected", calls[1]["messages"][1]["content"]
-        )
+        self.assertIn("previous response was rejected", calls[1]["messages"][1]["content"])
         self.assertEqual(
             ["Czesc.", "Usun to."],
             [segment.text for segment in srt_utils.parse_srt(result.srt_content)],
@@ -661,9 +716,7 @@ Three.
             subtitles = json.loads(prompt.rsplit("\nThe subtitles:\n", 1)[1])
             if len(subtitles) > 1:
                 return llm_handler.ChatCompletionResult(
-                    content=json.dumps(
-                        [{"cue_id": subtitles[0]["cue_id"], "text": "Incomplete"}]
-                    )
+                    content=json.dumps([{"cue_id": subtitles[0]["cue_id"], "text": "Incomplete"}])
                 )
             item = subtitles[0]
             return llm_handler.ChatCompletionResult(
@@ -743,9 +796,7 @@ Three.
             subtitles = json.loads(prompt.rsplit("\nThe subtitles:\n", 1)[1])
             if len(subtitles) > 1:
                 return llm_handler.ChatCompletionResult(
-                    content=json.dumps(
-                        [{"cue_id": subtitles[0]["cue_id"], "text": "Incomplete"}]
-                    )
+                    content=json.dumps([{"cue_id": subtitles[0]["cue_id"], "text": "Incomplete"}])
                 )
             item = subtitles[0]
             if item["cue_id"] == 2:
@@ -763,9 +814,7 @@ Three.
                     "translation_recovery_split_depth": 2,
                 },
                 completion_func=first_run,
-                on_unit_completed=lambda key, payload: checkpoints.__setitem__(
-                    key, payload
-                ),
+                on_unit_completed=lambda key, payload: checkpoints.__setitem__(key, payload),
             )
 
         resumed_prompts = []
@@ -775,9 +824,7 @@ Three.
             resumed_prompts.append(prompt)
             subtitles = json.loads(prompt.rsplit("\nThe subtitles:\n", 1)[1])
             self.assertEqual([2], [item["cue_id"] for item in subtitles])
-            return llm_handler.ChatCompletionResult(
-                content='[{"number":2,"text":"Usun to."}]'
-            )
+            return llm_handler.ChatCompletionResult(content='[{"number":2,"text":"Usun to."}]')
 
         result = llm_translation.translate_srt_content(
             SAMPLE_SRT,
@@ -914,9 +961,7 @@ Second.
             completion_func=lambda **_kwargs: llm_handler.ChatCompletionResult(
                 content='[{"cue_ids":[1,2],"text":"Razem."}]'
             ),
-            on_unit_completed=lambda key, payload: checkpoints.__setitem__(
-                key, payload
-            ),
+            on_unit_completed=lambda key, payload: checkpoints.__setitem__(key, payload),
         )
         result = llm_translation.translate_srt_content(
             content,
@@ -941,9 +986,7 @@ Second.
             translator_factory=lambda _key: FakeTranslator(),
         )
         self.assertEqual([[1], [2]], result.block_responses[0]["source_groups"])
-        self.assertEqual(
-            [[1], [2]], [row["source_cue_ids"] for row in result.logical_passages]
-        )
+        self.assertEqual([[1], [2]], [row["source_cue_ids"] for row in result.logical_passages])
 
 
 if __name__ == "__main__":
@@ -951,7 +994,9 @@ if __name__ == "__main__":
 
 
 def test_logical_checkpoint_is_invalidated_by_speaker_changes():
-    content = "1\n00:00:00,000 --> 00:00:05,000\nFirst.\n\n2\n00:00:05,500 --> 00:00:13,680\nSecond.\n"
+    content = (
+        "1\n00:00:00,000 --> 00:00:05,000\nFirst.\n\n2\n00:00:05,500 --> 00:00:13,680\nSecond.\n"
+    )
     settings = {**_settings(), "_logical_passages_version": 1}
     checkpoints = {}
     llm_translation.translate_srt_content(
@@ -999,9 +1044,9 @@ def test_restored_logical_groups_reject_speaker_boundaries_by_retranslating():
             "speakers": ["A"],
         }
     }
-    assert llm_translation._restore_translation_unit(
-        unit, checkpoint, logical_passages=True
-    ) is None
+    assert (
+        llm_translation._restore_translation_unit(unit, checkpoint, logical_passages=True) is None
+    )
 
 
 def test_empty_translation_is_rejected_when_removal_is_disabled():
@@ -1018,14 +1063,13 @@ def test_empty_translation_is_rejected_when_removal_is_disabled():
             "no_remove_subtitles": True,
             "translation_structured_max_attempts": 2,
         },
-        completion_func=lambda **_kwargs: llm_handler.ChatCompletionResult(
-            content=next(responses)
-        ),
+        completion_func=lambda **_kwargs: llm_handler.ChatCompletionResult(content=next(responses)),
     )
     assert result.response_count == 2
-    assert [
-        segment.text for segment in srt_utils.parse_srt(result.srt_content)
-    ] == ["Cześć.", "Żegnaj."]
+    assert [segment.text for segment in srt_utils.parse_srt(result.srt_content)] == [
+        "Cześć.",
+        "Żegnaj.",
+    ]
 
 
 def test_empty_translation_is_stored_as_remove_when_removal_is_allowed():
@@ -1040,9 +1084,7 @@ def test_empty_translation_is_stored_as_remove_when_removal_is_allowed():
     )
     assert result.response_count == 1
     assert list(checkpoints.values())[0]["translations"] == ["Cześć.", "[REMOVE]"]
-    assert [
-        segment.text for segment in srt_utils.parse_srt(result.srt_content)
-    ] == ["Cześć."]
+    assert [segment.text for segment in srt_utils.parse_srt(result.srt_content)] == ["Cześć."]
 
 
 def test_stored_bad_translation_unit_is_asked_again_and_valid_units_are_kept():
@@ -1074,20 +1116,14 @@ def test_stored_bad_translation_unit_is_asked_again_and_valid_units_are_kept():
         on_unit_completed=lambda key, payload: checkpoints.__setitem__(key, payload),
     )
     bad_key = next(
-        key
-        for key, payload in checkpoints.items()
-        if payload.get("original_indices") == [2]
+        key for key, payload in checkpoints.items() if payload.get("original_indices") == [2]
     )
     bad_checkpoints = {
         **checkpoints,
         bad_key: {**checkpoints[bad_key], "translations": [""]},
     }
-    unit_two = [
-        {"index": 2, "start_ms": 1100, "end_ms": 2000, "text": "Remove this."}
-    ]
-    assert (
-        llm_translation._restore_translation_unit(unit_two, bad_checkpoints) is None
-    )
+    unit_two = [{"index": 2, "start_ms": 1100, "end_ms": 2000, "text": "Remove this."}]
+    assert llm_translation._restore_translation_unit(unit_two, bad_checkpoints) is None
 
     asked = []
 
@@ -1095,9 +1131,7 @@ def test_stored_bad_translation_unit_is_asked_again_and_valid_units_are_kept():
         prompt = kwargs["messages"][0]["content"]
         cues = json.loads(prompt.rsplit("\nThe subtitles:\n", 1)[1])
         asked.extend(item["cue_id"] for item in cues)
-        return llm_handler.ChatCompletionResult(
-            content='[{"cue_id":2,"text":"Żegnaj."}]'
-        )
+        return llm_handler.ChatCompletionResult(content='[{"cue_id":2,"text":"Żegnaj."}]')
 
     result = llm_translation.translate_srt_content(
         SAMPLE_SRT,
@@ -1106,9 +1140,10 @@ def test_stored_bad_translation_unit_is_asked_again_and_valid_units_are_kept():
         completion_func=resumed_completion,
     )
     assert asked == [2]
-    assert [
-        segment.text for segment in srt_utils.parse_srt(result.srt_content)
-    ] == ["Cześć.", "Żegnaj."]
+    assert [segment.text for segment in srt_utils.parse_srt(result.srt_content)] == [
+        "Cześć.",
+        "Żegnaj.",
+    ]
 
 
 def test_empty_passage_translation_obeys_removal_policy():
@@ -1125,10 +1160,8 @@ def test_empty_passage_translation_obeys_removal_policy():
         llm_translation.parse_translation_passage_items_details(
             [{"cue_id": 1, "text": ""}], block=block, no_remove_subtitles=True
         )
-    translations, _glossary, _speakers = (
-        llm_translation.parse_translation_items_details(
-            [{"cue_id": 1, "text": ""}], expected_numbers=[1]
-        )
+    translations, _glossary, _speakers = llm_translation.parse_translation_items_details(
+        [{"cue_id": 1, "text": ""}], expected_numbers=[1]
     )
     assert translations == ["[REMOVE]"]
     with pytest.raises(ValueError, match="empty"):
@@ -1176,8 +1209,7 @@ def test_deepl_sends_two_thousand_russian_cues_within_the_request_limit():
     from types import SimpleNamespace
 
     blocks = [
-        [{"index": index, "text": f"Русский текст номер {index}继续。"}]
-        for index in range(1, 2001)
+        [{"index": index, "text": f"Русский текст номер {index}继续。"}] for index in range(1, 2001)
     ]
     bodies = []
 
@@ -1185,9 +1217,7 @@ def test_deepl_sends_two_thousand_russian_cues_within_the_request_limit():
         def translate_text(self, texts, target_lang, source_lang=None):
             assert source_lang == "RU"
             bodies.append(
-                llm_translation._deepl_request_body_bytes(
-                    list(texts), target_lang, source_lang
-                )
+                llm_translation._deepl_request_body_bytes(list(texts), target_lang, source_lang)
             )
             assert len(texts) <= llm_translation.DEEPL_MAX_ITEMS_PER_REQUEST
             return [SimpleNamespace(text=f"PL {item}") for item in texts]

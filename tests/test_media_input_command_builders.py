@@ -71,9 +71,7 @@ def _assert_output_suffix(command: Sequence[str], expected: Sequence[str]) -> No
             id="video-removal",
         ),
         pytest.param(
-            lambda: video_muxing.build_add_subtitles_command(
-                _MEDIA_A, _SUBTITLE_A, _OUTPUT
-            ),
+            lambda: video_muxing.build_add_subtitles_command(_MEDIA_A, _SUBTITLE_A, _OUTPUT),
             [_MEDIA_A],
             ["-movflags", "+faststart", _OUTPUT],
             id="burned-subtitle-video-input",
@@ -124,7 +122,7 @@ def test_audio_sync_speedup_commands_restrict_inputs(tmp_path, monkeypatch):
     def capture_streaming(command, **_kwargs):
         captured.append(list(command))
 
-    from pandrator.web import media_process
+    from pandrator.logic.media import media_process
 
     monkeypatch.setattr(media_process, "run_media_process", capture_streaming)
     audio_sync._speed_up_wav_streaming(

@@ -93,6 +93,7 @@ def _state(*, plan=True, transcript=True, timing=True, reviewed=False):
     )
     return {"readiness": readiness, "plan": active}
 
+
 class _Application:
     def __init__(
         self,
@@ -188,9 +189,7 @@ def _plan(application, **kwargs):
         "pandrator_update_session_settings": UpdateSessionSettingsInput,
     }
     actions = [outcome.result.get("next_action")]
-    actions.extend(
-        phase.get("approval_action") for phase in outcome.result.get("phases", [])
-    )
+    actions.extend(phase.get("approval_action") for phase in outcome.result.get("phases", []))
     for action in actions:
         if not action:
             continue
@@ -306,9 +305,7 @@ class MediaEditWorkflowPlannerTests(unittest.TestCase):
     def test_missing_primary_video_recommends_browse_or_exact_import(self):
         application = _Application(media={"readiness": {}, "plan": None})
         result = _plan(application)
-        self.assertEqual(
-            "pandrator_browse_local_sources", result.result["next_action"]["tool"]
-        )
+        self.assertEqual("pandrator_browse_local_sources", result.result["next_action"]["tool"])
         imported = _plan(
             application,
             recording_source={"root": "media", "relative_path": "video.mp4"},
@@ -411,24 +408,16 @@ class MediaEditWorkflowPlannerTests(unittest.TestCase):
         media = _state(timing=False)
         application = _Application(media=media)
         result = _plan(application)
-        self.assertEqual(
-            "pandrator_plan_workflow", result.result["next_action"]["tool"]
-        )
-        self.assertEqual(
-            "transcribe", result.result["next_action"]["arguments"]["target_stage"]
-        )
+        self.assertEqual("pandrator_plan_workflow", result.result["next_action"]["tool"])
+        self.assertEqual("transcribe", result.result["next_action"]["arguments"]["target_stage"])
 
         media = _state(transcript=False, timing=False)
         application = _Application(
             media=media, settings={"effective": {}, "override": {}, "revision": 0}
         )
         result = _plan(application, transcript_mode="asr")
-        self.assertEqual(
-            "pandrator_plan_workflow", result.result["next_action"]["tool"]
-        )
-        self.assertEqual(
-            {}, result.result["next_action"]["arguments"]["overrides"]["stt"]
-        )
+        self.assertEqual("pandrator_plan_workflow", result.result["next_action"]["tool"])
+        self.assertEqual({}, result.result["next_action"]["arguments"]["overrides"]["stt"])
 
         former_caption_media = {
             "readiness": {
@@ -443,18 +432,14 @@ class MediaEditWorkflowPlannerTests(unittest.TestCase):
             _Application(media=former_caption_media),
             transcript_mode="asr",
         )
-        self.assertEqual(
-            "pandrator_plan_workflow", result.result["next_action"]["tool"]
-        )
+        self.assertEqual("pandrator_plan_workflow", result.result["next_action"]["tool"])
 
         for status in ("stale", "failed"):
             with self.subTest(status=status):
                 retry_workflow = _Application().workflow
                 retry_workflow["stages"][0]["status"] = status
                 result = _plan(_Application(workflow=retry_workflow))
-                self.assertEqual(
-                    "pandrator_plan_workflow", result.result["next_action"]["tool"]
-                )
+                self.assertEqual("pandrator_plan_workflow", result.result["next_action"]["tool"])
 
     def test_ctc_asr_fallback_artifact_matches_by_its_recorded_options(self):
         workflow = _Application().workflow
@@ -499,15 +484,11 @@ class MediaEditWorkflowPlannerTests(unittest.TestCase):
         stale["plan"]["timing_artifact"] = {"id": "old-timing"}
         application = _Application(media=stale)
         result = _plan(application)
-        self.assertEqual(
-            "pandrator_prepare_media_edit", result.result["next_action"]["tool"]
-        )
+        self.assertEqual("pandrator_prepare_media_edit", result.result["next_action"]["tool"])
         self.assertTrue(result.result["next_action"]["arguments"]["force"])
 
         unprepared = _plan(_Application(media=_state(plan=False)))
-        self.assertEqual(
-            "pandrator_prepare_media_edit", unprepared.result["next_action"]["tool"]
-        )
+        self.assertEqual("pandrator_prepare_media_edit", unprepared.result["next_action"]["tool"])
         self.assertFalse(unprepared.result["next_action"]["arguments"]["force"])
 
         active = _Application(
@@ -548,9 +529,7 @@ class MediaEditWorkflowPlannerTests(unittest.TestCase):
         phases = result.result["phases"]
         self.assertEqual("complete", phases[4]["status"])
         self.assertEqual("pending_review", phases[5]["status"])
-        self.assertEqual(
-            "pandrator_update_media_edit", phases[5]["approval_action"]["tool"]
-        )
+        self.assertEqual("pandrator_update_media_edit", phases[5]["approval_action"]["tool"])
         self.assertNotEqual(
             "pandrator_create_media_edit_dispatch_run",
             result.result["next_action"]["tool"],
@@ -580,9 +559,7 @@ class MediaEditWorkflowPlannerTests(unittest.TestCase):
         result = _plan(_Application(media=reviewed))
         self.assertEqual("complete", result.result["phases"][4]["status"])
         self.assertEqual("complete", result.result["phases"][5]["status"])
-        self.assertEqual(
-            "pandrator_render_media_edit", result.result["next_action"]["tool"]
-        )
+        self.assertEqual("pandrator_render_media_edit", result.result["next_action"]["tool"])
         self.assertEqual(1, len(result.result["notes"]))
         self.assertIn("different instructions", result.result["notes"][0])
 
@@ -607,18 +584,14 @@ class MediaEditWorkflowPlannerTests(unittest.TestCase):
             "timing_artifact": {"id": "timing-1", "content_hash": "timing-hash"},
         }
         reused = _plan(_Application(media=media))
-        self.assertNotEqual(
-            "pandrator_prepare_media_edit", reused.result["next_action"]["tool"]
-        )
+        self.assertNotEqual("pandrator_prepare_media_edit", reused.result["next_action"]["tool"])
 
         media["readiness"]["timing_artifact"] = {
             "id": "timing-1",
             "content_hash": "changed-timing",
         }
         stale = _plan(_Application(media=media))
-        self.assertEqual(
-            "pandrator_prepare_media_edit", stale.result["next_action"]["tool"]
-        )
+        self.assertEqual("pandrator_prepare_media_edit", stale.result["next_action"]["tool"])
         self.assertTrue(stale.result["next_action"]["arguments"]["force"])
 
     def test_review_gate_render_and_materialization(self):
@@ -630,27 +603,21 @@ class MediaEditWorkflowPlannerTests(unittest.TestCase):
             "instructions": "Trim the setup chatter.",
         }
         proposed = _state()
-        proposed["plan"]["evidence"] = {
-            "passive_dispatch": {"dispatch_run_id": "run-1"}
-        }
+        proposed["plan"]["evidence"] = {"passive_dispatch": {"dispatch_run_id": "run-1"}}
         proposed["plan"]["operation"] = {
             "type": "passive_dispatch",
             "dispatch_run_id": "run-1",
         }
         application = _Application(media=proposed, runs=[completed])
         result = _plan(application)
-        self.assertEqual(
-            "pandrator_list_media_edit_cuts", result.result["next_action"]["tool"]
-        )
+        self.assertEqual("pandrator_list_media_edit_cuts", result.result["next_action"]["tool"])
         self.assertEqual(
             "pandrator_update_media_edit",
             result.result["phases"][5]["approval_action"]["tool"],
         )
 
         reviewed = _state(reviewed=True)
-        reviewed["plan"]["evidence"] = {
-            "passive_dispatch": {"dispatch_run_id": "run-1"}
-        }
+        reviewed["plan"]["evidence"] = {"passive_dispatch": {"dispatch_run_id": "run-1"}}
         reviewed["plan"]["operation"] = {"type": "manual_update"}
         workflow = {
             "revision": 4,
@@ -668,33 +635,21 @@ class MediaEditWorkflowPlannerTests(unittest.TestCase):
         }
         application = _Application(media=reviewed, workflow=workflow, runs=[completed])
         result = _plan(application, wait_seconds=12)
-        self.assertEqual(
-            "pandrator_render_media_edit", result.result["next_action"]["tool"]
-        )
+        self.assertEqual("pandrator_render_media_edit", result.result["next_action"]["tool"])
         self.assertTrue(result.result["next_action"]["arguments"]["wait"])
-        self.assertEqual(
-            12, result.result["next_action"]["arguments"]["timeout_seconds"]
-        )
+        self.assertEqual(12, result.result["next_action"]["arguments"]["timeout_seconds"])
 
         workflow["stages"][1]["status"] = "complete"
         application = _Application(
             media=reviewed,
             workflow=workflow,
             runs=[completed],
-            artifacts=[
-                {"id": "media-1", "role": "media_edit_media", "state": "current"}
-            ],
+            artifacts=[{"id": "media-1", "role": "media_edit_media", "state": "current"}],
         )
         result = _plan(application, materialize=True, filename="final.mp4")
-        self.assertEqual(
-            "pandrator_download_artifact", result.result["next_action"]["tool"]
-        )
-        self.assertEqual(
-            "media-1", result.result["next_action"]["arguments"]["artifact_id"]
-        )
-        self.assertEqual(
-            "final.mp4", result.result["next_action"]["arguments"]["filename"]
-        )
+        self.assertEqual("pandrator_download_artifact", result.result["next_action"]["tool"])
+        self.assertEqual("media-1", result.result["next_action"]["arguments"]["artifact_id"])
+        self.assertEqual("final.mp4", result.result["next_action"]["arguments"]["filename"])
 
         already_reviewed = _plan(_Application(media=_state(reviewed=True)))
         self.assertEqual(
@@ -708,18 +663,14 @@ class MediaEditWorkflowPlannerTests(unittest.TestCase):
             "authoritative_transcript_artifact_id"
         ] = "old-caption"
         result = _plan(_Application(workflow=workflow))
-        self.assertEqual(
-            "pandrator_plan_workflow", result.result["next_action"]["tool"]
-        )
+        self.assertEqual("pandrator_plan_workflow", result.result["next_action"]["tool"])
 
         workflow = _Application().workflow
         result = _plan(
             _Application(workflow=workflow),
             stt_overrides={"crispasr_vad_threshold": 0.35},
         )
-        self.assertEqual(
-            "pandrator_update_session_settings", result.result["next_action"]["tool"]
-        )
+        self.assertEqual("pandrator_update_session_settings", result.result["next_action"]["tool"])
         application = _Application(
             workflow=workflow,
             settings=_ready_settings(crispasr_vad_threshold=0.35),
@@ -728,9 +679,7 @@ class MediaEditWorkflowPlannerTests(unittest.TestCase):
             application,
             stt_overrides={"crispasr_vad_threshold": 0.35},
         )
-        self.assertEqual(
-            "pandrator_plan_workflow", result.result["next_action"]["tool"]
-        )
+        self.assertEqual("pandrator_plan_workflow", result.result["next_action"]["tool"])
 
         completed = {
             "id": "run-1",
@@ -740,9 +689,7 @@ class MediaEditWorkflowPlannerTests(unittest.TestCase):
             "instructions": "Trim the setup chatter.",
         }
         reviewed = _state(reviewed=True)
-        reviewed["plan"]["evidence"] = {
-            "passive_dispatch": {"dispatch_run_id": "run-1"}
-        }
+        reviewed["plan"]["evidence"] = {"passive_dispatch": {"dispatch_run_id": "run-1"}}
         result = _plan(
             _Application(
                 media=reviewed,
@@ -752,9 +699,7 @@ class MediaEditWorkflowPlannerTests(unittest.TestCase):
             wait_seconds=9,
         )
         self.assertEqual("pandrator_get_work", result.result["next_action"]["tool"])
-        self.assertEqual(
-            "job-render", result.result["next_action"]["arguments"]["work_id"]
-        )
+        self.assertEqual("job-render", result.result["next_action"]["arguments"]["work_id"])
 
     def test_wrong_kind_attached_caption_block_and_idempotency(self):
         application = _Application()
@@ -772,12 +717,8 @@ class MediaEditWorkflowPlannerTests(unittest.TestCase):
         self.assertIsNone(blocked.result["next_action"])
         self.assertIn("authoritative", blocked.result["blocking_reason"])
 
-        first = _plan(_Application()).result["next_action"]["arguments"][
-            "idempotency_key"
-        ]
-        second = _plan(_Application()).result["next_action"]["arguments"][
-            "idempotency_key"
-        ]
+        first = _plan(_Application()).result["next_action"]["arguments"]["idempotency_key"]
+        second = _plan(_Application()).result["next_action"]["arguments"]["idempotency_key"]
         self.assertEqual(first, second)
 
 

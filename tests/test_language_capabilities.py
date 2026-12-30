@@ -103,10 +103,14 @@ def test_fish_and_omni_records_retain_pinned_source_provenance_and_aliases():
     assert record["source_revision"] == fish["revision"]
     assert record["languages"] == fish_languages
     assert record["request_aliases"] == {"jv": "jw"}
-    pinned = next(source for source in record["sources"] if source.get("id") == "fish_s2_pro_readme")
+    pinned = next(
+        source for source in record["sources"] if source.get("id") == "fish_s2_pro_readme"
+    )
     assert {"id", "url", "revision", "retrieved_on", "sha256"} <= pinned.keys()
     provider_source = next(
-        source for source in record["sources"] if source.get("url") == "https://provider.example/models/fish-s2-pro"
+        source
+        for source in record["sources"]
+        if source.get("url") == "https://provider.example/models/fish-s2-pro"
     )
     assert provider_source["source_type"] == "provider_metadata"
 
@@ -120,9 +124,10 @@ def test_silero_native_codes_and_request_aliases_preserve_provider_tokens():
         native_route="transcribe",
         source_key="silero_v5_cis_base",
     )
-    assert record["native_language_codes"] == source_language_record("silero_v5_cis_base")[
-        "native_language_codes"
-    ]
+    assert (
+        record["native_language_codes"]
+        == source_language_record("silero_v5_cis_base")["native_language_codes"]
+    )
     assert record["request_aliases"]["uk"] == "ukr"
     assert record["source_revision"] != record["model_revision"]
 

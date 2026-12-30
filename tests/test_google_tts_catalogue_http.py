@@ -158,7 +158,12 @@ def test_gemini_pages_use_literal_options_and_first_case_sensitive_ids_win(
     script = GetScript(
         [
             Step(
-                FakeResponse({"voices": [first, None, {"displayName": "missing id"}], "next_page_token": "page-two-secret"}),
+                FakeResponse(
+                    {
+                        "voices": [first, None, {"displayName": "missing id"}],
+                        "next_page_token": "page-two-secret",
+                    }
+                ),
                 GEMINI_PARAMS,
             ),
             Step(
@@ -233,7 +238,7 @@ def test_vertex_camel_case_response_and_resource_name_fallback_keep_borrowed_ses
                             {
                                 "name": "projects/example/locations/global/voices/resource-voice",
                                 "gender": "MALE",
-                            }
+                            },
                         ]
                     }
                 ),
@@ -243,7 +248,10 @@ def test_vertex_camel_case_response_and_resource_name_fallback_keep_borrowed_ses
     )
 
     voices = google_tts_catalogue_http.get_google_voice_catalog(
-        ENDPOINT, headers=HEADERS, vertex=True, request_session=script  # type: ignore[arg-type]
+        ENDPOINT,
+        headers=HEADERS,
+        vertex=True,
+        request_session=script,  # type: ignore[arg-type]
     )
 
     assert [voice["id"] for voice in voices] == [
@@ -293,7 +301,10 @@ def test_pagination_accepts_either_response_token_spelling(
     token = "swapped-response-page"
     script = GetScript(
         [
-            Step(FakeResponse({"voices": [{"id": "first"}], response_token_key: token}), initial_params),
+            Step(
+                FakeResponse({"voices": [{"id": "first"}], response_token_key: token}),
+                initial_params,
+            ),
             Step(
                 FakeResponse({"voices": [{"id": "second"}]}),
                 {**initial_params, request_token_key: token},
@@ -302,7 +313,10 @@ def test_pagination_accepts_either_response_token_spelling(
     )
 
     voices = google_tts_catalogue_http.get_google_voice_catalog(
-        ENDPOINT, headers=HEADERS, vertex=vertex, request_session=script  # type: ignore[arg-type]
+        ENDPOINT,
+        headers=HEADERS,
+        vertex=vertex,
+        request_session=script,  # type: ignore[arg-type]
     )
 
     assert voices == [{"id": "first"}, {"id": "second"}]
@@ -317,7 +331,10 @@ def test_empty_catalogue_without_next_token_is_valid(
 
     assert (
         google_tts_catalogue_http.get_google_voice_catalog(
-            ENDPOINT, headers=HEADERS, vertex=vertex, request_session=script  # type: ignore[arg-type]
+            ENDPOINT,
+            headers=HEADERS,
+            vertex=vertex,
+            request_session=script,  # type: ignore[arg-type]
         )
         == []
     )
@@ -345,7 +362,10 @@ def test_resource_name_fallback_requires_a_voices_path_and_missing_id() -> None:
     )
 
     voices = google_tts_catalogue_http.get_google_voice_catalog(
-        ENDPOINT, headers=HEADERS, vertex=True, request_session=script  # type: ignore[arg-type]
+        ENDPOINT,
+        headers=HEADERS,
+        vertex=True,
+        request_session=script,  # type: ignore[arg-type]
     )
 
     assert voices == [{"id": "resource-id"}]
@@ -359,7 +379,9 @@ def test_http_errors_are_sanitized_and_do_not_parse_body(status: int) -> None:
 
     with pytest.raises(RuntimeError) as raised:
         google_tts_catalogue_http.get_google_voice_catalog(
-            ENDPOINT, headers=HEADERS, request_session=script  # type: ignore[arg-type]
+            ENDPOINT,
+            headers=HEADERS,
+            request_session=script,  # type: ignore[arg-type]
         )
 
     assert str(raised.value) == "Could not fetch the Google voice catalogue."
@@ -374,7 +396,9 @@ def test_redirects_are_sanitized_without_following_them() -> None:
 
     with pytest.raises(RuntimeError) as raised:
         google_tts_catalogue_http.get_google_voice_catalog(
-            ENDPOINT, headers=HEADERS, request_session=script  # type: ignore[arg-type]
+            ENDPOINT,
+            headers=HEADERS,
+            request_session=script,  # type: ignore[arg-type]
         )
 
     assert str(raised.value) == "The Google voice catalogue request was redirected."
@@ -397,7 +421,9 @@ def test_malformed_envelopes_raise_sanitized_errors(payload: object) -> None:
 
     with pytest.raises(RuntimeError) as raised:
         google_tts_catalogue_http.get_google_voice_catalog(
-            ENDPOINT, headers=HEADERS, request_session=script  # type: ignore[arg-type]
+            ENDPOINT,
+            headers=HEADERS,
+            request_session=script,  # type: ignore[arg-type]
         )
 
     assert str(raised.value) == "The Google voice catalogue response is invalid."
@@ -412,7 +438,9 @@ def test_malformed_json_is_sanitized() -> None:
 
     with pytest.raises(RuntimeError) as raised:
         google_tts_catalogue_http.get_google_voice_catalog(
-            ENDPOINT, headers=HEADERS, request_session=script  # type: ignore[arg-type]
+            ENDPOINT,
+            headers=HEADERS,
+            request_session=script,  # type: ignore[arg-type]
         )
 
     assert str(raised.value) == "The Google voice catalogue response is invalid."
@@ -429,7 +457,9 @@ def test_invalid_pagination_token_raises(token: object) -> None:
 
     with pytest.raises(RuntimeError) as raised:
         google_tts_catalogue_http.get_google_voice_catalog(
-            ENDPOINT, headers=HEADERS, request_session=script  # type: ignore[arg-type]
+            ENDPOINT,
+            headers=HEADERS,
+            request_session=script,  # type: ignore[arg-type]
         )
 
     assert str(raised.value) == "The Google voice catalogue pagination is invalid or incomplete."
@@ -451,7 +481,9 @@ def test_repeated_pagination_token_raises_without_leaking_token() -> None:
 
     with pytest.raises(RuntimeError) as raised:
         google_tts_catalogue_http.get_google_voice_catalog(
-            ENDPOINT, headers=HEADERS, request_session=script  # type: ignore[arg-type]
+            ENDPOINT,
+            headers=HEADERS,
+            request_session=script,  # type: ignore[arg-type]
         )
 
     assert str(raised.value) == "The Google voice catalogue pagination is invalid or incomplete."
@@ -470,7 +502,9 @@ def test_page_limit_raises_instead_of_silently_truncating() -> None:
 
     with pytest.raises(RuntimeError, match="pagination is invalid or incomplete"):
         google_tts_catalogue_http.get_google_voice_catalog(
-            ENDPOINT, headers=HEADERS, request_session=script  # type: ignore[arg-type]
+            ENDPOINT,
+            headers=HEADERS,
+            request_session=script,  # type: ignore[arg-type]
         )
 
     assert len(script.calls) == 100
@@ -483,7 +517,9 @@ def test_voice_entry_limit_raises_instead_of_silently_truncating() -> None:
 
     with pytest.raises(RuntimeError, match="pagination is invalid or incomplete"):
         google_tts_catalogue_http.get_google_voice_catalog(
-            ENDPOINT, headers=HEADERS, request_session=script  # type: ignore[arg-type]
+            ENDPOINT,
+            headers=HEADERS,
+            request_session=script,  # type: ignore[arg-type]
         )
 
     script.assert_consumed()
@@ -494,7 +530,9 @@ def test_transport_error_does_not_expose_request_exception() -> None:
 
     with pytest.raises(RuntimeError) as raised:
         google_tts_catalogue_http.get_google_voice_catalog(
-            ENDPOINT, headers=HEADERS, request_session=script  # type: ignore[arg-type]
+            ENDPOINT,
+            headers=HEADERS,
+            request_session=script,  # type: ignore[arg-type]
         )
 
     assert str(raised.value) == "Could not fetch the Google voice catalogue."
@@ -653,9 +691,7 @@ def test_create_vertex_omits_model_uses_camel_body_and_closes_owned_session(
         ),
     ),
 )
-def test_create_omits_empty_optional_language_code(
-    vertex: bool, body: dict[str, object]
-) -> None:
+def test_create_omits_empty_optional_language_code(vertex: bool, body: dict[str, object]) -> None:
     script = PostScript(FakeResponse({"id": "voice_without_language"}), body)
 
     result = create_voice(script, vertex=vertex, language_code="")
@@ -792,9 +828,7 @@ def test_create_http_failures_are_status_only_and_never_parse_body(
         create_voice(script)
 
     assert str(raised.value) == f"Google voice creation failed (HTTP {status})."
-    assert isinstance(
-        raised.value, google_tts_catalogue_http.GoogleVoiceCreationStatusError
-    )
+    assert isinstance(raised.value, google_tts_catalogue_http.GoogleVoiceCreationStatusError)
     assert raised.value.status_code == status
     assert response.json_calls == 0
     _assert_sanitized(str(raised.value))
@@ -835,7 +869,9 @@ def test_create_invalid_response_identity_is_sanitized(payload: object) -> None:
 
 
 def test_create_malformed_json_reports_status_without_exception_details() -> None:
-    response = FakeResponse(parse_error=ValueError(f"sensitive {ENDPOINT} fixture-secret"), status_code=201)
+    response = FakeResponse(
+        parse_error=ValueError(f"sensitive {ENDPOINT} fixture-secret"), status_code=201
+    )
     body = {
         "store": True,
         "voice": {

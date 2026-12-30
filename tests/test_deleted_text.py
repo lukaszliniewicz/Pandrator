@@ -12,9 +12,8 @@ import pytest
 from pydub import AudioSegment
 from sqlalchemy import select, text, update
 
-from pandrator.web import maintenance
-from pandrator.web.jobs import Worker
-from pandrator.web.models import (
+from pandrator.web.db import maintenance
+from pandrator.web.db.models import (
     ApiIdempotency,
     AppSetting,
     Artifact,
@@ -30,7 +29,8 @@ from pandrator.web.models import (
     VoiceSample,
     utcnow,
 )
-from pandrator.web.session_purge import SessionPurgeService
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.sessions.session_purge import SessionPurgeService
 from pandrator.web.startup import StartupMaintenance
 from tests.project_copy_test_support import seed_copy_model
 from tests.test_account_authentication_integration import case as case  # noqa: F401
@@ -102,7 +102,9 @@ def project(case, monkeypatch, request):
         return _ok(owner.post(f"/api/v1{path}", json=body, headers=headers), status)
 
     source = post(
-        "/sessions", {"name": "Film", "workflow_kind": "subtitles", "source_language": "en"}, status=201
+        "/sessions",
+        {"name": "Film", "workflow_kind": "subtitles", "source_language": "en"},
+        status=201,
     )
     uploaded = _ok(
         owner.post(
@@ -118,7 +120,9 @@ def project(case, monkeypatch, request):
         group = post(
             f"/sessions/{source['id']}/translation-project",
             {
-                "checkpoint_artifact_id": uploaded["attachment"]["subtitle_revision"]["artifact_id"],
+                "checkpoint_artifact_id": uploaded["attachment"]["subtitle_revision"][
+                    "artifact_id"
+                ],
                 "expected_revision": revision,
             },
         )["project"]
@@ -134,7 +138,7 @@ def project(case, monkeypatch, request):
     translation = services.artifacts.register(
         folder / "polish.srt", kind="srt", role="translation", session_id=polish
     )
-    services.workflow_handlers._store_srt_document(polish, translation, "translation")
+    services.workflow_handlers.subtitles.store_srt_document(polish, translation, "translation")
     return SimpleNamespace(
         owner=owner,
         csrf=csrf,
@@ -201,9 +205,7 @@ def _request_copy(case, project, key):
     shown = preview()
     assert shown["ready"], shown["blockers"]
     body |= {"expected_fingerprint": shown["fingerprint"], "name": "Second"}
-    return lambda: project.owner.post(
-        f"{url}/copy", json=body, headers=_headers(project.csrf, key)
-    )
+    return lambda: project.owner.post(f"{url}/copy", json=body, headers=_headers(project.csrf, key))
 
 
 def _run(project):
@@ -215,7 +217,7 @@ def _run(project):
 
 def _hear_a_voice(case, project, monkeypatch):
     handlers = project.services.workflow_handlers
-    monkeypatch.setattr(handlers, "_ensure_qwen_cloned_voice", Mock())
+    monkeypatch.setattr(handlers.voice_references, "require_qwen_voice", Mock())
     monkeypatch.setattr(
         handlers.tts_providers, "synthesize", Mock(return_value=AudioSegment.silent(25))
     )
@@ -284,9 +286,7 @@ def test_no_table_holds_a_word_of_a_project_deleted_for_good(case, project, monk
     left = {
         path.relative_to(root).as_posix()
         for path in root.rglob("*")
-        if path.is_file()
-        and "sqlite" not in path.name
-        and WORD.encode() in path.read_bytes()
+        if path.is_file() and "sqlite" not in path.name and WORD.encode() in path.read_bytes()
     }
     assert left == library
     with case.database.snapshot_session() as session:
@@ -325,9 +325,7 @@ def test_a_copy_answers_the_same_request_after_its_texts_were_removed(case, proj
 
 def test_a_cancelled_copy_keeps_no_texts(case, project):
     queued = _ok(_request_copy(case, project, "deleted-text-cancel")(), 202)["id"]
-    _ok(
-        project.owner.post(f"/api/v1/jobs/{queued}/cancel", headers=project.csrf)
-    )
+    _ok(project.owner.post(f"/api/v1/jobs/{queued}/cancel", headers=project.csrf))
     maintenance.forget_deleted_text(case.database, project.services.paths, 30)
     with case.database.snapshot_session() as session:
         job = session.get(Job, queued)

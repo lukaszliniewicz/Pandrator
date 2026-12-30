@@ -11,7 +11,10 @@ from pandrator.logic.espeak_english import prepare_english_for_espeak
     [
         # A stop is a pause to eSpeak.
         ("“Mr. Darcy,” said Mrs. Bennet.", "“Mr Darcy,” said Mrs Bennet."),
-        ("Dr. Watson met Lt. St. Clair in St. Louis.", "Dr Watson met Lieutenant Saint Clair in Saint Louis."),
+        (
+            "Dr. Watson met Lt. St. Clair in St. Louis.",
+            "Dr Watson met Lieutenant Saint Clair in Saint Louis.",
+        ),
         ("J. R. R. Tolkien and John F. Kennedy", "J R R Tolkien and John F Kennedy"),
         ("He left for the U.S. The army stayed.", "He left for the U S. The army stayed."),
         ("At 9:30 a.m. he rose; at 5 p.m. She slept.", "At 9:30 A M he rose; at 5 P M. She slept."),
@@ -22,7 +25,10 @@ from pandrator.logic.espeak_english import prepare_english_for_espeak
         ("£1, £0.05 and €1.01", "1 pound, 5 pence and 1 euro and 1 cent"),
         ("$3 million, £2.5m, £ 30,000;", "3 million dollars, 2.5 million pounds, 30,000 pounds;"),
         # Years.
-        ("in 1984, 1905 and 1900", "in nineteen eighty-four, nineteen oh five and nineteen hundred"),
+        (
+            "in 1984, 1905 and 1900",
+            "in nineteen eighty-four, nineteen oh five and nineteen hundred",
+        ),
         ("the 1930s and 1914–18", "the nineteen thirties and nineteen fourteen to eighteen"),
         ("1984’s best; 2015", "nineteen eighty-four’s best; twenty fifteen"),
         # Roman numerals.
@@ -37,9 +43,14 @@ from pandrator.logic.espeak_english import prepare_english_for_espeak
         ("We turned onto Baker St. He followed.", "We turned onto Baker Street. He followed."),
         ("St. Louis and St. John", "Saint Louis and Saint John"),
         # Regnal numerals stay ordinals; Malcolm X is a name, not a ruler.
-        ("Malcolm X spoke and Malcolm X’s book sold.", "Malcolm X spoke and Malcolm X’s book sold."),
-        ("Malcolm III of Scotland and Malcolm I of England",
-         "Malcolm the third of Scotland and Malcolm the first of England"),
+        (
+            "Malcolm X spoke and Malcolm X’s book sold.",
+            "Malcolm X spoke and Malcolm X’s book sold.",
+        ),
+        (
+            "Malcolm III of Scotland and Malcolm I of England",
+            "Malcolm the third of Scotland and Malcolm the first of England",
+        ),
     ],
 )
 def test_what_espeak_misreads_becomes_words(written, spoken):

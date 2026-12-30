@@ -8,7 +8,7 @@ import unittest
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from pandrator.web.api import create_app
-from pandrator.web.request_errors import validation_error_message
+from pandrator.web.http.request_errors import validation_error_message
 
 
 class _Sample(BaseModel):

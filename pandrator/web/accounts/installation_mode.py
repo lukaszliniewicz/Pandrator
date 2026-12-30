@@ -9,8 +9,8 @@ from sqlalchemy import exists, func, select
 from sqlalchemy.orm import Session
 
 from ..access.contracts import AccessContext, AccessDenied
-from ..model_base import utcnow
-from ..models import AppSetting
+from ..db.model_base import utcnow
+from ..db.models import AppSetting
 from .actor_authorization import require_actor_in_session
 from .auth_models import UserCredential
 from .auth_state import initial_user_id
@@ -92,8 +92,10 @@ def enable_collaboration_in_session(
         raise TypeError("An access context is required.")
     try:
         require_actor_in_session(
-            session, context.actor,
-            required_scopes={"app.admin", "app.write"}, require_admin=True,
+            session,
+            context.actor,
+            required_scopes={"app.admin", "app.write"},
+            require_admin=True,
         )
     except PermissionError:
         raise AccessDenied() from None
@@ -104,7 +106,8 @@ def enable_collaboration_in_session(
         )
     if expected_revision != current.revision:
         raise InstallationModeError(
-            "installation_revision_conflict", "The installation policy changed. Refresh it and try again."
+            "installation_revision_conflict",
+            "The installation policy changed. Refresh it and try again.",
         )
     if current.enabled:
         return current
@@ -117,7 +120,8 @@ def enable_collaboration_in_session(
         )
     ):
         raise InstallationModeError(
-            "administrator_password_required", "Set the initial Administrator password before enabling collaboration."
+            "administrator_password_required",
+            "Set the initial Administrator password before enabling collaboration.",
         )
     setting = session.get(AppSetting, INSTALLATION_POLICY_KEY)
     if setting is None:

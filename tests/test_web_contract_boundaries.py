@@ -9,15 +9,12 @@ from sqlalchemy import delete, select
 from sqlalchemy.engine import CursorResult
 
 from pandrator.logic import llm_handler
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.auth import AuthService
-from pandrator.web.automation_enrollment import AutomationEnrollmentService
-from pandrator.web.bundles import SessionBundleService
-from pandrator.web.context_budget import estimate_tokens
-from pandrator.web.credentials import SecretRedactor
-from pandrator.web.database import Database
-from pandrator.web.idempotency import IdempotencyService
-from pandrator.web.models import (
+from pandrator.web.accounts.auth import AuthService
+from pandrator.web.accounts.automation_enrollment import AutomationEnrollmentService
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.credentials.credentials import SecretRedactor
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     ApiIdempotency,
     Artifact,
     AutomationClient,
@@ -25,9 +22,12 @@ from pandrator.web.models import (
     SessionRecord,
     utcnow,
 )
-from pandrator.web.sessions import SessionService
-from pandrator.web.web_research import _completion_parts
-from pandrator.web.work import _work_state
+from pandrator.web.http.idempotency import IdempotencyService
+from pandrator.web.jobs.work import _work_state
+from pandrator.web.providers.context_budget import estimate_tokens
+from pandrator.web.sessions.bundles import SessionBundleService
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.sources.web_research import _completion_parts
 from pandrator_manager.auth.automation import _scopes
 from tests.web_test_support import prepare_web_test_data_root
 

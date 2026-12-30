@@ -23,6 +23,7 @@ from pandrator.web.access.generation_execution_policy import (
     generation_child_scope,
     require_generation_execution,
 )
+from pandrator.web.accounts.auth import AuthService
 from pandrator.web.accounts.auth_models import BrowserAuthSession, UserCredential
 from pandrator.web.accounts.browser_sessions import BrowserSessionStore
 from pandrator.web.accounts.credential_resources import CredentialResources
@@ -38,12 +39,10 @@ from pandrator.web.accounts.resource_grant_models import (
     AutomationClientProjectGrant,
     BrowserAuthProjectGrant,
 )
-from pandrator.web.auth import AuthService
-from pandrator.web.database import Database, upgrade_database
-from pandrator.web.job_execution import current_job_lease
-from pandrator.web.jobs import JobQueue
-from pandrator.web.model_base import new_id, utcnow
-from pandrator.web.models import (
+from pandrator.web.db.database import Database, upgrade_database
+from pandrator.web.db.job_execution import current_job_lease
+from pandrator.web.db.model_base import new_id, utcnow
+from pandrator.web.db.models import (
     ApiToken,
     AutomationClient,
     GenerationPlan,
@@ -54,8 +53,9 @@ from pandrator.web.models import (
     SessionRecord,
     WorkflowRun,
 )
+from pandrator.web.jobs.jobs import JobQueue
 from pandrator.web.projects.models import ProjectMembership
-from pandrator.web.sessions import SessionService
+from pandrator.web.sessions.sessions import SessionService
 
 SCOPES = frozenset({"app.read", "app.write", "app.run", "app.cancel"})
 
@@ -582,7 +582,9 @@ def test_timing_repair_job_rejects_unauthorized_child_payload(case: Any, change:
         stored={"session_id": case.a.id, "generation_run_id": parent_id},
     )
     _change(
-        case, GenerationRun, child_id,
+        case,
+        GenerationRun,
+        child_id,
         source_generation_run_id=parent_id,
         settings_snapshot_json={"early_repair_parent_run_id": parent_id},
     )
@@ -606,14 +608,18 @@ def test_timing_repair_job_requires_root_marker_and_valid_parent(case: Any):
     with pytest.raises(AccessDenied):
         _call(case, actor, claimed, supplied)
     _change(
-        case, GenerationRun, child_id,
+        case,
+        GenerationRun,
+        child_id,
         source_generation_run_id=parent_id,
         settings_snapshot_json={"early_repair_parent_run_id": "unrelated"},
     )
     with pytest.raises(AccessDenied):
         _call(case, actor, claimed, supplied)
     _change(
-        case, GenerationRun, child_id,
+        case,
+        GenerationRun,
+        child_id,
         settings_snapshot_json={"early_repair_parent_run_id": parent_id},
     )
     assert _call(case, actor, claimed, supplied).run_id == child_id
@@ -626,9 +632,7 @@ def _sibling_session(case: Any) -> str:
     """A second session in ``case.a``'s project, for a job of another session."""
 
     with case.database.immediate_session() as session:
-        sibling = SessionRecord(
-            id=new_id(), project_id=case.a.project_id, name="Sibling session"
-        )
+        sibling = SessionRecord(id=new_id(), project_id=case.a.project_id, name="Sibling session")
         session.add(sibling)
         session.flush()
         return sibling.id
@@ -741,7 +745,9 @@ def test_timing_repair_job_accepts_only_current_repair_thresholds(case: Any):
         },
     )
     _change(
-        case, GenerationRun, child_id,
+        case,
+        GenerationRun,
+        child_id,
         source_generation_run_id=parent_id,
         settings_snapshot_json={"early_repair_parent_run_id": parent_id},
     )
@@ -782,11 +788,15 @@ def test_timing_repair_job_proves_every_staged_lineage_hop(case: Any):
     first_id = _child(case, root_id, claimed)
     second_id = _child(case, first_id, claimed)
     _change(
-        case, GenerationRun, first_id,
+        case,
+        GenerationRun,
+        first_id,
         settings_snapshot_json={"early_repair_parent_run_id": root_id},
     )
     _change(
-        case, GenerationRun, second_id,
+        case,
+        GenerationRun,
+        second_id,
         settings_snapshot_json={"early_repair_parent_run_id": root_id},
     )
     supplied.update(
@@ -797,20 +807,23 @@ def test_timing_repair_job_proves_every_staged_lineage_hop(case: Any):
     assert _call(case, actor, claimed, supplied).run_id == second_id
 
     _change(
-        case, GenerationRun, first_id,
+        case,
+        GenerationRun,
+        first_id,
         settings_snapshot_json={"early_repair_parent_run_id": "unrelated"},
     )
     with pytest.raises(AccessDenied):
         _call(case, actor, claimed, supplied)
 
     _change(
-        case, GenerationRun, first_id,
+        case,
+        GenerationRun,
+        first_id,
         settings_snapshot_json={"early_repair_parent_run_id": root_id},
         source_generation_run_id=None,
     )
     with pytest.raises(AccessDenied):
         _call(case, actor, claimed, supplied)
-
 
 
 def _repair_child(case: Any, parent_id: str, job: Job, root_id: str) -> str:
@@ -829,12 +842,19 @@ def _repair_child(case: Any, parent_id: str, job: Job, root_id: str) -> str:
 def _finish_job(case: Any, job: Job) -> None:
     """Close a job so its session claims are free for the next one."""
 
-    case.services.jobs.complete(
-        job.id, job.lease_owner, {}, lease_generation=job.lease_generation
-    )
+    case.services.jobs.complete(job.id, job.lease_owner, {}, lease_generation=job.lease_generation)
 
 
-def _second_job(case: Any, actor: Any, root: Any, kind: str, *, worker: str, payload: dict[str, Any], run_id: str) -> Job:
+def _second_job(
+    case: Any,
+    actor: Any,
+    root: Any,
+    kind: str,
+    *,
+    worker: str,
+    payload: dict[str, Any],
+    run_id: str,
+) -> Job:
     with execution_actor_scope(actor):
         queued = case.services.jobs.enqueue(
             kind,

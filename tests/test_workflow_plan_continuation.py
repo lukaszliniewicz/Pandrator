@@ -10,9 +10,9 @@ import pytest
 from pydub import AudioSegment
 from sqlalchemy import select
 
-from pandrator.web.jobs import Worker
-from pandrator.web.models import SessionRecord
-from pandrator.web.tts_providers import TtsCapabilities
+from pandrator.web.db.models import SessionRecord
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.providers.tts_providers import TtsCapabilities
 from tests import test_web_workflow_plans as workflow_plans
 
 # The base class is always named through its module: a name of its own here would
@@ -32,7 +32,9 @@ def case():
 
 
 def _drain(case, name, limit=20):
-    worker = Worker(case.extension["services"].jobs, name, case.extension["workflow_handlers"].handlers())
+    worker = Worker(
+        case.extension["services"].jobs, name, case.extension["workflow_handlers"].handlers()
+    )
     for _ in range(limit):
         if not worker.run_once():
             return
@@ -61,9 +63,7 @@ def _start_voiceover(case):
         )
     with case.extension["database"].session() as db:
         record = db.get(SessionRecord, sid)
-        record.included_stages_json = [
-            "transcribe", "translate", "generate_audio", "export"
-        ]
+        record.included_stages_json = ["transcribe", "translate", "generate_audio", "export"]
     return sid
 
 
@@ -83,8 +83,12 @@ def test_export_of_subtitles_alone_voices_nothing(case):
         calls.append(text)
         return AudioSegment.silent(duration=20)
 
-    with patch.object(case.extension["workflow_handlers"].tts_providers, "synthesize", side_effect=speak), \
-         _speech_settings(case):
+    with (
+        patch.object(
+            case.extension["workflow_handlers"].tts_providers, "synthesize", side_effect=speak
+        ),
+        _speech_settings(case),
+    ):
         for number in range(2):
             plan = workflow_plans.WorkflowExecutionPlanTests._plan(
                 case,
@@ -95,7 +99,12 @@ def test_export_of_subtitles_alone_voices_nothing(case):
             stages = [step["stage"] for step in plan["ordered_steps"]]
             assert "generate_audio" not in stages
             assert "optimize_tts" not in stages
-            assert workflow_plans.WorkflowExecutionPlanTests._execute(case, plan, key=f"no-voice-export-{number}").status_code == 202
+            assert (
+                workflow_plans.WorkflowExecutionPlanTests._execute(
+                    case, plan, key=f"no-voice-export-{number}"
+                ).status_code
+                == 202
+            )
             _drain(case, f"export-w{number}")
     assert calls == []
 
@@ -110,13 +119,24 @@ def test_continue_after_failure_speaks_only_missing_passages(case):
         calls.append(text)
         return AudioSegment.silent(duration=20)
 
-    with patch.object(case.extension["workflow_handlers"].tts_providers, "synthesize", side_effect=speak), \
-         _speech_settings(case):
+    with (
+        patch.object(
+            case.extension["workflow_handlers"].tts_providers, "synthesize", side_effect=speak
+        ),
+        _speech_settings(case),
+    ):
         for number in range(2):
             broken[0] = number == 0
             calls.clear()
-            plan = workflow_plans.WorkflowExecutionPlanTests._plan(case, sid, target_stage="generate_audio")
-            assert workflow_plans.WorkflowExecutionPlanTests._execute(case, plan, key=f"continue-missing-{number}").status_code == 202
+            plan = workflow_plans.WorkflowExecutionPlanTests._plan(
+                case, sid, target_stage="generate_audio"
+            )
+            assert (
+                workflow_plans.WorkflowExecutionPlanTests._execute(
+                    case, plan, key=f"continue-missing-{number}"
+                ).status_code
+                == 202
+            )
             _drain(case, f"continue-w{number}")
             if number == 0:
                 assert [str(call) for call in calls] == WORDS[:2]
@@ -133,11 +153,19 @@ def test_changed_voice_voices_everything_again(case):
         calls.append(text)
         return AudioSegment.silent(duration=20)
 
-    with patch.object(case.extension["workflow_handlers"].tts_providers, "synthesize", side_effect=speak), \
-         _speech_settings(case):
+    with (
+        patch.object(
+            case.extension["workflow_handlers"].tts_providers, "synthesize", side_effect=speak
+        ),
+        _speech_settings(case),
+    ):
         calls.clear()
         workflow_plans.WorkflowExecutionPlanTests._execute(
-            case, workflow_plans.WorkflowExecutionPlanTests._plan(case, sid, target_stage="generate_audio"), key="voice-first"
+            case,
+            workflow_plans.WorkflowExecutionPlanTests._plan(
+                case, sid, target_stage="generate_audio"
+            ),
+            key="voice-first",
         )
         _drain(case, "voice-w1")
         assert [str(call) for call in calls] == WORDS
@@ -178,7 +206,7 @@ def _drain_real(case, name, limit=20):
 def test_continue_does_not_revoice_a_passage_recorded_by_another_run(case):
     """A take made on its own is kept by the missing-only continuation."""
 
-    from pandrator.web.models import GenerationSegment
+    from pandrator.web.db.models import GenerationSegment
 
     sid = _start_voiceover(case)
     calls, broken = [], [True]
@@ -189,8 +217,12 @@ def test_continue_does_not_revoice_a_passage_recorded_by_another_run(case):
         calls.append(text)
         return AudioSegment.silent(duration=20)
 
-    with patch.object(case.extension["workflow_handlers"].tts_providers, "synthesize", side_effect=speak), \
-         _speech_settings(case):
+    with (
+        patch.object(
+            case.extension["workflow_handlers"].tts_providers, "synthesize", side_effect=speak
+        ),
+        _speech_settings(case),
+    ):
         # A voiceover of three passages stops after the first.
         _start_run(case, sid, {})
         _drain_real(case, "own-take-w1")
@@ -203,9 +235,9 @@ def test_continue_does_not_revoice_a_passage_recorded_by_another_run(case):
                 .where(GenerationSegment.ordinal == 1)
                 .order_by(GenerationSegment.created_at.desc())
             )
-        revision = case.client.get(
-            f"/api/v1/sessions/{sid}/generation-segments"
-        ).get_json()["plan_revision_id"]
+        revision = case.client.get(f"/api/v1/sessions/{sid}/generation-segments").get_json()[
+            "plan_revision_id"
+        ]
         _start_run(
             case,
             sid,
@@ -221,19 +253,25 @@ def test_continue_does_not_revoice_a_passage_recorded_by_another_run(case):
         assert [str(call) for call in calls] == [WORDS[1]]
 
         # Continue the interrupted whole voiceover: only passage 3 is spoken.
-        plan = workflow_plans.WorkflowExecutionPlanTests._plan(case, sid, target_stage="generate_audio")
+        plan = workflow_plans.WorkflowExecutionPlanTests._plan(
+            case, sid, target_stage="generate_audio"
+        )
         assert "only the missing passages" in " ".join(plan["warnings"])
-        assert workflow_plans.WorkflowExecutionPlanTests._execute(case, plan, key="own-take-continue").status_code == 202
+        assert (
+            workflow_plans.WorkflowExecutionPlanTests._execute(
+                case, plan, key="own-take-continue"
+            ).status_code
+            == 202
+        )
         calls.clear()
         _drain_real(case, "own-take-w3")
         assert [str(call) for call in calls] == [WORDS[2]]
-    items = case.client.get(
-        f"/api/v1/sessions/{sid}/generation-segments"
-    ).get_json()["items"]
+    items = case.client.get(f"/api/v1/sessions/{sid}/generation-segments").get_json()["items"]
     assert [item["status"] for item in items] == ["completed"] * 3
     with case.extension["database"].session() as db:
         completed = [
-            run for run in case.extension["services"].generation.list_runs(sid)
+            run
+            for run in case.extension["services"].generation.list_runs(sid)
             if run["status"] == "completed"
         ]
     assert completed
@@ -242,8 +280,8 @@ def test_continue_does_not_revoice_a_passage_recorded_by_another_run(case):
 def test_continue_finishes_a_voiceover_whose_passages_are_all_recorded(case):
     """The last missing passage was recorded on its own: nothing is spoken again."""
 
-    from pandrator.web.generation_run_selection import resolve_generation_run_take_ids
-    from pandrator.web.models import GenerationRun, GenerationSegment, Job
+    from pandrator.web.db.models import GenerationRun, GenerationSegment, Job
+    from pandrator.web.generation.generation_run_selection import resolve_generation_run_take_ids
 
     sid = _start_voiceover(case)
     calls, broken = [], [True]
@@ -254,8 +292,12 @@ def test_continue_finishes_a_voiceover_whose_passages_are_all_recorded(case):
         calls.append(str(text))
         return AudioSegment.silent(duration=20)
 
-    with patch.object(case.extension["workflow_handlers"].tts_providers, "synthesize", side_effect=speak), \
-         _speech_settings(case):
+    with (
+        patch.object(
+            case.extension["workflow_handlers"].tts_providers, "synthesize", side_effect=speak
+        ),
+        _speech_settings(case),
+    ):
         _start_run(case, sid, {})
         _drain_real(case, "all-there-w1")
         assert calls == WORDS[:2]
@@ -266,9 +308,9 @@ def test_continue_finishes_a_voiceover_whose_passages_are_all_recorded(case):
                 .order_by(GenerationSegment.created_at.desc())
             )
             stopped_id = db.scalar(select(GenerationRun.id))
-        revision = case.client.get(
-            f"/api/v1/sessions/{sid}/generation-segments"
-        ).get_json()["plan_revision_id"]
+        revision = case.client.get(f"/api/v1/sessions/{sid}/generation-segments").get_json()[
+            "plan_revision_id"
+        ]
         calls.clear()
         broken[0] = False
         _start_run(
@@ -283,12 +325,19 @@ def test_continue_finishes_a_voiceover_whose_passages_are_all_recorded(case):
         _drain_real(case, "all-there-w2")
         assert calls == [WORDS[2]]
 
-        plan = workflow_plans.WorkflowExecutionPlanTests._plan(case, sid, target_stage="generate_audio")
+        plan = workflow_plans.WorkflowExecutionPlanTests._plan(
+            case, sid, target_stage="generate_audio"
+        )
         assert plan["completes_generation_run_id"] == stopped_id
         warnings = " ".join(plan["warnings"])
         assert "without speaking anything" in warnings
         assert "synthesises them all again" not in warnings
-        assert workflow_plans.WorkflowExecutionPlanTests._execute(case, plan, key="all-there-continue").status_code == 202
+        assert (
+            workflow_plans.WorkflowExecutionPlanTests._execute(
+                case, plan, key="all-there-continue"
+            ).status_code
+            == 202
+        )
         calls.clear()
         _drain_real(case, "all-there-w3")
         assert calls == []
@@ -300,7 +349,9 @@ def test_continue_finishes_a_voiceover_whose_passages_are_all_recorded(case):
         last = db.scalar(select(Job).where(Job.kind == "workflow.continue"))
         assert (last.status, last.error_message) == ("succeeded", None)
     # Finished now, so another plan for the whole voiceover offers no continuation.
-    again = workflow_plans.WorkflowExecutionPlanTests._plan(case, sid, target_stage="generate_audio")
+    again = workflow_plans.WorkflowExecutionPlanTests._plan(
+        case, sid, target_stage="generate_audio"
+    )
     assert not again.get("completes_generation_run_id")
 
 
@@ -318,9 +369,7 @@ def test_continue_workflow_export_voices_nothing(case):
     )
     with case.extension["database"].session() as db:
         record = db.get(SessionRecord, sid)
-        record.included_stages_json = [
-            "transcribe", "translate", "generate_audio", "export"
-        ]
+        record.included_stages_json = ["transcribe", "translate", "generate_audio", "export"]
     calls = []
     with patch.object(
         case.extension["workflow_handlers"].tts_providers,
@@ -383,9 +432,12 @@ def test_continue_with_another_voice_records_the_others_again(case):
         warnings = " ".join(plan["warnings"])
         assert "2 recorded passages will be spoken again" in warnings
         assert "voice or speech settings" in warnings
-        assert workflow_plans.WorkflowExecutionPlanTests._execute(
-            case, plan, key="other-voice-continue"
-        ).status_code == 202
+        assert (
+            workflow_plans.WorkflowExecutionPlanTests._execute(
+                case, plan, key="other-voice-continue"
+            ).status_code
+            == 202
+        )
         _drain_real(case, "other-voice-w2")
 
         assert calls == [(word, "different-voice") for word in WORDS]
@@ -404,14 +456,18 @@ def _split_third_passage(case, sid):
             "cursor": len("Third "),
             "text_layer": "display",
         },
-        headers={**case.headers, "If-Match": f'"{revision}"', "Idempotency-Key": "split-third-passage"},
+        headers={
+            **case.headers,
+            "If-Match": f'"{revision}"',
+            "Idempotency-Key": "split-third-passage",
+        },
     )
     assert split.status_code == 201, split.get_json()
 
 
 def test_continue_after_a_split_passage_gets_a_run_of_its_own(case):
-    from pandrator.web.generation_run_selection import resolve_generation_run_take_ids
-    from pandrator.web.models import GenerationRun
+    from pandrator.web.db.models import GenerationRun
+    from pandrator.web.generation.generation_run_selection import resolve_generation_run_take_ids
 
     sid = _start_voiceover(case)
     calls, broken = [], [True]
@@ -422,12 +478,17 @@ def test_continue_after_a_split_passage_gets_a_run_of_its_own(case):
 
         broken[0] = False
         calls.clear()
-        plan = workflow_plans.WorkflowExecutionPlanTests._plan(case, sid, target_stage="generate_audio")
+        plan = workflow_plans.WorkflowExecutionPlanTests._plan(
+            case, sid, target_stage="generate_audio"
+        )
         assert not plan.get("completes_generation_run_id")
         assert "only the missing passages" in " ".join(plan["warnings"])
-        assert workflow_plans.WorkflowExecutionPlanTests._execute(
-            case, plan, key="split-continue"
-        ).status_code == 202
+        assert (
+            workflow_plans.WorkflowExecutionPlanTests._execute(
+                case, plan, key="split-continue"
+            ).status_code
+            == 202
+        )
         _drain_real(case, "split-w2")
 
         assert [text for text, _voice in calls] == ["Third", "sentence here."]
@@ -490,9 +551,12 @@ def test_a_flat_export_setting_keeps_the_worker_from_speaking(case):
             case, sid, target_stage="export", overrides={"export_mode": "subtitles"}
         )
         assert "generate_audio" not in [step["stage"] for step in plan["ordered_steps"]]
-        assert workflow_plans.WorkflowExecutionPlanTests._execute(
-            case, plan, key="flat-export"
-        ).status_code == 202
+        assert (
+            workflow_plans.WorkflowExecutionPlanTests._execute(
+                case, plan, key="flat-export"
+            ).status_code
+            == 202
+        )
         _drain(case, "flat-export-w")
 
     assert calls == []
@@ -533,9 +597,12 @@ def test_continue_keeps_a_passage_recorded_on_purpose_at_another_speed(case, voi
         )
         warnings = " ".join(plan["warnings"])
         assert ("1 recorded passage will be spoken again" in warnings) is bool(voice)
-        assert workflow_plans.WorkflowExecutionPlanTests._execute(
-            case, plan, key="alternate-continue"
-        ).status_code == 202
+        assert (
+            workflow_plans.WorkflowExecutionPlanTests._execute(
+                case, plan, key="alternate-continue"
+            ).status_code
+            == 202
+        )
         _drain_real(case, "alternate-w3")
 
     spoken = [text for text, _voice in calls]
@@ -624,9 +691,12 @@ def test_continue_finishes_a_replace_all_that_stopped(case, alone):
         # The third passage has a take, in the first voice: it is still to be
         # recorded unless somebody recorded it after the run was started.
         assert ("1 recorded passage will be spoken again" in warnings) is not alone
-        assert workflow_plans.WorkflowExecutionPlanTests._execute(
-            case, plan, key="replace-continue"
-        ).status_code == 202
+        assert (
+            workflow_plans.WorkflowExecutionPlanTests._execute(
+                case, plan, key="replace-continue"
+            ).status_code
+            == 202
+        )
         _drain_real(case, "replace-w4")
 
     assert calls == ([] if alone else [(WORDS[2], "voice-b")])
@@ -648,9 +718,12 @@ def test_a_continuation_of_an_edited_plan_that_stopped_has_one_voice(case):
         plan = workflow_plans.WorkflowExecutionPlanTests._plan(
             case, sid, target_stage="generate_audio", overrides=other
         )
-        assert workflow_plans.WorkflowExecutionPlanTests._execute(
-            case, plan, key="edited-twice-first"
-        ).status_code == 202
+        assert (
+            workflow_plans.WorkflowExecutionPlanTests._execute(
+                case, plan, key="edited-twice-first"
+            ).status_code
+            == 202
+        )
         _drain_real(case, "edited-twice-w2")
         assert calls == [(WORDS[0], "voice-b")]
 
@@ -660,9 +733,12 @@ def test_a_continuation_of_an_edited_plan_that_stopped_has_one_voice(case):
             case, sid, target_stage="generate_audio", overrides=other
         )
         assert "1 recorded passage will be spoken again" in " ".join(plan["warnings"])
-        assert workflow_plans.WorkflowExecutionPlanTests._execute(
-            case, plan, key="edited-twice-second"
-        ).status_code == 202
+        assert (
+            workflow_plans.WorkflowExecutionPlanTests._execute(
+                case, plan, key="edited-twice-second"
+            ).status_code
+            == 202
+        )
         _drain_real(case, "edited-twice-w3")
 
     assert calls == [(text, "voice-b") for text in [WORDS[1], "Third", "sentence here."]]

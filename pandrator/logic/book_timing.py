@@ -502,8 +502,7 @@ def map_original_text(aligned: AlignedBookText, display_text: str) -> AlignedBoo
     repeated = [
         position
         for position, (tag, i, j, k, target_end) in enumerate(opcodes)
-        if tag == "equal"
-        and not (_unique_block(a, a[i:j]) and _unique_block(b, b[k:target_end]))
+        if tag == "equal" and not (_unique_block(a, a[i:j]) and _unique_block(b, b[k:target_end]))
     ]
     # A repeated word says where it belongs only between two changed ones, and not when
     # one of those holds it as well: it could then be the word that stayed.

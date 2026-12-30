@@ -87,9 +87,7 @@ def test_non_tts_native_fields_are_not_projected_or_selected(family, forbidden):
     parameters = request_parameters_for_family(family)
     for name in forbidden:
         assert name not in parameters
-        with pytest.raises(
-            ValueError, match=re.escape(f"Unknown audio.cpp option '{name}'")
-        ):
+        with pytest.raises(ValueError, match=re.escape(f"Unknown audio.cpp option '{name}'")):
             validate_model_options(family, {name: None})
 
 
@@ -104,13 +102,9 @@ def test_additional_operation_specific_fields_reject_selected_and_legacy_options
     family, model, forbidden
 ):
     assert forbidden not in request_parameters_for_family(family)
-    with pytest.raises(
-        ValueError, match=re.escape(f"Unknown audio.cpp option '{forbidden}'")
-    ):
+    with pytest.raises(ValueError, match=re.escape(f"Unknown audio.cpp option '{forbidden}'")):
         _payload(model, audio_cpp_model_settings={model: {forbidden: None}})
-    with pytest.raises(
-        ValueError, match=re.escape(f"Unknown audio.cpp option '{forbidden}'")
-    ):
+    with pytest.raises(ValueError, match=re.escape(f"Unknown audio.cpp option '{forbidden}'")):
         _payload(model, audio_cpp_options={forbidden: None})
 
 
@@ -133,23 +127,15 @@ def test_a_saved_streaming_option_is_dropped_not_refused():
         ("dots_tts_mf_q8_0", "use_xvector"),
     ),
 )
-def test_non_tts_native_fields_are_rejected_from_selected_and_legacy_options(
-    model, field
-):
-    with pytest.raises(
-        ValueError, match=re.escape(f"Unknown audio.cpp option '{field}'")
-    ):
+def test_non_tts_native_fields_are_rejected_from_selected_and_legacy_options(model, field):
+    with pytest.raises(ValueError, match=re.escape(f"Unknown audio.cpp option '{field}'")):
         _payload(model, audio_cpp_model_settings={model: {field: None}})
 
-    with pytest.raises(
-        ValueError, match=re.escape(f"Unknown audio.cpp option '{field}'")
-    ):
+    with pytest.raises(ValueError, match=re.escape(f"Unknown audio.cpp option '{field}'")):
         _payload(model, audio_cpp_options={field: None})
 
 
-@pytest.mark.parametrize(
-    "model", ("moss_ttsd_q4_k_codec_f16", "vibevoice_1_5b_q8_0")
-)
+@pytest.mark.parametrize("model", ("moss_ttsd_q4_k_codec_f16", "vibevoice_1_5b_q8_0"))
 def test_legacy_options_reject_server_reference_paths_but_keep_unknown_fields(model):
     # VibeVoice refuses to run without a linked reference, so give it one.
     linked = (
@@ -157,9 +143,7 @@ def test_legacy_options_reject_server_reference_paths_but_keep_unknown_fields(mo
         if model.startswith("vibevoice")
         else {}
     )
-    with pytest.raises(
-        ValueError, match=re.escape("Unknown audio.cpp option 'voice_samples'")
-    ):
+    with pytest.raises(ValueError, match=re.escape("Unknown audio.cpp option 'voice_samples'")):
         _payload(
             model,
             audio_cpp_options={"voice_samples": "/srv/private/reference.wav"},
@@ -297,9 +281,7 @@ def test_managed_linked_references_require_transcripts_before_compilation(
         scoped.setattr(
             speech_performance,
             "compile_for_provider",
-            lambda *args, **kwargs: pytest.fail(
-                "compiler ran before transcript validation"
-            ),
+            lambda *args, **kwargs: pytest.fail("compiler ran before transcript validation"),
         )
         with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
             _payload(model, audio_cpp_voice_ref=reference)
@@ -328,15 +310,11 @@ def test_moss_nano_requires_audio_for_reference_text_before_compilation(monkeypa
         scoped.setattr(
             speech_performance,
             "compile_for_provider",
-            lambda *args, **kwargs: pytest.fail(
-                "compiler ran before reference validation"
-            ),
+            lambda *args, **kwargs: pytest.fail("compiler ran before reference validation"),
         )
         with pytest.raises(
             ValueError,
-            match=re.escape(
-                "MOSS-TTS-Nano reference text requires linked reference audio."
-            ),
+            match=re.escape("MOSS-TTS-Nano reference text requires linked reference audio."),
         ):
             _payload(
                 "moss_tts_nano_100m_q8_0",
@@ -385,6 +363,7 @@ def test_fish_effective_chunk_default_is_policy_owned_and_preserves_overrides(
         assert selected["options"]["text_chunk_size"] == value
         assert legacy["options"]["text_chunk_size"] == value
 
+
 def test_fish_compiler_request_option_wins_over_policy_default(monkeypatch):
     _stub_compiler(monkeypatch, request_options={"text_chunk_size": 450})
     payload = _payload("fish_audio_s2_pro_q8_0")
@@ -419,9 +398,7 @@ _INDEX_TTS2_MODELS = (
 
 
 @pytest.mark.parametrize("model", _INDEX_TTS2_MODELS)
-def test_index_tts2_requires_wav_reference_without_requiring_transcript(
-    monkeypatch, model
-):
+def test_index_tts2_requires_wav_reference_without_requiring_transcript(monkeypatch, model):
     with monkeypatch.context() as scoped:
         scoped.setattr(
             speech_performance,
@@ -536,16 +513,12 @@ def test_auk_linked_wav_reference_can_omit_duration(monkeypatch, model):
 @pytest.mark.parametrize("field", _AUK_FLASH_BASE_ONLY_OPTIONS)
 def test_auk_flash_rejects_base_controls_in_selected_and_legacy_options(field):
     model = "auk_flash_q8_0"
-    with pytest.raises(
-        ValueError, match=re.escape(f"Unknown audio.cpp option '{field}'")
-    ):
+    with pytest.raises(ValueError, match=re.escape(f"Unknown audio.cpp option '{field}'")):
         _auk_payload(
             model,
             audio_cpp_model_settings={model: {field: None, "duration_sec": 2.0}},
         )
-    with pytest.raises(
-        ValueError, match=re.escape(f"Unknown audio.cpp option '{field}'")
-    ):
+    with pytest.raises(ValueError, match=re.escape(f"Unknown audio.cpp option '{field}'")):
         _auk_payload(
             model,
             audio_cpp_options={field: 1, "duration_sec": 2.0},
@@ -596,64 +569,73 @@ def test_compiler_instruction_transport_and_selected_model_precedence_remain(
     assert "instructions" not in payload
 
 
-@pytest.mark.parametrize('model', ['voxcpm2_q8_0', 'pocket_tts_english_bf16'])
-@pytest.mark.parametrize('preview', [False, True])
-@pytest.mark.parametrize('speed_settings', [
-    {'speed': 1.0},
-    {'audio_cpp_speed': 1},
-    {'audio_cpp_options': {'speed': 1.0}},
-    {'options': {'speed': None}},
-])
+@pytest.mark.parametrize("model", ["voxcpm2_q8_0", "pocket_tts_english_bf16"])
+@pytest.mark.parametrize("preview", [False, True])
+@pytest.mark.parametrize(
+    "speed_settings",
+    [
+        {"speed": 1.0},
+        {"audio_cpp_speed": 1},
+        {"audio_cpp_options": {"speed": 1.0}},
+        {"options": {"speed": None}},
+    ],
+)
 def test_plain_speech_omits_inherited_neutral_style(model, preview, speed_settings):
     settings = {
-        'generation_prompt': '',
-        'openai_audio_instructions': '',
-        'audio_cpp_seed': 123,
+        "generation_prompt": "",
+        "openai_audio_instructions": "",
+        "audio_cpp_seed": 123,
         **speed_settings,
     }
     if preview:
-        settings['preview_service_id'] = 'audio_cpp'
+        settings["preview_service_id"] = "audio_cpp"
     payload = _payload(model, **settings)
-    assert 'speed' not in payload
-    assert 'speed' not in payload.get('options', {})
-    assert payload['seed'] == 123
-    assert payload['input'] == 'The quick brown fox.'
-    assert 'instructions' not in payload
+    assert "speed" not in payload
+    assert "speed" not in payload.get("options", {})
+    assert payload["seed"] == 123
+    assert payload["input"] == "The quick brown fox."
+    assert "instructions" not in payload
     # Resetting model options must not be necessary for ordinary speech.
     reset = _payload(model, audio_cpp_model_settings={model: {}}, speed=1.0)
-    assert payload['input'] == reset['input']
-    assert set(payload) - set(reset) == {'seed'}
+    assert payload["input"] == reset["input"]
+    assert set(payload) - set(reset) == {"seed"}
 
 
-@pytest.mark.parametrize('model', ['voxcpm2_q8_0', 'pocket_tts_english_bf16'])
-@pytest.mark.parametrize('speed_settings', [
-    {'audio_cpp_speed': 0.8},
-    {'audio_cpp_options': {'speed': 1.2}},
-    {'speed': 1, 'options': {'speed': 0.8}},
-])
+@pytest.mark.parametrize("model", ["voxcpm2_q8_0", "pocket_tts_english_bf16"])
+@pytest.mark.parametrize(
+    "speed_settings",
+    [
+        {"audio_cpp_speed": 0.8},
+        {"audio_cpp_options": {"speed": 1.2}},
+        {"speed": 1, "options": {"speed": 0.8}},
+    ],
+)
 def test_unsupported_speech_speed_fails_before_http(model, speed_settings):
-    with pytest.raises(ValueError, match='speed is unsupported'):
+    with pytest.raises(ValueError, match="speed is unsupported"):
         _payload(model, **speed_settings)
 
 
-@pytest.mark.parametrize('model', ['voxcpm2_q8_0', 'pocket_tts_english_bf16'])
+@pytest.mark.parametrize("model", ["voxcpm2_q8_0", "pocket_tts_english_bf16"])
 def test_a_shared_speed_the_model_cannot_take_is_left_out(model):
-    assert 'speed' not in _payload(model, speed=1.2)
+    assert "speed" not in _payload(model, speed=1.2)
 
 
 def test_neutral_speed_filter_preserves_supported_speed_and_voxcpm_direction():
-    payload = _payload('kokoro_82m_q8_0', speed=1.2, speaker='af_heart')
-    assert payload['speed'] == 1.2
-    directed = _payload('voxcpm2_q8_0', speed=1.0, generation_prompt='Warm and clear.')
-    assert 'Warm and clear.' in directed['input']
-    assert 'speed' not in directed
+    payload = _payload("kokoro_82m_q8_0", speed=1.2, speaker="af_heart")
+    assert payload["speed"] == 1.2
+    directed = _payload("voxcpm2_q8_0", speed=1.0, generation_prompt="Warm and clear.")
+    assert "Warm and clear." in directed["input"]
+    assert "speed" not in directed
 
 
-@pytest.mark.parametrize('settings', [
-    {'audio_cpp_options': {'repetition_penalty': 1.1}},
-    {'options': {'repetition_penalty': 1.1}},
-    {'audio_cpp_repetition_penalty': 1.1},
-])
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"audio_cpp_options": {"repetition_penalty": 1.1}},
+        {"options": {"repetition_penalty": 1.1}},
+        {"audio_cpp_repetition_penalty": 1.1},
+    ],
+)
 def test_higgs_no_op_cannot_be_forwarded_through_legacy_settings(settings):
-    with pytest.raises(ValueError, match='Unknown.*repetition_penalty'):
-        _payload('higgs_audio_tts_4b_q8_0', **settings)
+    with pytest.raises(ValueError, match="Unknown.*repetition_penalty"):
+        _payload("higgs_audio_tts_4b_q8_0", **settings)

@@ -7,8 +7,8 @@ from typing import Annotated, Literal
 
 from pydantic import AliasChoices, Field, field_validator
 
-from ..waits import WAIT_DESCRIPTION
-from .common import IdempotencyKey, ToolInput
+from pandrator_mcp.schemas.common import IdempotencyKey, ToolInput
+from pandrator_mcp.waits import WAIT_DESCRIPTION
 
 _SAFE_KEY = r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$"
 MAX_BASE64_BYTES = 8 * 1024 * 1024

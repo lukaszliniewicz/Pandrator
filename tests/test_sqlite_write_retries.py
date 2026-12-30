@@ -13,7 +13,7 @@ from sqlalchemy import event, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from pandrator.web.database import Database, is_sqlite_busy
+from pandrator.web.db.database import Database, is_sqlite_busy
 
 
 def _error(code: int) -> OperationalError:
@@ -33,13 +33,16 @@ def database(tmp_path: Path):
         value.dispose()
 
 
-@pytest.mark.parametrize("code,expected", [
-    (sqlite3.SQLITE_BUSY, True),
-    (sqlite3.SQLITE_BUSY_SNAPSHOT, True),
-    (sqlite3.SQLITE_LOCKED, False),
-    (sqlite3.SQLITE_LOCKED_SHAREDCACHE, False),
-    (sqlite3.SQLITE_IOERR, False),
-])
+@pytest.mark.parametrize(
+    "code,expected",
+    [
+        (sqlite3.SQLITE_BUSY, True),
+        (sqlite3.SQLITE_BUSY_SNAPSHOT, True),
+        (sqlite3.SQLITE_LOCKED, False),
+        (sqlite3.SQLITE_LOCKED_SHAREDCACHE, False),
+        (sqlite3.SQLITE_IOERR, False),
+    ],
+)
 def test_busy_classification_distinguishes_connection_conflicts(code, expected):
     assert is_sqlite_busy(_error(code)) is expected
 
@@ -102,7 +105,9 @@ def test_actual_writer_contention_retries_begin_then_commits_once(database):
         timer.start()
         database.run_immediate(
             lambda unit: unit.execute(text("INSERT INTO effects VALUES (1, 'single')")),
-            busy_timeout_ms=20, timeout_seconds=2, max_attempts=20,
+            busy_timeout_ms=20,
+            timeout_seconds=2,
+            max_attempts=20,
         )
         assert len(attempts) >= 2
         with database.snapshot_session() as unit:
@@ -160,9 +165,14 @@ def test_timed_session_rolls_back_and_restores_connection_after_failure(database
         assert connection.exec_driver_sql("PRAGMA busy_timeout").scalar_one() == 30000
 
 
-@pytest.mark.parametrize("arguments", [
-    {"timeout_seconds": 0}, {"busy_timeout_ms": -1}, {"max_attempts": 0},
-])
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"timeout_seconds": 0},
+        {"busy_timeout_ms": -1},
+        {"max_attempts": 0},
+    ],
+)
 def test_invalid_retry_budget_fails_before_callback(database, arguments):
     with pytest.raises(ValueError):
         database.run_immediate(lambda _unit: pytest.fail("must not run"), **arguments)

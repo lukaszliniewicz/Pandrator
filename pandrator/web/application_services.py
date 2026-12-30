@@ -11,51 +11,53 @@ from typing import Any
 
 from pandrator.runtime import DataPaths
 
-from .agent_run_commands import AgentRunCommands
-from .artifacts import ArtifactService
-from .audit import AuditService
-from .auth import AuthService, BootstrapTokenStore, LoginThrottle
-from .automation_enrollment import AutomationEnrollmentService
-from .capabilities import CapabilityService, crispasr_install_preferences
-from .credentials import SecretRedactor
-from .database import BACKGROUND_CHECKPOINT_SECONDS, Database
-from .dispatch import DispatchRunService
-from .global_settings import GlobalSettingsService
-from .idempotency import IdempotencyService
+from .accounts.audit import AuditService
+from .accounts.auth import AuthService, BootstrapTokenStore, LoginThrottle
+from .accounts.automation_enrollment import AutomationEnrollmentService
+from .artifacts.artifacts import ArtifactService
+from .artifacts.uploads import ChunkUploadService
+from .credentials.credentials import SecretRedactor
+from .credentials.manager_proxy import LocalManagerProxy
+from .db.database import BACKGROUND_CHECKPOINT_SECONDS, Database
+from .db.models import SessionRecord, WorkspaceSetting
+from .dispatch.dispatch import DispatchRunService
+from .dispatch.media_edit_dispatch import MediaEditDispatchRunService
+from .dispatch.source_cleaning_dispatch import SourceCleaningDispatchRunService
+from .dispatch.speech_optimization_dispatch import SpeechOptimizationDispatchRunService
+from .exports.output_assembly import OutputAssemblyService
+from .generation.generation_service import GenerationService
+from .http.idempotency import IdempotencyService
 from .identity import ApplicationIdentityService
-from .jobs import JobQueue, noop_handler
+from .jobs.agent_run_commands import AgentRunCommands
+from .jobs.jobs import JobQueue, noop_handler
+from .jobs.work import WorkService
 from .legacy_migration import import_legacy_data
-from .manager_proxy import LocalManagerProxy
-from .media_edit import MediaEditService
-from .media_edit_dispatch import MediaEditDispatchRunService
-from .models import SessionRecord, WorkspaceSetting
-from .outcome_plans import OutcomePlanService
-from .pronunciations import PronunciationLibrary
-from .quick_transcription import QuickTranscriptionService
-from .session_forks import SessionForkService
-from .sessions import SessionService
-from .settings_identity import settings_workspace_id, workspace_setting_in_workspace
-from .sound_mix_service import SoundMixService
-from .sound_project_service import ProjectSoundService
-from .sound_registration import register_sound_jobs
-from .sound_resolution_service import SoundResolutionService
-from .sound_service import SoundService
-from .source_cleaning_dispatch import SourceCleaningDispatchRunService
-from .source_library import SourceLibraryService
-from .speech_optimization_dispatch import SpeechOptimizationDispatchRunService
+from .media_edit.media_edit import MediaEditService
+from .ownership.settings_identity import settings_workspace_id, workspace_setting_in_workspace
+from .providers.capabilities import CapabilityService, crispasr_install_preferences
+from .providers.tts_catalogue_service import TtsCatalogueService
+from .providers.tts_providers import TtsProviderRegistry
+from .repair.repair_admission import TimingRepairService
+from .sessions.session_forks import SessionForkService
+from .sessions.sessions import SessionService
+from .settings.global_settings import GlobalSettingsService
+from .settings.outcome_plans import OutcomePlanService
+from .settings.workspace_settings import WorkspaceSettingsService
+from .sounds.sound_mix_service import SoundMixService
+from .sounds.sound_project_service import ProjectSoundService
+from .sounds.sound_registration import register_sound_jobs
+from .sounds.sound_resolution_service import SoundResolutionService
+from .sounds.sound_service import SoundService
+from .sources.source_library import SourceLibraryService
 from .startup import StartupMaintenance
-from .subtitle_evidence import SubtitleEvidenceService
-from .subtitle_review import SubtitleReviewService
-from .subtitle_review_mutations import SubtitleReviewMutationService
-from .tts_catalogue_service import TtsCatalogueService
-from .tts_providers import TtsProviderRegistry
-from .uploads import ChunkUploadService
-from .work import WorkService
-from .workflow_handlers import WorkflowHandlers
-from .workflow_plans import WorkflowExecutionPlanService
-from .workflows import WorkflowService
-from .workspace import GenerationService
-from .workspace_settings import WorkspaceSettingsService
+from .subtitles.subtitle_evidence import SubtitleEvidenceService
+from .subtitles.subtitle_review import SubtitleReviewService
+from .subtitles.subtitle_review_mutations import SubtitleReviewMutationService
+from .transcription.quick_transcription import QuickTranscriptionService
+from .voices.pronunciations import PronunciationLibrary
+from .workflow.workflow_handlers import WorkflowHandlers
+from .workflow.workflow_plans import WorkflowExecutionPlanService
+from .workflow.workflows import WorkflowService
 
 
 @dataclass(slots=True)
@@ -98,6 +100,8 @@ class ApplicationServices:
     outcome_plans: OutcomePlanService
     source_library: SourceLibraryService
     generation: GenerationService
+    assemblies: OutputAssemblyService
+    timing_repairs: TimingRepairService
     pronunciations: PronunciationLibrary
     chunk_uploads: ChunkUploadService
     startup_maintenance: StartupMaintenance
@@ -139,16 +143,19 @@ class ApplicationServices:
             if stt_preferences["configured"]:
                 with database.immediate_session() as settings_session:
                     workspace_id = settings_workspace_id(settings_session)
-                    if workspace_setting_in_workspace(settings_session, workspace_id, "defaults.stt") is None:
+                    if (
+                        workspace_setting_in_workspace(
+                            settings_session, workspace_id, "defaults.stt"
+                        )
+                        is None
+                    ):
                         settings_session.add(
                             WorkspaceSetting(
                                 workspace_id=workspace_id,
                                 key="defaults.stt",
                                 value_json={
                                     "stt_engine": "auto",
-                                    "stt_model_quantization": stt_preferences[
-                                        "quantization"
-                                    ],
+                                    "stt_model_quantization": stt_preferences["quantization"],
                                 },
                             )
                         )
@@ -156,9 +163,7 @@ class ApplicationServices:
             auth = AuthService(database)
             automation_enrollment = AutomationEnrollmentService(database, auth)
             login_throttle = LoginThrottle()
-            account_login_throttle = LoginThrottle(
-                max_attempts=20, initial_block_seconds=30
-            )
+            account_login_throttle = LoginThrottle(max_attempts=20, initial_block_seconds=30)
             capabilities = CapabilityService(
                 paths,
                 ttl_seconds=capability_ttl_seconds,
@@ -307,7 +312,9 @@ class ApplicationServices:
                 sound_resolution=sound_resolution,
                 global_settings=GlobalSettingsService(database, paths),
                 agent_runs=AgentRunCommands(database, jobs, artifacts),
-                subtitle_mutations=SubtitleReviewMutationService(database, idempotency, subtitle_review),
+                subtitle_mutations=SubtitleReviewMutationService(
+                    database, idempotency, subtitle_review
+                ),
                 workflows=workflows,
                 workflow_plans=workflow_plans,
                 workflow_handlers=workflow_handlers,
@@ -318,6 +325,8 @@ class ApplicationServices:
                 outcome_plans=outcome_plans,
                 source_library=source_library,
                 generation=generation,
+                assemblies=OutputAssemblyService(database, jobs, workspace_settings, artifacts),
+                timing_repairs=TimingRepairService(database, jobs, workspace_settings, artifacts),
                 pronunciations=pronunciations,
                 chunk_uploads=chunk_uploads,
                 startup_maintenance=startup_maintenance,
@@ -393,6 +402,8 @@ class ApplicationServices:
             "outcome_plans": self.outcome_plans,
             "source_library": self.source_library,
             "generation": self.generation,
+            "assemblies": self.assemblies,
+            "timing_repairs": self.timing_repairs,
             "pronunciations": self.pronunciations,
             "chunk_uploads": self.chunk_uploads,
             "startup_maintenance": self.startup_maintenance,

@@ -66,7 +66,8 @@ class AudioCppModelPackage:
             }[self.id]
             return f"models/{self.target_directory}/{dit_file}"
         gguf = next(
-            path for path in self.files
+            path
+            for path in self.files
             if path.casefold().endswith(".gguf") and not _is_sibling_gguf(self.family, path)
         )
         return f"models/{self.target_directory}/{gguf}"

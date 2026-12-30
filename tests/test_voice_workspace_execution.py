@@ -18,10 +18,9 @@ from pandrator.logic import tts_handler
 from pandrator.runtime import DataPaths
 from pandrator.web.accounts.execution_actor import HostActor, execution_actor_scope
 from pandrator.web.accounts.models import Workspace
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database, sqlite_url
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database, sqlite_url
+from pandrator.web.db.models import (
     AppSetting,
     Artifact,
     Job,
@@ -29,7 +28,8 @@ from pandrator.web.models import (
     Voice,
     VoiceSample,
 )
-from pandrator.web.workflow_handlers import WorkflowHandlers
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.legacy_schema_support import prepare_read_only_pinned_schema
 from tests.web_test_support import prepare_web_test_data_root
 
@@ -157,7 +157,9 @@ def test_normalization_rejects_missing_archived_and_mismatched_owners_before_ffm
     case = execution_case
     # NULL ownership is retained legacy data, forbidden since revision 0075.
     config = Config()
-    config.set_main_option("script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations"))
+    config.set_main_option(
+        "script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations")
+    )
     config.set_main_option("sqlalchemy.url", sqlite_url(case.database.path))
     command.downgrade(config, "0074_actor_attribution")
     prepare_read_only_pinned_schema(
@@ -189,7 +191,7 @@ def test_normalization_rejects_missing_archived_and_mismatched_owners_before_ffm
     )
     calls: list[object] = []
     monkeypatch.setattr(
-        "pandrator.web.workflow_voice.run_media_process",
+        "pandrator.web.voices.workflow_voice.run_media_process",
         lambda *args, **kwargs: calls.append((args, kwargs)),
     )
 
@@ -237,7 +239,7 @@ def test_normalization_and_unbound_transcription_publish_explicit_owner(
         Path(command[-1]).write_bytes(_wav_bytes())
         return subprocess.CompletedProcess(command, 0, "", "")
 
-    monkeypatch.setattr("pandrator.web.workflow_voice.run_media_process", fake_ffmpeg)
+    monkeypatch.setattr("pandrator.web.voices.workflow_voice.run_media_process", fake_ffmpeg)
     normalized = case.handlers.normalize_voice_recording(
         normalize_payload, lambda *_args: None, threading.Event()
     )
@@ -289,7 +291,9 @@ def test_normalization_and_unbound_transcription_publish_explicit_owner(
         assert workspace_id == alpha
         return {}
 
-    monkeypatch.setattr("pandrator.web.workflow_voice.hydrate_stt_settings", hydrate_settings)
+    monkeypatch.setattr(
+        "pandrator.web.voices.workflow_voice.hydrate_stt_settings", hydrate_settings
+    )
     monkeypatch.setattr(
         "pandrator.logic.dubbing.transcription.transcribe_source_file_with_metadata",
         fake_transcriber,
@@ -338,7 +342,9 @@ def test_tampering_during_normalization_prevents_publication_and_preserves_sourc
             session.get(Workspace, alpha).state = "archived"
         return subprocess.CompletedProcess(command, 0, "", "")
 
-    monkeypatch.setattr("pandrator.web.workflow_voice.run_media_process", archive_after_processing)
+    monkeypatch.setattr(
+        "pandrator.web.voices.workflow_voice.run_media_process", archive_after_processing
+    )
     with pytest.raises(ValueError, match="workspace"):
         case.handlers.normalize_voice_recording(
             {
@@ -389,7 +395,9 @@ def test_tampering_during_transcription_prevents_artifact_registration(execution
         assert workspace_id == alpha
         return {}
 
-    monkeypatch.setattr("pandrator.web.workflow_voice.hydrate_stt_settings", hydrate_settings)
+    monkeypatch.setattr(
+        "pandrator.web.voices.workflow_voice.hydrate_stt_settings", hydrate_settings
+    )
     monkeypatch.setattr(
         "pandrator.logic.dubbing.transcription.transcribe_source_file_with_metadata",
         archive_after_transcription,
@@ -449,7 +457,7 @@ def test_direct_host_upload_after_archive_does_not_publish_binding(execution_cas
         return "remote-voice-fixture"
 
     monkeypatch.setattr(
-        "pandrator.web.workflow_voice.hydrate_tts_settings",
+        "pandrator.web.voices.workflow_voice.hydrate_tts_settings",
         lambda *_args, **_kwargs: {"service": "fixture"},
     )
     monkeypatch.setattr(

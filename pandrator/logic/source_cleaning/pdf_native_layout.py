@@ -38,9 +38,7 @@ def _extract_native_lines(page: Any) -> list[dict[str, Any]]:
             continue
         for line in block.get("lines", []):
             spans = line.get("spans", [])
-            text = _normalize_space(
-                "".join(str(span.get("text", "")) for span in spans)
-            )
+            text = _normalize_space("".join(str(span.get("text", "")) for span in spans))
             if not text:
                 continue
             char_count = max(1, sum(len(str(span.get("text", ""))) for span in spans))
@@ -57,21 +55,14 @@ def _extract_native_lines(page: Any) -> list[dict[str, Any]]:
                     ),
                     "font_size": round(
                         sum(
-                            float(span.get("size", 0.0))
-                            * len(str(span.get("text", "")))
+                            float(span.get("size", 0.0)) * len(str(span.get("text", "")))
                             for span in spans
                         )
                         / char_count,
                         3,
                     ),
                     "font": ",".join(
-                        sorted(
-                            {
-                                str(span.get("font", ""))
-                                for span in spans
-                                if span.get("font")
-                            }
-                        )
+                        sorted({str(span.get("font", "")) for span in spans if span.get("font")})
                     ),
                     "confidence": None,
                     "source_lines": 1,
@@ -129,9 +120,7 @@ def _native_diagnostics(page: Any, lines: list[dict[str, Any]]) -> dict[str, Any
     one_token_lines = sum(len(line["text"].split()) <= 1 for line in lines)
     image_infos = page.get_image_info()
     # A blank page, a dedication or the title of a part is short, not scanned.
-    auto_ocr = (len(compact) < 40 or alpha_numeric < 20) and _holds_picture(
-        page, image_infos
-    )
+    auto_ocr = (len(compact) < 40 or alpha_numeric < 20) and _holds_picture(page, image_infos)
     reasons: list[str] = []
     if auto_ocr:
         reasons.append("too_little_native_text")
@@ -176,29 +165,21 @@ def _lines_to_blocks(
         if not text:
             continue
         confidences = [
-            float(line["confidence"])
-            for line in group
-            if line.get("confidence") is not None
+            float(line["confidence"]) for line in group if line.get("confidence") is not None
         ]
         blocks.append(
             {
                 "text": text,
                 "bbox": _combined_bbox(group),
                 "font_size": round(
-                    statistics.fmean(
-                        float(line.get("font_size") or 0.0) for line in group
-                    ),
+                    statistics.fmean(float(line.get("font_size") or 0.0) for line in group),
                     3,
                 ),
                 "fonts": sorted(
                     {str(line.get("font") or "") for line in group if line.get("font")}
                 ),
-                "confidence": round(statistics.fmean(confidences), 4)
-                if confidences
-                else None,
-                "source_lines": sum(
-                    max(1, int(line.get("source_lines") or 1)) for line in group
-                ),
+                "confidence": round(statistics.fmean(confidences), 4) if confidences else None,
+                "source_lines": sum(max(1, int(line.get("source_lines") or 1)) for line in group),
                 "reading_order": reading_order,
                 "source_method": source_method,
                 "direction": list(group[0].get("direction") or [1.0, 0.0]),
@@ -235,8 +216,7 @@ def _coalesce_native_line_fragments(
     rebuilt: list[dict[str, Any]] = []
     passthrough = [line for line in lines if line.get("block_index") is None]
     keys = {
-        (int(line["block_index"]), tuple(line.get("direction") or [1.0, 0.0]))
-        for line in native
+        (int(line["block_index"]), tuple(line.get("direction") or [1.0, 0.0])) for line in native
     }
     for block_index, direction in sorted(keys):
         block_lines = [
@@ -251,9 +231,7 @@ def _coalesce_native_line_fragments(
             height = _line_height(line)
             matching_row: list[dict[str, Any]] | None = None
             for row in reversed(rows[-3:]):
-                row_center = statistics.fmean(
-                    _line_vertical_center(item) for item in row
-                )
+                row_center = statistics.fmean(_line_vertical_center(item) for item in row)
                 row_height = statistics.fmean(_line_height(item) for item in row)
                 if abs(center - row_center) <= max(height, row_height) * 0.58:
                     matching_row = row
@@ -283,16 +261,12 @@ def _merge_line_fragments(lines: list[dict[str, Any]]) -> dict[str, Any]:
     char_counts = [max(1, len(str(line.get("text") or ""))) for line in lines]
     total_chars = sum(char_counts)
     confidences = [
-        float(line["confidence"])
-        for line in lines
-        if line.get("confidence") is not None
+        float(line["confidence"]) for line in lines if line.get("confidence") is not None
     ]
     merged = dict(lines[0])
     merged.update(
         {
-            "text": " ".join(
-                _normalize_space(line.get("text") or "") for line in lines
-            ).strip(),
+            "text": " ".join(_normalize_space(line.get("text") or "") for line in lines).strip(),
             "bbox": _combined_bbox(lines),
             "font_size": round(
                 sum(
@@ -312,12 +286,8 @@ def _merge_line_fragments(lines: list[dict[str, Any]]) -> dict[str, Any]:
                     }
                 )
             ),
-            "confidence": round(statistics.fmean(confidences), 4)
-            if confidences
-            else None,
-            "source_lines": sum(
-                max(1, int(line.get("source_lines") or 1)) for line in lines
-            ),
+            "confidence": round(statistics.fmean(confidences), 4) if confidences else None,
+            "source_lines": sum(max(1, int(line.get("source_lines") or 1)) for line in lines),
         }
     )
     return merged
@@ -337,10 +307,7 @@ def _geometry_order(
         lanes, spanning = _partition_column_lines(horizontal, separators, page_width)
         if (
             all(len(lane) >= 4 for lane in lanes)
-            and all(
-                _aligned_column_row_count(left, right) >= 3
-                for left, right in pairwise(lanes)
-            )
+            and all(_aligned_column_row_count(left, right) >= 3 for left, right in pairwise(lanes))
             and len(spanning) <= len(horizontal) * 0.45
         ):
             ordered = _order_column_regions(lanes, spanning, page_width)
@@ -352,9 +319,7 @@ def _geometry_order(
     ), "top_to_bottom"
 
 
-def _column_separators(
-    lines: list[dict[str, Any]], page_width: float
-) -> list[float]:
+def _column_separators(lines: list[dict[str, Any]], page_width: float) -> list[float]:
     """Find persistent vertical gutters without assuming exactly two columns."""
     tolerance = max(1.0, page_width * 0.006)
     crossing_limit = max(2, int(len(lines) * 0.10))
@@ -362,9 +327,7 @@ def _column_separators(
     for step in range(8, 93):
         position = page_width * step / 100.0
         crossing = sum(
-            float(line["bbox"][0]) + tolerance
-            < position
-            < float(line["bbox"][2]) - tolerance
+            float(line["bbox"][0]) + tolerance < position < float(line["bbox"][2]) - tolerance
             for line in lines
         )
         left = sum(float(line["bbox"][2]) <= position + tolerance for line in lines)
@@ -406,9 +369,7 @@ def _partition_column_lines(
         x0 = float(line["bbox"][0])
         x1 = float(line["bbox"][2])
         crossed = [
-            separator
-            for separator in separators
-            if x0 + tolerance < separator < x1 - tolerance
+            separator for separator in separators if x0 + tolerance < separator < x1 - tolerance
         ]
         if crossed:
             spanning.append(line)
@@ -437,16 +398,13 @@ def _order_column_regions(
     if non_anchors:
         lane_centers = [
             statistics.median(
-                (float(line["bbox"][0]) + float(line["bbox"][2])) / 2.0
-                for line in lane
+                (float(line["bbox"][0]) + float(line["bbox"][2])) / 2.0 for line in lane
             )
             for lane in lanes
         ]
         for line in non_anchors:
             center = (float(line["bbox"][0]) + float(line["bbox"][2])) / 2.0
-            nearest = min(
-                range(len(lanes)), key=lambda index: abs(center - lane_centers[index])
-            )
+            nearest = min(range(len(lanes)), key=lambda index: abs(center - lane_centers[index]))
             lanes[nearest].append(line)
 
     remaining = [list(_sort_lines_by_visual_rows(lane)) for lane in lanes]
@@ -463,9 +421,7 @@ def _order_column_regions(
     return ordered
 
 
-def _aligned_column_row_count(
-    left: list[dict[str, Any]], right: list[dict[str, Any]]
-) -> int:
+def _aligned_column_row_count(left: list[dict[str, Any]], right: list[dict[str, Any]]) -> int:
     matches = 0
     unused = set(range(len(right)))
     for left_line in sorted(left, key=_visual_line_sort_key):
@@ -509,9 +465,7 @@ def _sort_lines_by_visual_rows(lines: list[dict[str, Any]]) -> list[dict[str, An
                 row.append(line)
                 continue
         rows.append([line])
-    return [
-        line for row in rows for line in sorted(row, key=lambda item: item["bbox"][0])
-    ]
+    return [line for row in rows for line in sorted(row, key=lambda item: item["bbox"][0])]
 
 
 def _same_paragraph(previous: dict[str, Any], current: dict[str, Any]) -> bool:
@@ -535,9 +489,7 @@ def _same_paragraph(previous: dict[str, Any], current: dict[str, Any]) -> bool:
     previous_font = float(previous.get("font_size") or 0.0)
     current_font = float(current.get("font_size") or 0.0)
     if previous_font and current_font:
-        font_ratio = max(previous_font, current_font) / max(
-            0.1, min(previous_font, current_font)
-        )
+        font_ratio = max(previous_font, current_font) / max(0.1, min(previous_font, current_font))
         if font_ratio >= 1.18 and vertical_gap > height * 0.45:
             return False
     if box[1] < prev_box[1] - height:
@@ -545,9 +497,7 @@ def _same_paragraph(previous: dict[str, Any], current: dict[str, Any]) -> bool:
     return vertical_gap <= height * 1.15 and left_gap <= height * 2.5
 
 
-def _both_numbered_items(
-    previous: dict[str, Any], current: dict[str, Any]
-) -> bool:
+def _both_numbered_items(previous: dict[str, Any], current: dict[str, Any]) -> bool:
     """Whether two lines in a row each begin an item of a numbered list.
 
     The numbers need not follow each other: a list may skip some. A year has
@@ -560,9 +510,7 @@ def _both_numbered_items(
     )
 
 
-def _continues_running_paragraph(
-    previous: dict[str, Any], current: dict[str, Any]
-) -> bool:
+def _continues_running_paragraph(previous: dict[str, Any], current: dict[str, Any]) -> bool:
     """Whether a line pattern belongs inside one running paragraph of a block.
 
     A wrapped year or quantity such as ``1914 nobody remembered`` looks like a
@@ -591,9 +539,7 @@ def _continues_running_paragraph(
 
 
 def _same_visual_row(previous: dict[str, Any], current: dict[str, Any]) -> bool:
-    if not _same_native_block(previous, current) or not _same_line_direction(
-        previous, current
-    ):
+    if not _same_native_block(previous, current) or not _same_line_direction(previous, current):
         return False
     previous_box = previous["bbox"]
     current_box = current["bbox"]
@@ -606,19 +552,14 @@ def _same_visual_row(previous: dict[str, Any], current: dict[str, Any]) -> bool:
     )
     return (
         horizontally_adjacent
-        and abs(previous_center - current_center)
-        <= max(previous_height, current_height) * 0.35
+        and abs(previous_center - current_center) <= max(previous_height, current_height) * 0.35
     )
 
 
 def _same_native_block(previous: dict[str, Any], current: dict[str, Any]) -> bool:
     previous_index = previous.get("block_index")
     current_index = current.get("block_index")
-    return (
-        previous_index is None
-        or current_index is None
-        or previous_index == current_index
-    )
+    return previous_index is None or current_index is None or previous_index == current_index
 
 
 def _same_large_heading_run(previous: dict[str, Any], current: dict[str, Any]) -> bool:
@@ -637,10 +578,7 @@ def _same_large_heading_run(previous: dict[str, Any], current: dict[str, Any]) -
     current_font = float(current.get("font_size") or 0.0)
     if min(previous_font, current_font) < 14.0:
         return False
-    if (
-        max(previous_font, current_font) / max(0.1, min(previous_font, current_font))
-        > 1.18
-    ):
+    if max(previous_font, current_font) / max(0.1, min(previous_font, current_font)) > 1.18:
         return False
     previous_box = previous["bbox"]
     current_box = current["bbox"]
@@ -690,12 +628,8 @@ def _transform_direction(direction: Iterable[float], matrix: Any) -> list[float]
     values = list(direction)
     if len(values) < 2:
         values = [1.0, 0.0]
-    transformed_x = float(matrix.a) * float(values[0]) + float(matrix.c) * float(
-        values[1]
-    )
-    transformed_y = float(matrix.b) * float(values[0]) + float(matrix.d) * float(
-        values[1]
-    )
+    transformed_x = float(matrix.a) * float(values[0]) + float(matrix.c) * float(values[1])
+    transformed_y = float(matrix.b) * float(values[0]) + float(matrix.d) * float(values[1])
     length = max(1e-9, (transformed_x**2 + transformed_y**2) ** 0.5)
     return _round_direction((transformed_x / length, transformed_y / length))
 
@@ -717,10 +651,7 @@ def _is_structural_heading_text(text: str) -> bool:
     normalized = _normalize_space(text)
     if not normalized or len(normalized) > 180 or len(normalized.split()) > 18:
         return False
-    return bool(
-        is_pdf_numbered_heading(normalized)
-        or _is_major_section_heading_text(normalized)
-    )
+    return bool(is_pdf_numbered_heading(normalized) or _is_major_section_heading_text(normalized))
 
 
 def _is_explicit_chapter_heading_text(text: str) -> bool:
@@ -738,11 +669,7 @@ def _is_major_section_heading_text(text: str) -> bool:
     if not match:
         return False
     remainder = normalized[match.end() :].strip()
-    return bool(
-        not remainder
-        or remainder[0] in ".:;,-–—"
-        or normalized.isupper()
-    )
+    return bool(not remainder or remainder[0] in ".:;,-–—" or normalized.isupper())
 
 
 def _join_lines(lines: list[dict[str, Any]]) -> str:
@@ -751,12 +678,7 @@ def _join_lines(lines: list[dict[str, Any]]) -> str:
         current = _normalize_space(line["text"])
         if not current:
             continue
-        if (
-            text
-            and len(text) >= 2
-            and text[-1] in {"-", "\u00ad"}
-            and text[-2].isalpha()
-        ):
+        if text and len(text) >= 2 and text[-1] in {"-", "\u00ad"} and text[-2].isalpha():
             if text.endswith("\u00ad") or current[0].islower():
                 text = text[:-1] + current
                 continue

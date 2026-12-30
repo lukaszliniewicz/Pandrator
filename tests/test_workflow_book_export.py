@@ -10,17 +10,17 @@ from unittest import mock
 from sqlalchemy import event, select
 
 from pandrator.logic.book_timing import AlignedBookText, BookWord, alignment_identity
-from pandrator.web import plan_blocks
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database
-from pandrator.web.export_inputs import ExportInputs
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import Artifact, AudioTake, GenerationRun, GenerationSegment
-from pandrator.web.sessions import SessionService
-from pandrator.web.workflow_book_export import export_book
-from pandrator.web.workflow_output_context import OutputWorkflowContext
-from pandrator.web.workspace import GenerationService
-from pandrator.web.workspace_settings import WorkspaceSettingsService
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import Artifact, AudioTake, GenerationRun, GenerationSegment
+from pandrator.web.exports.export_inputs import ExportInputs
+from pandrator.web.exports.workflow_book_export import export_book
+from pandrator.web.generation.generation_service import GenerationService
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.jobs.workflow_output_context import OutputWorkflowContext
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -183,7 +183,7 @@ class FrozenBookExportTests(unittest.TestCase):
 
     def run_export(self, payload=None, progress=None, **overrides):
         with mock.patch(
-            "pandrator.web.workflow_book_export.align_book_text", side_effect=self.alignment
+            "pandrator.web.exports.workflow_book_export.align_book_text", side_effect=self.alignment
         ) as align:
             result = export_book(
                 self.context,
@@ -251,7 +251,8 @@ class FrozenBookExportTests(unittest.TestCase):
 
     def test_whole_segment_never_aligns_or_builds_model_identity(self):
         with mock.patch(
-            "pandrator.web.workflow_book_export.alignment_identity", wraps=alignment_identity
+            "pandrator.web.exports.workflow_book_export.alignment_identity",
+            wraps=alignment_identity,
         ) as identity:
             result, align = self.run_export(book_cue_mode="segments")
         align.assert_not_called()
@@ -281,7 +282,7 @@ class FrozenBookExportTests(unittest.TestCase):
 
         self.alignment = installing_alignment
         with mock.patch(
-            "pandrator.web.workflow_book_export.alignment_identity", side_effect=identity
+            "pandrator.web.exports.workflow_book_export.alignment_identity", side_effect=identity
         ):
             self.run_export()
             result, align = self.run_export()
@@ -460,33 +461,61 @@ class FrozenBookExportTests(unittest.TestCase):
         artifact = self.take_artifacts[0]
         text = artifact.metadata_json["synthesized_text"]
         parts = []
-        for left, right, start, end in [(0, 4, 0, 22050), (5, len(text), 22050, self.take_frames[0])]:
+        for left, right, start, end in [
+            (0, 4, 0, 22050),
+            (5, len(text), 22050, self.take_frames[0]),
+        ]:
             duration = round((end - start) * 1000 / self.rate)
             part_text = text[left:right]
-            parts.append({"range": [left, right], "start_frame": start, "end_frame": end,
-                          "sample_rate_hz": self.rate, "silence_policy": "assembly-v1",
-                          "silence_before_ms": 100 if start else 0,
-                          "speech_timing": AlignedBookText(part_text,
-                              (BookWord(part_text, 0, duration, 0, len(part_text)),),
-                              "native", {"duration_ms": duration}).as_dict()})
+            parts.append(
+                {
+                    "range": [left, right],
+                    "start_frame": start,
+                    "end_frame": end,
+                    "sample_rate_hz": self.rate,
+                    "silence_policy": "assembly-v1",
+                    "silence_before_ms": 100 if start else 0,
+                    "speech_timing": AlignedBookText(
+                        part_text,
+                        (BookWord(part_text, 0, duration, 0, len(part_text)),),
+                        "native",
+                        {"duration_ms": duration},
+                    ).as_dict(),
+                }
+            )
         with self.database.session() as session:
             row = session.get(Artifact, artifact.id)
             row.metadata_json = {**row.metadata_json, "render_parts": parts}
         metadata = deepcopy(self.audio.metadata_json)
-        metadata["takes"][0].update({"silence_policy": "assembly-v1", "internal_silences": [
-            {"offset_frames": 22050, "sample_rate_hz": self.rate, "duration_ms": 100}]})
+        metadata["takes"][0].update(
+            {
+                "silence_policy": "assembly-v1",
+                "internal_silences": [
+                    {"offset_frames": 22050, "sample_rate_hz": self.rate, "duration_ms": 100}
+                ],
+            }
+        )
         metadata["takes"][0]["end_frame"] += 4410
         metadata["takes"][1]["start_frame"] += 4410
         metadata["takes"][1]["end_frame"] += 4410
         metadata["audio_timeline"]["total_frames"] += 4410
         self.write_wav(self.audio_path, metadata["audio_timeline"]["total_frames"])
-        self.audio = self.artifacts.register(self.audio_path, kind="audio", role="assembled_audio",
-                                             session_id=self.record.id, metadata=metadata)
+        self.audio = self.artifacts.register(
+            self.audio_path,
+            kind="audio",
+            role="assembled_audio",
+            session_id=self.record.id,
+            metadata=metadata,
+        )
         result, align = self.run_export(book_text_mode="spoken", book_style="captions")
         self.assertEqual(1, result["book_timing_diagnostics"]["native"])
         self.assertEqual(1, align.call_count)
         # Cached native timing remains raw; the assembly mapping is applied at export.
-        cached = [row for row in self.inventory("speech_timing") if row.metadata_json["take_id"] == self.manifest[0]["take_id"]]
+        cached = [
+            row
+            for row in self.inventory("speech_timing")
+            if row.metadata_json["take_id"] == self.manifest[0]["take_id"]
+        ]
         _, path = self.artifacts.resolve(cached[0].id)
         self.assertEqual(500, json.loads(path.read_text())["words"][1]["start_ms"])
         again, _ = self.run_export(book_text_mode="spoken", book_style="captions")
@@ -495,35 +524,63 @@ class FrozenBookExportTests(unittest.TestCase):
     def test_fractional_frame_native_export_shifts_once_and_keeps_raw_cache(self):
         from copy import deepcopy
 
-        from pandrator.web.sound_book_timing import rebase_book_words
+        from pandrator.web.sounds.sound_book_timing import rebase_book_words
 
         artifact = self.take_artifacts[0]
         text = artifact.metadata_json["synthesized_text"]
         boundary, pause_ms = 2206, 300
         added_frames = round(pause_ms * self.rate / 1000)
         parts = []
-        for left, right, start, end in [(0, 4, 0, boundary), (5, len(text), boundary, self.take_frames[0])]:
+        for left, right, start, end in [
+            (0, 4, 0, boundary),
+            (5, len(text), boundary, self.take_frames[0]),
+        ]:
             duration = round((end - start) * 1000 / self.rate)
             part_text = text[left:right]
-            parts.append({"range": [left, right], "start_frame": start, "end_frame": end,
-                          "sample_rate_hz": self.rate, "silence_policy": "assembly-v1",
-                          "silence_before_ms": pause_ms if start else 0,
-                          "speech_timing": AlignedBookText(part_text,
-                              (BookWord(part_text, 0, duration, 0, len(part_text)),),
-                              "native", {"duration_ms": duration}).as_dict()})
+            parts.append(
+                {
+                    "range": [left, right],
+                    "start_frame": start,
+                    "end_frame": end,
+                    "sample_rate_hz": self.rate,
+                    "silence_policy": "assembly-v1",
+                    "silence_before_ms": pause_ms if start else 0,
+                    "speech_timing": AlignedBookText(
+                        part_text,
+                        (BookWord(part_text, 0, duration, 0, len(part_text)),),
+                        "native",
+                        {"duration_ms": duration},
+                    ).as_dict(),
+                }
+            )
         with self.database.session() as session:
             row = session.get(Artifact, artifact.id)
             row.metadata_json = {**row.metadata_json, "render_parts": parts}
         metadata = deepcopy(self.audio.metadata_json)
-        metadata["takes"][0].update({"silence_policy": "assembly-v1", "internal_silences": [
-            {"offset_frames": boundary, "sample_rate_hz": self.rate, "duration_ms": pause_ms}]})
+        metadata["takes"][0].update(
+            {
+                "silence_policy": "assembly-v1",
+                "internal_silences": [
+                    {
+                        "offset_frames": boundary,
+                        "sample_rate_hz": self.rate,
+                        "duration_ms": pause_ms,
+                    }
+                ],
+            }
+        )
         metadata["takes"][0]["end_frame"] += added_frames
         metadata["takes"][1]["start_frame"] += added_frames
         metadata["takes"][1]["end_frame"] += added_frames
         metadata["audio_timeline"]["total_frames"] += added_frames
         self.write_wav(self.audio_path, metadata["audio_timeline"]["total_frames"])
-        self.audio = self.artifacts.register(self.audio_path, kind="audio", role="assembled_audio",
-                                             session_id=self.record.id, metadata=metadata)
+        self.audio = self.artifacts.register(
+            self.audio_path,
+            kind="audio",
+            role="assembled_audio",
+            session_id=self.record.id,
+            metadata=metadata,
+        )
         for expected_native, expected_cache_hits in ((1, 0), (0, 2)):
             observed_words = []
 
@@ -532,13 +589,20 @@ class FrozenBookExportTests(unittest.TestCase):
                 _observed_words.append(words)
                 return words
 
-            with mock.patch("pandrator.web.workflow_book_export.rebase_book_words", side_effect=capture_rebase):
+            with mock.patch(
+                "pandrator.web.exports.workflow_book_export.rebase_book_words",
+                side_effect=capture_rebase,
+            ):
                 result, _ = self.run_export(book_text_mode="spoken", book_style="captions")
             self.assertEqual(expected_native, result["book_timing_diagnostics"]["native"])
             self.assertEqual(expected_cache_hits, result["book_timing_diagnostics"]["cache_hits"])
             self.assertEqual(50, observed_words[0][0].end_ms)
             self.assertEqual(350, observed_words[0][1].start_ms)
-            cached = [row for row in self.inventory("speech_timing") if row.metadata_json["take_id"] == self.manifest[0]["take_id"]]
+            cached = [
+                row
+                for row in self.inventory("speech_timing")
+                if row.metadata_json["take_id"] == self.manifest[0]["take_id"]
+            ]
             _, path = self.artifacts.resolve(cached[0].id)
             self.assertEqual(50, json.loads(path.read_text())["words"][1]["start_ms"])
 

@@ -7,9 +7,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from pandrator.web import generation_recast
 from pandrator.web.access.contracts import ProjectNotFound
 from pandrator.web.api import create_app
+from pandrator.web.generation import generation_recast
 
 
 class _LogCollector(logging.Handler):
@@ -56,13 +56,17 @@ class UnexpectedKeyErrorLoggingTests(unittest.TestCase):
         from pandrator.web.access.not_found import NotFound
         from pandrator.web.access.private_transcription_policy import PrivateTranscriptionNotFound
         from pandrator.web.access.session_policy import SessionNotFound
-        from pandrator.web.evidence_access import SubtitleEvidenceNotFound
-        from pandrator.web.knowledge_access import KnowledgeLedgerNotFound
+        from pandrator.web.subtitles.evidence_access import SubtitleEvidenceNotFound
 
         for kind in (
-            ArtifactNotFound, FolderNotFound, JobNotFound, KnowledgeLedgerNotFound,
-            PrivateTranscriptionNotFound, ProjectNotFound, SessionNotFound,
-            SubtitleEvidenceNotFound, WorkspaceNotFound,
+            ArtifactNotFound,
+            FolderNotFound,
+            JobNotFound,
+            PrivateTranscriptionNotFound,
+            ProjectNotFound,
+            SessionNotFound,
+            SubtitleEvidenceNotFound,
+            WorkspaceNotFound,
         ):
             with self.subTest(kind=kind.__name__):
                 self.assertTrue(issubclass(kind, NotFound))
@@ -86,7 +90,8 @@ class UnexpectedKeyErrorLoggingTests(unittest.TestCase):
                     response.get_json()["error"]["message"],
                 )
         faults = [
-            record for record in self.collector.records
+            record
+            for record in self.collector.records
             if "a_key_the_code_forgot" in record.getMessage()
         ]
         self.assertEqual(1, len(faults))
@@ -107,10 +112,9 @@ class UnexpectedKeyErrorLoggingTests(unittest.TestCase):
             )
         self.assertEqual(404, response.status_code)
         self.assertEqual("not_found", response.get_json()["error"]["code"])
-        self.assertFalse([
-            record for record in self.collector.records
-            if record.levelno == logging.ERROR
-        ])
+        self.assertFalse(
+            [record for record in self.collector.records if record.levelno == logging.ERROR]
+        )
 
     def test_a_refusal_on_purpose_is_no_fault_and_hides_none(self):
         def missing(*args, **kwargs):

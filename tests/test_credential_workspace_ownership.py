@@ -16,8 +16,8 @@ from alembic.config import Config
 from sqlalchemy import Table
 from sqlalchemy.exc import SAWarning, SQLAlchemyError
 
-from pandrator.web.database import sqlite_url
-from pandrator.web.models import StoredCredential
+from pandrator.web.db.database import sqlite_url
+from pandrator.web.db.models import StoredCredential
 
 ROOT = Path(__file__).resolve().parents[1]
 MIGRATIONS = ROOT / "pandrator" / "web" / "migrations"

@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
-from pandrator.web.export_video_commands import (
+from pandrator.web.exports.export_video_commands import (
     VideoEncodingOptions,
     render_burned_subtitle_video,
     render_soft_subtitle_video,
@@ -25,21 +25,34 @@ class VideoRenderPolicyTests(unittest.TestCase):
         self.options = VideoEncodingOptions("ffmpeg", "libx264", 19, "fast", "720p", "copy", "256k")
         self.cancel_event = threading.Event()
         self.progress = mock.Mock()
-        self.encoder_ids = self.enterContext(mock.patch(
-            "pandrator.web.capabilities.ffmpeg_video_encoder_ids", return_value={"libx264"}
-        ))
-        self.run = self.enterContext(mock.patch("pandrator.web.export_video_commands.run_cancellable"))
+        self.encoder_ids = self.enterContext(
+            mock.patch(
+                "pandrator.web.providers.capabilities.ffmpeg_video_encoder_ids",
+                return_value={"libx264"},
+            )
+        )
+        self.run = self.enterContext(
+            mock.patch("pandrator.web.exports.export_video_commands.run_cancellable")
+        )
 
     def render(self, mode, *, transcode=False):
         if mode == "soft":
             return render_soft_subtitle_video(
-                Path("source.mkv"), [{"path": "source.srt", "language": "en", "title": "English", "default": True}],
-                Path("output.mp4"), self.options, transcode_video=transcode,
-                progress=self.progress, cancel_event=self.cancel_event,
+                Path("source.mkv"),
+                [{"path": "source.srt", "language": "en", "title": "English", "default": True}],
+                Path("output.mp4"),
+                self.options,
+                transcode_video=transcode,
+                progress=self.progress,
+                cancel_event=self.cancel_event,
             )
         return render_web_video(
-            Path("source.mkv"), Path("output.mp4"), self.options,
-            tail_extension_ms=0, progress=self.progress, cancel_event=self.cancel_event,
+            Path("source.mkv"),
+            Path("output.mp4"),
+            self.options,
+            tail_extension_ms=0,
+            progress=self.progress,
+            cancel_event=self.cancel_event,
         )
 
     @staticmethod
@@ -81,7 +94,9 @@ class VideoRenderPolicyTests(unittest.TestCase):
             with self.subTest(mode=mode):
                 self.run.reset_mock()
                 self.run.side_effect = self.failure()
-                with self.assertRaisesRegex(RuntimeError, "fallback encoder is unavailable: codec is incompatible"):
+                with self.assertRaisesRegex(
+                    RuntimeError, "fallback encoder is unavailable: codec is incompatible"
+                ):
                     self.render(mode)
                 self.run.assert_called_once()
 
@@ -89,11 +104,16 @@ class VideoRenderPolicyTests(unittest.TestCase):
         for mode, label in (("soft", "Selectable-subtitle"), ("web", "Web-compatible video")):
             with self.subTest(mode=mode):
                 self.run.side_effect = [self.failure(), self.failure("noise\nencoder failed\n")]
-                with self.assertRaisesRegex(RuntimeError, f"{label} fallback with libx264 failed: encoder failed"):
+                with self.assertRaisesRegex(
+                    RuntimeError, f"{label} fallback with libx264 failed: encoder failed"
+                ):
                     self.render(mode)
 
     def test_fallback_failure_uses_stdout_or_default_when_stderr_is_empty(self):
-        for stdout, expected in (("noise\nstdout detail", "stdout detail"), (None, "FFmpeg returned a non-zero exit status")):
+        for stdout, expected in (
+            ("noise\nstdout detail", "stdout detail"),
+            (None, "FFmpeg returned a non-zero exit status"),
+        ):
             with self.subTest(stdout=stdout):
                 self.run.side_effect = [self.failure(), self.failure("", stdout)]
                 with self.assertRaisesRegex(RuntimeError, expected):
@@ -109,26 +129,45 @@ class VideoRenderPolicyTests(unittest.TestCase):
         self.encoder_ids.return_value = set()
         with self.assertRaisesRegex(RuntimeError, "does not provide the libx264"):
             render_transcoded_video(
-                Path("source.mp4"), Path("output.mp4"), self.options,
-                progress=self.progress, cancel_event=self.cancel_event,
+                Path("source.mp4"),
+                Path("output.mp4"),
+                self.options,
+                progress=self.progress,
+                cancel_event=self.cancel_event,
             )
         self.run.assert_not_called()
 
     def test_direct_transcode_preserves_error_detail(self):
         self.run.side_effect = self.failure()
-        with self.assertRaisesRegex(RuntimeError, "Video transcoding with libx264 failed: codec is incompatible"):
+        with self.assertRaisesRegex(
+            RuntimeError, "Video transcoding with libx264 failed: codec is incompatible"
+        ):
             render_transcoded_video(
-                Path("source.mp4"), Path("output.mp4"), self.options,
-                progress=self.progress, cancel_event=self.cancel_event,
+                Path("source.mp4"),
+                Path("output.mp4"),
+                self.options,
+                progress=self.progress,
+                cancel_event=self.cancel_event,
             )
 
     def test_burned_subtitles_use_capable_binary_and_preserve_error_detail(self):
         self.run.side_effect = self.failure()
-        with mock.patch("pandrator.logic.ffmpeg_subtitles.resolve_ffmpeg_for_burned_subtitles", return_value="ffmpeg-libass"):
-            with self.assertRaisesRegex(RuntimeError, "Burned-subtitle transcoding with libx264 failed: codec is incompatible"):
+        with mock.patch(
+            "pandrator.logic.ffmpeg_subtitles.resolve_ffmpeg_for_burned_subtitles",
+            return_value="ffmpeg-libass",
+        ):
+            with self.assertRaisesRegex(
+                RuntimeError,
+                "Burned-subtitle transcoding with libx264 failed: codec is incompatible",
+            ):
                 render_burned_subtitle_video(
-                    Path("source.mp4"), Path("source.srt"), Path("output.mp4"), self.options,
-                    language="en", progress=self.progress, cancel_event=self.cancel_event,
+                    Path("source.mp4"),
+                    Path("source.srt"),
+                    Path("output.mp4"),
+                    self.options,
+                    language="en",
+                    progress=self.progress,
+                    cancel_event=self.cancel_event,
                 )
         self.assertEqual("ffmpeg-libass", self.run.call_args.args[0][0])
         self.encoder_ids.assert_called_once_with("ffmpeg-libass")
@@ -146,7 +185,9 @@ class VideoRenderPolicyTests(unittest.TestCase):
 
     def test_cancellation_from_fallback_progress_does_not_start_fallback(self):
         self.run.side_effect = self.failure()
-        self.progress.side_effect = lambda value, _detail: self.cancel_event.set() if value == 0.68 else None
+        self.progress.side_effect = lambda value, _detail: (
+            self.cancel_event.set() if value == 0.68 else None
+        )
         with self.assertRaises(InterruptedError):
             self.render("soft")
         self.run.assert_called_once()
@@ -154,7 +195,10 @@ class VideoRenderPolicyTests(unittest.TestCase):
 
 class VideoProcessCancellationTests(unittest.TestCase):
     def test_running_child_is_stopped_and_reaped_on_cancellation(self):
-        with tempfile.TemporaryDirectory() as directory, ThreadPoolExecutor(max_workers=1) as executor:
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            ThreadPoolExecutor(max_workers=1) as executor,
+        ):
             ready = Path(directory) / "ready"
             finished = Path(directory) / "finished"
             cancel_event = threading.Event()
@@ -169,11 +213,15 @@ class VideoProcessCancellationTests(unittest.TestCase):
                 return process
 
             command = [
-                sys.executable, "-c",
+                sys.executable,
+                "-c",
                 "import pathlib,sys,time; pathlib.Path(sys.argv[1]).touch(); time.sleep(30); pathlib.Path(sys.argv[2]).touch()",
-                str(ready), str(finished),
+                str(ready),
+                str(finished),
             ]
-            with mock.patch("pandrator.logic.cancellable_process.subprocess.Popen", side_effect=start_process):
+            with mock.patch(
+                "pandrator.logic.cancellable_process.subprocess.Popen", side_effect=start_process
+            ):
                 future = executor.submit(run_video_command, command, cancel_event)
                 try:
                     deadline = time.monotonic() + 5

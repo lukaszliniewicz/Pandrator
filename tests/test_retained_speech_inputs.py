@@ -13,10 +13,24 @@ import pytest
 from sqlalchemy import delete, func, select
 
 from pandrator.runtime import DataPaths
-from pandrator.web import speech_inputs
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.cast import speech_inputs
+from pandrator.web.cast.speech_input_contracts import (
+    PreparedSpeechInput,
+    SpeechInputCapture,
+    SpeechInputError,
+    SpeechInputOwner,
+    validate_speech_input_pin,
+)
+from pandrator.web.cast.speech_inputs import (
+    capture_speech_input,
+    cleanup_speech_input,
+    load_speech_input,
+    prepare_speech_input,
+    publish_speech_input,
+)
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     Artifact,
     ArtifactEdge,
     SessionRecord,
@@ -25,21 +39,7 @@ from pandrator.web.models import (
     Workspace,
 )
 from pandrator.web.projects.identity import create_session_project
-from pandrator.web.speech_input_contracts import (
-    PreparedSpeechInput,
-    SpeechInputCapture,
-    SpeechInputError,
-    SpeechInputOwner,
-    validate_speech_input_pin,
-)
-from pandrator.web.speech_inputs import (
-    capture_speech_input,
-    cleanup_speech_input,
-    load_speech_input,
-    prepare_speech_input,
-    publish_speech_input,
-)
-from pandrator.web.voice_library import resolve_audio_cpp_voice_reference
+from pandrator.web.voices.voice_library import resolve_audio_cpp_voice_reference
 from tests.test_speech_input_files import wav_bytes
 from tests.web_test_support import prepare_web_test_data_root
 
@@ -819,7 +819,9 @@ def project_owner(h: Harness) -> tuple[SpeechInputOwner, str]:
         return SpeechInputOwner(h.owner.workspace_id, project.id, record.id), project.id
 
 
-def test_one_check_reads_each_owner_root_once(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_one_check_reads_each_owner_root_once(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
     h = harness
     owner, _project_id = project_owner(h)
     capture = h.capture(owner=owner)

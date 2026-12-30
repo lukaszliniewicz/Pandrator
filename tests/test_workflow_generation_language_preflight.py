@@ -12,10 +12,10 @@ from unittest.mock import patch
 
 from sqlalchemy import func, select
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.models import (
     GenerationPlan,
     GenerationPlanRevision,
     GenerationRun,
@@ -41,9 +41,7 @@ class WorkflowGenerationLanguagePreflightTests(unittest.TestCase):
         )
         self.extension = self.app.extensions["pandrator"]
         self.client = self.app.test_client()
-        authorization = self.client.post(
-            "/api/v1/auth/bootstrap", json={"token": token}
-        ).get_json()
+        authorization = self.client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()
         self.headers = {"X-CSRF-Token": authorization["csrf_token"]}
         self.sequence = 0
 
@@ -66,9 +64,7 @@ class WorkflowGenerationLanguagePreflightTests(unittest.TestCase):
         session_id = created.get_json()["id"]
         source_path = Path(self.temporary.name) / f"prepared-{self.sequence}.json"
         source_path.write_text('[{"text":"Narration."}]\n', encoding="utf-8")
-        artifact = ArtifactService(
-            self.extension["database"], self.paths
-        ).register(
+        artifact = ArtifactService(self.extension["database"], self.paths).register(
             source_path,
             kind="json",
             role="prepared_text",
@@ -78,9 +74,7 @@ class WorkflowGenerationLanguagePreflightTests(unittest.TestCase):
         with self.extension["database"].session() as db_session:
             tts_setting = db_session.get(SessionSetting, (session_id, "tts"))
             if tts_setting is None:
-                tts_setting = SessionSetting(
-                    session_id=session_id, section="tts", revision=1
-                )
+                tts_setting = SessionSetting(session_id=session_id, section="tts", revision=1)
                 db_session.add(tts_setting)
             tts_setting.value_json = {
                 **dict(tts_setting.value_json or {}),
@@ -107,9 +101,7 @@ class WorkflowGenerationLanguagePreflightTests(unittest.TestCase):
         session_id = created.get_json()["id"]
         source_path = Path(self.temporary.name) / f"upload-{self.sequence}.json"
         source_path.write_text('[{"text":"Narration."}]\n', encoding="utf-8")
-        artifact = ArtifactService(
-            self.extension["database"], self.paths
-        ).register(
+        artifact = ArtifactService(self.extension["database"], self.paths).register(
             source_path,
             kind="json",
             role="upload",
@@ -119,9 +111,7 @@ class WorkflowGenerationLanguagePreflightTests(unittest.TestCase):
         with self.extension["database"].session() as db_session:
             tts_setting = db_session.get(SessionSetting, (session_id, "tts"))
             if tts_setting is None:
-                tts_setting = SessionSetting(
-                    session_id=session_id, section="tts", revision=1
-                )
+                tts_setting = SessionSetting(session_id=session_id, section="tts", revision=1)
                 db_session.add(tts_setting)
             tts_setting.value_json = {
                 **dict(tts_setting.value_json or {}),
@@ -137,17 +127,9 @@ class WorkflowGenerationLanguagePreflightTests(unittest.TestCase):
         with self.extension["database"].session() as db_session:
             return (
                 int(db_session.scalar(select(func.count()).select_from(Job)) or 0),
+                int(db_session.scalar(select(func.count()).select_from(GenerationRun)) or 0),
                 int(
-                    db_session.scalar(
-                        select(func.count()).select_from(GenerationRun)
-                    )
-                    or 0
-                ),
-                int(
-                    db_session.scalar(
-                        select(func.count()).select_from(WorkflowExecutionPlan)
-                    )
-                    or 0
+                    db_session.scalar(select(func.count()).select_from(WorkflowExecutionPlan)) or 0
                 ),
             )
 
@@ -163,9 +145,7 @@ class WorkflowGenerationLanguagePreflightTests(unittest.TestCase):
     ) -> str:
         with self.extension["database"].immediate_session() as db_session:
             plan = db_session.scalar(
-                select(GenerationPlan).where(
-                    GenerationPlan.session_id == session_id
-                )
+                select(GenerationPlan).where(GenerationPlan.session_id == session_id)
             )
             if plan is None:
                 plan = GenerationPlan(session_id=session_id)
@@ -198,9 +178,7 @@ class WorkflowGenerationLanguagePreflightTests(unittest.TestCase):
     def _invalid_revision_request(self, case: str) -> tuple[str, str]:
         if case == "missing_input":
             session_id, upload_id = self._session_with_upload_only()
-            revision_id = self._add_plan_revision(
-                session_id, source_artifact_id=upload_id
-            )
+            revision_id = self._add_plan_revision(session_id, source_artifact_id=upload_id)
             return session_id, revision_id
 
         session_id, source_id = self._session_with_narration(language="en")
@@ -276,9 +254,7 @@ class WorkflowGenerationLanguagePreflightTests(unittest.TestCase):
             )
 
         self.assertEqual(409, response.status_code, response.get_json())
-        self.assertIn(
-            "v3_en does not support 'fr'", response.get_json()["error"]["message"]
-        )
+        self.assertIn("v3_en does not support 'fr'", response.get_json()["error"]["message"])
         self.assertEqual(before, self._counts())
 
     def test_workflow_plan_creation_rejects_before_persisting_plan_or_job(self):
@@ -296,9 +272,7 @@ class WorkflowGenerationLanguagePreflightTests(unittest.TestCase):
             )
 
         self.assertEqual(409, response.status_code, response.get_json())
-        self.assertIn(
-            "v3_en does not support 'fr'", response.get_json()["error"]["message"]
-        )
+        self.assertIn("v3_en does not support 'fr'", response.get_json()["error"]["message"])
         self.assertEqual(before, self._counts())
 
     def test_plan_execution_rechecks_stored_payload_before_enqueue(self):
@@ -321,9 +295,7 @@ class WorkflowGenerationLanguagePreflightTests(unittest.TestCase):
             record = db_session.get(WorkflowExecutionPlan, plan_id)
             stored = copy.deepcopy(record.plan_json)
             execution_payload = stored["_execution"]["payload"]
-            self.assertTrue(
-                execution_payload["_tts_language_preflight_input_selected"]
-            )
+            self.assertTrue(execution_payload["_tts_language_preflight_input_selected"])
             execution_payload["settings"].update(language="fr", target_language="fr")
             record.plan_json = stored
         before = self._counts()
@@ -336,9 +308,7 @@ class WorkflowGenerationLanguagePreflightTests(unittest.TestCase):
                 f"/api/v1/workflow-plans/{plan_id}/execute",
                 json={
                     "plan_digest": planned.get_json()["plan_digest"],
-                    "accepted_confirmations": planned.get_json()[
-                        "required_confirmations"
-                    ],
+                    "accepted_confirmations": planned.get_json()["required_confirmations"],
                 },
                 headers={
                     **self.headers,
@@ -347,9 +317,7 @@ class WorkflowGenerationLanguagePreflightTests(unittest.TestCase):
             )
 
         self.assertEqual(409, response.status_code, response.get_json())
-        self.assertIn(
-            "v3_en does not support 'fr'", response.get_json()["error"]["message"]
-        )
+        self.assertIn("v3_en does not support 'fr'", response.get_json()["error"]["message"])
         self.assertEqual(before, self._counts())
 
     def test_supported_base_language_still_queues_direct_generation(self):
@@ -425,7 +393,7 @@ class WorkflowGenerationLanguagePreflightTests(unittest.TestCase):
                     }
                 before = self._counts()
                 with patch(
-                    "pandrator.web.performance_plans.ancestor_adopted_plan",
+                    "pandrator.web.plans.performance_plans.ancestor_adopted_plan",
                     return_value=notice if lineage_plan else None,
                 ) as lineage:
                     response = self._run_with_revision(session_id, revision_id)
@@ -450,11 +418,7 @@ class WorkflowGenerationLanguagePreflightTests(unittest.TestCase):
                     source_artifact_id=source_id if explicit else None,
                     operation_json={"prepared": True} if explicit else {},
                 )
-                settings = (
-                    {"speech_plan_revision_id": revision_id}
-                    if explicit
-                    else {}
-                )
+                settings = {"speech_plan_revision_id": revision_id} if explicit else {}
                 response = self.client.post(
                     f"/api/v1/sessions/{session_id}/stages/generate_audio/run",
                     json=settings,
@@ -492,9 +456,7 @@ class WorkflowGenerationLanguagePreflightTests(unittest.TestCase):
                     )
                     stale_id = ""
                 if case == "foreign":
-                    foreign_session, foreign_source = self._session_with_narration(
-                        language="en"
-                    )
+                    foreign_session, foreign_source = self._session_with_narration(language="en")
                     invalid_id = self._add_plan_revision(
                         foreign_session, source_artifact_id=foreign_source
                     )
@@ -515,15 +477,9 @@ class WorkflowGenerationLanguagePreflightTests(unittest.TestCase):
                 self.assertEqual(201, planned.status_code, planned.get_json())
                 plan_id = planned.get_json()["plan_id"]
                 if case == "source_mismatch":
-                    alternate_path = (
-                        Path(self.temporary.name) / f"alternate-{self.sequence}.json"
-                    )
-                    alternate_path.write_text(
-                        '[{"text":"Other narration."}]\n', encoding="utf-8"
-                    )
-                    alternate = ArtifactService(
-                        self.extension["database"], self.paths
-                    ).register(
+                    alternate_path = Path(self.temporary.name) / f"alternate-{self.sequence}.json"
+                    alternate_path.write_text('[{"text":"Other narration."}]\n', encoding="utf-8")
+                    alternate = ArtifactService(self.extension["database"], self.paths).register(
                         alternate_path,
                         kind="json",
                         role="prepared_text",
@@ -536,13 +492,9 @@ class WorkflowGenerationLanguagePreflightTests(unittest.TestCase):
                     execution_payload = stored["_execution"]["payload"]
                     if case == "conflicting":
                         execution_payload["speech_plan_revision_id"] = active_id
-                        execution_payload["settings"][
-                            "speech_plan_revision_id"
-                        ] = invalid_id
+                        execution_payload["settings"]["speech_plan_revision_id"] = invalid_id
                     else:
-                        execution_payload["settings"][
-                            "speech_plan_revision_id"
-                        ] = invalid_id
+                        execution_payload["settings"]["speech_plan_revision_id"] = invalid_id
                         if case == "source_mismatch":
                             execution_payload["speech_plan_revision_id"] = active_id
                             execution_payload["source_artifact_id"] = alternate.id
@@ -602,9 +554,7 @@ class WorkflowGenerationLanguagePreflightTests(unittest.TestCase):
         def switch_revision_before_final_check():
             with original_immediate_session() as db_session:
                 plan = db_session.scalar(
-                    select(GenerationPlan).where(
-                        GenerationPlan.session_id == session_id
-                    )
+                    select(GenerationPlan).where(GenerationPlan.session_id == session_id)
                 )
                 plan.active_revision_id = new_revision_id
                 db_session.flush()
@@ -627,10 +577,10 @@ class WorkflowGenerationLanguagePreflightTests(unittest.TestCase):
             # The freeze and identity pass run outside the writer, on the
             # revision that is still active then; only the start is fenced.
             patch(
-                "pandrator.web.speech_plan_workspace.freeze_speech_snapshot",
+                "pandrator.web.plans.speech_plan_workspace.freeze_speech_snapshot",
             ) as freeze,
             patch(
-                "pandrator.web.generation_audio_identity.plan_audio_identities",
+                "pandrator.web.plans.generation_audio_identity.plan_audio_identities",
                 return_value={},
             ),
         ):

@@ -18,8 +18,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from pandrator.logic.ffprobe_answer import read_ffprobe_json
-from pandrator.web.export_subtitles import speech_track_language
-from pandrator.web.models import SessionRecord
+from pandrator.web.db.models import SessionRecord
+from pandrator.web.subtitles.export_subtitles import speech_track_language
 
 
 class SpeechTrackLanguageTests(unittest.TestCase):
@@ -61,9 +61,7 @@ class SpeechTrackLanguageTests(unittest.TestCase):
         record = SimpleNamespace(target_language=None, source_language="en")
         self.assertEqual(
             ("de", "output_language"),
-            speech_track_language(
-                record, {"output_language": "auto", "language": "de"}
-            ),
+            speech_track_language(record, {"output_language": "auto", "language": "de"}),
         )
 
     def test_run_language_is_the_last_resort(self):
@@ -90,15 +88,13 @@ class DubbedTrackTaggingTests(unittest.TestCase):
     """One tiny real export per language source, asserting the stream tag."""
 
     def setUp(self):
+        from pandrator.web.accounts.auth import BootstrapTokenStore
         from pandrator.web.api import create_app
-        from pandrator.web.auth import BootstrapTokenStore
 
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         bootstrap = BootstrapTokenStore()
-        self.app = create_app(
-            data_root=self.temp.name, testing=True, bootstrap_tokens=bootstrap
-        )
+        self.app = create_app(data_root=self.temp.name, testing=True, bootstrap_tokens=bootstrap)
         self.addCleanup(self.app.extensions["pandrator"]["database"].dispose)
         self.client = self.app.test_client()
         token = bootstrap.issue()
@@ -121,14 +117,31 @@ class DubbedTrackTaggingTests(unittest.TestCase):
         path = self.services.paths.uploads / f"language-{session_id}.mp4"
         subprocess.run(
             [
-                "ffmpeg", "-v", "error", "-y",
-                "-f", "lavfi", "-i", f"color=black:s=64x64:r=25:d={duration}",
-                "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
-                "-t", str(duration),
-                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+                "ffmpeg",
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                f"color=black:s=64x64:r=25:d={duration}",
+                "-f",
+                "lavfi",
+                "-i",
+                "anullsrc=r=48000:cl=stereo",
+                "-t",
+                str(duration),
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
                 str(path),
             ],
-            check=True, capture_output=True, timeout=120,
+            check=True,
+            capture_output=True,
+            timeout=120,
         )
         artifact = self.services.artifacts.register(
             path, kind="mp4", role="upload", session_id=session_id
@@ -149,9 +162,7 @@ class DubbedTrackTaggingTests(unittest.TestCase):
             output.setframerate(rate)
             output.writeframes(
                 b"".join(
-                    struct.pack(
-                        "<h", int(4000 * math.sin(2 * math.pi * 440 * index / rate))
-                    )
+                    struct.pack("<h", int(4000 * math.sin(2 * math.pi * 440 * index / rate)))
                     for index in range(round(duration * rate))
                 )
             )
@@ -160,7 +171,7 @@ class DubbedTrackTaggingTests(unittest.TestCase):
         )
 
     def _export(self, session_id):
-        from pandrator.web.models import Artifact
+        from pandrator.web.db.models import Artifact
 
         result = self.handlers.export(
             {
@@ -185,10 +196,21 @@ class DubbedTrackTaggingTests(unittest.TestCase):
     def _audio_tags(self, path: Path) -> dict[str, str]:
         probe = subprocess.run(
             [
-                "ffprobe", "-v", "error", "-select_streams", "a:0",
-                "-show_entries", "stream_tags", "-of", "json", str(path),
+                "ffprobe",
+                "-v",
+                "error",
+                "-select_streams",
+                "a:0",
+                "-show_entries",
+                "stream_tags",
+                "-of",
+                "json",
+                str(path),
             ],
-            check=True, capture_output=True, text=True, timeout=60,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=60,
         )
         return read_ffprobe_json(probe.stdout)["streams"][0].get("tags", {})
 

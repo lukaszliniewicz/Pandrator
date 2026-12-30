@@ -11,15 +11,12 @@ from unittest.mock import Mock, patch
 
 from sqlalchemy import event, func, select
 
-from pandrator.web.artifact_selection import ROLE_TO_STAGE, choose_artifact, selected_artifacts
-from pandrator.web.export_inputs import resolve_export_inputs, select_media_export
-from pandrator.web.export_subtitle_selection import (
-    SUBTITLE_TRACK_ROLES,
-    capture_subtitle_track_snapshot,
-    collect_export_roles,
+from pandrator.web.artifacts.artifact_selection import (
+    ROLE_TO_STAGE,
+    choose_artifact,
+    selected_artifacts,
 )
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     Artifact,
     ArtifactEdge,
     AudioTake,
@@ -28,8 +25,15 @@ from pandrator.web.models import (
     GenerationSegment,
     SessionStageSelection,
 )
-from pandrator.web.sessions import SessionService
-from pandrator.web.workflows import WorkflowService
+from pandrator.web.exports.export_inputs import resolve_export_inputs, select_media_export
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.subtitles.export_subtitle_selection import (
+    SUBTITLE_TRACK_ROLES,
+    capture_subtitle_track_snapshot,
+    collect_export_roles,
+)
+from pandrator.web.workflow.workflows import WorkflowService
 from tests import test_generation_display_subtitles as fixtures
 
 
@@ -92,7 +96,8 @@ class ExportSubtitleSelectionTests(unittest.TestCase):
         revision_id = self._revision("Historical reviewed wording")
         run_id = self._run(revision_id)
         self._artifact(
-            "different-master.srt", fixtures.SOURCE_SRT.replace("First cue", "Different master"),
+            "different-master.srt",
+            fixtures.SOURCE_SRT.replace("First cue", "Different master"),
             "correction",
         )
         payload = self._queue(
@@ -105,9 +110,14 @@ class ExportSubtitleSelectionTests(unittest.TestCase):
             self._export(payload)
         self.assertEqual(counts, self._speech_counts())
         with self.database.session() as session:
-            self.assertEqual(0, session.scalar(
-                select(func.count()).select_from(Artifact).where(Artifact.role.startswith("export"))
-            ))
+            self.assertEqual(
+                0,
+                session.scalar(
+                    select(func.count())
+                    .select_from(Artifact)
+                    .where(Artifact.role.startswith("export"))
+                ),
+            )
 
     def test_bounded_fallback_matches_explicit_stale_none_and_current_siblings(self):
         stale = self._artifact("selected-stale.srt", fixtures.SOURCE_SRT, "correction")
@@ -215,7 +225,7 @@ class ExportSubtitleSelectionTests(unittest.TestCase):
         self.assertIsNone(transcription["content_hash"])
         self.assertIsNone(transcription["revision_id"])
         legacy = {key: value for key, value in payload.items() if key != "subtitle_track_snapshot"}
-        inputs = resolve_export_inputs(self.handlers._output_workflow_context(), legacy)
+        inputs = resolve_export_inputs(self.handlers.delivery.context(), legacy)
         self.assertEqual(
             {track["role"]: track["artifact_id"] for track in tracks},
             {
@@ -416,7 +426,7 @@ class ExportSubtitleSelectionTests(unittest.TestCase):
         self.assertNotIn("Historical display", text)
 
     def test_output_context_identifies_the_same_masters_as_submission(self):
-        from pandrator.web.workspace_settings import WorkspaceSettingsService
+        from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
 
         revision_id = self._revision("Current display")
         context = WorkspaceSettingsService(self.database).get(self.record.id, "output")["context"]
@@ -475,7 +485,7 @@ class ExportSubtitleSelectionTests(unittest.TestCase):
                         elif change == "missing":
                             session.delete(artifact)
                 with (
-                    patch.object(self.handlers, "_resolve_input") as read,
+                    patch.object(self.handlers.files, "resolve_input") as read,
                     patch.object(self.artifacts, "register") as publish,
                 ):
                     with self.assertRaisesRegex(ValueError, "subtitle track"):
@@ -510,7 +520,7 @@ class ExportSubtitleSelectionTests(unittest.TestCase):
         for snapshot in malformed:
             with self.subTest(snapshot=snapshot):
                 with (
-                    patch.object(self.handlers, "_resolve_input") as read,
+                    patch.object(self.handlers.files, "resolve_input") as read,
                     patch.object(self.artifacts, "register") as publish,
                 ):
                     with self.assertRaisesRegex(ValueError, "snapshot is malformed"):
@@ -528,7 +538,7 @@ class ExportSubtitleSelectionTests(unittest.TestCase):
         guard = Mock()
         authorize = Mock(side_effect=PermissionError("Revoked exact input"))
         context = replace(
-            self.handlers._output_workflow_context(),
+            self.handlers.delivery.context(),
             _authorization_guard=guard,
             _authorize_input=authorize,
         )

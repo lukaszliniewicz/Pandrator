@@ -5,9 +5,9 @@ import tempfile
 import unittest
 import wave
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.models import Artifact, Voice, VoiceSample
+from pandrator.web.db.models import Artifact, Voice, VoiceSample
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -33,9 +33,9 @@ class VoiceLifecycleIdempotencyTests(unittest.TestCase):
             bootstrap_tokens=bootstrap,
         )
         self.client = self.app.test_client()
-        self.csrf = self.client.post(
-            "/api/v1/auth/bootstrap", json={"token": token}
-        ).get_json()["csrf_token"]
+        self.csrf = self.client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
+            "csrf_token"
+        ]
 
     def tearDown(self):
         self.app.extensions["pandrator"]["database"].dispose()
@@ -91,7 +91,9 @@ class VoiceLifecycleIdempotencyTests(unittest.TestCase):
         with extension["database"].session() as session:
             parent = session.get(Voice, voice["id"])
             assert parent is not None
-            sample = VoiceSample(voice_id=parent.id, artifact_id=artifact.id, workspace_id=parent.workspace_id)
+            sample = VoiceSample(
+                voice_id=parent.id, artifact_id=artifact.id, workspace_id=parent.workspace_id
+            )
             session.add(sample)
             session.flush()
             sample_id = sample.id
@@ -163,15 +165,11 @@ class VoiceLifecycleIdempotencyTests(unittest.TestCase):
             "expected_voice_revision": voice["revision"],
         }
         path = f"/api/v1/voices/{voice['id']}/samples/from-preview"
-        first = self.client.post(
-            path, json=body, headers=self._headers("retired-promote-key")
-        )
+        first = self.client.post(path, json=body, headers=self._headers("retired-promote-key"))
         self.assertEqual(202, first.status_code, first.get_json())
         with extension["database"].session() as session:
             session.get(Artifact, preview.id).state = "deleted"
-        replay = self.client.post(
-            path, json=body, headers=self._headers("retired-promote-key")
-        )
+        replay = self.client.post(path, json=body, headers=self._headers("retired-promote-key"))
         self.assertEqual(202, replay.status_code, replay.get_json())
         self.assertEqual(first.get_json()["id"], replay.get_json()["id"])
         self.assertEqual("true", replay.headers["Idempotency-Replayed"])
@@ -182,30 +180,26 @@ class VoiceLifecycleIdempotencyTests(unittest.TestCase):
         sample_path = extension["paths"].voices / voice["id"] / "sample.wav"
         sample_path.parent.mkdir(parents=True, exist_ok=True)
         sample_path.write_bytes(silent_wav())
-        artifact = extension["artifacts"].register(
-            sample_path, kind="audio", role="voice_sample"
-        )
+        artifact = extension["artifacts"].register(sample_path, kind="audio", role="voice_sample")
         with extension["database"].session() as session:
             parent = session.get(Voice, voice["id"])
             assert parent is not None
-            sample = VoiceSample(voice_id=parent.id, artifact_id=artifact.id, workspace_id=parent.workspace_id)
+            sample = VoiceSample(
+                voice_id=parent.id, artifact_id=artifact.id, workspace_id=parent.workspace_id
+            )
             session.add(sample)
             session.flush()
             sample_id = sample.id
 
         publish_path = f"/api/v1/voices/{voice['id']}/providers/kobold_qwen"
-        publish_headers = self._headers(
-            "publish-key", **{"If-Match": f'"{voice["revision"]}"'}
-        )
+        publish_headers = self._headers("publish-key", **{"If-Match": f'"{voice["revision"]}"'})
         first_publish = self.client.post(publish_path, headers=publish_headers)
         self.assertEqual(202, first_publish.status_code, first_publish.get_json())
         with extension["database"].session() as session:
             session.get(Voice, voice["id"]).revision += 1
         replay_publish = self.client.post(publish_path, headers=publish_headers)
         self.assertEqual(202, replay_publish.status_code, replay_publish.get_json())
-        self.assertEqual(
-            first_publish.get_json()["id"], replay_publish.get_json()["id"]
-        )
+        self.assertEqual(first_publish.get_json()["id"], replay_publish.get_json()["id"])
 
         with extension["database"].session() as session:
             current_revision = session.get(Voice, voice["id"]).revision
@@ -217,21 +211,15 @@ class VoiceLifecycleIdempotencyTests(unittest.TestCase):
         first_transcript = self.client.patch(
             transcript_path,
             json=transcript_body,
-            headers=self._headers(
-                "transcript-key", **{"If-Match": f'"{current_revision}"'}
-            ),
+            headers=self._headers("transcript-key", **{"If-Match": f'"{current_revision}"'}),
         )
         self.assertEqual(200, first_transcript.status_code, first_transcript.get_json())
         replay_transcript = self.client.patch(
             transcript_path,
             json=transcript_body,
-            headers=self._headers(
-                "transcript-key", **{"If-Match": f'"{current_revision}"'}
-            ),
+            headers=self._headers("transcript-key", **{"If-Match": f'"{current_revision}"'}),
         )
-        self.assertEqual(
-            200, replay_transcript.status_code, replay_transcript.get_json()
-        )
+        self.assertEqual(200, replay_transcript.status_code, replay_transcript.get_json())
         self.assertEqual("true", replay_transcript.headers["Idempotency-Replayed"])
         self.assertEqual(first_transcript.get_json(), replay_transcript.get_json())
 
@@ -241,13 +229,13 @@ class VoiceLifecycleIdempotencyTests(unittest.TestCase):
         sample_path = extension["paths"].voices / voice["id"] / "sample.wav"
         sample_path.parent.mkdir(parents=True, exist_ok=True)
         sample_path.write_bytes(silent_wav())
-        artifact = extension["artifacts"].register(
-            sample_path, kind="audio", role="voice_sample"
-        )
+        artifact = extension["artifacts"].register(sample_path, kind="audio", role="voice_sample")
         with extension["database"].session() as session:
             parent = session.get(Voice, voice["id"])
             assert parent is not None
-            sample = VoiceSample(voice_id=parent.id, artifact_id=artifact.id, workspace_id=parent.workspace_id)
+            sample = VoiceSample(
+                voice_id=parent.id, artifact_id=artifact.id, workspace_id=parent.workspace_id
+            )
             session.add(sample)
             session.flush()
             sample_id = sample.id

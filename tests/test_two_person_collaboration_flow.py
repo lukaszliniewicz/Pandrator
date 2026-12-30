@@ -8,8 +8,7 @@ import socket
 from sqlalchemy import func, select
 
 from pandrator.web.accounts.actor_models import JobActorRecord
-from pandrator.web.jobs import Worker
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     ApiIdempotency,
     Artifact,
     Document,
@@ -19,8 +18,9 @@ from pandrator.web.models import (
     SessionRecord,
     TranslationProject,
 )
+from pandrator.web.jobs.jobs import Worker
 from pandrator.web.projects.models import ProjectMembership
-from pandrator.web.subtitle_sources import parse_subtitle_source
+from pandrator.web.subtitles.subtitle_sources import parse_subtitle_source
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_collaboration_authentication import PASSWORD, enable, new_account
 
@@ -43,9 +43,11 @@ def _login(case, login_name):
     assert response.status_code == 200, response.get_json()
     status = client.get("/api/v1/auth/status").get_json()
     assert status["principal"] is not None
-    return client, {"X-CSRF-Token": response.get_json()["csrf_token"]}, status[
-        "principal"
-    ]["user_id"]
+    return (
+        client,
+        {"X-CSRF-Token": response.get_json()["csrf_token"]},
+        status["principal"]["user_id"],
+    )
 
 
 def _headers(csrf_headers, key):
@@ -138,9 +140,7 @@ def _run_export(case, client, csrf_headers, session_id, expected_user_id, key):
     return artifact_id
 
 
-def test_two_people_translate_export_and_continue_after_creator_leaves(
-    case, monkeypatch
-):
+def test_two_people_translate_export_and_continue_after_creator_leaves(case, monkeypatch):
     alice_account = new_account(case, login="alice")
     enable(case, monkeypatch)
 
@@ -215,16 +215,12 @@ def test_two_people_translate_export_and_continue_after_creator_leaves(
         ],
     )
 
-    source_detail = owner_client.get(
-        f"/api/v1/sessions/{source_session_id}"
-    ).get_json()
+    source_detail = owner_client.get(f"/api/v1/sessions/{source_session_id}").get_json()
     create_project_payload = {
         "checkpoint_artifact_id": source_checkpoint_id,
         "expected_revision": source_detail["revision"],
     }
-    create_project_headers = _headers(
-        owner_csrf, "two-person-create-translation-project"
-    )
+    create_project_headers = _headers(owner_csrf, "two-person-create-translation-project")
     project_response = owner_client.post(
         f"/api/v1/sessions/{source_session_id}/translation-project",
         json=create_project_payload,
@@ -237,9 +233,7 @@ def test_two_people_translate_export_and_continue_after_creator_leaves(
         "expected_revision": project["revision"],
         "targets": [{"target_language": "de"}],
     }
-    create_branches_headers = _headers(
-        owner_csrf, "two-person-create-german-branch"
-    )
+    create_branches_headers = _headers(owner_csrf, "two-person-create-german-branch")
     branches_response = owner_client.post(
         f"/api/v1/translation-projects/{project['id']}/branches",
         json=create_branches_payload,
@@ -250,16 +244,12 @@ def test_two_people_translate_export_and_continue_after_creator_leaves(
     assert branch["target_language"] == "de"
     branch_session_id = branch["session_id"]
 
-    branch_session = alice_client.get(
-        f"/api/v1/sessions/{branch_session_id}"
-    ).get_json()
+    branch_session = alice_client.get(f"/api/v1/sessions/{branch_session_id}").get_json()
     assert branch_session["workspace_id"] == team_id
     initial_transcription_revision, _initial_branch_checkpoint_id = _active_transcription(
         case, branch_session_id
     )
-    review_url = (
-        f"/api/v1/sessions/{branch_session_id}/subtitles/transcription/review"
-    )
+    review_url = f"/api/v1/sessions/{branch_session_id}/subtitles/transcription/review"
     review_payload = {
         "expected_revision": initial_transcription_revision,
         "segments": [
@@ -387,9 +377,7 @@ def test_two_people_translate_export_and_continue_after_creator_leaves(
         )
         assert membership_grants == 0
 
-    workspace_detail = owner_client.get(
-        f"/api/v1/workspaces/{team_id}"
-    ).get_json()
+    workspace_detail = owner_client.get(f"/api/v1/workspaces/{team_id}").get_json()
     promoted = owner_client.patch(
         f"/api/v1/workspaces/{team_id}/members/{alice_id}",
         json={"role": "manager", "expected_revision": workspace_detail["revision"]},
@@ -404,13 +392,9 @@ def test_two_people_translate_export_and_continue_after_creator_leaves(
     assert departed.status_code == 200, departed.get_json()
 
     assert owner_client.get(f"/api/v1/sessions/{source_session_id}").status_code == 404
-    assert owner_client.get(
-        f"/api/v1/artifacts/{german_export_id}/content"
-    ).status_code == 404
+    assert owner_client.get(f"/api/v1/artifacts/{german_export_id}/content").status_code == 404
     assert alice_client.get(f"/api/v1/sessions/{branch_session_id}").status_code == 200
-    assert alice_client.get(
-        f"/api/v1/translation-projects/{project['id']}"
-    ).status_code == 200
+    assert alice_client.get(f"/api/v1/translation-projects/{project['id']}").status_code == 200
 
     source_url = f"/api/v1/sessions/{source_session_id}/translation-project"
     branch_url = f"/api/v1/sessions/{branch_session_id}/translation-project"
@@ -421,45 +405,58 @@ def test_two_people_translate_export_and_continue_after_creator_leaves(
         assert owner_client.get(f"{project_url}?view={view}").status_code == 404
 
     current_project = alice_client.get(project_url).get_json()["project"]
-    current_source = alice_client.get(
-        f"/api/v1/sessions/{source_session_id}"
-    ).get_json()
+    current_source = alice_client.get(f"/api/v1/sessions/{source_session_id}").get_json()
     state_before_denied_mutations = _translation_project_state(case, project["id"])
-    assert owner_client.post(
-        source_url,
-        json=create_project_payload,
-        headers=create_project_headers,
-    ).status_code == 404
-    assert owner_client.post(
-        f"{project_url}/branches",
-        json=create_branches_payload,
-        headers=create_branches_headers,
-    ).status_code == 404
-    assert owner_client.patch(
-        project_url,
-        json={
-            "expected_revision": current_project["revision"],
-            "name": "Former owner cannot rename",
-        },
-        headers=_headers(owner_csrf, "two-person-former-owner-rename"),
-    ).status_code == 404
-    assert owner_client.post(
-        f"{project_url}/source",
-        json={
-            "expected_revision": current_project["revision"],
-            "expected_source_revision": current_source["revision"],
-            "checkpoint_artifact_id": source_checkpoint_id,
-        },
-        headers=_headers(owner_csrf, "two-person-former-owner-source"),
-    ).status_code == 404
-    assert owner_client.post(
-        f"{project_url}/branches",
-        json={
-            "expected_revision": current_project["revision"],
-            "targets": [{"target_language": "fr"}],
-        },
-        headers=_headers(owner_csrf, "two-person-former-owner-branch"),
-    ).status_code == 404
+    assert (
+        owner_client.post(
+            source_url,
+            json=create_project_payload,
+            headers=create_project_headers,
+        ).status_code
+        == 404
+    )
+    assert (
+        owner_client.post(
+            f"{project_url}/branches",
+            json=create_branches_payload,
+            headers=create_branches_headers,
+        ).status_code
+        == 404
+    )
+    assert (
+        owner_client.patch(
+            project_url,
+            json={
+                "expected_revision": current_project["revision"],
+                "name": "Former owner cannot rename",
+            },
+            headers=_headers(owner_csrf, "two-person-former-owner-rename"),
+        ).status_code
+        == 404
+    )
+    assert (
+        owner_client.post(
+            f"{project_url}/source",
+            json={
+                "expected_revision": current_project["revision"],
+                "expected_source_revision": current_source["revision"],
+                "checkpoint_artifact_id": source_checkpoint_id,
+            },
+            headers=_headers(owner_csrf, "two-person-former-owner-source"),
+        ).status_code
+        == 404
+    )
+    assert (
+        owner_client.post(
+            f"{project_url}/branches",
+            json={
+                "expected_revision": current_project["revision"],
+                "targets": [{"target_language": "fr"}],
+            },
+            headers=_headers(owner_csrf, "two-person-former-owner-branch"),
+        ).status_code
+        == 404
+    )
     assert _translation_project_state(case, project["id"]) == state_before_denied_mutations
 
     latest_revision, latest_artifact_id = _active_transcription(case, branch_session_id)
@@ -504,6 +501,4 @@ def test_two_people_translate_export_and_continue_after_creator_leaves(
             (6000, 9000, "Wir besprechen jede Übersetzung gemeinsam."),
         ],
     )
-    assert owner_client.get(
-        f"/api/v1/translation-projects/{project['id']}"
-    ).status_code == 404
+    assert owner_client.get(f"/api/v1/translation-projects/{project['id']}").status_code == 404

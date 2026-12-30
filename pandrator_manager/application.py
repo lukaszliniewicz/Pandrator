@@ -60,9 +60,7 @@ def _read_last_library_check(layout: WorkspaceLayout) -> dict | None:
     """The last complete library check, or None when absent or damaged."""
 
     try:
-        payload = json.loads(
-            (layout.state / _LIBRARY_CHECK_FILENAME).read_text(encoding="utf-8")
-        )
+        payload = json.loads((layout.state / _LIBRARY_CHECK_FILENAME).read_text(encoding="utf-8"))
     except (OSError, TypeError, ValueError):
         return None
     return payload if isinstance(payload, dict) else None
@@ -97,9 +95,7 @@ class _LibraryCheckRun:
         return {
             "running": running,
             "started_at": self.started_at.isoformat(),
-            "finished_at": (
-                self.finished_at.isoformat() if self.finished_at else None
-            ),
+            "finished_at": (self.finished_at.isoformat() if self.finished_at else None),
             "pages_total": self.pages_total,
             "steps": self.steps,
             "estimated_percent": estimate,
@@ -186,9 +182,7 @@ class ManagerApplication:
         options = desired.options or {}
         environment: dict[str, str] = {}
         engine = str(options.get("engine") or "").strip()
-        quantization = str(
-            desired.quantization or options.get("quantization") or ""
-        ).strip()
+        quantization = str(desired.quantization or options.get("quantization") or "").strip()
         if engine:
             environment["CRISPASR_DEFAULT_ENGINE"] = engine
         if quantization:
@@ -217,9 +211,7 @@ class ManagerApplication:
             active_operation_id=active[0].id if active else None,
         )
 
-    def doctor(
-        self, *, supervisor=None, stop: threading.Event | None = None
-    ) -> DoctorReport:
+    def doctor(self, *, supervisor=None, stop: threading.Event | None = None) -> DoctorReport:
         """Inspect the workspace, or share an inspection already under way.
 
         The inspection reads the whole application database. A client that
@@ -261,9 +253,7 @@ class ManagerApplication:
                 self._doctor_run = None
             run.done.set()
 
-    def start_library_check(
-        self, *, stop: threading.Event | None = None
-    ) -> dict[str, Any]:
+    def start_library_check(self, *, stop: threading.Event | None = None) -> dict[str, Any]:
         """Start one full SQLite check of the application library, or share it."""
 
         from .doctor import _full_library_check
@@ -295,8 +285,7 @@ class ManagerApplication:
                     self._last_library_check = payload
                     try:
                         atomic_write(
-                            self.context.layout.state
-                            / _LIBRARY_CHECK_FILENAME,
+                            self.context.layout.state / _LIBRARY_CHECK_FILENAME,
                             json.dumps(
                                 payload,
                                 ensure_ascii=False,
@@ -305,9 +294,7 @@ class ManagerApplication:
                             + "\n",
                         )
                     except OSError:
-                        logging.warning(
-                            "Could not save the last full library check result."
-                        )
+                        logging.warning("Could not save the last full library check result.")
                 run.done.set()
 
         threading.Thread(
@@ -360,16 +347,13 @@ class ManagerApplication:
         if not self.lifecycle_lock.acquire(blocking=False):
             raise ManagerError(
                 "maintenance_in_progress",
-                "Manager maintenance is active; retry the legacy import "
-                "after it completes.",
+                "Manager maintenance is active; retry the legacy import after it completes.",
                 {"action": "legacy-import"},
                 409,
             )
         try:
             if self.store.list_operations(active_only=True, limit=1):
-                raise ConflictError(
-                    "Legacy import cannot run while an operation is active."
-                )
+                raise ConflictError("Legacy import cannot run while an operation is active.")
             importer = LegacyImporter(
                 self.context,
                 self.store,
@@ -395,17 +379,11 @@ class ManagerApplication:
                 confirmed=True,
             )
             return {
-                "status": (
-                    "already_imported"
-                    if report.already_imported
-                    else "imported"
-                ),
+                "status": ("already_imported" if report.already_imported else "imported"),
                 "configuration_revision": revision,
                 "conflicts": list(data_reconciliation.get("conflicts") or []),
                 "data_reconciliation": data_reconciliation,
-                "restart_manager_required": bool(
-                    report.positively_identified
-                ),
+                "restart_manager_required": bool(report.positively_identified),
                 "report": report.model_dump(mode="json"),
             }
         finally:
@@ -421,11 +399,7 @@ class ManagerApplication:
             result.append(
                 {
                     "definition": definition.model_dump(mode="json"),
-                    "desired": (
-                        desired.model_dump(mode="json")
-                        if desired is not None
-                        else None
-                    ),
+                    "desired": (desired.model_dump(mode="json") if desired is not None else None),
                     "inspection": inspection.model_dump(mode="json"),
                     "compute_choices": list(
                         compute_choices(
@@ -483,7 +457,9 @@ class ManagerApplication:
             desired=desired,
             expected_revision=revision if expected_revision is None else expected_revision,
             actual_revision=revision,
-            persisted_desired={key: value[0] for key, value in self.store.component_records().items()},
+            persisted_desired={
+                key: value[0] for key, value in self.store.component_records().items()
+            },
             interface_language=interface_language,
         )
         if persist:
@@ -505,20 +481,14 @@ class ManagerApplication:
         *,
         expected_revision: int | None = None,
         offline: bool = False,
-        start_after_activation: bool = True,
         persist: bool = True,
     ) -> OperationPlan:
         revision = self.store.configuration_revision()
         plan = self.release_planner.create_plan(
             manifest,
-            expected_revision=(
-                revision
-                if expected_revision is None
-                else expected_revision
-            ),
+            expected_revision=(revision if expected_revision is None else expected_revision),
             actual_revision=revision,
             offline=offline,
-            start_after_activation=start_after_activation,
         )
         if persist:
             self.store.save_plan(plan)
@@ -565,9 +535,7 @@ class ManagerApplication:
     ) -> OperationPlan:
         revision = self.store.configuration_revision()
         plan = self.lifecycle_planner.create_uninstall_plan(
-            expected_revision=(
-                revision if expected_revision is None else expected_revision
-            ),
+            expected_revision=(revision if expected_revision is None else expected_revision),
             actual_revision=revision,
             purge_data=purge_data,
             export_data=export_data,
@@ -608,14 +576,9 @@ class ManagerApplication:
         tasks = {task.kind: task for task in previous.tasks}
         verify = tasks.get("verify_release")
         if verify is not None:
-            activate = tasks.get("activate_application_release")
             return self.release_plan(
                 verify.inputs["manifest"],
                 offline=bool(verify.inputs.get("offline")),
-                start_after_activation=(
-                    activate is None
-                    or bool(activate.inputs.get("start_after_activation", True))
-                ),
             )
         uninstall = previous.impacts.get("uninstall")
         if isinstance(uninstall, dict):
@@ -640,9 +603,7 @@ class ManagerApplication:
     ) -> tuple[OperationRecord, bool]:
         from .tls import refresh_ca_bundle
 
-        refresh_ca_bundle(
-            self.context.layout.state, environment=self.context.environment
-        )
+        refresh_ca_bundle(self.context.layout.state, environment=self.context.environment)
         plan = self.store.get_plan(plan_id)
         if plan.digest != plan_digest:
             from .errors import ConflictError

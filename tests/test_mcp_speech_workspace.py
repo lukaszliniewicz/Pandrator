@@ -148,12 +148,22 @@ def test_application_voice_builders_keep_reads_passive_and_refresh_fixed():
     assert "body" not in application.calls[-1][1]
     assert "idempotency_key" not in application.calls[-1][1]
     assert "refresh" not in application.calls[0][1]["parameters"]
-
-    with pytest.raises(PandratorMcpError) as error:
-        application.tts_catalog(refresh=True)
-    assert error.value.code == "validation_error"
-    assert "pandrator_refresh_tts_catalog" in str(error.value)
     assert len(application.calls) == 4
+
+
+def test_voice_client_refuses_workspace_id_with_surrounding_spaces():
+    application = RecordingApplication()
+    with pytest.raises(ValueError):
+        application.voice_metadata_request(
+            "update",
+            {
+                "voice_id": "voice-1",
+                "expected_revision": 3,
+                "changes": {"name": "Rowan"},
+                "workspace_id": " workspace-1 ",
+            },
+        )
+    assert application.calls == []
 
 
 def test_catalogue_read_uses_authoritative_workspace_for_managed_voices():
@@ -257,8 +267,8 @@ def test_catalogue_voice_scope_falls_back_to_explicit_roots_or_legacy_no_args():
         def __init__(self):
             self.calls: list[tuple[str, Any]] = []
 
-        def tts_catalog(self, *, refresh: bool = False, service_id: str | None = None):
-            self.calls.append(("tts_catalog", {"refresh": refresh, "service_id": service_id}))
+        def tts_catalog(self, *, service_id: str | None = None):
+            self.calls.append(("tts_catalog", {"service_id": service_id}))
             return {"services": []}
 
         def list_voices(self):
@@ -268,7 +278,7 @@ def test_catalogue_voice_scope_falls_back_to_explicit_roots_or_legacy_no_args():
     legacy = LegacyApplication()
     tts_catalog(_runtime(legacy), TtsCatalogInput())
     assert legacy.calls == [
-        ("tts_catalog", {"refresh": False, "service_id": None}),
+        ("tts_catalog", {"service_id": None}),
         ("list_voices", None),
     ]
 
@@ -333,18 +343,9 @@ def test_explicit_refresh_projects_only_safe_post_response_fields():
     assert "voices_preview" not in result["services"][0]
 
 
-def test_refresh_true_is_rejected_before_resolving_or_calling_application():
-    class UnavailableRuntime:
-        def require_application(self):
-            raise AssertionError("GET refresh rejection must happen before client resolution.")
-
-    with pytest.raises(PandratorMcpError) as error:
-        tts_catalog(cast(McpRuntime, UnavailableRuntime()), TtsCatalogInput(refresh=True))
-    assert error.value.code == "validation_error"
-    assert str(error.value) == (
-        "The TTS catalogue read is passive; use "
-        "pandrator_refresh_tts_catalog to refresh TTS connections."
-    )
+def test_refresh_is_not_an_input_to_the_passive_catalogue():
+    with pytest.raises(ValidationError):
+        TtsCatalogInput(refresh=True)
 
 
 def test_configure_tts_uses_session_catalogue_scope_without_refresh_retry():
@@ -383,7 +384,6 @@ def test_configure_tts_uses_session_catalogue_scope_without_refresh_retry():
                     "model": "missing-model",
                     "session_id": "session-9",
                 },
-                "maximum_body_bytes": 8 * 1024 * 1024,
             },
         ),
         ("/api/v1/voices", {"parameters": {"session_id": "session-9"}}),
@@ -479,7 +479,7 @@ def test_registered_catalogue_tools_publish_bounds_and_reject_before_requests(tm
     assert "workspace_id" in invalid_text
     assert passive_refresh.is_error
     passive_text = " ".join(str(getattr(item, "text", "")) for item in passive_refresh.content)
-    assert "pandrator_refresh_tts_catalog" in passive_text
+    assert "refresh" in passive_text
     assert application.calls == []
 
 

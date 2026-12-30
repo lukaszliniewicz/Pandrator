@@ -114,11 +114,7 @@ class StatusNotifierContractTests(unittest.TestCase):
     def test_dbus_menu_preserves_all_existing_tray_actions(self):
         menu = DBusMenu(self.dispatcher)
         layout = menu._layout(0, -1, [])
-        labels = [
-            child.value[1]["label"].value
-            for child in layout[2]
-            if "label" in child.value[1]
-        ]
+        labels = [child.value[1]["label"].value for child in layout[2] if "label" in child.value[1]]
 
         self.assertEqual(
             [
@@ -174,9 +170,7 @@ class StatusNotifierContractTests(unittest.TestCase):
         self.assertEqual(initial, menu.revision)
 
         changed = EngineMenuSnapshot(available=False, message="Unavailable")
-        self.assertTrue(
-            menu.update_engine_snapshot(changed, emit=False)
-        )
+        self.assertTrue(menu.update_engine_snapshot(changed, emit=False))
         self.assertEqual(initial + 1, menu.revision)
         self.assertEqual(
             "Unavailable",

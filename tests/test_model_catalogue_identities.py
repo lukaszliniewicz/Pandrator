@@ -59,9 +59,7 @@ def test_reviewed_aliases_project_to_one_canonical_row_per_provider():
 
     for (provider_id, canonical_id), aliases in _ALIASES.items():
         matches = [
-            row
-            for row in rows
-            if row["provider_id"] == provider_id and row["id"] == canonical_id
+            row for row in rows if row["provider_id"] == provider_id and row["id"] == canonical_id
         ]
         assert len(matches) == 1
         assert matches[0]["entry_role"] == "model"
@@ -116,15 +114,18 @@ def test_mutating_returned_page_does_not_poison_catalogue_cache():
 
     first_item["request_aliases"].append("poisoned-alias")
     first_item["supported_languages"].append("x-poisoned")
-    next(provider for provider in first_page["providers"] if provider["id"] == "voxcpm")[
-        "name"
-    ] = "Poisoned Provider"
+    next(provider for provider in first_page["providers"] if provider["id"] == "voxcpm")["name"] = (
+        "Poisoned Provider"
+    )
 
     second_page = catalogue_page(provider="voxcpm", query="voxcpm2", limit=100)
     second_item = next(row for row in second_page["items"] if row["id"] == "openbmb/VoxCPM2")
 
     assert second_item["request_aliases"] == ["voxcpm2"]
     assert "x-poisoned" not in second_item["supported_languages"]
-    assert next(
-        provider["name"] for provider in second_page["providers"] if provider["id"] == "voxcpm"
-    ) == provider_name
+    assert (
+        next(
+            provider["name"] for provider in second_page["providers"] if provider["id"] == "voxcpm"
+        )
+        == provider_name
+    )

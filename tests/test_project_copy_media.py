@@ -9,15 +9,15 @@ from dataclasses import replace
 import pytest
 from sqlalchemy import event, select
 
-from pandrator.web import models as m
-from pandrator.web.export_inputs import resolve_export_inputs, select_media_export
-from pandrator.web.media_edit import MediaEditService
-from pandrator.web.model_base import new_id
-from pandrator.web.projects import copy_snapshot as capture_module
+from pandrator.web.db import models as m
+from pandrator.web.db.model_base import new_id
+from pandrator.web.exports.export_inputs import resolve_export_inputs, select_media_export
+from pandrator.web.jobs.workflow_output_context import OutputWorkflowContext
+from pandrator.web.media_edit.media_edit import MediaEditService
+from pandrator.web.project_copy import copy_snapshot as capture_module
+from pandrator.web.project_copy.copy_media import REVISION_FIELDS, remap_revision, revision_hash
+from pandrator.web.project_copy.copy_publication import copy_identity
 from pandrator.web.projects.copy_contracts import COPY_STATE_VERSION, ProjectCopyError
-from pandrator.web.projects.copy_media import REVISION_FIELDS, remap_revision, revision_hash
-from pandrator.web.projects.copy_publication import copy_identity
-from pandrator.web.workflow_output_context import OutputWorkflowContext
 from tests.project_copy_test_support import (
     capture_with_connections,
     snapshot_destination_connections,
@@ -176,9 +176,11 @@ def test_active_edit_copies_independently_and_omits_unpinned_history(publication
         )
         source_revision = session.get(m.MediaEditPlanRevision, source_plan.active_revision_id)
         source_payload = {key: getattr(source_revision, key) for key in REVISION_FIELDS}
-        assert revision_hash(source_payload) == MediaEditService._content_hash(
-            MediaEditService._revision_snapshot(source_revision)
-        ) == source_revision.content_hash
+        assert (
+            revision_hash(source_payload)
+            == MediaEditService._content_hash(MediaEditService._revision_snapshot(source_revision))
+            == source_revision.content_hash
+        )
         original_rows = {
             "plan": (source_plan.id, source_plan.session_id, source_plan.active_revision_id),
             "revision": (
@@ -207,7 +209,10 @@ def test_active_edit_copies_independently_and_omits_unpinned_history(publication
     media_queries = []
 
     def capture_media_sql(_connection, _cursor, statement, parameters, _context, _many):
-        if statement.lstrip().upper().startswith("SELECT") and "media_edit_plan_revisions" in statement:
+        if (
+            statement.lstrip().upper().startswith("SELECT")
+            and "media_edit_plan_revisions" in statement
+        ):
             media_queries.append((statement, parameters))
 
     event.listen(case.database.engine, "before_cursor_execute", capture_media_sql)
@@ -227,9 +232,7 @@ def test_active_edit_copies_independently_and_omits_unpinned_history(publication
     assert copied_source_revision["revision_number"] == 2
     assert copied_source_revision["id"] == original_rows["revision"][0]
     assert copied_source_revision["id"] != unpinned_revision_id
-    assert all(
-        row["id"] != unpinned_revision_id for row in rows["media_edit_plan_revisions"]
-    )
+    assert all(row["id"] != unpinned_revision_id for row in rows["media_edit_plan_revisions"])
     assert copied_source_revision["parent_revision_id"] is None
     assert copied_source_revision["keep_ranges_json"] == [
         {"id": "keep-000001", "start_ms": 0, "end_ms": 4_500, "label": "Reviewed cut"}
@@ -280,9 +283,7 @@ def test_active_edit_copies_independently_and_omits_unpinned_history(publication
         assert copied_revision is not None
         assert revision_hash(
             {key: getattr(copied_revision, key) for key in copied_source_revision}
-        ) == MediaEditService._content_hash(
-            MediaEditService._revision_snapshot(copied_revision)
-        )
+        ) == MediaEditService._content_hash(MediaEditService._revision_snapshot(copied_revision))
 
     revised = _media_service(case).update(
         result.source_session_id,
@@ -316,7 +317,10 @@ def test_active_edit_copies_independently_and_omits_unpinned_history(publication
             source_revision.reviewed,
         ) == original_rows["revision"]
         assert session.get(m.MediaEditPlan, copied_plan_id).active_revision_id != copied_revision_id
-        assert session.get(m.MediaEditPlan, copied_plan_id).active_revision_id != original_rows["plan"][2]
+        assert (
+            session.get(m.MediaEditPlan, copied_plan_id).active_revision_id
+            != original_rows["plan"][2]
+        )
     assert source_bytes == {
         media.id: case.services.paths.managed_path(media.relative_path).read_bytes(),
         captions.id: case.services.paths.managed_path(captions.relative_path).read_bytes(),
@@ -535,13 +539,9 @@ def test_materialized_render_and_branch_checkpoint_keep_paired_media_history(pub
     assert rows["translation_projects"][0]["source_media_edit_revision_id"] == older_revision_id
     assert copied_source_old["content_hash"] == old_revision.content_hash
     assert copied_source_active["content_hash"] == active_revision.content_hash
-    assert any(
-        row["id"] == document_revision.id for row in rows["document_revisions"]
-    )
+    assert any(row["id"] == document_revision.id for row in rows["document_revisions"])
     local_identity_probe = dict(copied_source_active)
-    local_identity_probe["cues_json"] = json.loads(
-        json.dumps(local_identity_probe["cues_json"])
-    )
+    local_identity_probe["cues_json"] = json.loads(json.dumps(local_identity_probe["cues_json"]))
     local_identity_probe["cues_json"][0]["id"] = source_media.id
     local_identity_probe["keep_ranges_json"][0]["id"] = source_media.id
     local_identity_probe["operation_json"] = {
@@ -589,9 +589,7 @@ def test_materialized_render_and_branch_checkpoint_keep_paired_media_history(pub
         case.copy_id, "document_revisions", document_revision.id
     )
     new_plan_id = copy_identity(case.copy_id, "media_edit_plans", media_plan.id)
-    new_branch_plan_id = copy_identity(
-        case.copy_id, "media_edit_plans", branch_media_plan.id
-    )
+    new_branch_plan_id = copy_identity(case.copy_id, "media_edit_plans", branch_media_plan.id)
     new_branch_revision_id = copy_identity(
         case.copy_id, "media_edit_plan_revisions", branch_revision_id
     )
@@ -643,7 +641,9 @@ def test_materialized_render_and_branch_checkpoint_keep_paired_media_history(pub
         )
         assert copied_branch_media.metadata_json["media_edit_revision_id"] == new_branch_revision_id
         assert copied_branch_media.metadata_json["plan_id"] == new_branch_plan_id
-        assert copied_branch_media.metadata_json["content_hash"] == copied_branch_revision.content_hash
+        assert (
+            copied_branch_media.metadata_json["content_hash"] == copied_branch_revision.content_hash
+        )
         assert copied_media.metadata_json["source_artifact_id"] == copy_identity(
             case.copy_id, "artifacts", source_media.id
         )
@@ -665,13 +665,11 @@ def test_materialized_render_and_branch_checkpoint_keep_paired_media_history(pub
         subtitle_artifact = session.get(m.Artifact, new_subtitle_id)
         assert revision_hash(
             {key: getattr(copied_revision, key) for key in REVISION_FIELDS}
-        ) == MediaEditService._content_hash(
-            MediaEditService._revision_snapshot(copied_revision)
-        )
-        from pandrator.web.workflow_inputs import _matches_active_media_edit_revision
+        ) == MediaEditService._content_hash(MediaEditService._revision_snapshot(copied_revision))
+        from pandrator.web.settings.workflow_stages import matches_active_media_edit_revision
 
-        assert _matches_active_media_edit_revision(media_artifact, copied_revision)
-        assert _matches_active_media_edit_revision(subtitle_artifact, copied_revision)
+        assert matches_active_media_edit_revision(media_artifact, copied_revision)
+        assert matches_active_media_edit_revision(subtitle_artifact, copied_revision)
 
     export_inputs = resolve_export_inputs(
         _output_context(case),
@@ -911,9 +909,7 @@ def test_invalid_media_source_state_fails_closed_before_publication(
         assert "must-not-appear-in-errors" not in str(failure.value)
 
 
-@pytest.mark.parametrize(
-    "forged_pair", ["render", "translation", "revision_artifact"]
-)
+@pytest.mark.parametrize("forged_pair", ["render", "translation", "revision_artifact"])
 def test_forged_frozen_media_bindings_reject_before_first_insert(publication_case, forged_pair):
     case = publication_case
     media, captions, _media_bytes, _caption_bytes = _register_edit_inputs(case)

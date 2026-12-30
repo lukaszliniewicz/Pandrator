@@ -67,7 +67,8 @@ def _refused(status: int, code: str, message: str, details: Any = None) -> Pandr
 
 def test_every_refusal_of_the_server_arrives_or_is_opaque_on_purpose() -> None:
     refusals = [
-        entry for entry in _server_refusals()
+        entry
+        for entry in _server_refusals()
         if (entry[1] < 500 or entry[1] == 503) and entry[1] != 401
     ]
     assert len(refusals) > 150
@@ -134,12 +135,18 @@ def _envelope(status: int, code: str, message: str, details: Any = None):
 
 
 def test_a_service_that_did_not_start_says_why_and_what_was_left_stopped() -> None:
-    client = _client(transport.FakeSession([_envelope(
-        409,
-        "runtime_action_failed",
-        "XTTS exited with code 1 while starting.",
-        {"service_id": "xtts", "left_stopped": ["rvc"]},
-    )]))
+    client = _client(
+        transport.FakeSession(
+            [
+                _envelope(
+                    409,
+                    "runtime_action_failed",
+                    "XTTS exited with code 1 while starting.",
+                    {"service_id": "xtts", "left_stopped": ["rvc"]},
+                )
+            ]
+        )
+    )
     with pytest.raises(PandratorMcpError) as caught:
         client.manager_runtime(
             action="start", service_ids=("xtts",), idempotency_key="start:xtts:0001"
@@ -205,7 +212,10 @@ def test_an_upload_is_refused_like_any_other_write(status: int, code: str, expec
     client = _client(Upload([_envelope(status, code, "Check the format and try again.")]))
     with pytest.raises(PandratorMcpError) as caught:
         client._request_binary_json(
-            "/api/v1/audio-imports/one", method="PUT", body=b"x", content_type="audio/wav",
+            "/api/v1/audio-imports/one",
+            method="PUT",
+            body=b"x",
+            content_type="audio/wav",
             extra_headers={"Idempotency-Key": "audio:import:0001"},
         )
     assert caught.value.code == expected

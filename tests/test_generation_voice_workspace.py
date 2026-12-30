@@ -14,7 +14,6 @@ from pydub import AudioSegment
 
 from pandrator.logic import tts_handler
 from pandrator.runtime import DataPaths
-from pandrator.web import generation_audio_identity, plan_blocks
 from pandrator.web.accounts.execution_actor import (
     HostActor,
     UserActor,
@@ -22,21 +21,12 @@ from pandrator.web.accounts.execution_actor import (
 )
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.accounts.models import Workspace
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database
-from pandrator.web.generation_audio_identity import (
-    IDENTITY_KEY,
-    AudioIdentityContext,
-    _material_settings,
-    identity_for_storage,
-    identity_matches,
-    stored_take_reuse_reason,
-)
-from pandrator.web.generation_cast_runtime import resolve_binding
-from pandrator.web.generation_controls import get_generation_controls, save_generation_controls
-from pandrator.web.generation_recast import _effective
-from pandrator.web.generation_start_preparation import snapshot_guard
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.cast import plan_blocks
+from pandrator.web.cast.generation_cast_runtime import resolve_binding
+from pandrator.web.cast.generation_controls import get_generation_controls, save_generation_controls
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     Artifact,
     GenerationPlan,
     GenerationPlanRevision,
@@ -45,9 +35,20 @@ from pandrator.web.models import (
     Voice,
     VoiceSample,
 )
-from pandrator.web.sessions import SessionService
-from pandrator.web.settings_policy import stable_hash
-from pandrator.web.workflow_handlers import WorkflowHandlers
+from pandrator.web.generation.generation_recast import _effective
+from pandrator.web.generation.generation_start_preparation import snapshot_guard
+from pandrator.web.plans import generation_audio_identity
+from pandrator.web.plans.generation_audio_identity import (
+    IDENTITY_KEY,
+    AudioIdentityContext,
+    _material_settings,
+    identity_for_storage,
+    identity_matches,
+    stored_take_reuse_reason,
+)
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.settings.settings_policy import stable_hash
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -241,7 +242,7 @@ def test_snapshot_guard_excludes_foreign_inventory_and_rejects_wrong_revision(ca
 def test_audio_cpp_callback_scopes_identical_aliases_and_byte_cache(case, selected):
     settings = {"service": "audio_cpp", "voice": selected}
     for index in (0, 1, 2):
-        result = case.handlers.prepare_audio_cpp_voice_reference(
+        result = case.handlers.voice_references.prepare_audio_cpp(
             settings, workspace_id=case.owners[index]
         )
         assert result["audio_cpp_voice_ref_hash"] == case.artifacts[index].content_hash
@@ -251,20 +252,22 @@ def test_audio_cpp_callback_scopes_identical_aliases_and_byte_cache(case, select
             == (case.paths.voices / f"sample-{index}.wav").read_bytes()
         )
     assert (
-        case.handlers.prepare_audio_cpp_voice_reference(settings)["audio_cpp_reference_text"]
+        case.handlers.voice_references.prepare_audio_cpp(settings)["audio_cpp_reference_text"]
         == "Owner 2"
     )
     with case.database.session() as session:
         session.get(Workspace, case.owners[0]).state = "archived"
     with pytest.raises(ValueError, match="inactive"):
-        case.handlers.prepare_audio_cpp_voice_reference(settings, workspace_id=case.owners[0])
+        case.handlers.voice_references.prepare_audio_cpp(settings, workspace_id=case.owners[0])
 
 
 def _qwen_settings(voice="shared"):
     return {"service": "Qwen3 TTS", "model": "Voice Cloning", "speaker": voice}
 
 
-def test_a_missing_qwen_voice_is_named_and_a_present_one_remembered_per_workspace(case, monkeypatch):
+def test_a_missing_qwen_voice_is_named_and_a_present_one_remembered_per_workspace(
+    case, monkeypatch
+):
     catalogue = Mock(return_value=[])
     monkeypatch.setattr(tts_handler, "get_kobold_qwen_voice_catalog", catalogue)
     publish = Mock()
@@ -272,13 +275,15 @@ def test_a_missing_qwen_voice_is_named_and_a_present_one_remembered_per_workspac
     verified = set()
 
     def check(**kwargs):
-        case.handlers._ensure_qwen_cloned_voice(
+        case.handlers.voice_references.require_qwen_voice(
             _qwen_settings(), base_url="fake://qwen", verified=verified, **kwargs
         )
 
     owners = ({"workspace_id": case.owners[0]}, {"workspace_id": case.owners[1]}, {})
     for owner in owners:
-        with pytest.raises(ValueError, match="no longer has the Qwen voice 'shared'.*Voice Library"):
+        with pytest.raises(
+            ValueError, match="no longer has the Qwen voice 'shared'.*Voice Library"
+        ):
             check(**owner)
     # A job uses a voice; sending its sample again is for a person to start.
     publish.assert_not_called()
@@ -309,7 +314,7 @@ def test_qwen_remote_and_cache_cannot_authorize_known_foreign_alias(case, monkey
         {"foreign-only", json.dumps([case.owners[0], "foreign-only"], separators=(",", ":"))},
     ):
         with pytest.raises(ValueError, match="unavailable in this workspace"):
-            case.handlers._ensure_qwen_cloned_voice(
+            case.handlers.voice_references.require_qwen_voice(
                 _qwen_settings("foreign-only"),
                 base_url="fake://qwen",
                 verified=verified,
@@ -319,7 +324,7 @@ def test_qwen_remote_and_cache_cannot_authorize_known_foreign_alias(case, monkey
     publish.assert_not_called()
     # An untracked externally configured voice retains its existing catalogue behavior.
     catalogue.return_value = [{"id": "external", "type": "cloned"}]
-    case.handlers._ensure_qwen_cloned_voice(
+    case.handlers.voice_references.require_qwen_voice(
         _qwen_settings("external"),
         base_url="fake://qwen",
         verified=set(),
@@ -346,7 +351,7 @@ def test_a_guest_reads_the_same_of_every_qwen_voice_that_is_not_there(case, monk
     # In the library, in that of another workspace, and in none.
     for name in ("shared", "foreign-only", "nobody"):
         with execution_actor_scope(guest), pytest.raises(ValueError) as refused:
-            case.handlers._ensure_qwen_cloned_voice(
+            case.handlers.voice_references.require_qwen_voice(
                 _qwen_settings(name),
                 base_url="fake://qwen",
                 verified=set(),
@@ -359,15 +364,15 @@ def test_a_guest_reads_the_same_of_every_qwen_voice_that_is_not_there(case, monk
 
 @execution_actor_scope(HostActor("pandrator-cli"))
 def test_preview_forwards_owner_and_publishes_owned_artifact(case, monkeypatch):
-    import pandrator.web.workflow_handlers as module
+    from pandrator.web.generation import voice_previews
 
     monkeypatch.setattr(
-        module, "hydrate_tts_settings", lambda _db, _paths, settings, **_kwargs: settings
+        voice_previews, "hydrate_tts_settings", lambda _db, _paths, settings, **_kwargs: settings
     )
     prepare = Mock(side_effect=lambda settings, **_kwargs: settings)
     ensure = Mock()
-    monkeypatch.setattr(case.handlers, "prepare_audio_cpp_voice_reference", prepare)
-    monkeypatch.setattr(case.handlers, "_ensure_qwen_cloned_voice", ensure)
+    monkeypatch.setattr(case.handlers.voice_references, "prepare_audio_cpp", prepare)
+    monkeypatch.setattr(case.handlers.voice_references, "require_qwen_voice", ensure)
     monkeypatch.setattr(
         case.handlers.tts_providers, "synthesize", Mock(return_value=AudioSegment.silent(40))
     )
@@ -411,8 +416,8 @@ def test_preview_forwards_owner_and_publishes_owned_artifact(case, monkeypatch):
 @pytest.mark.parametrize("batch_size", [1, 2])
 @execution_actor_scope(HostActor("pandrator-cli"))
 def test_generation_callbacks_receive_persisted_owner(case, monkeypatch, batch_size):
-    from pandrator.web import speech_plan_workspace
-    from pandrator.web.workflow_generation_execution import run_generation
+    from pandrator.web.generation.workflow_generation_execution import run_generation
+    from pandrator.web.plans import speech_plan_workspace
 
     class ReachedScopedCallback(Exception):
         pass
@@ -454,9 +459,9 @@ def test_generation_callbacks_receive_persisted_owner(case, monkeypatch, batch_s
 
 @execution_actor_scope(HostActor("pandrator-cli"))
 def test_invalid_roots_fail_before_identity_cache_and_generation_hydration(case, monkeypatch):
-    from pandrator.web import speech_plan_workspace
     from pandrator.web.access.contracts import AccessDenied
-    from pandrator.web.workflow_generation_execution import run_generation
+    from pandrator.web.generation.workflow_generation_execution import run_generation
+    from pandrator.web.plans import speech_plan_workspace
 
     class ReachedHydration(Exception):
         pass
@@ -514,8 +519,11 @@ def test_invalid_roots_fail_before_identity_cache_and_generation_hydration(case,
 
 
 def test_freeze_and_render_preview_pass_the_persisted_session_owner(case, monkeypatch):
-    from pandrator.web import generation_voice_references
-    from pandrator.web.generation_cast_runtime import freeze_cast_snapshot, preview_render_parts
+    from pandrator.web.cast import generation_voice_references
+    from pandrator.web.cast.generation_cast_runtime import (
+        freeze_cast_snapshot,
+        preview_render_parts,
+    )
 
     original_index = generation_voice_references.voice_reference_index
     index = Mock(wraps=original_index)
@@ -558,10 +566,12 @@ def test_audio_cpp_identity_resolves_own_sample_for_identical_alias(case):
 
 
 @pytest.mark.parametrize("service", ["audio_cpp", "silero"])
-def test_a_reader_without_the_library_does_not_see_recordings_as_changed(case, monkeypatch, service):
+def test_a_reader_without_the_library_does_not_see_recordings_as_changed(
+    case, monkeypatch, service
+):
     """A guest with a project link learns nothing of the library, not even that a voice changed."""
-    from pandrator.web import generation_voice_references as references
     from pandrator.web.access.contracts import WorkspaceNotFound
+    from pandrator.web.cast import generation_voice_references as references
 
     def identity(index=0, voice="Shared"):
         with case.database.session() as session:
@@ -570,7 +580,11 @@ def test_a_reader_without_the_library_does_not_see_recordings_as_changed(case, m
 
     def verdict(stored, expected):
         return stored_take_reuse_reason(
-            "completed", "completed", "current", {IDENTITY_KEY: identity_for_storage(stored)}, expected
+            "completed",
+            "completed",
+            "current",
+            {IDENTITY_KEY: identity_for_storage(stored)},
+            expected,
         )
 
     owner = identity()

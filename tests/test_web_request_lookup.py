@@ -11,9 +11,9 @@ import pytest
 import requests
 from sqlalchemy import select
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.models import ApiIdempotency, utcnow
+from pandrator.web.db.models import ApiIdempotency, utcnow
 from pandrator_mcp.clients.application import ApplicationClient
 from pandrator_mcp.credentials import CredentialResolver
 from pandrator_mcp.errors import PandratorMcpError
@@ -47,7 +47,9 @@ def _create(client, headers, key: str = KEY):
 
 def _record(services, key: str = KEY) -> str:
     with services.database.snapshot_session() as session:
-        return session.scalar(select(ApiIdempotency.id).where(ApiIdempotency.idempotency_key == key))
+        return session.scalar(
+            select(ApiIdempotency.id).where(ApiIdempotency.idempotency_key == key)
+        )
 
 
 def _change(services, **values: Any) -> None:
@@ -214,7 +216,9 @@ def test_a_session_whose_creation_answer_was_lost_is_returned_to_the_assistant(w
 
     assert result["name"] == "Lost answer"
     assert session.writes == 2
-    assert [row.id for row in services.sessions.list() if row.name == "Lost answer"] == [result["id"]]
+    assert [row.id for row in services.sessions.list() if row.name == "Lost answer"] == [
+        result["id"]
+    ]
 
 
 def test_a_key_used_again_with_other_arguments_never_gives_the_other_answer(web):

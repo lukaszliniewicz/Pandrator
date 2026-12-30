@@ -138,10 +138,7 @@ class FallbackManagerGateway:
     ) -> T:
         try:
             result = function(self.primary)
-            if (
-                isinstance(result, dict)
-                and result.get("available") is False
-            ):
+            if isinstance(result, dict) and result.get("available") is False:
                 return function(self.recovery)
             return result
         except PandratorMcpError as error:
@@ -169,32 +166,22 @@ class FallbackManagerGateway:
         return self._call(lambda gateway: gateway.releases())
 
     def operation(self, operation_id: str) -> dict[str, Any]:
-        return self._call(
-            lambda gateway: gateway.operation(operation_id)
-        )
+        return self._call(lambda gateway: gateway.operation(operation_id))
 
     def operation_tasks(
         self,
         operation_id: str,
     ) -> dict[str, Any]:
-        return self._call(
-            lambda gateway: gateway.operation_tasks(operation_id)
-        )
+        return self._call(lambda gateway: gateway.operation_tasks(operation_id))
 
     def create_plan(self, **kwargs) -> dict[str, Any]:
-        return self._call(
-            lambda gateway: gateway.create_plan(**kwargs)
-        )
+        return self._call(lambda gateway: gateway.create_plan(**kwargs))
 
     def execute_plan(self, **kwargs) -> dict[str, Any]:
-        return self._call(
-            lambda gateway: gateway.execute_plan(**kwargs)
-        )
+        return self._call(lambda gateway: gateway.execute_plan(**kwargs))
 
     def control_runtime(self, **kwargs) -> dict[str, Any]:
-        return self._call(
-            lambda gateway: gateway.control_runtime(**kwargs)
-        )
+        return self._call(lambda gateway: gateway.control_runtime(**kwargs))
 
     def cancel_operation(
         self,

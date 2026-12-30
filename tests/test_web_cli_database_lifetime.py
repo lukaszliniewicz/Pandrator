@@ -23,14 +23,14 @@ from sqlalchemy.pool import Pool
 from pandrator.runtime import DataPaths
 from pandrator.web import cli
 from pandrator.web.accounts.execution_actor import HostActor, execution_actor_scope
-from pandrator.web.database import BACKGROUND_AUTOCHECKPOINT_PAGES, Database
-from pandrator.web.models import (
+from pandrator.web.db.database import BACKGROUND_AUTOCHECKPOINT_PAGES, Database
+from pandrator.web.db.models import (
     ApiToken,
     Job,
     JobEvent,
     SessionRecord,
 )
-from pandrator.web.process_guard import worker_is_alive, worker_liveness_dir
+from pandrator.web.jobs.process_guard import worker_is_alive, worker_liveness_dir
 from tests.web_test_support import prepare_web_test_data_root
 
 COMMANDS = {
@@ -294,9 +294,7 @@ def test_worker_leaves_wal_checkpoints_to_a_background_thread(tmp_path: Path) ->
 
     def observing_run_once(worker):
         # A one-shot worker proves its life while it runs, as the loop does.
-        observed["alive"] = worker_is_alive(
-            worker_liveness_dir(paths.database), worker.worker_id
-        )
+        observed["alive"] = worker_is_alive(worker_liveness_dir(paths.database), worker.worker_id)
         return native_run_once(worker)
 
     with (
@@ -335,8 +333,6 @@ def test_a_one_shot_worker_that_could_not_poll_reports_an_error(tmp_path: Path) 
         assert args.handler(args) == 1
     assert "nothing was claimed" in stderr.getvalue()
     assert checkpoint_threads() == []
-
-
 
 
 def test_mkdir_failure_retires_pool_without_undoing_committed_session(owner: HeldDatabase) -> None:

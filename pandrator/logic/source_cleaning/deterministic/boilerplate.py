@@ -77,18 +77,43 @@ IMPRINT_LINE_RE = re.compile(
 )
 
 FRONT_FILE_TOKENS = {
-    "cover", "cvi", "cvr", "title", "tp", "copyright", "cop", "cpy",
-    "colophon", "col", "fm", "halftitle",
+    "cover",
+    "cvi",
+    "cvr",
+    "title",
+    "tp",
+    "copyright",
+    "cop",
+    "cpy",
+    "colophon",
+    "col",
+    "fm",
+    "halftitle",
 }
 FRONT_FILE_SUBSTRINGS = ("cover", "title", "copyright", "colophon", "halftitle")
 END_FILE_TOKENS = {
-    "index", "biblio", "bibliography", "bib", "about", "ads", "adc", "adv",
-    "advertisement", "colophon", "col", "copyright", "cop", "copy", "ata", "bm",
+    "index",
+    "biblio",
+    "bibliography",
+    "bib",
+    "about",
+    "ads",
+    "adc",
+    "adv",
+    "advertisement",
+    "colophon",
+    "col",
+    "copyright",
+    "cop",
+    "copy",
+    "ata",
+    "bm",
 }
 END_FILE_SUBSTRINGS = ("index", "biblio", "advertis", "colophon", "copyright", "backmatter")
 
 # From this many words of narrative on, a document is kept whatever its name.
 NARRATIVE_MIN_WORDS = 40
+
 
 def _file_name_matches(href: str, tokens: set[str], substrings: tuple[str, ...]) -> bool:
     name_lower = os.path.basename(href).lower()
@@ -174,11 +199,7 @@ def is_front_boilerplate(
         return False
     if is_front_legal_document(blocks) and not _holds_most_of_book(blocks, book_words):
         return True
-    return (
-        size < 3500
-        and is_front_file_name(href)
-        and not _holds_book_text(blocks, book_words)
-    )
+    return size < 3500 and is_front_file_name(href) and not _holds_book_text(blocks, book_words)
 
 
 def _is_legal_block(text: str) -> bool:
@@ -200,7 +221,7 @@ def _hints_at_imprint(text: str) -> bool:
     """
     match = IMPRINT_LINE_RE.search(text)
     return match is not None and (
-        text[:match.start()].strip().lower() in {"", "a"} or not ends_sentence(text)
+        text[: match.start()].strip().lower() in {"", "a"} or not ends_sentence(text)
     )
 
 
@@ -222,12 +243,16 @@ def imprint_indexes(blocks: list[dict]) -> set[int]:
         if not text:
             continue
         heading = str(block.get("tag") or "").lower() in HEADING_TAGS
-        if not heading and not is_protected_prose(text) and (
-            _is_legal_block(text)
-            or (
-                not in_story
-                and _hints_at_imprint(text)
-                and not (chapter_opened and ends_sentence(text))
+        if (
+            not heading
+            and not is_protected_prose(text)
+            and (
+                _is_legal_block(text)
+                or (
+                    not in_story
+                    and _hints_at_imprint(text)
+                    and not (chapter_opened and ends_sentence(text))
+                )
             )
         ):
             selected.update([*(between or []), idx])
@@ -235,9 +260,7 @@ def imprint_indexes(blocks: list[dict]) -> set[int]:
         elif heading or ends_sentence(text) or reads_as_prose(text):
             between = None
             chapter_opened |= heading and bool(selected)
-            in_story |= (
-                chapter_opened and is_protected_prose(text) and not is_imprint_prose(text)
-            )
+            in_story |= chapter_opened and is_protected_prose(text) and not is_imprint_prose(text)
         elif between is not None:
             between.append(idx)
     return selected
@@ -255,9 +278,7 @@ def is_front_legal_document(blocks: list[dict] | None) -> bool:
     if not blocks:
         return False
     text_blocks = [
-        str(block.get("text", "")).strip()
-        for block in blocks
-        if str(block.get("text", "")).strip()
+        str(block.get("text", "")).strip() for block in blocks if str(block.get("text", "")).strip()
     ]
     if len(text_blocks) > 100 or sum(word_count(text) for text in text_blocks) > 3_000:
         return False
@@ -355,8 +376,7 @@ def is_titlepage_metadata_text(text: str, metadata: dict) -> bool:
         return False
     compact_lowered = re.sub(r"[^a-z0-9]", "", lowered)
     if compact_lowered and compact_lowered in {
-        re.sub(r"[^a-z0-9]", "", value)
-        for value in normalized_metadata_values(metadata)
+        re.sub(r"[^a-z0-9]", "", value) for value in normalized_metadata_values(metadata)
     }:
         return True
     for value in normalized_metadata_values(metadata):

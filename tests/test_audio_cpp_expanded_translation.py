@@ -67,8 +67,7 @@ def test_firered_selects_design_or_reference_template_without_editing():
     assert cloned["reference_text"] == "Reference."
     assert "instructions" not in cloned
     assert any(
-        item["status"] == "unsupported"
-        for item in compile_performance("Hello.", cloning).report
+        item["status"] == "unsupported" for item in compile_performance("Hello.", cloning).report
     )
 
 
@@ -90,17 +89,16 @@ def test_unknown_model_does_not_silently_gain_cloning():
     with pytest.raises(ValueError, match="no verified speech request contract"):
         payload(
             "Hello.",
-            settings("mystery-model", audio_cpp_voice_ref={"type": "base64", "data": "data:audio/wav;base64,UklGRg=="}),
+            settings(
+                "mystery-model",
+                audio_cpp_voice_ref={"type": "base64", "data": "data:audio/wav;base64,UklGRg=="},
+            ),
             {},
         )
     result = payload(
         "Hello.",
         settings("local-preset", voice="M2"),
-        {
-            "model_catalog": [
-                {"id": "local-preset", "family": "supertonic", "task": "tts"}
-            ]
-        },
+        {"model_catalog": [{"id": "local-preset", "family": "supertonic", "task": "tts"}]},
     )
     assert result["voice"] == "M2"
 
@@ -152,8 +150,7 @@ def test_catalogue_covers_inventory_without_claiming_editing_or_installation():
     licensed = catalogue_page(commercial_use="permitted", limit=100)
     assert licensed["items"]
     assert all(
-        item["license"]["commercial_use"].startswith("permitted")
-        for item in licensed["items"]
+        item["license"]["commercial_use"].startswith("permitted") for item in licensed["items"]
     )
     assert all(item["family"] != "breeze_tts" for item in licensed["items"])
 
@@ -165,9 +162,7 @@ def test_package_language_and_control_filters():
     for item in results["items"]:
         with pytest.raises(ValueError, match="does not support language 'en'"):
             payload("Hello.", settings(item["id"], language="en"), {})
-    assert (
-        catalogue_page(capability="vocal_events", recommended_only=True)["total"] >= 3
-    )
+    assert catalogue_page(capability="vocal_events", recommended_only=True)["total"] >= 3
 
 
 def test_neutts_emotion_and_supertonic_native_rate_options():
@@ -186,14 +181,14 @@ def test_neutts_emotion_and_supertonic_native_rate_options():
         "Hello.",
         settings(
             model,
-            audio_cpp_model_settings={
-                model: {"speaking_rate": 1.2, "num_inference_steps": 8}
-            },
+            audio_cpp_model_settings={model: {"speaking_rate": 1.2, "num_inference_steps": 8}},
         ),
         {},
     )
     assert result["options"] == {
-        "speaking_rate": 1.2, "num_inference_steps": 8, "text_chunk_size": len("Hello.")
+        "speaking_rate": 1.2,
+        "num_inference_steps": 8,
+        "text_chunk_size": len("Hello."),
     }
 
 
@@ -223,6 +218,7 @@ def test_turbo_token_limit_uses_native_field():
 
 def test_editing_variants_remain_catalogue_only():
     from pandrator_manager.components.audiocpp import MODEL_PACKAGES
+
     for model in ("dots_tts_edit_bf16", "dots_tts_edit_q8_0"):
         assert model not in MODEL_PACKAGES
         item = package_metadata(model)
@@ -237,7 +233,13 @@ def test_moss_design_maps_instruction_language_and_full_width_seed():
     model = "moss_voicegen_bf16_codec_f16_decode"
     # 4294967295 is refused: audio.cpp reads its signed spelling as -1, which
     # means a random seed. The bit-preserving conversion still covers the rest.
-    result = payload("Hello.", settings(model, language="en", generation_prompt="Warm baritone", audio_cpp_seed=4294967294), {})
+    result = payload(
+        "Hello.",
+        settings(
+            model, language="en", generation_prompt="Warm baritone", audio_cpp_seed=4294967294
+        ),
+        {},
+    )
     assert result["options"]["instruct"] == "Warm baritone"
     assert "instructions" not in result
     assert result["options"]["language"] == "English"

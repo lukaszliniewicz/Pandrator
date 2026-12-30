@@ -232,9 +232,7 @@ def _request_json(
     try:
         return json.loads(body)
     except (UnicodeError, ValueError) as error:
-        raise AudioCppExecutionError(
-            "Local audio.cpp returned invalid model data."
-        ) from error
+        raise AudioCppExecutionError("Local audio.cpp returned invalid model data.") from error
 
 
 def _model_rows(payload: object) -> list[dict]:
@@ -243,8 +241,7 @@ def _model_rows(payload: object) -> list[dict]:
             raise ValueError("Invalid response")
         rows = payload["data"]
         if not isinstance(rows, list) or any(
-            not isinstance(row, dict) or not isinstance(row.get("loaded"), bool)
-            for row in rows
+            not isinstance(row, dict) or not isinstance(row.get("loaded"), bool) for row in rows
         ):
             raise ValueError("Invalid model rows")
         return rows
@@ -295,12 +292,8 @@ def unload_loaded_models(
     loaded_ids = [row.get("id") for row in rows if row["loaded"]]
     if not loaded_ids:
         return
-    if any(
-        not isinstance(model_id, str) or not model_id.strip() for model_id in loaded_ids
-    ):
-        raise AudioCppExecutionError(
-            "Local audio.cpp returned invalid loaded model IDs."
-        )
+    if any(not isinstance(model_id, str) or not model_id.strip() for model_id in loaded_ids):
+        raise AudioCppExecutionError("Local audio.cpp returned invalid loaded model IDs.")
     unload = ask("/v1/tasks/unload_models", payload={"model_ids": loaded_ids})
     if not isinstance(unload, dict) or any(
         not isinstance(unload.get(key), list)
@@ -348,9 +341,7 @@ def local_tts_audio_cpp_guard(
     """Serialize local TTS with native audio.cpp work."""
     try:
         parsed = urlsplit(base_url)
-        local = parsed.scheme in {"http", "https"} and is_local_host(
-            parsed.hostname or ""
-        )
+        local = parsed.scheme in {"http", "https"} and is_local_host(parsed.hostname or "")
     except ValueError:
         local = False
     if local:

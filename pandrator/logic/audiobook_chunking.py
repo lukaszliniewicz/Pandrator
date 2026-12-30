@@ -60,9 +60,7 @@ def _manual_length(value: object) -> int:
         raise ValueError("max_sentence_length must be a positive integer.")
     length = int(value)
     if not 1 <= length <= MAX_MANUAL_LENGTH:
-        raise ValueError(
-            f"max_sentence_length must be between 1 and {MAX_MANUAL_LENGTH}."
-        )
+        raise ValueError(f"max_sentence_length must be between 1 and {MAX_MANUAL_LENGTH}.")
     return length
 
 
@@ -82,10 +80,7 @@ def validate_audiobook_chunking_settings(settings: Mapping[str, Any]) -> None:
 
 def _normalised_service(settings: Mapping[str, Any]) -> str:
     value = str(
-        settings.get("service")
-        or settings.get("tts_service")
-        or settings.get("provider")
-        or ""
+        settings.get("service") or settings.get("tts_service") or settings.get("provider") or ""
     )
     return value.strip().casefold().replace("-", "_").replace(" ", "_")
 
@@ -107,9 +102,7 @@ def _selected_adapter(settings: Mapping[str, Any]) -> str:
                 continue
             record_id = str(record.get("id") or record.get("name") or "").strip()
             if record_id.casefold() == selected_endpoint.casefold():
-                return str(record.get("adapter") or "").strip().casefold().replace(
-                    "-", "_"
-                )
+                return str(record.get("adapter") or "").strip().casefold().replace("-", "_")
     return ""
 
 
@@ -191,7 +184,12 @@ def _provider_profile(
         "fish_audio",
         "fish_audio_s2",
     }:
-        return "fish_audio_s2", 300, None, "Fish application policy; inline cues also consume runtime chunk space"
+        return (
+            "fish_audio_s2",
+            300,
+            None,
+            "Fish application policy; inline cues also consume runtime chunk space",
+        )
     if is_audio_cpp and family == "supertonic":
         language = str(settings.get("language") or "").lower()
         limit = 120 if language.startswith(("ja", "ko")) else 300
@@ -214,7 +212,12 @@ def _provider_profile(
     }:
         return "gemini", 4000, None, "Gemini application policy"
     if model in {"eleven_v4", "eleven_v4_turbo"}:
-        return "elevenlabs_v4", 1500, 2000, "Eleven v4 dialogue policy; compiled inline tags must also fit the request limit"
+        return (
+            "elevenlabs_v4",
+            1500,
+            2000,
+            "Eleven v4 dialogue policy; compiled inline tags must also fit the request limit",
+        )
     if adapter in {"azure_speech", "native_azure_speech", "nativeazurespeech"} or service in {
         "azure",
         "azure_speech",
@@ -223,12 +226,16 @@ def _provider_profile(
         "nativeazurespeech",
     }:
         return "azure_speech", 4000, None, "native Azure Speech application policy"
-    if service in {
-        "qwen3_tts",
-        "kobold_qwen",
-        "qwen",
-        "qwen3",
-    } or "qwen" in model:
+    if (
+        service
+        in {
+            "qwen3_tts",
+            "kobold_qwen",
+            "qwen",
+            "qwen3",
+        }
+        or "qwen" in model
+    ):
         return "qwen3_tts", 350, None, "Qwen application policy"
     if service in {"xtts", "xtts_v2", "xtts2", "pandrator_xtts2_api"} or "xtts" in model:
         reserved = xtts_reserved_limit(language)
@@ -262,7 +269,10 @@ def audiobook_chunk_budget(
     )
     if cjk_mini:
         policy_limit = 1000
-    if _normalised_service(tts) in {"audio_cpp", "audio.cpp", "audiocpp"} or _selected_adapter(tts) == "audio_cpp":
+    if (
+        _normalised_service(tts) in {"audio_cpp", "audio.cpp", "audiocpp"}
+        or _selected_adapter(tts) == "audio_cpp"
+    ):
         family, selected_model = _audio_cpp_family_and_model(tts)
         if family:
             policy_limit, policy_reason = narration_character_policy(family, language)
@@ -301,7 +311,10 @@ def audiobook_chunk_budget(
     reason = policy_reason
     if profile in {"qwen3_tts", "breeze_tts", "fish_drama3"}:
         family, model = _audio_cpp_family_and_model(tts)
-        if _normalised_service(tts) in {"audio_cpp", "audio.cpp", "audiocpp"} or _selected_adapter(tts) == "audio_cpp":
+        if (
+            _normalised_service(tts) in {"audio_cpp", "audio.cpp", "audiocpp"}
+            or _selected_adapter(tts) == "audio_cpp"
+        ):
             configured_tokens, source = _audio_cpp_max_tokens(tts, family, model)
             default_tokens = {
                 "qwen3_tts": QWEN_DEFAULT_MAX_TOKENS,
@@ -310,9 +323,7 @@ def audiobook_chunk_budget(
             }[profile]
             effective_tokens = configured_tokens or default_tokens
             if effective_tokens < default_tokens:
-                target = math.floor(
-                    target * effective_tokens / default_tokens
-                )
+                target = math.floor(target * effective_tokens / default_tokens)
                 reason += f"; scaled to {effective_tokens} configured max_tokens"
             elif configured_tokens is None:
                 reason += f"; app policy assumes {default_tokens} max_tokens when unconfigured"

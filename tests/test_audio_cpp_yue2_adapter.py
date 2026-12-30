@@ -50,7 +50,9 @@ def test_identity_and_source_are_pinned_exactly():
     )
 
 
-def test_download_verifies_then_reuses_without_network(tmp_path, monkeypatch, host_model_acquisition):
+def test_download_verifies_then_reuses_without_network(
+    tmp_path, monkeypatch, host_model_acquisition
+):
     payload = b"verified adapter"
     _use_test_payload(monkeypatch, payload)
     settings = {"audio_cpp_cache_dir": str(tmp_path / "cache")}
@@ -63,9 +65,12 @@ def test_download_verifies_then_reuses_without_network(tmp_path, monkeypatch, ho
     path = adapter.ensure_adapter(settings, opener=opener)
     assert path == adapter.cache_path(settings).resolve()
     assert path.read_bytes() == payload
-    assert adapter.ensure_adapter(
-        settings, opener=lambda *_args, **_kwargs: pytest.fail("cache reuse called network")
-    ) == path
+    assert (
+        adapter.ensure_adapter(
+            settings, opener=lambda *_args, **_kwargs: pytest.fail("cache reuse called network")
+        )
+        == path
+    )
     assert requested == [
         (
             "https://huggingface.co/Mothersuperior/YuE2-instrumental-cot-full-loras"
@@ -90,9 +95,12 @@ def test_same_size_wrong_digest_leaves_no_installed_or_partial_file(
     assert not destination.exists()
     assert not list(destination.parent.glob(".yue2_instrumental_ar_v3abc_bf16-download-*"))
     _use_test_payload(monkeypatch, payload)
-    assert adapter.ensure_adapter(
-        settings, opener=lambda *_args, **_kwargs: FakeResponse(payload)
-    ).read_bytes() == payload
+    assert (
+        adapter.ensure_adapter(
+            settings, opener=lambda *_args, **_kwargs: FakeResponse(payload)
+        ).read_bytes()
+        == payload
+    )
 
 
 def test_cancellation_before_network_does_not_create_cache(tmp_path):

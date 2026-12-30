@@ -5,7 +5,7 @@ from __future__ import annotations
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from ..models import SessionRecord
+from ..db.models import SessionRecord
 from ..projects.models import Project
 from .contracts import AccessContext
 from .session_policy import (
@@ -44,7 +44,9 @@ def list_session_records(
         visible_ids = visible_session_ids_statement(session, context)
         statement = select(SessionRecord).where(SessionRecord.id.in_(visible_ids))
         if workspace_id is not None:
-            statement = statement.join(Project, Project.id == SessionRecord.project_id).where(Project.workspace_id == workspace_id)
+            statement = statement.join(Project, Project.id == SessionRecord.project_id).where(
+                Project.workspace_id == workspace_id
+            )
         if not include_trashed:
             statement = statement.where(SessionRecord.trashed_at.is_(None))
         if term:
@@ -104,11 +106,7 @@ def find_session_by_name(
             .order_by(SessionRecord.updated_at.desc(), SessionRecord.id.asc())
         ).all()
     return next(
-        (
-            record
-            for record in records
-            if str(record.name or "").strip().casefold() == normalized
-        ),
+        (record for record in records if str(record.name or "").strip().casefold() == normalized),
         None,
     )
 

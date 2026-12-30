@@ -364,7 +364,7 @@ def assert_success(
     assert re.fullmatch(r"00-[a-f0-9]{32}-[a-f0-9]{16}-01", traceparent)
     assert traceparent.split("-")[1] == observed["trace_id"]
     captured = capsys.readouterr()
-    assert captured.out == "" and captured.err == SENTINEL + "\n"
+    assert captured.out == SENTINEL + "\n" and captured.err == ""
 
 
 @pytest.mark.parametrize("protocol", PROTOCOLS)

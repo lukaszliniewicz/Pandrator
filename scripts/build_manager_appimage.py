@@ -71,8 +71,7 @@ def qualify_linux_build_host(*, allow_newer: bool = False) -> None:
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            "Build a wheel-fed, Qt-free Pandrator Manager AppImage and run its "
-            "frozen self-check."
+            "Build a wheel-fed, Qt-free Pandrator Manager AppImage and run its frozen self-check."
         )
     )
     source = parser.add_mutually_exclusive_group()
@@ -118,9 +117,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def _within(root: Path, candidate: Path) -> bool:
     try:
-        return candidate.resolve(strict=False).is_relative_to(
-            root.resolve(strict=False)
-        )
+        return candidate.resolve(strict=False).is_relative_to(root.resolve(strict=False))
     except OSError:
         return False
 
@@ -179,14 +176,8 @@ def stage_appdir(
 ) -> None:
     _reset_appdir(repo_root, appdir)
     bootstrap = bootstrap.resolve(strict=True)
-    if (
-        not bootstrap.is_file()
-        or bootstrap.is_symlink()
-        or not os.access(bootstrap, os.X_OK)
-    ):
-        raise RuntimeError(
-            f"Manager bootstrap is not a regular executable: {bootstrap}"
-        )
+    if not bootstrap.is_file() or bootstrap.is_symlink() or not os.access(bootstrap, os.X_OK):
+        raise RuntimeError(f"Manager bootstrap is not a regular executable: {bootstrap}")
 
     executable = appdir / "usr" / "bin" / "pandrator-manager-launcher"
     executable.parent.mkdir(parents=True)
@@ -305,9 +296,7 @@ def smoke_test_appimage(appimage: Path, repo_root: Path) -> dict[str, Any]:
     try:
         report = json.loads(result.stdout)
     except json.JSONDecodeError as error:
-        raise RuntimeError(
-            "Manager AppImage self-check returned invalid JSON."
-        ) from error
+        raise RuntimeError("Manager AppImage self-check returned invalid JSON.") from error
     if (
         not report.get("ok")
         or not report.get("frozen")
@@ -331,9 +320,7 @@ def main(argv: list[str] | None = None) -> int:
         raise RuntimeError("The manager AppImage must be built on Linux.")
     args = parse_args(argv)
     qualify_linux_build_host(allow_newer=args.allow_newer_glibc)
-    if args.bootstrap is not None and (
-        args.wheel is not None or args.wheel_dir is not None
-    ):
+    if args.bootstrap is not None and (args.wheel is not None or args.wheel_dir is not None):
         raise ValueError("--bootstrap cannot be combined with --wheel or --wheel-dir.")
 
     repo_root = Path(__file__).resolve().parents[1]

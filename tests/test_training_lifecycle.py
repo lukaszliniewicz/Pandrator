@@ -6,10 +6,10 @@ import io
 import tempfile
 import unittest
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.jobs import JobQueue, Worker
-from pandrator.web.models import Artifact, Job, TrainingRun
+from pandrator.web.db.models import Artifact, Job, TrainingRun
+from pandrator.web.jobs.jobs import JobQueue, Worker
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -28,9 +28,7 @@ class TrainingRemovalTests(unittest.TestCase):
         self.database = self.app.extensions["pandrator"]["database"]
         self.queue = JobQueue(self.database)
         self.client = self.app.test_client()
-        bootstrap_response = self.client.post(
-            "/api/v1/auth/bootstrap", json={"token": token}
-        )
+        bootstrap_response = self.client.post("/api/v1/auth/bootstrap", json={"token": token})
         self.assertEqual(200, bootstrap_response.status_code)
         self.csrf = bootstrap_response.get_json()["csrf_token"]
         upload = self.client.post(
@@ -77,9 +75,7 @@ class TrainingRemovalTests(unittest.TestCase):
         self.assertEqual("training.xtts", shown.get_json()["kind"])
         listed = self.client.get("/api/v1/jobs")
         self.assertEqual(200, listed.status_code, listed.get_json())
-        self.assertIn(
-            job_id, [item["id"] for item in listed.get_json()["items"]]
-        )
+        self.assertIn(job_id, [item["id"] for item in listed.get_json()["items"]])
         self.database.dispose()
         reopened = create_app(
             data_root=self.temporary.name,

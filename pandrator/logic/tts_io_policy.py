@@ -23,13 +23,20 @@ _policy: ContextVar[TtsIoPolicy | None] = ContextVar("tts_io_policy", default=No
 
 @contextmanager
 def tts_io_scope(
-    before_io: Callable[[], None], *, allow_environment_credentials: bool = True,
+    before_io: Callable[[], None],
+    *,
+    allow_environment_credentials: bool = True,
     allow_host_adc: bool = True,
     redact_diagnostic: Callable[[object], str] | None = None,
 ) -> Iterator[None]:
-    token = _policy.set(TtsIoPolicy(
-        before_io, allow_environment_credentials, allow_host_adc, redact_diagnostic,
-    ))
+    token = _policy.set(
+        TtsIoPolicy(
+            before_io,
+            allow_environment_credentials,
+            allow_host_adc,
+            redact_diagnostic,
+        )
+    )
     try:
         yield
     finally:

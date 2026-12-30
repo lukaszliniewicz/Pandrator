@@ -128,8 +128,7 @@ def test_v4_http_context_limit_note_is_only_recorded_when_trimmed():
         "next_text": "a" * 100,
     }
     assert any(
-        item["message"]
-        == "Eleven v4 text context is limited to 100 characters before and after."
+        item["message"] == "Eleven v4 text context is limited to 100 characters before and after."
         for item in compiled.report
     )
 
@@ -142,8 +141,7 @@ def test_v4_http_context_limit_note_is_only_recorded_when_trimmed():
         ),
     )
     assert not any(
-        item["message"]
-        == "Eleven v4 text context is limited to 100 characters before and after."
+        item["message"] == "Eleven v4 text context is limited to 100 characters before and after."
         for item in untrimmed.report
     )
 
@@ -155,16 +153,23 @@ def test_v4_capabilities_and_inline_delivery_tags_match_v3_contract():
     assert http["instructions"] == turbo["instructions"] == "inline"
     assert http["semantic_context"] == "field"
     assert turbo["semantic_context"] == "none"
-    assert "Eleven v4 uses inline delivery tags; scope and timing remain model-interpreted." in http["notes"]
-    assert "The dialogue route supports stability, similarity, and up to 100 characters of unspoken text context on either side." in http["notes"]
-    assert "The realtime route supports stability; hidden before/after text context is not documented." in turbo["notes"]
+    assert (
+        "Eleven v4 uses inline delivery tags; scope and timing remain model-interpreted."
+        in http["notes"]
+    )
+    assert (
+        "The dialogue route supports stability, similarity, and up to 100 characters of unspoken text context on either side."
+        in http["notes"]
+    )
+    assert (
+        "The realtime route supports stability; hidden before/after text context is not documented."
+        in turbo["notes"]
+    )
 
     performance = {
         "decision": "steer",
         "delivery": {"instruction": "Measured narration"},
-        "spans": [
-            {"anchor": {"quote": "world"}, "delivery": {"emphasis": "strong"}}
-        ],
+        "spans": [{"anchor": {"quote": "world"}, "delivery": {"emphasis": "strong"}}],
         "events": [{"kind": "laugh", "position": "after", "anchor": {"quote": "Hello"}}],
     }
     for model in (ELEVENLABS_V4_HTTP_MODEL, ELEVENLABS_V4_TURBO_MODEL):
@@ -194,13 +199,17 @@ def test_turbo_context_is_dropped_with_existing_unsupported_report():
         _settings(
             ELEVENLABS_V4_TURBO_MODEL,
             tts_context_mode="both",
-            _semantic_context={"before": "private preceding context", "after": "private following context"},
+            _semantic_context={
+                "before": "private preceding context",
+                "after": "private following context",
+            },
         ),
     )
     assert compiled.input == "spoken"
     assert compiled.request_options == {}
     unsupported = [
-        item for item in compiled.report
+        item
+        for item in compiled.report
         if item["control"] == "semantic_context" and item["status"] == "unsupported"
     ]
     assert unsupported
@@ -214,9 +223,7 @@ def test_v4_model_settings_are_route_specific_and_keep_legacy_validator_shape():
         {"stability": 0.2, "similarity_boost": 0.7}, model_id="eleven_v4"
     ) == {"stability": 0.2, "similarity_boost": 0.7}
     with pytest.raises(ValueError, match="similarity_boost"):
-        _validated_elevenlabs_voice_settings(
-            {"similarity_boost": 0.7}, model_id="eleven_v4_turbo"
-        )
+        _validated_elevenlabs_voice_settings({"similarity_boost": 0.7}, model_id="eleven_v4_turbo")
     for value in (
         {"stability": True},
         {"stability": float("nan")},
@@ -404,7 +411,10 @@ def test_turbo_receive_timeout_is_sanitized_and_does_not_retry(monkeypatch):
         [b"binary frame"],
         [_frame(audio="***", is_final=True)],
         [_frame(is_final=True)],
-        [_frame(audio=base64.b64encode(b"partial").decode()), RuntimeError("secret-key: source text")],
+        [
+            _frame(audio=base64.b64encode(b"partial").decode()),
+            RuntimeError("secret-key: source text"),
+        ],
     ],
 )
 def test_turbo_rejects_malformed_or_incomplete_responses_without_leaking_data(
@@ -436,9 +446,8 @@ def test_turbo_rejects_malformed_or_incomplete_responses_without_leaking_data(
 
 
 def test_turbo_rejects_oversize_output_and_bad_base_urls(monkeypatch: pytest.MonkeyPatch):
-    connection = FakeConnection(
-        [_frame(audio=base64.b64encode(b"12345").decode(), is_final=True)]
-    )
+    connection = FakeConnection([_frame(audio=base64.b64encode(b"12345").decode(), is_final=True)])
+
     def connect(*_args: Any, **_kwargs: Any) -> FakeConnection:
         return connection
 
@@ -502,7 +511,9 @@ def test_v4_request_character_cap_and_unsupported_controls_fail_before_network(
     assert not websocket_calls
 
     with pytest.raises(ValueError, match="2000 character"):
-        tts_handler._request_elevenlabs_audio("x" * (ELEVENLABS_V4_MAX_REQUEST_CHARACTERS + 1), _settings(model))
+        tts_handler._request_elevenlabs_audio(
+            "x" * (ELEVENLABS_V4_MAX_REQUEST_CHARACTERS + 1), _settings(model)
+        )
     assert not http_calls
     assert not websocket_calls
 
@@ -514,7 +525,9 @@ def test_v4_timing_sink_does_not_claim_native_alignment(monkeypatch: pytest.Monk
         lambda *_args, **_kwargs: requests.Response(),
     )
     sink: dict[str, Any] = {}
-    tts_handler._request_elevenlabs_audio("spoken", _settings(ELEVENLABS_V4_HTTP_MODEL), _timing_sink=sink)
+    tts_handler._request_elevenlabs_audio(
+        "spoken", _settings(ELEVENLABS_V4_HTTP_MODEL), _timing_sink=sink
+    )
     assert sink == {}
 
 
@@ -535,16 +548,24 @@ def test_raw_pcm_rejects_an_incomplete_sample():
 
 @pytest.mark.parametrize("codec,zero", [("ulaw", b"\xff"), ("alaw", b"\xd5")])
 def test_telephony_audio_decodes_to_mono_pcm(codec, zero):
-    audio = tts_handler._decode_audio_response(elevenlabs_v4_audio._audio_response(zero * 8000, f"{codec}_8000"))
+    audio = tts_handler._decode_audio_response(
+        elevenlabs_v4_audio._audio_response(zero * 8000, f"{codec}_8000")
+    )
     assert len(audio) == 1000
     assert audio.frame_rate == 8000 and audio.channels == 1 and audio.sample_width == 2
     assert max(abs(value) for value in audio.get_array_of_samples()) <= 8
 
 
 def test_invalid_output_format_is_rejected_before_opening_a_socket(monkeypatch):
-    monkeypatch.setattr(elevenlabs_v4_audio.importlib, "import_module", lambda *_args: pytest.fail("must validate first"))
+    monkeypatch.setattr(
+        elevenlabs_v4_audio.importlib,
+        "import_module",
+        lambda *_args: pytest.fail("must validate first"),
+    )
     with pytest.raises(ValueError, match="output format"):
-        tts_handler._request_elevenlabs_audio("hello", _settings("eleven_v4_turbo", elevenlabs_output_format="pcm_bad"))
+        tts_handler._request_elevenlabs_audio(
+            "hello", _settings("eleven_v4_turbo", elevenlabs_output_format="pcm_bad")
+        )
 
 
 def test_v3_keeps_existing_timestamp_route_and_text_contract(monkeypatch: pytest.MonkeyPatch):
@@ -561,9 +582,7 @@ def test_v3_keeps_existing_timestamp_route_and_text_contract(monkeypatch: pytest
         lambda **_kwargs: pytest.fail("v3 must keep the legacy REST route"),
     )
     sink: dict[str, Any] = {}
-    tts_handler._request_elevenlabs_audio(
-        "Hello", _settings("eleven_v3"), _timing_sink=sink
-    )
+    tts_handler._request_elevenlabs_audio("Hello", _settings("eleven_v3"), _timing_sink=sink)
     assert calls[0][0].endswith("/v1/text-to-speech/voice-id/with-timestamps")
     assert calls[0][1]["json"] == {
         "text": "Hello",

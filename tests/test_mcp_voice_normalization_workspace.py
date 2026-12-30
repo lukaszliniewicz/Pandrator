@@ -253,7 +253,7 @@ def test_promote_and_import_voice_builders_add_fixed_query_without_body_changes(
         expected_voice_revision=4,
         idempotency_key="voice:promote:1",
         recipe_signature="recipe-abc",
-        workspace_id=" workspace-1 ",
+        workspace_id="workspace-1",
     )
     application.import_voice_reference(
         "voice/a",
@@ -496,7 +496,11 @@ def test_queued_voice_normalization_jobs_keep_work_id_and_scope_fallback(
     assert outcome.work is not None
     assert outcome.work.id == "job-1"
     assert outcome.next_actions[0].tool == "pandrator_get_work"
-    assert outcome.next_actions[0].arguments == {"work_id": "job-1", "work_type": "job", "wait_seconds": 25}
+    assert outcome.next_actions[0].arguments == {
+        "work_id": "job-1",
+        "work_type": "job",
+        "wait_seconds": 25,
+    }
     sample_action = outcome.next_actions[1]
     assert sample_action.tool == "pandrator_get_voice_samples"
     expected_arguments = {"voice_id": "voice-1"}
@@ -617,9 +621,7 @@ def test_scoped_sound_target_forwards_workspace_before_candidate_projection(monk
             "workspace_id": "private-scope",
         }
     )
-    outcome = import_audio_reference(
-        _runtime(application), _audio_input("sound", "workspace-1")
-    )
+    outcome = import_audio_reference(_runtime(application), _audio_input("sound", "workspace-1"))
     assert reads == [("approved-audio", "sample.wav")]
     assert application.binary_calls == [
         (
@@ -671,9 +673,7 @@ def test_raw_voice_reference_result_uses_only_backend_scope(monkeypatch):
         _runtime(application), _audio_input("voice_reference", "requested-workspace")
     )
     assert application.binary_calls[0][0] == "/api/v1/voices/reference-audio/import"
-    assert application.binary_calls[0][1]["parameters"] == {
-        "workspace_id": "requested-workspace"
-    }
+    assert application.binary_calls[0][1]["parameters"] == {"workspace_id": "requested-workspace"}
     assert outcome.result == {
         "artifact_id": "artifact-1",
         "sha256": "a" * 64,
@@ -770,9 +770,7 @@ def test_binary_http_transport_preserves_query_through_single_local_401_retry():
     assert bootstrap_origins == [origin, origin]
     for index, call in enumerate(session.calls, start=1):
         assert call["method"] == "PUT"
-        assert call["url"].split("?", 1)[0] == (
-            f"{origin}/api/v1/voices/reference-audio/import"
-        )
+        assert call["url"].split("?", 1)[0] == (f"{origin}/api/v1/voices/reference-audio/import")
         assert call["url"].endswith("?workspace_id=workspace-1")
         assert call["data"] == body
         assert call["headers"]["X-Audio-Filename"] == "Reference%20sample.WAV"

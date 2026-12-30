@@ -10,29 +10,29 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy import event, select
 
-from pandrator.web import generation_voice_references as references
-from pandrator.web import models as m
-from pandrator.web import plan_blocks
-from pandrator.web.generation_audio_identity import (
-    IDENTITY_KEY,
-    AudioIdentityContext,
-    plan_audio_identities,
-    source_cast_reference_hashes,
-    take_reuse_reason,
-)
-from pandrator.web.generation_cast_runtime import segment_render_parts
-from pandrator.web.generation_controls import save_generation_controls
-from pandrator.web.generation_performance_snapshot import performance_runtime_settings
-from pandrator.web.jobs import Worker
-from pandrator.web.settings_policy import stable_hash
-from pandrator.web.speech_input_contracts import (
+from pandrator.web.cast import generation_voice_references as references
+from pandrator.web.cast import plan_blocks
+from pandrator.web.cast.generation_cast_runtime import segment_render_parts
+from pandrator.web.cast.generation_controls import save_generation_controls
+from pandrator.web.cast.speech_input_contracts import (
     JSON_LIMIT,
     PROJECT_SPEECH_BINDING_KEY,
     PROJECT_SPEECH_INPUT_KEY,
     PROJECT_SPEECH_SOURCE_KEY,
     validate_speech_source_reference,
 )
-from pandrator.web.voice_library import resolve_audio_cpp_voice_reference
+from pandrator.web.db import models as m
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.plans.generation_audio_identity import (
+    IDENTITY_KEY,
+    AudioIdentityContext,
+    plan_audio_identities,
+    source_cast_reference_hashes,
+    take_reuse_reason,
+)
+from pandrator.web.plans.generation_performance_snapshot import performance_runtime_settings
+from pandrator.web.settings.settings_policy import stable_hash
+from pandrator.web.voices.voice_library import resolve_audio_cpp_voice_reference
 from tests.test_cast_retention_integration import native_transport
 from tests.test_evidence_access_routes import body
 from tests.test_generation_audible_speech_preparation import (
@@ -226,9 +226,7 @@ def test_old_unretained_cast_take_is_preserved_by_partial_fresh_run(run_project,
         # One take for the block the run rendered, one list row for the block
         # whose old, unretained cast take it keeps.
         takes = list(
-            session.scalars(
-                select(m.AudioTake).where(m.AudioTake.generation_run_id == fresh["id"])
-            )
+            session.scalars(select(m.AudioTake).where(m.AudioTake.generation_run_id == fresh["id"]))
         )
         assert [ids[0]] == [take.generation_segment_id for take in takes]
         listed = list(
@@ -260,21 +258,27 @@ def test_a_stale_only_start_keeps_a_block_where_a_character_shares_the_narrators
     defaults(p, casting_enabled=True, performance_enabled=False)
     with p.r.f.case.database.immediate_session() as session:
         save_generation_controls(
-            session, p.source["id"], expected_revision=0,
+            session,
+            p.source["id"],
+            expected_revision=0,
             characters=[{"id": "b", "display_name": "B"}],
             cast={"characters": {"b": {"voice": "workshop-reference"}}},
         )
     plan = g.service.create_plan(
-        p.source["id"], source_revision_id=None, settings={},
+        p.source["id"],
+        source_revision_id=None,
+        settings={},
         segments=[{"text": "Beta speaks alone."}, {"text": "Beta replies. Narrator closes."}],
     )
     g.revision = plan["active_revision_id"]
     ids = segment_ids(g)
     with p.r.f.case.database.immediate_session() as session:
-        plan_blocks.block_by_id(session, ids[0]).speech_plan_json = {"speech_xml":
-            f'<segment id="{ids[0]}"><dialogue><speaker ref="b">Beta speaks alone.</speaker></dialogue></segment>'}
-        plan_blocks.block_by_id(session, ids[1]).speech_plan_json = {"speech_xml":
-            f'<segment id="{ids[1]}"><dialogue><speaker ref="b">Beta replies.</speaker></dialogue> Narrator closes.</segment>'}
+        plan_blocks.block_by_id(session, ids[0]).speech_plan_json = {
+            "speech_xml": f'<segment id="{ids[0]}"><dialogue><speaker ref="b">Beta speaks alone.</speaker></dialogue></segment>'
+        }
+        plan_blocks.block_by_id(session, ids[1]).speech_plan_json = {
+            "speech_xml": f'<segment id="{ids[1]}"><dialogue><speaker ref="b">Beta replies.</speaker></dialogue> Narrator closes.</segment>'
+        }
     first = publish(g, freeze(g))
     w, _calls = worker(g, monkeypatch)
     assert w.run_once()
@@ -282,9 +286,12 @@ def test_a_stale_only_start_keeps_a_block_where_a_character_shares_the_narrators
         assert session.get_one(m.GenerationRun, first["id"]).status == "completed"
     with p.r.f.case.database.immediate_session() as session:
         plan_blocks.block_by_id(session, ids[0]).status = "pending"
-        kept = session.scalar(select(m.AudioTake).where(
-            m.AudioTake.generation_segment_id == ids[1], m.AudioTake.is_active.is_(True),
-        ))
+        kept = session.scalar(
+            select(m.AudioTake).where(
+                m.AudioTake.generation_segment_id == ids[1],
+                m.AudioTake.is_active.is_(True),
+            )
+        )
         assert kept is not None
         kept_id = kept.id
     prepared = freeze(g, stale_only=True)
@@ -296,18 +303,29 @@ def test_a_stale_only_start_keeps_a_block_where_a_character_shares_the_narrators
     with p.r.f.case.database.snapshot_session() as session:
         run = session.get_one(m.GenerationRun, second["id"])
         assert run.status == "completed", run.status
-        takes = list(session.scalars(select(m.AudioTake).where(
-            m.AudioTake.generation_run_id == run.id,
-        )))
+        takes = list(
+            session.scalars(
+                select(m.AudioTake).where(
+                    m.AudioTake.generation_run_id == run.id,
+                )
+            )
+        )
         assert [ids[0]] == [take.generation_segment_id for take in takes]
-        listed = list(session.execute(select(
-            m.generation_run_takes_table.c.block_id,
-            m.generation_run_takes_table.c.take_id,
-        ).where(m.generation_run_takes_table.c.run_id == run.id)))
+        listed = list(
+            session.execute(
+                select(
+                    m.generation_run_takes_table.c.block_id,
+                    m.generation_run_takes_table.c.take_id,
+                ).where(m.generation_run_takes_table.c.run_id == run.id)
+            )
+        )
         assert listed == [(ids[1], kept_id)]
-        active = session.scalar(select(m.AudioTake.id).where(
-            m.AudioTake.generation_segment_id == ids[1], m.AudioTake.is_active.is_(True),
-        ))
+        active = session.scalar(
+            select(m.AudioTake.id).where(
+                m.AudioTake.generation_segment_id == ids[1],
+                m.AudioTake.is_active.is_(True),
+            )
+        )
         assert active == kept_id
         assert set(run.settings_snapshot_json["generation_audio_identities"]) == {ids[0]}
 
@@ -429,7 +447,9 @@ def test_targeted_capture_index_reads_only_actual_voice_and_checks_prepared_samp
     prepared = freeze(g)
     mismatched_sources = source_nodes(prepared["frozen_snapshot"])
     assert all("cast_reference_hashes" not in source for source in mismatched_sources)
-    assert {stable_hash(source["reference_identity"]) for source in mismatched_sources} == material_hashes
+    assert {
+        stable_hash(source["reference_identity"]) for source in mismatched_sources
+    } == material_hashes
     assert all(
         value.get("source_voice_reference_hash") and "legacy_voice_reference_hash" not in value
         for value in prepared["frozen_snapshot"]["generation_audio_identities"].values()
@@ -451,7 +471,9 @@ def test_live_metadata_resolver_is_cached_selection_guarded_and_never_hashes_mis
         assert kwargs["strict_selection"] is True and kwargs["_metadata_only"] is True
         return original(*args, **kwargs)
 
-    monkeypatch.setattr("pandrator.web.voice_library.resolve_audio_cpp_voice_reference", resolve)
+    monkeypatch.setattr(
+        "pandrator.web.voices.voice_library.resolve_audio_cpp_voice_reference", resolve
+    )
     with p.r.f.case.database.snapshot_session() as session:
         context = AudioIdentityContext(session, snapshot)
         segment = plan_blocks.block_by_id(session, identifier)
@@ -537,7 +559,7 @@ def test_project_only_current_metadata_has_no_trusted_material_alternate(run_pro
     )
     assert principal is not None
     monkeypatch.setattr(
-        "pandrator.web.voice_library.resolve_audio_cpp_voice_reference",
+        "pandrator.web.voices.voice_library.resolve_audio_cpp_voice_reference",
         lambda *_a, **_k: pytest.fail("project-only metadata reached protected resolver"),
     )
     statements = []
@@ -702,11 +724,13 @@ def test_missing_live_material_suppresses_mixed_alternate_without_database(monke
         context, "_memoized_material_settings", lambda values: {"voice": values["voice"]}
     )
     monkeypatch.setattr(
-        "pandrator.web.speech_inputs.speech_input_adapter", lambda _values: ("audio_cpp", set())
+        "pandrator.web.cast.speech_inputs.speech_input_adapter",
+        lambda _values: ("audio_cpp", set()),
     )
     read_guard = MagicMock()
     monkeypatch.setattr(
-        "pandrator.web.generation_audio_identity.require_current_voice_library_read", read_guard
+        "pandrator.web.plans.generation_audio_identity.require_current_voice_library_read",
+        read_guard,
     )
     sample = m.VoiceSample(id="sample", transcript="Reviewed material.", transcript_reviewed=True)
     artifact = m.Artifact(id="artifact")
@@ -716,13 +740,15 @@ def test_missing_live_material_suppresses_mixed_alternate_without_database(monke
             resolved if values["voice"] == "available" else None
         )
     )
-    monkeypatch.setattr("pandrator.web.voice_library.resolve_audio_cpp_voice_reference", resolver)
     monkeypatch.setattr(
-        "pandrator.web.generation_performance_snapshot.segment_performance_settings",
+        "pandrator.web.voices.voice_library.resolve_audio_cpp_voice_reference", resolver
+    )
+    monkeypatch.setattr(
+        "pandrator.web.plans.generation_performance_snapshot.segment_performance_settings",
         lambda values, *_a, **_k: values,
     )
     monkeypatch.setattr(
-        "pandrator.web.generation_cast_runtime.segment_render_parts",
+        "pandrator.web.cast.generation_cast_runtime.segment_render_parts",
         lambda *_a, **_k: [
             {"text": "First.", "start": 0, "end": 6, "settings": available},
             {"text": "Second.", "start": 6, "end": 13, "settings": missing},
@@ -782,7 +808,7 @@ def cast_book(g: Any) -> list[str]:
         1: '<dialogue><speaker ref="a">Alpha speaks alone.</speaker></dialogue>',
         2: '<dialogue><speaker ref="b">Beta speaks alone.</speaker></dialogue>',
         3: '<dialogue><speaker ref="b">Beta speaks beside narration.</speaker></dialogue>'
-           ' Then the narrator continues.',
+        " Then the narrator continues.",
         5: '<dialogue><speaker ref="a">Alpha closes the chapter.</speaker></dialogue>',
     }
     plan = g.service.create_plan(
@@ -840,7 +866,7 @@ def test_a_run_that_froze_some_blocks_is_read_as_the_live_plan_for_the_rest(
     assert set(reasons(second["id"]).values()) == {"reusable"}
 
     # A cast change moves the blocks of that character in both views alike.
-    from pandrator.web.generation_controls import (
+    from pandrator.web.cast.generation_controls import (
         get_generation_controls,
     )
     from tests.test_generation_audible_speech_preparation import second_reference
@@ -903,9 +929,7 @@ def narrator_run(g: Any, monkeypatch: pytest.MonkeyPatch) -> tuple[list[str], st
     return ids, run["id"]
 
 
-def test_a_stale_only_start_names_a_kept_blocks_take_of_a_partial_run(
-    run_project, monkeypatch
-):
+def test_a_stale_only_start_names_a_kept_blocks_take_of_a_partial_run(run_project, monkeypatch):
     """One block a run that rendered two blocks kept needs audio: only it is named.
 
     The run left the rest outside its scope. A stale-only preview and start
@@ -946,8 +970,8 @@ def test_the_list_and_a_stale_only_start_name_the_same_blocks_of_a_partial_run(
     settings answer the same blocks as each other, and the same as without a
     run for the blocks the run did not freeze.
     """
-    from pandrator.web.generation_controls import get_generation_controls
-    from pandrator.web.generation_controls import save_generation_controls as save_controls
+    from pandrator.web.cast.generation_controls import get_generation_controls
+    from pandrator.web.cast.generation_controls import save_generation_controls as save_controls
     from tests.test_generation_audible_speech_preparation import second_reference
 
     g, p = run_project, run_project.p
@@ -971,9 +995,7 @@ def test_the_list_and_a_stale_only_start_name_the_same_blocks_of_a_partial_run(
         )
     listing = g.service.list_segments(p.source["id"], generation_run_id=run_id)
     not_reusable = {
-        item["id"]
-        for item in listing["items"]
-        if item["audio_reuse_reason"] != "reusable"
+        item["id"] for item in listing["items"] if item["audio_reuse_reason"] != "reusable"
     }
     started = freeze(g, stale_only=True, settings_source_run_id=run_id)
     try:

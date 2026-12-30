@@ -24,10 +24,10 @@ from .sentence_ends import SENTENCE_ENDS as TERMINAL_PUNCTUATION
 
 CHAPTER_MARKER = "[[Chapter]]"
 CHAPTER_LINE_RE = re.compile(rf"(?m)^[ \t]*{re.escape(CHAPTER_MARKER)}[^\n]*$")
-SCENE_GAP_MARKER = "\uE000PANDRATOR_SCENE_GAP\uE001"
+SCENE_GAP_MARKER = "\ue000PANDRATOR_SCENE_GAP\ue001"
 
 DOUBLE_QUOTATION_MARKS = (
-    "\""
+    '"'
     "\u201c\u201d\u201e\u201f"
     "\u00ab\u00bb\u2039\u203a"
     "\u300c\u300d\u300e\u300f\u300a\u300b"
@@ -50,15 +50,27 @@ TRAILING_CUTOFF_DASHES = ("—", "–", "--")
 OPENING_NARRATION_QUOTES = frozenset("‘‚‛“„‟«‹「『《〝")
 
 # Latin letters that do not decompose into a base letter plus a combining mark.
-_NON_DECOMPOSING_LATIN = str.maketrans({
-    "ł": "l", "Ł": "L", "ø": "o", "Ø": "O", "đ": "d", "Đ": "D",
-    "ß": "ss", "æ": "ae", "Æ": "AE", "œ": "oe", "Œ": "OE",
-})
+_NON_DECOMPOSING_LATIN = str.maketrans(
+    {
+        "ł": "l",
+        "Ł": "L",
+        "ø": "o",
+        "Ø": "O",
+        "đ": "d",
+        "Đ": "D",
+        "ß": "ss",
+        "æ": "ae",
+        "Æ": "AE",
+        "œ": "oe",
+        "Œ": "OE",
+    }
+)
 
 
 def strip_latin_accents(text: str) -> str:
     """Remove accents from Latin letters only; leave every other script alone."""
     return strip_latin_diacritics(text).translate(_NON_DECOMPOSING_LATIN)
+
 
 SENTENCE_SPLITTER_SUPPORTED_LANGUAGES = {
     "ca",
@@ -98,6 +110,7 @@ SENTENCE_SPLITTER_LANGUAGE_ALIASES = {
 def strip_quotation_marks(text: str) -> str:
     without_double_quotes = text.translate(DOUBLE_QUOTATION_MARK_TRANSLATION_TABLE)
     return SINGLE_QUOTATION_MARK_PATTERN.sub("", without_double_quotes)
+
 
 def _protect_chapter_marker_lines(text: str) -> str:
     """Keep Pandrator chapter markers as standalone block boundaries."""
@@ -140,12 +153,12 @@ def _split_structural_text_blocks(text: str) -> list[dict]:
     blocks = []
     position = 0
     for match in CHAPTER_LINE_RE.finditer(text):
-        body = text[position:match.start()]
+        body = text[position : match.start()]
         if body.strip():
             blocks.append({"type": "text", "text": body})
 
         marker_line = match.group(0).strip()
-        title = marker_line[len(CHAPTER_MARKER):].strip()
+        title = marker_line[len(CHAPTER_MARKER) :].strip()
         title = re.sub(r"\s+", " ", title)
         if title:
             blocks.append({"type": "chapter", "text": title})
@@ -262,39 +275,147 @@ _CAPS_ACRONYM_MAX_LEN: int = 4
 _CAPS_HEADING_MAX_LEN: int = 3
 
 # Known acronyms that must never be title-cased regardless of length.
-_CAPS_KNOWN_ACRONYMS: frozenset = frozenset({
-    # Countries / intergovernmental
-    "USA", "USSR", "UK", "EU", "UN", "NATO", "WHO", "IMF", "WTO",
-    "UNESCO", "UNICEF", "UNHCR", "UNRWA", "IAEA", "OECD", "OPEC", "NAFTA",
-    "INTERPOL",
-    # Intelligence / law enforcement
-    "FBI", "CIA", "NSA", "MI5", "MI6", "KGB", "CDC", "FDA", "EPA",
-    "IRS", "DOD", "DOJ",
-    # Tech / web
-    "HTML", "HTTP", "HTTPS", "JSON", "XML", "API", "URL", "ISBN", "PDF",
-    "CPU", "GPU", "RAM", "ROM", "USB", "TCP", "IP", "DNS", "FTP", "SSH",
-    # Medical / science
-    "PTSD", "ADHD", "AIDS", "HIV", "DNA", "RNA", "MRI", "ICU",
-    # Physics / engineering (5-char words that would otherwise become anchors)
-    "LASER", "RADAR", "SONAR", "LIDAR",
-    # Common initialisms
-    "ASAP", "RSVP", "FAQ", "OK", "AM", "PM", "BC", "AD", "VS",
-    "AKA", "ETA", "ETC", "BTW", "FYI", "DIY", "ESP", "IQ",
-    # Military
-    "HQ", "POW", "MIA", "KIA", "AWOL", "NCO",
-    # Religious / other
-    "YHWH",
-})
+_CAPS_KNOWN_ACRONYMS: frozenset = frozenset(
+    {
+        # Countries / intergovernmental
+        "USA",
+        "USSR",
+        "UK",
+        "EU",
+        "UN",
+        "NATO",
+        "WHO",
+        "IMF",
+        "WTO",
+        "UNESCO",
+        "UNICEF",
+        "UNHCR",
+        "UNRWA",
+        "IAEA",
+        "OECD",
+        "OPEC",
+        "NAFTA",
+        "INTERPOL",
+        # Intelligence / law enforcement
+        "FBI",
+        "CIA",
+        "NSA",
+        "MI5",
+        "MI6",
+        "KGB",
+        "CDC",
+        "FDA",
+        "EPA",
+        "IRS",
+        "DOD",
+        "DOJ",
+        # Tech / web
+        "HTML",
+        "HTTP",
+        "HTTPS",
+        "JSON",
+        "XML",
+        "API",
+        "URL",
+        "ISBN",
+        "PDF",
+        "CPU",
+        "GPU",
+        "RAM",
+        "ROM",
+        "USB",
+        "TCP",
+        "IP",
+        "DNS",
+        "FTP",
+        "SSH",
+        # Medical / science
+        "PTSD",
+        "ADHD",
+        "AIDS",
+        "HIV",
+        "DNA",
+        "RNA",
+        "MRI",
+        "ICU",
+        # Physics / engineering (5-char words that would otherwise become anchors)
+        "LASER",
+        "RADAR",
+        "SONAR",
+        "LIDAR",
+        # Common initialisms
+        "ASAP",
+        "RSVP",
+        "FAQ",
+        "OK",
+        "AM",
+        "PM",
+        "BC",
+        "AD",
+        "VS",
+        "AKA",
+        "ETA",
+        "ETC",
+        "BTW",
+        "FYI",
+        "DIY",
+        "ESP",
+        "IQ",
+        # Military
+        "HQ",
+        "POW",
+        "MIA",
+        "KIA",
+        "AWOL",
+        "NCO",
+        # Religious / other
+        "YHWH",
+    }
+)
 
 # Connector / article words that are lowercased when inside a normalized run.
-_CAPS_CONNECTORS: frozenset = frozenset({
-    "A", "AN", "THE", "AND", "OR", "NOR", "BUT", "FOR", "SO", "YET",
-    "OF", "IN", "ON", "AT", "TO", "BY", "AS", "UP", "IT", "IS",
-    "WITH", "FROM", "INTO", "ONTO", "UPON", "OVER", "UNDER", "ABOUT",
-    "BETWEEN", "AMONG", "THROUGH", "DURING", "BEFORE", "AFTER",
-    "ABOVE", "BELOW", "AGAINST",
-    "DO",  # Polish preposition "do" (to / of)
-})
+_CAPS_CONNECTORS: frozenset = frozenset(
+    {
+        "A",
+        "AN",
+        "THE",
+        "AND",
+        "OR",
+        "NOR",
+        "BUT",
+        "FOR",
+        "SO",
+        "YET",
+        "OF",
+        "IN",
+        "ON",
+        "AT",
+        "TO",
+        "BY",
+        "AS",
+        "UP",
+        "IT",
+        "IS",
+        "WITH",
+        "FROM",
+        "INTO",
+        "ONTO",
+        "UPON",
+        "OVER",
+        "UNDER",
+        "ABOUT",
+        "BETWEEN",
+        "AMONG",
+        "THROUGH",
+        "DURING",
+        "BEFORE",
+        "AFTER",
+        "ABOVE",
+        "BELOW",
+        "AGAINST",
+        "DO",  # Polish preposition "do" (to / of)
+    }
+)
 
 # Roman numerals — standalone matches only.
 _CAPS_ROMAN_RE = re.compile(
@@ -333,11 +454,7 @@ def _normalize_caps_run(words: list, max_len: int) -> tuple:
     """
     anchor_positions: set = set()
     for i, w in enumerate(words):
-        if (
-            len(w) > max_len
-            and not _is_known_acronym(w)
-            and not _CAPS_ROMAN_RE.fullmatch(w)
-        ):
+        if len(w) > max_len and not _is_known_acronym(w) and not _CAPS_ROMAN_RE.fullmatch(w):
             anchor_positions.add(i)
 
     if not anchor_positions:
@@ -429,11 +546,9 @@ def _normalize_caps_line(line: str, max_len: int) -> str:
         new_words, changed = _normalize_caps_run(words, max_len)
         if changed:
             new_run_text = ""
-            for i, (new_word, (s, _e)) in enumerate(
-                zip(new_words, run, strict=False)
-            ):
+            for i, (new_word, (s, _e)) in enumerate(zip(new_words, run, strict=False)):
                 if i > 0:
-                    new_run_text += line[run[i - 1][1]:s]
+                    new_run_text += line[run[i - 1][1] : s]
                 new_run_text += new_word
             replacements.append((run[0][0], run[-1][1], new_run_text))
 
@@ -459,8 +574,10 @@ def normalize_all_caps_words(text: str) -> str:
         # Strip the chapter marker before context detection.
         check_line = line
         if check_line.startswith("[[Chapter]]"):
-            check_line = check_line[len("[[Chapter]]"):].strip()
-        max_len = _CAPS_HEADING_MAX_LEN if _is_all_caps_context(check_line) else _CAPS_ACRONYM_MAX_LEN
+            check_line = check_line[len("[[Chapter]]") :].strip()
+        max_len = (
+            _CAPS_HEADING_MAX_LEN if _is_all_caps_context(check_line) else _CAPS_ACRONYM_MAX_LEN
+        )
         result_lines.append(_normalize_caps_line(line, max_len))
     return "\n".join(result_lines)
 
@@ -510,8 +627,7 @@ def _prepare_plain_text_marks(text: str) -> str:
     text = _SEPARATOR_LINE_RE.sub("\n", text)
     parts = _BLANK_LINE_RUN_RE.split(text)
     text = "".join(
-        part if index % 2 else _join_paragraph_lines(part)
-        for index, part in enumerate(parts)
+        part if index % 2 else _join_paragraph_lines(part) for index, part in enumerate(parts)
     )
     return _EMPHASIS_RE.sub(r"\2", text)
 
@@ -540,24 +656,26 @@ def preprocess_text(text: str, settings: dict, progress_callback=None) -> list[d
     processed_sentences = _sequential_preprocess_text(text, settings)
     if progress_callback:
         progress_callback(0.9, "Narration chunk processed")
-    
+
     if progress_callback:
         progress_callback(0.95, "Finalizing narration boundaries")
     processed_sentences = merge_consecutive_chapters(
         processed_sentences,
-        max_sentence_length=settings.get('max_sentence_length', 160),
+        max_sentence_length=settings.get("max_sentence_length", 160),
     )
     for i, sentence in enumerate(processed_sentences, start=1):
-        sentence['sentence_number'] = str(i)
+        sentence["sentence_number"] = str(i)
     if progress_callback:
         progress_callback(1.0, f"Prepared {len(processed_sentences)} narration segments")
     return processed_sentences
 
+
 def _sequential_preprocess_text(text: str, settings: dict) -> list[dict]:
     processed = _process_chunk(text, settings)
     for i, sentence in enumerate(processed, start=1):
-        sentence['sentence_number'] = str(i)
+        sentence["sentence_number"] = str(i)
     return processed
+
 
 def _process_chunk(chunk: str, settings: dict) -> list[dict]:
     if settings.get("audiobook_preparation") is True:
@@ -567,17 +685,17 @@ def _process_chunk(chunk: str, settings: dict) -> list[dict]:
 
 def _process_chunk_legacy(chunk: str, settings: dict) -> list[dict]:
     """Retain the existing segmentation policy for non-audiobook callers."""
-    pdf_preprocessed = settings.get('pdf_preprocessed', False)
-    source_file = settings.get('source_file', '')
-    language = normalize_language_code(settings.get('language', 'en'), default="en")
-    max_sentence_length = settings.get('max_sentence_length', 160)
-    enable_sentence_appending = settings.get('enable_sentence_appending', True)
-    remove_diacritics = settings.get('remove_diacritics', False)
-    remove_quotation_marks = settings.get('remove_quotation_marks', False)
-    normalize_all_caps = settings.get('normalize_all_caps', False)
-    tts_service = settings.get('tts_service', 'XTTS')
+    pdf_preprocessed = settings.get("pdf_preprocessed", False)
+    source_file = settings.get("source_file", "")
+    language = normalize_language_code(settings.get("language", "en"), default="en")
+    max_sentence_length = settings.get("max_sentence_length", 160)
+    enable_sentence_appending = settings.get("enable_sentence_appending", True)
+    remove_diacritics = settings.get("remove_diacritics", False)
+    remove_quotation_marks = settings.get("remove_quotation_marks", False)
+    normalize_all_caps = settings.get("normalize_all_caps", False)
+    tts_service = settings.get("tts_service", "XTTS")
 
-    chunk = re.sub(r'\r\n?', '\n', chunk)
+    chunk = re.sub(r"\r\n?", "\n", chunk)
     chunk = _protect_chapter_marker_lines(chunk)
 
     if pdf_preprocessed or source_file.endswith("_edited.txt"):
@@ -585,9 +703,9 @@ def _process_chunk_legacy(chunk: str, settings: dict) -> list[dict]:
     elif source_file.endswith(".pdf"):
         chunk = preprocess_text_pdf(chunk)
     else:
-        chunk = '\n\n'.join(clean_text(paragraph) for paragraph in re.split(r'\n{2,}', chunk))
+        chunk = "\n\n".join(clean_text(paragraph) for paragraph in re.split(r"\n{2,}", chunk))
 
-    chunk = re.sub(r'\t', ' ', chunk)
+    chunk = re.sub(r"\t", " ", chunk)
 
     if remove_diacritics:
         chunk = strip_latin_accents(chunk)
@@ -625,9 +743,9 @@ def _process_chunk_legacy(chunk: str, settings: dict) -> list[dict]:
                 continue
 
             sentences = [
-                sentence for sentence in split_into_sentences(
-                    body_text, language, tts_service
-                ) if sentence.strip()
+                sentence
+                for sentence in split_into_sentences(body_text, language, tts_service)
+                if sentence.strip()
             ]
 
             for sentence_index, sentence in enumerate(sentences):
@@ -644,9 +762,7 @@ def _process_chunk_legacy(chunk: str, settings: dict) -> list[dict]:
                 )
 
     if enable_sentence_appending:
-        processed_sentences = append_short_sentences(
-            processed_sentences, max_sentence_length
-        )
+        processed_sentences = append_short_sentences(processed_sentences, max_sentence_length)
 
     split_sentences = []
     for sentence_dict in processed_sentences:
@@ -678,20 +794,18 @@ def _process_audiobook_chunk(chunk: str, settings: dict) -> list[dict]:
     """
     Processes a single chunk of text. This is the core logic.
     """
-    pdf_preprocessed = settings.get('pdf_preprocessed', False)
-    source_file = settings.get('source_file', '')
-    language = normalize_language_code(settings.get('language', 'en'), default="en")
-    max_sentence_length = settings.get('max_sentence_length', 160)
+    pdf_preprocessed = settings.get("pdf_preprocessed", False)
+    source_file = settings.get("source_file", "")
+    language = normalize_language_code(settings.get("language", "en"), default="en")
+    max_sentence_length = settings.get("max_sentence_length", 160)
     preserve_sentences = preserve_sentence_boundaries(settings, max_sentence_length)
-    enable_sentence_appending = settings.get('enable_sentence_appending', True)
-    remove_diacritics = settings.get('remove_diacritics', False)
-    remove_quotation_marks = settings.get('remove_quotation_marks', False)
-    normalize_all_caps = settings.get('normalize_all_caps', False)
-    tts_service = settings.get('tts_service', 'XTTS')
+    enable_sentence_appending = settings.get("enable_sentence_appending", True)
+    remove_diacritics = settings.get("remove_diacritics", False)
+    remove_quotation_marks = settings.get("remove_quotation_marks", False)
+    normalize_all_caps = settings.get("normalize_all_caps", False)
+    tts_service = settings.get("tts_service", "XTTS")
 
-
-
-    chunk = re.sub(r'\r\n?', '\n', chunk)
+    chunk = re.sub(r"\r\n?", "\n", chunk)
     chunk, scene_gap_marker = _mark_scene_gaps(chunk)
     # Prepared text is also reader-facing. Preserve its typography unless an
     # explicit processing option below requests a change; provider-specific
@@ -703,9 +817,9 @@ def _process_audiobook_chunk(chunk: str, settings: dict) -> list[dict]:
     elif source_file.endswith(".pdf"):
         chunk = preprocess_text_pdf(chunk)
     else:
-        chunk = '\n\n'.join(clean_text(paragraph) for paragraph in re.split(r'\n{2,}', chunk))
+        chunk = "\n\n".join(clean_text(paragraph) for paragraph in re.split(r"\n{2,}", chunk))
 
-    chunk = re.sub(r'\t', ' ', chunk)
+    chunk = re.sub(r"\t", " ", chunk)
     if source_file.endswith(".pdf") and not pdf_preprocessed:
         chunk = _isolate_scene_gap_markers(chunk, scene_gap_marker)
 
@@ -768,9 +882,9 @@ def _process_audiobook_chunk(chunk: str, settings: dict) -> list[dict]:
                 continue
 
             sentences = [
-                sentence for sentence in split_into_sentences(
-                    body_text, language, tts_service
-                ) if sentence.strip()
+                sentence
+                for sentence in split_into_sentences(body_text, language, tts_service)
+                if sentence.strip()
             ]
             if preserve_sentences:
                 sentences = _coalesce_nonterminal_sentence_splits(sentences, language)
@@ -784,10 +898,7 @@ def _process_audiobook_chunk(chunk: str, settings: dict) -> list[dict]:
                     "split_part": None,
                     "sentence_continues_after": False,
                 }
-                if (
-                    dialogue_annotation is not None
-                    and sentence_index == len(sentences) - 1
-                ):
+                if dialogue_annotation is not None and sentence_index == len(sentences) - 1:
                     sentence_dict["dialogue_flow"] = {
                         "source": dialogue_annotation["source"],
                         "paragraph_count": dialogue_annotation["paragraph_count"],
@@ -840,18 +951,14 @@ def _process_audiobook_chunk(chunk: str, settings: dict) -> list[dict]:
             max_sentence_length,
             max_segment_words=max_words,
             max_segment_tokenizer_bytes=byte_budget,
-            dialogue_merge_allowed=(
-                settings.get("audiobook_dialogue_merge_allowed") is True
-            ),
+            dialogue_merge_allowed=(settings.get("audiobook_dialogue_merge_allowed") is True),
             preserve_sentence_boundaries=preserve_sentences,
             audiobook_preparation=True,
         )
     return split_sentences
 
 
-def _coalesce_nonterminal_sentence_splits(
-    sentences: list[str], language: str = "en"
-) -> list[str]:
+def _coalesce_nonterminal_sentence_splits(sentences: list[str], language: str = "en") -> list[str]:
     """Keep neural clause cuts inside their source sentence before budget checks.
 
     `sentences` are one paragraph's, so under `auto` the paragraph's letters decide
@@ -925,16 +1032,17 @@ def _limit_segment_tokenizer_bytes(
             ]
     return [segment]
 
+
 def preprocess_text_pdf(text, remove_double_newlines=False):
-    text = regex.sub(r'\r\n|\r', '\n', text)
-    text = regex.sub(r'[\x00-\x09\x0B-\x1F\x7F]', '', text)
+    text = regex.sub(r"\r\n|\r", "\n", text)
+    text = regex.sub(r"[\x00-\x09\x0B-\x1F\x7F]", "", text)
     if remove_double_newlines:
-        text = regex.sub(r'(?<![.!?])\n\n', ' ', text)
+        text = regex.sub(r"(?<![.!?])\n\n", " ", text)
     else:
-        text = regex.sub(r'\n$(?<!\n[ \t]*\n)|(?<!\n[ \t]*)\n(?![ \t]*\n)', ' ', text)
-    text = regex.sub(r'[ \t]*\n[ \t]*\n[ \t]*(?:\n[ \t]*){0,2}', '\n', text)
-    text = regex.sub(r' {2,}', ' ', text)
-    text = regex.sub(r'(?m)^[ \t]+', '', text)
+        text = regex.sub(r"\n$(?<!\n[ \t]*\n)|(?<!\n[ \t]*)\n(?![ \t]*\n)", " ", text)
+    text = regex.sub(r"[ \t]*\n[ \t]*\n[ \t]*(?:\n[ \t]*){0,2}", "\n", text)
+    text = regex.sub(r" {2,}", " ", text)
+    text = regex.sub(r"(?m)^[ \t]+", "", text)
     return text
 
 
@@ -973,6 +1081,7 @@ def _split_with_sentence_splitter(text: str, language: str) -> list[str]:
             return splitter.split(text)
         raise
 
+
 def split_into_sentences(text, language, tts_service):
     normalized_language = normalize_language_code(language, default="en")
     wtpsplit_sentences = sentence_segmenter.split_text(text)
@@ -991,8 +1100,14 @@ def split_into_sentences(text, language, tts_service):
 
         normalized_silero = normalize_silero_language_code(language)
         sentence_splitter_aliases = {
-            "ukr": "uk", "tat": "ru", "uzb": "ru", "xal": "ru",
-            "hye": "hy", "kat": "ka", "kir": "ky", "bel": "be",
+            "ukr": "uk",
+            "tat": "ru",
+            "uzb": "ru",
+            "xal": "ru",
+            "hye": "hy",
+            "kat": "ka",
+            "kir": "ky",
+            "bel": "be",
         }
         simple_lang = sentence_splitter_aliases.get(
             normalized_silero,
@@ -1002,8 +1117,11 @@ def split_into_sentences(text, language, tts_service):
 
     return _split_with_sentence_splitter(text, normalized_language)
 
+
 def split_chinese_sentences(text):
-    positions = sorted({offset for offset, kind in natural_split_candidates(text, "zh") if kind == "sentence"})
+    positions = sorted(
+        {offset for offset, kind in natural_split_candidates(text, "zh") if kind == "sentence"}
+    )
     boundaries = [0, *positions, len(text)]
     return [
         text[start:end].strip()
@@ -1025,17 +1143,20 @@ def split_long_sentences(sentence_dict, max_sentence_length, language: str):
     second_part = sentence[best_split_index:].strip()
 
     first_part_dict = sentence_dict.copy()
-    first_part_dict.update({
-        "original_sentence": first_part,
-        "split_part": 0,
-        "paragraph": "no",
-        "sentence_continues_after": True,
-    })
-    
+    first_part_dict.update(
+        {
+            "original_sentence": first_part,
+            "split_part": 0,
+            "paragraph": "no",
+            "sentence_continues_after": True,
+        }
+    )
+
     second_part_dict = sentence_dict.copy()
     second_part_dict.update({"original_sentence": second_part, "split_part": 1})
 
     return [first_part_dict, second_part_dict]
+
 
 def find_best_split_index(
     sentence, language, max_sentence_length, *, audiobook_preparation: bool = False
@@ -1046,35 +1167,50 @@ def find_best_split_index(
     code = normalize_language_code(language, default="en")
     if code.split("-")[0] in {"ja", "zh", "ko"} or contains_cjk(sentence):
         target = min(len(sentence) // 2, max_sentence_length)
-        candidates = [offset for offset, _kind in natural_split_candidates(sentence, code)
-                      if 4 <= offset <= max_sentence_length and len(sentence[offset:].strip()) >= 4]
+        candidates = [
+            offset
+            for offset, _kind in natural_split_candidates(sentence, code)
+            if 4 <= offset <= max_sentence_length and len(sentence[offset:].strip()) >= 4
+        ]
         return min(candidates, key=lambda offset: abs(offset - target)) if candidates else None
     punctuation_marks = (
         ["\uff0c", "\uff1b", "\uff1a", "\u3002", "\uff01", "\uff1f"]
         if language == "zh-cn"
         else [",", ":", ";", "\u2013", "\u2014", "â€“", "â€”"]
     )
-    conjunction_marks = [' and ', ' or ', ' but ', ' because ', ' which '] if language != "zh-cn" else []
+    conjunction_marks = (
+        [" and ", " or ", " but ", " because ", " which "] if language != "zh-cn" else []
+    )
     min_distance = 10 if language == "zh-cn" else 30
-    best_split_index, min_diff = None, float('inf')
+    best_split_index, min_diff = None, float("inf")
     target_index = min(len(sentence) // 2, max_sentence_length)
 
     for mark in punctuation_marks:
         for match in re.finditer(re.escape(mark), sentence):
             index = match.start()
             split_index = _extend_split_index_past_closing_punctuation(sentence, index + len(mark))
-            if min_distance <= index <= len(sentence) - min_distance and split_index <= max_sentence_length:
-                if not (mark == ',' and sentence[index-1:index].isdigit() and sentence[index+1:index+2].isdigit()):
+            if (
+                min_distance <= index <= len(sentence) - min_distance
+                and split_index <= max_sentence_length
+            ):
+                if not (
+                    mark == ","
+                    and sentence[index - 1 : index].isdigit()
+                    and sentence[index + 1 : index + 2].isdigit()
+                ):
                     diff = abs(split_index - target_index)
                     if diff < min_diff:
                         min_diff, best_split_index = diff, split_index
 
     if best_split_index is None:
-        min_diff = float('inf')
+        min_diff = float("inf")
         for mark in conjunction_marks:
             for match in re.finditer(re.escape(mark), sentence, flags=re.IGNORECASE):
                 index = match.start()
-                if min_distance <= index <= len(sentence) - min_distance and index <= max_sentence_length:
+                if (
+                    min_distance <= index <= len(sentence) - min_distance
+                    and index <= max_sentence_length
+                ):
                     diff = abs(index - target_index)
                     if diff < min_diff:
                         min_diff, best_split_index = diff, index
@@ -1186,33 +1322,42 @@ def split_long_sentences_2(
                 )
             best_split_index = max_sentence_length
         else:
-            potential_split = sentence.rfind(' ', 0, max_sentence_length)
+            potential_split = sentence.rfind(" ", 0, max_sentence_length)
             best_split_index = potential_split + 1 if potential_split > 0 else max_sentence_length
 
-    first_part, second_part = sentence[:best_split_index].strip(), sentence[best_split_index:].strip()
+    first_part, second_part = (
+        sentence[:best_split_index].strip(),
+        sentence[best_split_index:].strip(),
+    )
     if audiobook_preparation and (
         not first_part or not second_part or len(first_part) > max_sentence_length
     ):
         raise ValueError("Unable to split oversized narration within the character limit.")
-    split_part_prefix = "0" if sentence_dict.get("split_part") is None else str(sentence_dict["split_part"])
-    
+    split_part_prefix = (
+        "0" if sentence_dict.get("split_part") is None else str(sentence_dict["split_part"])
+    )
+
     first_part_dict = sentence_dict.copy()
-    first_part_dict.update({
-        "original_sentence": first_part,
-        "split_part": split_part_prefix + "a",
-        "paragraph": "no",
-        "sentence_continues_after": True,
-    })
+    first_part_dict.update(
+        {
+            "original_sentence": first_part,
+            "split_part": split_part_prefix + "a",
+            "paragraph": "no",
+            "sentence_continues_after": True,
+        }
+    )
     if audiobook_preparation:
         first_part_dict.pop("speech_boundary_after", None)
         first_part_dict.pop("dialogue_flow", None)
-    
+
     split_sentences = [first_part_dict]
 
     if second_part:
         second_part_initial_dict = sentence_dict.copy()
-        second_part_initial_dict.update({"original_sentence": second_part, "split_part": split_part_prefix + "b"})
-        
+        second_part_initial_dict.update(
+            {"original_sentence": second_part, "split_part": split_part_prefix + "b"}
+        )
+
         further_splits = split_long_sentences_2(
             second_part_initial_dict,
             max_sentence_length,
@@ -1329,11 +1474,17 @@ def append_short_sentences(
 
         # Paragraph sentences: attempt to append to the previous non-chapter/non-paragraph sentence
         if current_sentence_dict.get("paragraph") == "yes":
-            if appended_sentences: # Check if there's a previous sentence to append to
+            if appended_sentences:  # Check if there's a previous sentence to append to
                 prev_sentence_dict = appended_sentences[-1]
-                if prev_sentence_dict.get("chapter") != "yes" and prev_sentence_dict.get("paragraph") != "yes":
+                if (
+                    prev_sentence_dict.get("chapter") != "yes"
+                    and prev_sentence_dict.get("paragraph") != "yes"
+                ):
                     combined_text = _join_narration_fragments(
-                        (prev_sentence_dict["original_sentence"], current_sentence_dict["original_sentence"])
+                        (
+                            prev_sentence_dict["original_sentence"],
+                            current_sentence_dict["original_sentence"],
+                        )
                     )
                     if len(combined_text) <= max_sentence_length:
                         # Update the previous sentence and mark it as a paragraph
@@ -1353,10 +1504,15 @@ def append_short_sentences(
         # Try to append current non-paragraph, non-chapter sentence to the previous non-chapter, non-paragraph sentence
         if appended_sentences:
             prev_sentence_dict = appended_sentences[-1]
-            if (prev_sentence_dict.get("chapter") != "yes" and
-                prev_sentence_dict.get("paragraph") != "yes"):
+            if (
+                prev_sentence_dict.get("chapter") != "yes"
+                and prev_sentence_dict.get("paragraph") != "yes"
+            ):
                 combined_text = _join_narration_fragments(
-                    (prev_sentence_dict["original_sentence"], current_sentence_dict["original_sentence"])
+                    (
+                        prev_sentence_dict["original_sentence"],
+                        current_sentence_dict["original_sentence"],
+                    )
                 )
                 if len(combined_text) <= max_sentence_length:
                     prev_sentence_dict["original_sentence"] = combined_text
@@ -1370,21 +1526,30 @@ def append_short_sentences(
         # Try to prepend current non-paragraph, non-chapter sentence to the next non-chapter, non-paragraph sentence
         if i + 1 < len(sentence_dicts):
             next_sentence_dict = sentence_dicts[i + 1]
-            if (next_sentence_dict.get("chapter") != "yes" and
-                next_sentence_dict.get("paragraph") != "yes"):
-                    combined_text = _join_narration_fragments(
-                        (current_sentence_dict["original_sentence"], next_sentence_dict["original_sentence"])
+            if (
+                next_sentence_dict.get("chapter") != "yes"
+                and next_sentence_dict.get("paragraph") != "yes"
+            ):
+                combined_text = _join_narration_fragments(
+                    (
+                        current_sentence_dict["original_sentence"],
+                        next_sentence_dict["original_sentence"],
                     )
-                    if len(combined_text) <= max_sentence_length:
-                        # Create a new merged sentence dictionary
-                        merged_dict = next_sentence_dict.copy() # Start with next sentence's properties
-                        merged_dict["original_sentence"] = combined_text
-                        merged_dict["paragraph"] = "no" # Result of merging non-paragraphs is non-paragraph
-                        merged_dict["split_part"] = None # Or determine appropriate merged split_part logic
+                )
+                if len(combined_text) <= max_sentence_length:
+                    # Create a new merged sentence dictionary
+                    merged_dict = next_sentence_dict.copy()  # Start with next sentence's properties
+                    merged_dict["original_sentence"] = combined_text
+                    merged_dict["paragraph"] = (
+                        "no"  # Result of merging non-paragraphs is non-paragraph
+                    )
+                    merged_dict["split_part"] = (
+                        None  # Or determine appropriate merged split_part logic
+                    )
 
-                        appended_sentences.append(merged_dict)
-                        i += 2 # Skip current and next as they are merged
-                        continue
+                    appended_sentences.append(merged_dict)
+                    i += 2  # Skip current and next as they are merged
+                    continue
 
         # If no appending or prepending occurred, add the current sentence as is
         appended_sentences.append(current_sentence_dict)
@@ -1427,16 +1592,18 @@ def _append_audiobook_sentences(
             packed_groups.append((group_type, [group]))
             continue
 
-        packed_groups.append((
-            group_type,
-            _pack_audiobook_paragraph(
-                group,
-                max_sentence_length,
-                max_segment_words=max_segment_words,
-                max_segment_tokenizer_bytes=max_segment_tokenizer_bytes,
-                preserve_sentence_boundaries=preserve_sentence_boundaries,
-            ),
-        ))
+        packed_groups.append(
+            (
+                group_type,
+                _pack_audiobook_paragraph(
+                    group,
+                    max_sentence_length,
+                    max_segment_words=max_segment_words,
+                    max_segment_tokenizer_bytes=max_segment_tokenizer_bytes,
+                    preserve_sentence_boundaries=preserve_sentence_boundaries,
+                ),
+            )
+        )
 
     result = []
     previous_group_type = None
@@ -1454,10 +1621,7 @@ def _append_audiobook_sentences(
             and len(packed) == 1
             and (
                 not preserve_sentence_boundaries
-                or (
-                    result[-1].get("split_part") is None
-                    and packed[0].get("split_part") is None
-                )
+                or (result[-1].get("split_part") is None and packed[0].get("split_part") is None)
             )
             and _can_merge_dialogue_turns(
                 result[-1],
@@ -1469,19 +1633,18 @@ def _append_audiobook_sentences(
         ):
             left = result[-1]
             right = packed[0]
-            combined_text = left["original_sentence"].rstrip() + "\n\n" + right[
-                "original_sentence"
-            ].lstrip()
+            combined_text = (
+                left["original_sentence"].rstrip() + "\n\n" + right["original_sentence"].lstrip()
+            )
             left_flow = left["dialogue_flow"]
             right_flow = right["dialogue_flow"]
             merged = left.copy()
             merged.update(right)
             merged["original_sentence"] = combined_text
             merged["dialogue_flow"] = right_flow.copy()
-            merged["dialogue_flow"]["paragraph_count"] = (
-                left_flow.get("paragraph_count", 1)
-                + right_flow.get("paragraph_count", 1)
-            )
+            merged["dialogue_flow"]["paragraph_count"] = left_flow.get(
+                "paragraph_count", 1
+            ) + right_flow.get("paragraph_count", 1)
             result[-1] = merged
         else:
             result.extend(packed)
@@ -1549,9 +1712,7 @@ def _can_merge_dialogue_turns(
         or right_flow.get("source") != "punctuation"
     ):
         return False
-    candidate = left["original_sentence"].rstrip() + "\n\n" + right[
-        "original_sentence"
-    ].lstrip()
+    candidate = left["original_sentence"].rstrip() + "\n\n" + right["original_sentence"].lstrip()
     return _audiobook_candidate_fits(
         candidate,
         max_sentence_length,
@@ -1576,12 +1737,12 @@ def _audiobook_candidate_fits(text, max_chars, max_words, max_tokenizer_bytes):
         and max_tokenizer_bytes > 0
     ):
         byte_cost = sum(
-            3 if character == " " else len(character.encode("utf-8"))
-            for character in text
+            3 if character == " " else len(character.encode("utf-8")) for character in text
         )
         if byte_cost > max_tokenizer_bytes:
             return False
     return True
+
 
 def _join_chapter_titles(titles: list[str]) -> str:
     """Join neighbouring headings as the book wrote them, with no added full stop."""
@@ -1619,12 +1780,16 @@ def merge_consecutive_chapters(sentences, max_sentence_length: int | None = None
                 j += 1
             text = _join_chapter_titles(titles)
             if text:
-                merged.append({
-                    "original_sentence": text,
-                    "paragraph": "yes", "chapter": "yes", "split_part": None,
-                    "sentence_continues_after": False,
-                    "sentence_number": current.get("sentence_number")
-                })
+                merged.append(
+                    {
+                        "original_sentence": text,
+                        "paragraph": "yes",
+                        "chapter": "yes",
+                        "split_part": None,
+                        "sentence_continues_after": False,
+                        "sentence_number": current.get("sentence_number"),
+                    }
+                )
             i = j
         else:
             merged.append(current)

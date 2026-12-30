@@ -17,16 +17,16 @@ import pytest
 from sqlalchemy import event, func, select, update
 
 from pandrator.web.accounts.actor_models import AuditActorRecord
+from pandrator.web.accounts.audit import _EVENT_FIELDS, AuditService, _PendingAudit
+from pandrator.web.accounts.auth import API_TOKEN_ACTIVITY_INTERVAL, AuthService, Principal
 from pandrator.web.accounts.auth_contracts import ALL_SCOPES
-from pandrator.web.audit import _EVENT_FIELDS, AuditService, _PendingAudit
-from pandrator.web.auth import API_TOKEN_ACTIVITY_INTERVAL, AuthService, Principal
-from pandrator.web.models import ApiToken, AuditEvent, AutomationClient
+from pandrator.web.db.models import ApiToken, AuditEvent, AutomationClient
 from tests.test_actor_attribution_integration import ActorCase, api_principal, case
 
 __all__ = ["case"]
 
 _BASE = datetime.now(UTC).replace(microsecond=0)
-_AUTH_CLOCK = "pandrator.web.auth.utcnow"
+_AUTH_CLOCK = "pandrator.web.accounts.auth.utcnow"
 
 
 @contextmanager
@@ -222,7 +222,7 @@ def test_busy_writer_during_a_due_touch_still_authenticates(
     case: ActorCase, caplog: pytest.LogCaptureFixture
 ) -> None:
     token, raw = case.auth.create_api_token("busy touch")
-    caplog.set_level(logging.DEBUG, logger="pandrator.web.auth")
+    caplog.set_level(logging.DEBUG, logger="pandrator.web.accounts.auth")
     with closing(sqlite3.connect(case.database.path)) as writer:
         writer.execute("BEGIN IMMEDIATE")
         try:
@@ -268,9 +268,7 @@ def test_an_earlier_clock_arriving_later_neither_touches_nor_moves_the_time_back
     assert _last_used(case, token.id)[0] == later
     service = AuthService(case.database) if separate_processes else case.auth
     with patch(_AUTH_CLOCK, return_value=_BASE), _capture_sql(case) as statements:
-        principal = service.resolve_api_token(
-            raw, network_zone="loopback", target_instance_id=None
-        )
+        principal = service.resolve_api_token(raw, network_zone="loopback", target_instance_id=None)
     assert principal is not None
     assert _begin_immediates(statements) == 0
     assert _last_used(case, token.id)[0] == later
@@ -320,9 +318,7 @@ def test_a_newer_time_stored_before_the_touch_takes_the_writer_is_kept(
         patch(_AUTH_CLOCK, side_effect=clock),
         patch.object(case.database, "immediate_session", other_request_first),
     ):
-        principal = service.resolve_api_token(
-            raw, network_zone="loopback", target_instance_id=None
-        )
+        principal = service.resolve_api_token(raw, network_zone="loopback", target_instance_id=None)
     assert principal is not None
     assert other_request_wrote == [True]
     assert _last_used(case, token.id)[0] == newer
@@ -342,12 +338,8 @@ def test_a_request_stalled_past_the_interval_keeps_a_newer_time(
     assert _last_used(case, token.id)[0] == stored
     readings = iter([_BASE])
     service = AuthService(case.database) if separate_processes else case.auth
-    with patch(
-        _AUTH_CLOCK, side_effect=lambda: next(readings, stored + timedelta(seconds=1))
-    ):
-        principal = service.resolve_api_token(
-            raw, network_zone="loopback", target_instance_id=None
-        )
+    with patch(_AUTH_CLOCK, side_effect=lambda: next(readings, stored + timedelta(seconds=1))):
+        principal = service.resolve_api_token(raw, network_zone="loopback", target_instance_id=None)
     assert principal is not None
     assert _last_used(case, token.id)[0] == stored
 
@@ -424,10 +416,10 @@ def test_bearer_reads_through_the_app_open_no_token_write(case: ActorCase) -> No
             response = client.get("/api/v1/jobs", headers=headers)
             assert response.status_code == 200
     assert not _token_updates(statements)
-    # Sequential requests are one audit batch each; no token transaction remains.
+    # Ordinary successful GETs are not audited and take no writer.
     audit_inserts = [s for s in statements if s.startswith("insert into audit_events")]
-    assert len(audit_inserts) == 10
-    assert _begin_immediates(statements) == len(audit_inserts)
+    assert not audit_inserts
+    assert _begin_immediates(statements) == 0
 
 
 def test_ambient_reads_take_no_writer(case: ActorCase) -> None:
@@ -459,6 +451,64 @@ def test_a_failed_ambient_read_is_still_audited(case: ActorCase) -> None:
     assert [tuple(row) for row in rows] == [("frontend_asset", "failed")]
 
 
+def test_ordinary_reads_are_not_audited_and_recorded_reads_skip_the_disk_sync(
+    case: ActorCase,
+) -> None:
+    _token, raw = case.auth.create_api_token("read audit policy")
+    client = case.app.test_client()
+    headers = {"Authorization": f"Bearer {raw}"}
+    assert client.get("/api/v1/auth/status", headers=headers).status_code == 200
+    # The first voice list seeds the built-in demo voice; warm that read so the
+    # statements below measure only routine polling.
+    assert client.get("/api/v1/voices", headers=headers).status_code == 200
+
+    frequent_reads = (
+        "/api/v1/auth/status",
+        "/api/v1/events/snapshot",
+        "/api/v1/jobs",
+        "/api/v1/health",
+        "/api/v1/sessions",
+        "/api/v1/capabilities",
+        "/api/v1/artifacts",
+        "/api/v1/voices",
+        "/api/v1/work",
+    )
+    with _capture_sql(case) as statements:
+        for path in frequent_reads:
+            assert client.get(path, headers=headers).status_code == 200
+    assert not [s for s in statements if s.startswith("insert into audit_events")]
+    assert _begin_immediates(statements) == 0
+
+    durable_flags: list[bool] = []
+    original = case.database.immediate_session
+
+    @contextmanager
+    def observe(*args: Any, **kwargs: Any) -> Iterator[Any]:
+        durable_flags.append(bool(kwargs.get("durable", True)))
+        with original(*args, **kwargs) as session:
+            yield session
+
+    _narrow, narrow_raw = case.auth.create_api_token("narrow reader", scopes=("app.read",))
+    with patch.object(case.database, "immediate_session", observe):
+        assert client.get("/api/v1/audit/events", headers=headers).status_code == 200
+        assert client.get("/api/v1/credentials", headers=headers).status_code == 200
+        assert client.get("/api/v1/auth/tokens", headers=headers).status_code == 200
+        assert (
+            client.get(
+                "/api/v1/audit/events",
+                headers={"Authorization": f"Bearer {narrow_raw}"},
+            ).status_code
+            == 403
+        )
+    assert durable_flags
+    assert all(flag is False for flag in durable_flags)
+    with case.database.snapshot_session() as session:
+        actions = sorted(
+            session.scalars(select(AuditEvent.action).where(AuditEvent.method == "GET")).all()
+        )
+    assert actions == ["audit_events", "audit_events", "credential_list", "token_list"]
+
+
 # --- Audit group commit -----------------------------------------------------
 
 
@@ -478,7 +528,7 @@ def _record(case: ActorCase, principal: Principal, request_id: str) -> None:
 @pytest.fixture
 def patient(monkeypatch: pytest.MonkeyPatch) -> None:
     """A slow machine may need longer than a request waits to start all threads."""
-    monkeypatch.setattr("pandrator.web.audit.AUDIT_WRITE_TIMEOUT_MS", 30_000)
+    monkeypatch.setattr("pandrator.web.accounts.audit.AUDIT_WRITE_TIMEOUT_MS", 30_000)
 
 
 def _batch_together(audit: AuditService, total: int) -> list[list[str]]:
@@ -550,9 +600,7 @@ def test_concurrent_records_share_write_transactions_and_keep_their_actors(
     assert not _spooled(case)
     with case.database.snapshot_session() as session:
         events = list(
-            session.scalars(
-                select(AuditEvent).where(AuditEvent.request_id.like("group-%"))
-            ).all()
+            session.scalars(select(AuditEvent).where(AuditEvent.request_id.like("group-%"))).all()
         )
         assert sorted(item.request_id for item in events) == sorted(
             f"group-{index}" for index in range(count)
@@ -572,7 +620,7 @@ def test_held_writer_spools_every_event_of_the_batch(
     principal, _raw = api_principal(case)
     count = 5
     batches = _batch_together(case.audit, count)
-    caplog.set_level(logging.WARNING, logger="pandrator.web.audit")
+    caplog.set_level(logging.WARNING, logger="pandrator.web.accounts.audit")
     with closing(sqlite3.connect(case.database.path)) as writer:
         writer.execute("BEGIN IMMEDIATE")
         try:
@@ -713,7 +761,7 @@ def test_batch_size_is_bounded_and_leadership_is_released(case: ActorCase) -> No
     principal, _raw = api_principal(case)
     count = 7
     batches = _batch_together(case.audit, count)
-    with patch("pandrator.web.audit.AUDIT_BATCH_LIMIT", 2):
+    with patch("pandrator.web.accounts.audit.AUDIT_BATCH_LIMIT", 2):
         _run_threads(count, lambda index: _record(case, principal, f"limit-{index}"))
         _record(case, principal, "limit-after")
     sizes = [len(batch) for batch in batches]
@@ -744,15 +792,11 @@ def test_a_batch_prunes_when_any_of_its_ids_is_a_multiple_of_100(case: ActorCase
         # 100 is neither its first nor its last id.
         floor = ((highest + 2) // 100 + 1) * 100 - 2
         session.add(
-            AuditEvent(
-                id=floor, **{field: getattr(seed, field) for field in _EVENT_FIELDS}
-            )
+            AuditEvent(id=floor, **{field: getattr(seed, field) for field in _EVENT_FIELDS})
         )
     count = 4
     batches = _batch_together(case.audit, count)
-    with patch.object(
-        case.audit, "_prune_in_session", wraps=case.audit._prune_in_session
-    ) as prune:
+    with patch.object(case.audit, "_prune_in_session", wraps=case.audit._prune_in_session) as prune:
         _run_threads(count, lambda index: _record(case, principal, f"prune-{index}"))
     assert [len(batch) for batch in batches] == [count]
     assert prune.call_count == 1

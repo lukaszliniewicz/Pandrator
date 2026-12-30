@@ -54,12 +54,8 @@ class AudioAssetsError(RuntimeError):
     """A pinned model asset cannot safely be provided."""
 
 
-def _hf_url(
-    directory: str, filename: str, revision: str = HF_REVISION
-) -> str:
-    return (
-        f"https://huggingface.co/{HF_REPO}/resolve/{revision}/{directory}/{filename}"
-    )
+def _hf_url(directory: str, filename: str, revision: str = HF_REVISION) -> str:
+    return f"https://huggingface.co/{HF_REPO}/resolve/{revision}/{directory}/{filename}"
 
 
 MODELS: dict[str, dict] = {
@@ -108,16 +104,11 @@ MODELS: dict[str, dict] = {
         "kind": "gguf",
         "repo": HF_REPO,
         "revision": HTDEMUCS_REVISION,
-        "url": _hf_url(
-            "HTDemucs-GGUF", "htdemucs-q8_0.gguf", revision=HTDEMUCS_REVISION
-        ),
+        "url": _hf_url("HTDemucs-GGUF", "htdemucs-q8_0.gguf", revision=HTDEMUCS_REVISION),
         "size_bytes": 61940768,
         "sha256": "b0f532ac6e5f373aeb11fa0df73253251e133832d9c8b9942dc58f50bc5b4388",
         "utility": None,
-        "notes": (
-            "Four-stem vocal separation of 44.1 kHz stereo mixtures; "
-            "writes vocals.wav."
-        ),
+        "notes": ("Four-stem vocal separation of 44.1 kHz stereo mixtures; writes vocals.wav."),
     },
     "deepfilternet2": {
         "id": "deepfilternet2",
@@ -145,7 +136,6 @@ MODELS: dict[str, dict] = {
         "utility": "deepfilternet2",
         "notes": "48 kHz denoise/enhance via --load-option utility=deepfilternet2.",
     },
-
 }
 
 _THREAD_LOCKS: dict[str, threading.Lock] = {}
@@ -336,9 +326,7 @@ def _verified_cached(path: Path, spec: dict, event: threading.Event | None) -> b
 
 
 @contextmanager
-def asset_package_lock(
-    package_path: Path, package_id: str, event: threading.Event | None = None
-):
+def asset_package_lock(package_path: Path, package_id: str, event: threading.Event | None = None):
     """Serialize one complete package installation across threads/processes."""
     with _model_lock(Path(package_path), f"package:{package_id}", event):
         yield
@@ -350,8 +338,10 @@ def _validate_trusted_file_spec(spec: dict) -> None:
     url = spec.get("url")
     if isinstance(size, bool) or not isinstance(size, int) or size <= 0:
         raise AudioAssetsError("Pinned model file must have a positive expected size.")
-    if not isinstance(digest, str) or len(digest) != 64 or any(
-        character not in "0123456789abcdef" for character in digest
+    if (
+        not isinstance(digest, str)
+        or len(digest) != 64
+        or any(character not in "0123456789abcdef" for character in digest)
     ):
         raise AudioAssetsError("Pinned model file must have a complete SHA-256 digest.")
     if not isinstance(url, str):
@@ -360,7 +350,9 @@ def _validate_trusted_file_spec(spec: dict) -> None:
         parsed = urlsplit(url)
         port = parsed.port
     except ValueError as error:
-        raise AudioAssetsError("Pinned model file source is outside the HTTPS allowlist.") from error
+        raise AudioAssetsError(
+            "Pinned model file source is outside the HTTPS allowlist."
+        ) from error
     if (
         parsed.scheme != "https"
         or parsed.hostname not in {"huggingface.co", "raw.githubusercontent.com"}
@@ -435,8 +427,6 @@ def _copy_verified_source(
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
-
-
 
 
 def _ensure_trusted_file_locked(

@@ -20,8 +20,8 @@ from pandrator.web.access.source_preparation_policy import (
 )
 from pandrator.web.accounts.execution_actor import HostActor, UserActor, execution_actor_scope
 from pandrator.web.accounts.models import WorkspaceMembership
-from pandrator.web.job_execution import current_job_lease
-from pandrator.web.models import Artifact, Job
+from pandrator.web.db.job_execution import current_job_lease
+from pandrator.web.db.models import Artifact, Job
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_provider_workspace_access import no_network as no_network  # noqa: F401
 from tests.test_source_library_workspace_http import library as library

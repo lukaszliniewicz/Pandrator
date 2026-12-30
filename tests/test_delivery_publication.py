@@ -12,10 +12,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from pandrator.runtime import DataPaths
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database
-from pandrator.web.delivery_publication import publish_delivery_artifact
-from pandrator.web.models import Artifact, ArtifactEdge, SessionRecord
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import Artifact, ArtifactEdge, SessionRecord
+from pandrator.web.exports.delivery_publication import publish_delivery_artifact
 from pandrator.web.projects.identity import create_session_project
 from tests.web_test_support import prepare_web_test_data_root
 
@@ -447,7 +447,7 @@ def test_commit_followed_by_exception_preserves_registered_bytes(publication_cas
 
 def test_media_hashing_stays_outside_the_immediate_writer(publication_case, monkeypatch):
     case = publication_case
-    from pandrator.web import artifacts as artifacts_module
+    from pandrator.web.artifacts import artifacts as artifacts_module
 
     original_hash = artifacts_module.sha256_file
     original_immediate = case.database.immediate_session

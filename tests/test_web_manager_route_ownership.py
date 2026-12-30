@@ -8,8 +8,8 @@ from unittest.mock import patch
 import pytest
 from flask import Flask
 
-from pandrator.web import manager_proxy
-from pandrator.web.manager_proxy import LocalManagerProxy, ManagerConnection
+from pandrator.web.credentials import manager_proxy
+from pandrator.web.credentials.manager_proxy import LocalManagerProxy, ManagerConnection
 from tests.test_web_manager_proxy_lifetime import LocalHttp
 from tests.test_web_manager_proxy_lifetime import local_http as local_http
 
@@ -22,7 +22,7 @@ class FalseyProxy(LocalManagerProxy):
 def test_registration_requires_a_caller_owned_bridge() -> None:
     app = Flask(__name__)
     options: dict[str, Any] = {
-        "require_auth": lambda function: function,
+        "require_scope": lambda *_, **__: lambda function: function,
         "error_response": lambda *args: args,
     }
     with patch.object(
@@ -47,7 +47,7 @@ def test_requests_keep_falsey_supplied_bridge_live(local_http: LocalHttp) -> Non
         ):
             manager_proxy.register_manager_routes(
                 app,
-                require_auth=lambda function: function,
+                require_scope=lambda *_, **__: lambda function: function,
                 error_response=lambda *args: args,
                 proxy=proxy,
             )

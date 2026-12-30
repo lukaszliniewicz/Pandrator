@@ -1285,5 +1285,9 @@ for (const view of ['segments', 'reading'] as const)
     const position = await root.evaluate((node) => node.scrollTop);
     await next(13);
     await page.waitForTimeout(300);
-    expect(await root.evaluate((node) => node.scrollTop)).toBe(position);
+    // Firefox may round the place anew by a fraction of a pixel.
+    expect(await root.evaluate((node) => node.scrollTop)).toBeCloseTo(
+      position,
+      0
+    );
   });

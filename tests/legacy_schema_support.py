@@ -27,7 +27,7 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from pandrator.web.models import new_id, utcnow
+from pandrator.web.db.models import new_id, utcnow
 
 # Additive, nullable or defaulted columns that arrived after the pinned
 # revisions used for read-only legacy-corruption tests. They carry no ownership
@@ -178,18 +178,14 @@ def prepare_read_only_pinned_schema(path: Path, models: Iterable[Any]) -> None:
     with sqlite3.connect(path) as connection:
         existing_tables = {
             str(row[0])
-            for row in connection.execute(
-                "SELECT name FROM sqlite_master WHERE type = 'table'"
-            )
+            for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
         }
         for table_name, column_name, definition in LATER_ORM_COLUMNS:
             if table_name not in required or table_name not in existing_tables:
                 continue
             present = {
                 str(row[1])
-                for row in connection.execute(
-                    f"PRAGMA table_info({_quoted(table_name)})"
-                )
+                for row in connection.execute(f"PRAGMA table_info({_quoted(table_name)})")
             }
             if column_name not in present:
                 connection.execute(
@@ -205,9 +201,7 @@ def prepare_read_only_pinned_schema(path: Path, models: Iterable[Any]) -> None:
                 )
             present = {
                 str(row[1])
-                for row in connection.execute(
-                    f"PRAGMA table_info({_quoted(table_name)})"
-                )
+                for row in connection.execute(f"PRAGMA table_info({_quoted(table_name)})")
             }
             missing = sorted(expected - present)
             if missing:

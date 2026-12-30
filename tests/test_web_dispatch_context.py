@@ -4,7 +4,7 @@ import pytest
 from jsonschema import Draft202012Validator
 from pydantic import ValidationError
 
-from pandrator.web.dispatch_context import (
+from pandrator.web.dispatch.dispatch_context import (
     context_capsule_for_wave,
     execution_policy,
     merge_context_capsule,
@@ -13,7 +13,7 @@ from pandrator.web.dispatch_context import (
     store_context_delta,
     wave_bounds,
 )
-from pandrator.web.schemas import (
+from pandrator.web.dispatch.dispatch_schemas import (
     DispatchContextCapsule,
     DispatchContextDelta,
     DispatchRunCreateRequest,
@@ -99,13 +99,9 @@ def test_execution_policy_and_wave_bounds(settings, expected_policy, expected_bo
 def test_create_contract_requires_a_width_matching_the_execution_mode(schema):
     base = {"kind": "correction"} if schema is DispatchRunCreateRequest else {}
     with pytest.raises(ValidationError):
-        schema.model_validate(
-            {**base, "execution_mode": "serial", "max_parallel_batches": 2}
-        )
+        schema.model_validate({**base, "execution_mode": "serial", "max_parallel_batches": 2})
     with pytest.raises(ValidationError):
-        schema.model_validate(
-            {**base, "execution_mode": "parallel", "max_parallel_batches": 1}
-        )
+        schema.model_validate({**base, "execution_mode": "parallel", "max_parallel_batches": 1})
     accepted = schema.model_validate(
         {**base, "execution_mode": "parallel", "max_parallel_batches": 3}
     )
@@ -123,19 +119,13 @@ def test_create_json_schema_advertises_only_valid_execution_policies(schema):
 
     assert not list(validator.iter_errors(base))
     assert not list(
-        validator.iter_errors(
-            {**base, "execution_mode": "parallel", "max_parallel_batches": 3}
-        )
+        validator.iter_errors({**base, "execution_mode": "parallel", "max_parallel_batches": 3})
     )
     assert list(
-        validator.iter_errors(
-            {**base, "execution_mode": "serial", "max_parallel_batches": 2}
-        )
+        validator.iter_errors({**base, "execution_mode": "serial", "max_parallel_batches": 2})
     )
     assert list(
-        validator.iter_errors(
-            {**base, "execution_mode": "parallel", "max_parallel_batches": 1}
-        )
+        validator.iter_errors({**base, "execution_mode": "parallel", "max_parallel_batches": 1})
     )
 
 
@@ -214,8 +204,6 @@ def test_normalizers_drop_empty_values_for_direct_http_callers():
     assert capsule["entities"] == {}
     assert capsule["notes"] == ["One note"]
     assert capsule["style_rules"] == []
-    delta = normalize_context_delta(
-        {"entities": {"empty": ""}, "decisions": ["", "Kept decision"]}
-    )
+    delta = normalize_context_delta({"entities": {"empty": ""}, "decisions": ["", "Kept decision"]})
     assert delta["entities"] == {}
     assert delta["decisions"] == ["Kept decision"]

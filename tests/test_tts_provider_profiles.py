@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import patch
 
 from pandrator.logic import tts_provider_profiles
-from pandrator.web.tts_providers import AudioCppAdapter
+from pandrator.web.providers.tts_providers import AudioCppAdapter
 
 
 class TTSProviderProfileTests(unittest.TestCase):
@@ -31,35 +31,20 @@ class TTSProviderProfileTests(unittest.TestCase):
 
     def test_primary_source_corrected_profiles_use_expected_contracts(self):
         profiles = {
-            profile["id"]: profile
-            for profile in tts_provider_profiles.list_tts_provider_profiles()
+            profile["id"]: profile for profile in tts_provider_profiles.list_tts_provider_profiles()
         }
 
         self.assertTrue(profiles["azure-openai-v1"]["models_are_manual"])
         self.assertEqual(profiles["azure-openai-v1"]["models"], [])
-        self.assertEqual(
-            profiles["styletts2-salad"]["api_base"], "http://127.0.0.1:4321"
-        )
+        self.assertEqual(profiles["styletts2-salad"]["api_base"], "http://127.0.0.1:4321")
         self.assertEqual(profiles["styletts2-salad"]["request_fields"]["voice"], "")
         self.assertEqual(profiles["piper-native-http"]["speech_path"], "/")
-        self.assertEqual(
-            profiles["chatterbox-brioch"]["api_base"], "http://127.0.0.1:5001"
-        )
-        self.assertEqual(
-            profiles["cosyvoice-jianchang512"]["api_base"], "http://127.0.0.1:9233"
-        )
-        self.assertEqual(
-            profiles["voxtral-vllm-omni"]["api_base"], "http://127.0.0.1:8091"
-        )
-        self.assertEqual(
-            profiles["qwen3-second-state"]["api_base"], "http://127.0.0.1:8000"
-        )
-        self.assertEqual(
-            profiles["open-unified-tts"]["api_base"], "http://127.0.0.1:8765"
-        )
-        self.assertEqual(
-            profiles["pandrator-xtts2-api"]["api_base"], "http://127.0.0.1:8020"
-        )
+        self.assertEqual(profiles["chatterbox-brioch"]["api_base"], "http://127.0.0.1:5001")
+        self.assertEqual(profiles["cosyvoice-jianchang512"]["api_base"], "http://127.0.0.1:9233")
+        self.assertEqual(profiles["voxtral-vllm-omni"]["api_base"], "http://127.0.0.1:8091")
+        self.assertEqual(profiles["qwen3-second-state"]["api_base"], "http://127.0.0.1:8000")
+        self.assertEqual(profiles["open-unified-tts"]["api_base"], "http://127.0.0.1:8765")
+        self.assertEqual(profiles["pandrator-xtts2-api"]["api_base"], "http://127.0.0.1:8020")
         self.assertEqual(
             profiles["pandrator-chatterbox-fastapi"]["api_base"],
             "http://127.0.0.1:8040",
@@ -68,16 +53,12 @@ class TTSProviderProfileTests(unittest.TestCase):
             profiles["pandrator-kobold-qwen-fastapi"]["api_base"],
             "http://127.0.0.1:8042",
         )
-        self.assertEqual(
-            profiles["pandrator-kobold-qwen-fastapi"]["models"], ["qwen3-tts"]
-        )
+        self.assertEqual(profiles["pandrator-kobold-qwen-fastapi"]["models"], ["qwen3-tts"])
         self.assertNotIn("styletts2-sillytavern", profiles)
         self.assertNotIn("voxcpm-nanovllm", profiles)
 
     def test_audio_cpp_profile_is_external_dynamic_and_keyless(self):
-        profile = tts_provider_profiles.get_tts_provider_profile(
-            "audio-cpp-experimental"
-        )
+        profile = tts_provider_profiles.get_tts_provider_profile("audio-cpp-experimental")
 
         self.assertIsNotNone(profile)
         assert profile is not None
@@ -98,9 +79,7 @@ class TTSProviderProfileTests(unittest.TestCase):
         )
         self.assertEqual(
             350,
-            qwen_models["qwen3_tts_1_7b_customvoice_q8_0"][
-                "recommended_chunk_characters"
-            ],
+            qwen_models["qwen3_tts_1_7b_customvoice_q8_0"]["recommended_chunk_characters"],
         )
         self.assertFalse(profile["models_are_manual"])
         self.assertFalse(profile["credential_required"])
@@ -108,9 +87,7 @@ class TTSProviderProfileTests(unittest.TestCase):
     def test_audio_cpp_qwen_voicedesign_metadata_is_reference_free_and_multilingual(
         self,
     ):
-        profile = tts_provider_profiles.get_tts_provider_profile(
-            "audio-cpp-experimental"
-        )
+        profile = tts_provider_profiles.get_tts_provider_profile("audio-cpp-experimental")
         assert profile is not None
         model = next(
             item
@@ -134,9 +111,7 @@ class TTSProviderProfileTests(unittest.TestCase):
             list(tts_provider_profiles.AUDIO_CPP_VOICE_DESIGN_MODELS),
             profile["generation_prompt_models"],
         )
-        self.assertNotIn(
-            "qwen3_tts_1_7b_voicedesign_q8_0", profile["voice_catalogues"]
-        )
+        self.assertNotIn("qwen3_tts_1_7b_voicedesign_q8_0", profile["voice_catalogues"])
 
     def test_audio_cpp_catalogue_does_not_advertise_serial_batch_as_true_batch(self):
         adapter = AudioCppAdapter("audio_cpp")
@@ -173,17 +148,13 @@ class TTSProviderProfileTests(unittest.TestCase):
         self.assertNotIn("protocol", catalogue["batch_synthesis"])
 
     def test_azure_speech_profile_has_static_models_voices_and_safe_pricing(self):
-        profile = tts_provider_profiles.get_tts_provider_profile(
-            "azure-speech-mai-voice-2"
-        )
+        profile = tts_provider_profiles.get_tts_provider_profile("azure-speech-mai-voice-2")
 
         self.assertIsNotNone(profile)
         assert profile is not None
         self.assertEqual("Azure Speech · MAI Voice 2.1", profile["name"])
         self.assertEqual("azure_speech", profile["adapter"])
-        self.assertEqual(
-            "https://YOUR-REGION.tts.speech.microsoft.com", profile["api_base"]
-        )
+        self.assertEqual("https://YOUR-REGION.tts.speech.microsoft.com", profile["api_base"])
         self.assertEqual("/cognitiveservices/v1", profile["speech_path"])
         self.assertEqual("subscription-key", profile["auth_mode"])
         self.assertTrue(profile["credential_required"])
@@ -204,17 +175,12 @@ class TTSProviderProfileTests(unittest.TestCase):
         self.assertIn("en-US-Grant:MAI-Voice-2.1-Flash", profile["voices"])
         self.assertEqual(
             profile["voice_catalogues"]["MAI-Voice-2.1-Flash"],
-            [
-                voice
-                for voice in profile["voices"]
-                if voice.endswith(":MAI-Voice-2.1-Flash")
-            ],
+            [voice for voice in profile["voices"] if voice.endswith(":MAI-Voice-2.1-Flash")],
         )
         self.assertEqual([], profile["generation_prompt_models"])
         for model, pricing in profile["pricing"].items():
             self.assertIn(model, profile["models"])
             self.assertEqual({"unit": "characters", "source": "Azure pricing"}, pricing)
-
 
     def test_profile_catalog_returns_deep_copies(self):
         profiles = tts_provider_profiles.list_tts_provider_profiles()
@@ -224,25 +190,17 @@ class TTSProviderProfileTests(unittest.TestCase):
         self.assertNotIn("changed", fresh_profiles[0]["models"])
 
         azure = next(
-            profile
-            for profile in fresh_profiles
-            if profile["id"] == "azure-speech-mai-voice-2"
+            profile for profile in fresh_profiles if profile["id"] == "azure-speech-mai-voice-2"
         )
         azure["voice_metadata"]["MAI-Voice-2.1:en-US-Ethan:MAI-Voice-2.1"]["styles"].append(
             "changed"
         )
-        fresh_azure = tts_provider_profiles.get_tts_provider_profile(
-            "azure-speech-mai-voice-2"
-        )
+        fresh_azure = tts_provider_profiles.get_tts_provider_profile("azure-speech-mai-voice-2")
         assert fresh_azure is not None
         self.assertNotIn(
             "changed",
-            fresh_azure["voice_metadata"]["MAI-Voice-2.1:en-US-Ethan:MAI-Voice-2.1"][
-                "styles"
-            ],
+            fresh_azure["voice_metadata"]["MAI-Voice-2.1:en-US-Ethan:MAI-Voice-2.1"]["styles"],
         )
-
-
 
 
 if __name__ == "__main__":

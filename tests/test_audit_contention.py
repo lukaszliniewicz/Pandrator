@@ -14,10 +14,10 @@ from unittest.mock import patch
 
 from sqlalchemy.exc import OperationalError
 
-from pandrator.web.audit import AuditService
-from pandrator.web.auth import Principal
-from pandrator.web.database import Database
-from pandrator.web.models import AuditEvent
+from pandrator.web.accounts.audit import AuditService, _PendingAudit
+from pandrator.web.accounts.auth import Principal
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import AuditEvent
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -62,7 +62,7 @@ class AuditContentionTests(unittest.TestCase):
         with closing(sqlite3.connect(self.database_path)) as writer, writer:
             writer.execute("BEGIN IMMEDIATE")
             started = time.monotonic()
-            with self.assertLogs("pandrator.web.audit", level="WARNING"):
+            with self.assertLogs("pandrator.web.accounts.audit", level="WARNING"):
                 self._record()
             self.assertLess(time.monotonic() - started, 1.0)
             pending = self.database_path.parent / "audit-pending"
@@ -130,7 +130,7 @@ class AuditContentionTests(unittest.TestCase):
     def test_ordinary_record_replays_pending_event_without_cleanup(self):
         with closing(sqlite3.connect(self.database_path)) as writer, writer:
             writer.execute("BEGIN IMMEDIATE")
-            with self.assertLogs("pandrator.web.audit", level="WARNING"):
+            with self.assertLogs("pandrator.web.accounts.audit", level="WARNING"):
                 self._record()
             pending = self.database_path.parent / "audit-pending"
             file = next(pending.glob("*.json"))
@@ -192,7 +192,7 @@ class AuditContentionTests(unittest.TestCase):
                 leader = self._recorder("leader")
                 self.assertTrue(entered[0].wait(30))
                 started = time.monotonic()
-                with self.assertLogs("pandrator.web.audit", level="WARNING"):
+                with self.assertLogs("pandrator.web.accounts.audit", level="WARNING"):
                     self._record("follower")
                 elapsed = time.monotonic() - started
                 self.assertTrue(leader.is_alive())
@@ -214,7 +214,7 @@ class AuditContentionTests(unittest.TestCase):
         clock = SimpleNamespace(offset=0.0)
         audit_time = SimpleNamespace(monotonic=lambda: frozen + clock.offset)
         try:
-            with slow, patch("pandrator.web.audit.time", audit_time):
+            with slow, patch("pandrator.web.accounts.audit.time", audit_time):
                 head = self._recorder("head")
                 self.assertTrue(entered[0].wait(30))
                 waiters = [self._recorder("a"), self._recorder("b")]
@@ -239,10 +239,43 @@ class AuditContentionTests(unittest.TestCase):
         self.assertEqual([("a", False), ("b", False), ("head", False)], self._audit_ids())
         self.assertEqual([], list(self.database_path.parent.glob("audit-pending/*.json")))
 
+    def test_a_batch_waits_for_the_disk_when_one_of_its_entries_asks_for_it(self):
+        asked = []
+        real = self.audit.database.immediate_session
+
+        def session(*, busy_timeout_ms=None, durable=True):
+            asked.append(durable)
+            return real(busy_timeout_ms=busy_timeout_ms, durable=durable)
+
+        def entry(name, durable):
+            fields = {
+                "request_id": name,
+                "principal_subject": "owner",
+                "principal_kind": "owner",
+                "action": name,
+                "path": "/",
+            }
+            return _PendingAudit(
+                {
+                    **fields,
+                    "method": "GET",
+                    "outcome": "success",
+                    "status_code": 200,
+                    "duration_ms": 1,
+                },
+                None,
+                durable=durable,
+            )
+
+        with patch.object(self.audit.database, "immediate_session", session):
+            self.audit._insert([entry("read", False), entry("change", True)])
+            self.audit._insert([entry("read", False), entry("read", False)])
+        self.assertEqual([True, False], asked)
+
     def test_busy_opportunistic_drain_stays_bounded_and_keeps_file(self):
         with closing(sqlite3.connect(self.database_path)) as writer, writer:
             writer.execute("BEGIN IMMEDIATE")
-            with self.assertLogs("pandrator.web.audit", level="WARNING"):
+            with self.assertLogs("pandrator.web.accounts.audit", level="WARNING"):
                 self._record()
             writer.rollback()
         file = next((self.database_path.parent / "audit-pending").glob("*.json"))
@@ -250,7 +283,7 @@ class AuditContentionTests(unittest.TestCase):
         with closing(sqlite3.connect(self.database_path)) as writer, writer:
             writer.execute("BEGIN IMMEDIATE")
             started = time.monotonic()
-            with self.assertLogs("pandrator.web.audit", level="WARNING"):
+            with self.assertLogs("pandrator.web.accounts.audit", level="WARNING"):
                 self.audit._drain_pending(limit=5, budget_ms=250)
             self.assertLess(time.monotonic() - started, 0.6)
             self.assertTrue(file.exists())

@@ -108,9 +108,7 @@ class AudioCppDrama3ParameterTests(unittest.TestCase):
         for family, option, value, model_id in excluded_options:
             with self.subTest(family=family, option=option):
                 with self.assertRaisesRegex(ValueError, "Unknown"):
-                    validate_model_options(
-                        family, {option: value}, model_id=model_id
-                    )
+                    validate_model_options(family, {option: value}, model_id=model_id)
 
     def test_drama_model_sampling_roundtrip_and_top_k_lower_bound(self):
         sampling = {
@@ -122,14 +120,10 @@ class AudioCppDrama3ParameterTests(unittest.TestCase):
         }
         self.assertEqual(
             sampling,
-            validate_model_options(
-                "fish_drama3", sampling, model_id=self.drama_model_id
-            ),
+            validate_model_options("fish_drama3", sampling, model_id=self.drama_model_id),
         )
         with self.assertRaisesRegex(ValueError, "at least 1"):
-            validate_model_options(
-                "fish_drama3", {"top_k": 0}, model_id=self.drama_model_id
-            )
+            validate_model_options("fish_drama3", {"top_k": 0}, model_id=self.drama_model_id)
 
 
 if __name__ == "__main__":

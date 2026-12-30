@@ -15,7 +15,7 @@ import pytest
 
 from pandrator.runtime import DataPaths
 from pandrator.web import legacy_migration as migration
-from pandrator.web.database import SCHEMA_HEAD
+from pandrator.web.db.database import SCHEMA_HEAD
 
 NATIVE_CONNECT = sqlite3.connect
 NATIVE_ITERDIR = Path.iterdir

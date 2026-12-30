@@ -4,7 +4,7 @@ import json
 from types import SimpleNamespace
 from typing import Any, cast
 
-from pandrator.web import models as m
+from pandrator.web.db import models as m
 from pandrator_mcp.clients.application_work_manager import ApplicationWorkManagerMethods
 from pandrator_mcp.context import McpRuntime
 from pandrator_mcp.schemas import GetWorkInput
@@ -32,13 +32,19 @@ class LocalWorkClient(ApplicationWorkManagerMethods):
 
 def retained(f):
     queued = body(submit(f), 202)
-    value = {**receipt(), "job_id": queued["id"], "workspace_id": f.users.workspace_id,
-        "voice_id": f.voice["id"]}
+    value = {
+        **receipt(),
+        "job_id": queued["id"],
+        "workspace_id": f.users.workspace_id,
+        "voice_id": f.voice["id"],
+    }
     with f.case.database.immediate_session() as session:
         job = session.get_one(m.Job, queued["id"])
         job.status = "failed"
         job.error_code = "provider_local_not_applied"
-        job.error_message = "The provider completed; local publication was stopped. Receipt retained."
+        job.error_message = (
+            "The provider completed; local publication was stopped. Receipt retained."
+        )
         job.external_effect_json = value
     return queued["id"], value
 
@@ -46,8 +52,10 @@ def retained(f):
 def test_protected_http_and_real_mcp_work_builder_keep_only_safe_receipt(provider):
     f = provider
     job_id, raw = retained(f)
-    expected = {key: raw[key] for key in
-        ("operation", "state", "service_id", "provider_voice_id", "binding_state")}
+    expected = {
+        key: raw[key]
+        for key in ("operation", "state", "service_id", "provider_voice_id", "binding_state")
+    }
     diagnostic = body(f.users.alice.get(f"/api/v1/jobs/{job_id}"))
     public = body(f.users.alice.get(f"/api/v1/work/{job_id}"))
     assert diagnostic["external_effect"] == public["external_effect"] == expected
@@ -61,7 +69,9 @@ def test_protected_http_and_real_mcp_work_builder_keep_only_safe_receipt(provide
     assert all(raw[key] not in encoded for key in ("token", "request_sha256", "baseline_sha256"))
     assert "lease_generation" not in encoded
     with f.case.database.immediate_session() as session:
-        session.delete(session.get_one(m.WorkspaceMembership, (f.users.workspace_id, f.users.alice_id)))
+        session.delete(
+            session.get_one(m.WorkspaceMembership, (f.users.workspace_id, f.users.alice_id))
+        )
     for root in ("jobs", "work"):
         assert f.users.alice.get(f"/api/v1/{root}/{job_id}").status_code == 404
         assert body(f.users.bob.get(f"/api/v1/{root}/{job_id}"))["external_effect"] == expected
@@ -74,8 +84,12 @@ def test_work_list_reads_receipts_without_row_queries_or_raw_inputs(provider):
         result = body(f.users.alice.get("/api/v1/work"))
     row = next(item for item in result["items"] if item["id"] == job_id)
     assert row["external_effect"]["binding_state"] == "not_applied"
-    reads = [statement for statement, _parameters in statements if
-        "jobs.external_effect_json" in statement and statement.lstrip().upper().startswith("SELECT")]
+    reads = [
+        statement
+        for statement, _parameters in statements
+        if "jobs.external_effect_json" in statement
+        and statement.lstrip().upper().startswith("SELECT")
+    ]
     assert len(reads) == 1
     assert "jobs.payload_json" not in reads[0]
 
@@ -83,7 +97,11 @@ def test_work_list_reads_receipts_without_row_queries_or_raw_inputs(provider):
 def test_absent_unrelated_and_malformed_effects_add_no_public_field(provider):
     f = provider
     job_id = body(submit(f), 202)["id"]
-    for value, kind in ((None, "voice.publish"), ({"token": "private"}, "voice.publish"), (receipt(), "noop")):
+    for value, kind in (
+        (None, "voice.publish"),
+        ({"token": "private"}, "voice.publish"),
+        (receipt(), "noop"),
+    ):
         with f.case.database.immediate_session() as session:
             job = session.get_one(m.Job, job_id)
             job.external_effect_json = value

@@ -69,7 +69,11 @@ def test_every_retry_key_is_published_with_the_one_rule(tmp_path: Path) -> None:
             if published is None or tool.name == "pandrator_review_link_submission":
                 continue
             string = next(
-                (item for item in published.get("anyOf", [published]) if item.get("type") == "string"),
+                (
+                    item
+                    for item in published.get("anyOf", [published])
+                    if item.get("type") == "string"
+                ),
                 {},
             )
             rule = (string.get("minLength"), string.get("maxLength"), bool(string.get("pattern")))
@@ -102,7 +106,7 @@ def test_a_refused_value_deep_in_a_tool_still_has_a_reason(tmp_path: Path, monke
 
     result, _application = _run(tmp_path, work)
     text = result.content[0].text
-    failure = json.loads(text[text.index("{"):])
+    failure = json.loads(text[text.index("{") :])
     assert failure["code"] == "validation_error" and failure["request_id"]
     assert "detail for the log" not in result.content[0].text
 
@@ -156,17 +160,30 @@ def test_the_services_named_are_those_of_the_place_asked_about(tool) -> None:
     runtime = SimpleNamespace(require_application=lambda: Application())
     with pytest.raises(PandratorMcpError, match="The services are: kokoro"):
         if tool == "catalogue":
-            tts_catalog(runtime, TtsCatalogInput(
-                service_id="kokorro", workspace_id="shared-1", session_id="session-1"
-            ))
+            tts_catalog(
+                runtime,
+                TtsCatalogInput(
+                    service_id="kokorro", workspace_id="shared-1", session_id="session-1"
+                ),
+            )
         else:
-            configure_tts(runtime, ConfigureTtsInput(
-                session_id="session-1", service_id="kokorro", expected_revision=1,
-                voice="alba", idempotency_key="configure:0001",
-            ))
+            configure_tts(
+                runtime,
+                ConfigureTtsInput(
+                    session_id="session-1",
+                    service_id="kokorro",
+                    expected_revision=1,
+                    voice="alba",
+                    idempotency_key="configure:0001",
+                ),
+            )
     place = {"session_id": "session-1"}
     if tool == "catalogue":
         place["workspace_id"] = "shared-1"
-    assert asked and {
-        key: value for key, value in asked[-1].items() if key in ("workspace_id", "session_id")
-    } == place
+    assert (
+        asked
+        and {
+            key: value for key, value in asked[-1].items() if key in ("workspace_id", "session_id")
+        }
+        == place
+    )

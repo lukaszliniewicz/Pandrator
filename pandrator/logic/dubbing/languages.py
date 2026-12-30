@@ -38,10 +38,17 @@ def _registry_index() -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
             if len(tag) == 2 and key.isalpha() and len(key) == 3:
                 iso_to_tag.setdefault(key, tag)
     # A few ISO 639-1 languages have no three-letter alias in the registry.
-    iso_to_tag.update({
-        "aka": "ak", "dzo": "dz", "kon": "kg", "kik": "ki",
-        "mlg": "mg", "ssw": "ss", "sot": "st",
-    })
+    iso_to_tag.update(
+        {
+            "aka": "ak",
+            "dzo": "dz",
+            "kon": "kg",
+            "kik": "ki",
+            "mlg": "mg",
+            "ssw": "ss",
+            "sot": "st",
+        }
+    )
     for key, tags in candidates.items():
         if len(tags) == 1:
             aliases[key] = next(iter(tags))
@@ -149,28 +156,49 @@ FFMPEG_SUBTITLE_LANGUAGE_CODES = {
 for _iso, _tag in _ISO_TO_TAG.items():
     FFMPEG_SUBTITLE_LANGUAGE_CODES[_tag] = _iso
 
-LANGUAGE_DISPLAY_NAMES = {
-    code: name.title() for name, code in _EXPLICIT_LANGUAGE_ALIASES.items()
-}
-LANGUAGE_DISPLAY_NAMES.update({
-    tag: label for tag, label in _REGISTRY_LABELS.items() if len(tag) == 2
-})
-LANGUAGE_DISPLAY_NAMES.update({
-    "ja": "Japanese", "ko": "Korean", "zh": "Chinese",
-    "zh-cn": "Chinese (Simplified)", "zh-tw": "Chinese (Traditional)",
-})
+LANGUAGE_DISPLAY_NAMES = {code: name.title() for name, code in _EXPLICIT_LANGUAGE_ALIASES.items()}
+LANGUAGE_DISPLAY_NAMES.update(
+    {tag: label for tag, label in _REGISTRY_LABELS.items() if len(tag) == 2}
+)
+LANGUAGE_DISPLAY_NAMES.update(
+    {
+        "ja": "Japanese",
+        "ko": "Korean",
+        "zh": "Chinese",
+        "zh-cn": "Chinese (Simplified)",
+        "zh-tw": "Chinese (Traditional)",
+    }
+)
 
 # Three-letter codes such as "eng" or "fra" name the same languages.
 _ISO_639_2_TO_CODE = {
     iso: code for code, iso in reversed(FFMPEG_SUBTITLE_LANGUAGE_CODES.items()) if "-" not in code
 }
 # The older of the two three-letter codes, which Matroska files carry.
-_ISO_639_2_TO_CODE.update({
-    "alb": "sq", "arm": "hy", "baq": "eu", "bur": "my", "chi": "zh", "cze": "cs",
-    "dut": "nl", "fre": "fr", "geo": "ka", "ger": "de", "gre": "el", "ice": "is",
-    "mac": "mk", "mao": "mi", "may": "ms", "per": "fa", "rum": "ro", "slo": "sk",
-    "tib": "bo", "wel": "cy",
-})
+_ISO_639_2_TO_CODE.update(
+    {
+        "alb": "sq",
+        "arm": "hy",
+        "baq": "eu",
+        "bur": "my",
+        "chi": "zh",
+        "cze": "cs",
+        "dut": "nl",
+        "fre": "fr",
+        "geo": "ka",
+        "ger": "de",
+        "gre": "el",
+        "ice": "is",
+        "mac": "mk",
+        "mao": "mi",
+        "may": "ms",
+        "per": "fa",
+        "rum": "ro",
+        "slo": "sk",
+        "tib": "bo",
+        "wel": "cy",
+    }
+)
 
 
 def _registry_tag(language: str) -> str:
@@ -299,9 +327,7 @@ def _subtags(rest: str) -> set[str]:
     return set(parts)
 
 
-def translation_language_conflict(
-    source_language: object, target_language: object
-) -> str | None:
+def translation_language_conflict(source_language: object, target_language: object) -> str | None:
     """Return the refusal sentence when both sides name the same language.
 
     Equal tags are refused. A target without a region or script is refused

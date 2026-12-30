@@ -28,9 +28,9 @@ from pandrator.web.accounts.models import User
 from pandrator.web.accounts.resource_grant_models import (
     AutomationClientProjectGrant,
 )
-from pandrator.web.job_execution import current_job_lease
-from pandrator.web.model_base import new_id, utcnow
-from pandrator.web.models import (
+from pandrator.web.db.job_execution import current_job_lease
+from pandrator.web.db.model_base import new_id, utcnow
+from pandrator.web.db.models import (
     ApiToken,
     Artifact,
     AutomationClient,
@@ -747,11 +747,7 @@ def test_legacy_lease_shape_generation_and_owner_are_strict(case: Any, lease_cha
         lease["lease_generation"] = True
     else:
         with case.database.immediate_session() as session:
-            session.execute(
-                update(Job)
-                .where(Job.id == claimed.id)
-                .values(lease_owner="successor")
-            )
+            session.execute(update(Job).where(Job.id == claimed.id).values(lease_owner="successor"))
             session.execute(
                 text("UPDATE jobs SET payload_json = :payload WHERE id = :job_id"),
                 {"payload": "{invalid-json", "job_id": claimed.id},

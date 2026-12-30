@@ -316,50 +316,64 @@ def test_kitten_old_checkpoints_keep_their_own_voices_and_languages():
     from pandrator.logic.preset_voice_metadata import preset_voice_info
     from pandrator.logic.tts_provider_profiles import AUDIO_CPP_MODEL_PRESETS
 
-    old = 'kitten_tts2_q8_v2'
-    new = 'kitten_tts2_20261021_q8_0'
+    old = "kitten_tts2_q8_v2"
+    new = "kitten_tts2_20261021_q8_0"
     assert len(AUDIO_CPP_MODEL_PRESETS[old]) == 48
     assert len(AUDIO_CPP_MODEL_PRESETS[new]) == 124
-    assert 'pl' not in package_metadata(old)['supported_languages']
-    assert 'pl' in package_metadata(new)['supported_languages']
-    assert 'PolishNewsAnchor' not in AUDIO_CPP_MODEL_PRESETS[old]
-    assert 'PolishNewsAnchor' in AUDIO_CPP_MODEL_PRESETS[new]
-    assert preset_voice_info('kitten_tts2', new, 'PolishNewsAnchor')['language_code'] == 'pl'
+    assert "pl" not in package_metadata(old)["supported_languages"]
+    assert "pl" in package_metadata(new)["supported_languages"]
+    assert "PolishNewsAnchor" not in AUDIO_CPP_MODEL_PRESETS[old]
+    assert "PolishNewsAnchor" in AUDIO_CPP_MODEL_PRESETS[new]
+    assert preset_voice_info("kitten_tts2", new, "PolishNewsAnchor")["language_code"] == "pl"
 
 
 def test_score_conditioned_singing_is_not_a_narrator_choice():
     from pandrator.logic.audio_cpp_catalogue import speech_model_catalog
     from pandrator_manager.audio_cpp_inventory import load_audio_cpp_packages
 
-    model = 'voxcpm2_vocalrender_pro'
+    model = "voxcpm2_vocalrender_pro"
     metadata = package_metadata(model)
-    assert metadata['voice_mode'] == 'none'
-    assert metadata['package_availability']['status'] == 'catalogued_only'
-    assert metadata['pandrator_features']['speech_generation'] == 'catalogued_only'
-    assert model not in {row['id'] for row in speech_model_catalog()}
+    assert metadata["voice_mode"] == "none"
+    assert metadata["package_availability"]["status"] == "catalogued_only"
+    assert metadata["pandrator_features"]["speech_generation"] == "catalogued_only"
+    assert model not in {row["id"] for row in speech_model_catalog()}
     assert model not in {row.id for row in load_audio_cpp_packages()}
 
 
-@pytest.mark.parametrize(('language', 'native'), [('en', 240), ('fr', 240), ('zh', 100), ('ja', 100)])
+@pytest.mark.parametrize(
+    ("language", "native"), [("en", 240), ("fr", 240), ("zh", 100), ("ja", 100)]
+)
 def test_kokoro_keeps_language_specific_narration_targets(language, native):
     from pandrator.logic.audiobook_chunking import audiobook_chunk_budget
 
-    assert narration_character_policy('kokoro_tts', language)[0] == native
-    budget = audiobook_chunk_budget({}, {'service': 'audio_cpp', 'model': 'kokoro_82m_q8_0'}, language=language)
-    assert budget['target_chars'] == native * 9 // 10
+    assert narration_character_policy("kokoro_tts", language)[0] == native
+    budget = audiobook_chunk_budget(
+        {}, {"service": "audio_cpp", "model": "kokoro_82m_q8_0"}, language=language
+    )
+    assert budget["target_chars"] == native * 9 // 10
 
 
-@pytest.mark.parametrize(('family', 'latin', 'cjk'), [
-    ('fireredtts3', 600, 80), ('magpie_tts', 300, 100), ('moss_tts_nano', 256, 50),
-])
+@pytest.mark.parametrize(
+    ("family", "latin", "cjk"),
+    [
+        ("fireredtts3", 600, 80),
+        ("magpie_tts", 300, 100),
+        ("moss_tts_nano", 256, 50),
+    ],
+)
 def test_refreshed_native_defaults_keep_latin_targets_and_cjk_headroom(family, latin, cjk):
-    assert narration_character_policy(family, 'en')[0] == latin
-    assert narration_character_policy(family, 'zh')[0] == cjk
+    assert narration_character_policy(family, "en")[0] == latin
+    assert narration_character_policy(family, "zh")[0] == cjk
 
 
 def test_known_family_component_does_not_inherit_speech_controls():
     from pandrator.logic.speech_capabilities import capabilities_for_model
 
-    profile = capabilities_for_model('qwen3_tts_0_6b_base_speech_decoder_rk3588', backend='audio_cpp', family='qwen3_tts', voice_mode='none')
-    assert profile['instructions'] == 'none'
-    assert profile['notes'] == []
+    profile = capabilities_for_model(
+        "qwen3_tts_0_6b_base_speech_decoder_rk3588",
+        backend="audio_cpp",
+        family="qwen3_tts",
+        voice_mode="none",
+    )
+    assert profile["instructions"] == "none"
+    assert profile["notes"] == []

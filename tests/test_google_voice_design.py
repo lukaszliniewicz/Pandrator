@@ -24,28 +24,28 @@ from sqlalchemy import select
 
 from pandrator.logic import tts_handler
 from pandrator.runtime import DataPaths
-from pandrator.web import google_voice_design
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.execution_actor import HostActor, execution_actor_scope
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.credentials import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.credentials.credentials import (
     TTS_SERVICE_ENVS,
     database_reference,
     tts_service_credential_key,
 )
-from pandrator.web.database import Database
-from pandrator.web.google_voice_design import (
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import Artifact, Job, Voice, VoiceSample, WorkspaceSetting
+from pandrator.web.providers.tts_providers import TtsProviderRegistry
+from pandrator.web.voices import google_voice_design
+from pandrator.web.voices.google_voice_design import (
     configured_google_design_service,
     design_google_voice,
     google_voice_scope,
 )
-from pandrator.web.google_voice_design_schemas import GoogleVoiceDesignCreate
-from pandrator.web.models import Artifact, Job, Voice, VoiceSample, WorkspaceSetting
-from pandrator.web.tts_providers import TtsProviderRegistry
-from pandrator.web.workflow_handlers import WorkflowHandlers
-from pandrator.web.workflow_voice import VoiceWorkflowContext
+from pandrator.web.voices.google_voice_design_schemas import GoogleVoiceDesignCreate
+from pandrator.web.voices.workflow_voice import VoiceWorkflowContext
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import prepare_web_test_data_root
 
 MODELS = ("gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts")
@@ -53,12 +53,8 @@ VERTEX_PROJECT = "project/tenant one"
 VERTEX_TOKEN = "fixture-vertex-token"
 REMOTE_VOICE_ID = "voice_fixture_123"
 PRIVATE_CREDENTIAL = "fixture-private-google-key"
-PREVIEW_WARNING = (
-    "Google created the voice, but its preview audio could not be saved."
-)
-UNCERTAIN_WARNING = (
-    "Google voice creation could not be confirmed. Refresh Google voices before creating another voice."
-)
+PREVIEW_WARNING = "Google created the voice, but its preview audio could not be saved."
+UNCERTAIN_WARNING = "Google voice creation could not be confirmed. Refresh Google voices before creating another voice."
 QUOTA_WARNING = (
     "Google rejected voice creation because a quota or rate limit was reached (HTTP 429). "
     "Check the project's voice-creation quota before creating another voice."
@@ -98,12 +94,14 @@ def _write_setting(
         workspace_id = initial_personal_workspace(session).id
         row = session.get(WorkspaceSetting, (workspace_id, key))
         if row is None:
-            session.add(WorkspaceSetting(
-                workspace_id=workspace_id,
-                key=key,
-                value_json=deepcopy(value),
-                revision=1,
-            ))
+            session.add(
+                WorkspaceSetting(
+                    workspace_id=workspace_id,
+                    key=key,
+                    value_json=deepcopy(value),
+                    revision=1,
+                )
+            )
         else:
             row.value_json = deepcopy(value)
             row.revision += 1
@@ -303,9 +301,10 @@ def test_gemini_voice_scope_hashes_api_key_without_disclosing_it() -> None:
     ).hexdigest()
     assert scope == {"fingerprint": expected, "project": ""}
     assert key not in repr(scope)
-    assert scope["fingerprint"] != google_voice_scope(
-        "gemini", service, "rotated-gemini-key"
-    )["fingerprint"]
+    assert (
+        scope["fingerprint"]
+        != google_voice_scope("gemini", service, "rotated-gemini-key")["fingerprint"]
+    )
 
 
 @pytest.mark.parametrize("provider", ("gemini", "vertex_ai"))
@@ -313,7 +312,10 @@ def test_native_scope_ignores_endpoint_trailing_slash(provider: str) -> None:
     service = _service_config(provider, "PANDRATOR_SCOPE_FIXTURE")
     credential = "fixture-key" if provider == "gemini" else '{"project_id":"fixture-project"}'
     original = google_voice_scope(provider, service, credential)
-    assert google_voice_scope(provider, {**service, "api_base": service["api_base"] + "/"}, credential) == original
+    assert (
+        google_voice_scope(provider, {**service, "api_base": service["api_base"] + "/"}, credential)
+        == original
+    )
 
 
 def test_vertex_scope_project_precedence_and_adc_without_refresh(
@@ -326,21 +328,30 @@ def test_vertex_scope_project_precedence_and_adc_without_refresh(
         raise AssertionError("configured projects must avoid ADC discovery")
 
     monkeypatch.setattr(google.auth, "default", unexpected_default)
-    assert google_voice_scope(
-        "vertex_ai",
-        {**service, "vertex_project": "override-project", "_google_project": "adc-project"},
-        json_credential,
-    )["project"] == "override-project"
-    assert google_voice_scope(
-        "vertex_ai",
-        {**service, "vertex_project": "", "_google_project": "adc-project"},
-        json_credential,
-    )["project"] == "json-project"
-    assert google_voice_scope(
-        "vertex_ai",
-        {**service, "vertex_project": "", "_google_project": "adc-project"},
-        "",
-    )["project"] == "adc-project"
+    assert (
+        google_voice_scope(
+            "vertex_ai",
+            {**service, "vertex_project": "override-project", "_google_project": "adc-project"},
+            json_credential,
+        )["project"]
+        == "override-project"
+    )
+    assert (
+        google_voice_scope(
+            "vertex_ai",
+            {**service, "vertex_project": "", "_google_project": "adc-project"},
+            json_credential,
+        )["project"]
+        == "json-project"
+    )
+    assert (
+        google_voice_scope(
+            "vertex_ai",
+            {**service, "vertex_project": "", "_google_project": "adc-project"},
+            "",
+        )["project"]
+        == "adc-project"
+    )
 
     default_calls: list[dict[str, object]] = []
 
@@ -359,9 +370,7 @@ def test_vertex_scope_project_precedence_and_adc_without_refresh(
         "",
     )
     assert detected["project"] == "detected-project"
-    assert default_calls == [
-        {"scopes": ["https://www.googleapis.com/auth/cloud-platform"]}
-    ]
+    assert default_calls == [{"scopes": ["https://www.googleapis.com/auth/cloud-platform"]}]
     assert PRIVATE_CREDENTIAL not in repr(detected)
     assert VERTEX_TOKEN not in repr(detected)
 
@@ -409,9 +418,7 @@ def test_configured_google_service_reads_settings_and_resolves_without_writing(
     try:
         config, key_env, secret = _configure_service(database, "gemini")
         monkeypatch.setenv(key_env, secret)
-        service, credential = configured_google_design_service(
-            database, paths, "gemini"
-        )
+        service, credential = configured_google_design_service(database, paths, "gemini")
         assert service["api_base"] == config["api_base"]
         assert set(MODELS).issubset(service["models"])
         assert credential == secret
@@ -422,10 +429,13 @@ def test_configured_google_service_reads_settings_and_resolves_without_writing(
                 assert row is not None
                 assert secret not in repr(row.value_json)
                 assert row.revision == 1
-            assert session.get(
-                WorkspaceSetting,
-                (workspace_id, "credentials.auxiliary_refs"),
-            ) is None
+            assert (
+                session.get(
+                    WorkspaceSetting,
+                    (workspace_id, "credentials.auxiliary_refs"),
+                )
+                is None
+            )
         assert database_reference(tts_service_credential_key("gemini"))
         assert TTS_SERVICE_ENVS["gemini"] == "GEMINI_API_KEY"
     finally:
@@ -477,9 +487,7 @@ def test_route_queues_one_voice_and_replays_before_mutable_settings(
         }
         assert job.payload_json["job_id"] == job.id
         assert job.payload_json["model"] == model
-        assert job.payload_json["project"] == (
-            VERTEX_PROJECT if service_id == "vertex_ai" else ""
-        )
+        assert job.payload_json["project"] == (VERTEX_PROJECT if service_id == "vertex_ai" else "")
         assert voice.description == body["prompt"]
         assert voice.metadata_json["voice_category"] == "androgynous"
         assert voice.metadata_json["google_voice_design"]["job_id"] == job.id
@@ -502,7 +510,9 @@ def test_route_queues_one_voice_and_replays_before_mutable_settings(
     assert replay.get_json() == receipt
     assert replay.headers["Idempotency-Replayed"] == "true"
     with database.session() as session:
-        assert session.scalar(select(Job.id).where(Job.kind == "voice.google_design")) == receipt["id"]
+        assert (
+            session.scalar(select(Job.id).where(Job.kind == "voice.google_design")) == receipt["id"]
+        )
         assert len(list(session.scalars(select(Voice).where(Voice.name == body["name"])))) == 1
         assert session.get(Voice, receipt["voice_id"]).description == "Locally edited description"
 
@@ -652,9 +662,7 @@ def test_worker_creates_and_persists_google_voice_once_with_safe_preview(
                 "https://aiplatform.googleapis.com/v1beta1/projects/"
                 f"{quote(VERTEX_PROJECT, safe='')}/locations/global/voices"
             )
-            assert options["headers"] == {
-                "Authorization": f"Bearer {VERTEX_TOKEN}"
-            }
+            assert options["headers"] == {"Authorization": f"Bearer {VERTEX_TOKEN}"}
         return {
             "id": REMOTE_VOICE_ID,
             "display_name": "Generated narrator",
@@ -750,7 +758,9 @@ def test_worker_creates_and_persists_google_voice_once_with_safe_preview(
             "voice_id": voice_id,
             "design_job_id": job_id,
         }
-        assert session.scalar(select(VoiceSample.id).where(VoiceSample.voice_id == voice_id)) is None
+        assert (
+            session.scalar(select(VoiceSample.id).where(VoiceSample.voice_id == voice_id)) is None
+        )
         persisted_values = repr((voice.metadata_json, artifact.metadata_json))
         assert credential not in persisted_values
         assert VERTEX_TOKEN not in persisted_values
@@ -789,9 +799,7 @@ def test_worker_creates_and_persists_google_voice_once_with_safe_preview(
     replay_payload = dict(payload)
     replay_payload.pop("job_id")
     replay_payload["_job_id"] = job_id
-    replay = design_google_voice(
-        context, replay_payload, lambda *_args: None, threading.Event()
-    )
+    replay = design_google_voice(context, replay_payload, lambda *_args: None, threading.Event())
     assert replay == result
     assert len(calls) == 1
     if service_id == "vertex_ai":
@@ -808,9 +816,7 @@ def test_worker_rejects_changed_gemini_scope_before_provider_call(
     database, paths, context, _config, key_env, _credential = _worker_stack(
         tmp_path, monkeypatch, "gemini"
     )
-    service, original_credential = configured_google_design_service(
-        database, paths, "gemini"
-    )
+    service, original_credential = configured_google_design_service(database, paths, "gemini")
     scope = google_voice_scope("gemini", service, original_credential)
     voice_id, payload = _new_queued_voice(
         database,
@@ -1068,9 +1074,7 @@ def test_worker_persists_known_http_rejections_without_provider_details_or_retry
         assert "fixture-secret-token" not in str(raised.value)
         with database.session() as session:
             assert session.get(Voice, voice_id) is None
-            assert session.scalar(
-                select(Voice.id).where(Voice.name == "Rejected voice")
-            ) is None
+            assert session.scalar(select(Voice.id).where(Voice.name == "Rejected voice")) is None
         assert len(calls) == index + 1
 
     assert calls == [status for status, _error_code, _warning in cases]
@@ -1096,10 +1100,7 @@ def test_worker_removes_voice_when_cancelled_before_dispatch(
     )
     cancel_event = threading.Event()
     cancel_event.set()
-    assert (
-        design_google_voice(context, payload, lambda *_args: None, cancel_event)
-        == {}
-    )
+    assert design_google_voice(context, payload, lambda *_args: None, cancel_event) == {}
     with database.session() as session:
         assert session.get(Voice, voice_id) is None
 
@@ -1126,9 +1127,7 @@ def test_worker_removes_voice_when_cancelled_before_dispatch(
         cancel_before_dispatch,
     )
     with pytest.raises(ValueError, match="cancelled before dispatch"):
-        design_google_voice(
-            context, second_payload, lambda *_args: None, second_cancel
-        )
+        design_google_voice(context, second_payload, lambda *_args: None, second_cancel)
     with database.session() as session:
         assert session.get(Voice, second_id) is None
     context.tts_providers.close()
@@ -1165,9 +1164,7 @@ def test_worker_persists_http_429_rejection_without_identity_or_retry(
             self.close_calls = 0
 
         def post(self, endpoint: str, **options: Any) -> Response:
-            assert endpoint == (
-                "https://generativelanguage.googleapis.com/v1beta/voices"
-            )
+            assert endpoint == ("https://generativelanguage.googleapis.com/v1beta/voices")
             assert options == {
                 "headers": {"x-goog-api-key": credential},
                 "json": {
@@ -1206,12 +1203,12 @@ def test_worker_persists_http_429_rejection_without_identity_or_retry(
     assert request_session.close_calls == 1
     with database.session() as session:
         assert session.get(Voice, voice_id) is None
-        assert session.scalar(
-            select(Artifact.id).where(Artifact.role == "tts_voice_preview")
-        ) is None
-        assert session.scalar(
-            select(VoiceSample.id).where(VoiceSample.voice_id == voice_id)
-        ) is None
+        assert (
+            session.scalar(select(Artifact.id).where(Artifact.role == "tts_voice_preview")) is None
+        )
+        assert (
+            session.scalar(select(VoiceSample.id).where(VoiceSample.voice_id == voice_id)) is None
+        )
     assert len(request_session.post_calls) == 1
     context.tts_providers.close()
     database.dispose()
@@ -1248,9 +1245,7 @@ def test_worker_persists_remote_identity_when_cancelled_during_post(
         "create_google_voice",
         create_during_cancel,
     )
-    result = design_google_voice(
-        context, payload, lambda *_args: None, cancel_event
-    )
+    result = design_google_voice(context, payload, lambda *_args: None, cancel_event)
     assert result["provider_voice_id"] == REMOTE_VOICE_ID
     assert result["warning"] == PREVIEW_WARNING
     with database.session() as session:

@@ -201,22 +201,30 @@ _POSITIVE_NATIVE_OPTIONS: dict[str, frozenset[str]] = {
     "zipvoice": frozenset({"shift", "speed", "feat_scale"}),
 }
 _ZONOS3_RAW_REFERENCE_MODEL_IDS = frozenset({"zonos3_mini_ptq_raw_reference"})
-_AUK_FLASH_MODEL_IDS = frozenset(
-    {"auk_flash_f16", "auk_flash_f32", "auk_flash_q8_0"}
-)
+_AUK_FLASH_MODEL_IDS = frozenset({"auk_flash_f16", "auk_flash_f32", "auk_flash_q8_0"})
 _AUK_FLASH_BASE_ONLY_OPTIONS = frozenset(
     {"num_inference_steps", "guidance_scale", "sway_sampling_coef"}
 )
-_IRODORI_MF_MODEL_IDS = frozenset({
-    "irodori_tts_v4_1_small_mf_q8_0", "irodori_tts_v4_1_small_mf_f16",
-    "irodori_tts_v5_small_mf_q8_0", "irodori_tts_v5_small_mf_f16",
-})
-_IRODORI_RF_MODEL_IDS = frozenset({
-    "irodori_tts_500m_v3_f16", "irodori_tts_500m_v3_q8_0",
-    "irodori_tts_600m_v3_voicedesign_f16", "irodori_tts_600m_v3_voicedesign_q8_0",
-    "irodori_tts_v4_small_f16", "irodori_tts_v4_small_q8_0",
-    "irodori_tts_v5_small_q8_0", "irodori_tts_v5_small_f16",
-})
+_IRODORI_MF_MODEL_IDS = frozenset(
+    {
+        "irodori_tts_v4_1_small_mf_q8_0",
+        "irodori_tts_v4_1_small_mf_f16",
+        "irodori_tts_v5_small_mf_q8_0",
+        "irodori_tts_v5_small_mf_f16",
+    }
+)
+_IRODORI_RF_MODEL_IDS = frozenset(
+    {
+        "irodori_tts_500m_v3_f16",
+        "irodori_tts_500m_v3_q8_0",
+        "irodori_tts_600m_v3_voicedesign_f16",
+        "irodori_tts_600m_v3_voicedesign_q8_0",
+        "irodori_tts_v4_small_f16",
+        "irodori_tts_v4_small_q8_0",
+        "irodori_tts_v5_small_q8_0",
+        "irodori_tts_v5_small_f16",
+    }
+)
 
 
 def _integer(
@@ -270,9 +278,7 @@ def _boolean(*, default: bool | None = None) -> dict[str, Any]:
     return result
 
 
-def _string(
-    *, default: str | None = None, enum: list[str] | None = None
-) -> dict[str, Any]:
+def _string(*, default: str | None = None, enum: list[str] | None = None) -> dict[str, Any]:
     result: dict[str, Any] = {"type": "string"}
     if default is not None:
         result["default"] = default
@@ -605,8 +611,7 @@ def request_parameters_for_family(family: str) -> dict[str, dict[str, Any]]:
         if isinstance(request_options, list):
             for option in request_options:
                 if isinstance(option, Mapping) and (
-                    option.get("name")
-                    in _TTS_UNSUPPORTED_NATIVE_OPTIONS.get(normalized, set())
+                    option.get("name") in _TTS_UNSUPPORTED_NATIVE_OPTIONS.get(normalized, set())
                     or _is_streaming_option(option.get("name"))
                 ):
                     continue
@@ -630,8 +635,10 @@ def request_parameters_for_family(family: str) -> dict[str, dict[str, Any]]:
     for name, descriptor in manual.items():
         merged = dict(descriptor)
         native = derived.get(name, {})
-        if "default" not in merged and "default" in native and _valid_native_default(
-            native["default"], merged["type"], merged
+        if (
+            "default" not in merged
+            and "default" in native
+            and _valid_native_default(native["default"], merged["type"], merged)
         ):
             merged["default"] = native["default"]
         derived[name] = merged
@@ -658,9 +665,7 @@ def request_parameters_for_family(family: str) -> dict[str, dict[str, Any]]:
     return derived
 
 
-def request_parameters_for_model(
-    family: str, model_id: str
-) -> dict[str, dict[str, Any]]:
+def request_parameters_for_model(family: str, model_id: str) -> dict[str, dict[str, Any]]:
     """Return the TTS parameter projection for one exact model package."""
 
     parameters = request_parameters_for_family(family)
@@ -676,10 +681,7 @@ def request_parameters_for_model(
             default_source="pandrator_policy",
             description="French uses Kyutai's 0.3 default; audio.cpp's fallback is 0.7.",
         )
-    if (
-        normalized_family == "zonos3"
-        and normalized_model_id not in _ZONOS3_RAW_REFERENCE_MODEL_IDS
-    ):
+    if normalized_family == "zonos3" and normalized_model_id not in _ZONOS3_RAW_REFERENCE_MODEL_IDS:
         # Reference mode needs zac-encoder.gguf and ssl-teacher.gguf, which
         # only the raw-reference package installs.
         parameters.pop("speaker_mode", None)
@@ -695,7 +697,10 @@ def request_parameters_for_model(
         if guidance is not None:
             guidance.pop("default", None)
             guidance["default_note"] = "1.2 for voice design, 2 when cloning."
-    if normalized_family in {"irodori_tts", "irodori_tts_v5"} and "num_inference_steps" in parameters:
+    if (
+        normalized_family in {"irodori_tts", "irodori_tts_v5"}
+        and "num_inference_steps" in parameters
+    ):
         steps = parameters["num_inference_steps"]
         if normalized_model_id in _IRODORI_MF_MODEL_IDS:
             steps["default"] = 4
@@ -742,9 +747,15 @@ def _valid_native_default(
             return False
         if maximum is not None and value > maximum:
             return False
-        if descriptor.get("exclusive_minimum") is not None and value <= descriptor["exclusive_minimum"]:
+        if (
+            descriptor.get("exclusive_minimum") is not None
+            and value <= descriptor["exclusive_minimum"]
+        ):
             return False
-        if descriptor.get("exclusive_maximum") is not None and value >= descriptor["exclusive_maximum"]:
+        if (
+            descriptor.get("exclusive_maximum") is not None
+            and value >= descriptor["exclusive_maximum"]
+        ):
             return False
     return True
 
@@ -771,8 +782,10 @@ def _descriptor_from_native_option(option: Any) -> dict[str, Any] | None:
     descriptor: dict[str, Any] = {"_name": name, "type": option_type}
     if native_type == "enum":
         values = option.get("values")
-        if not isinstance(values, (list, tuple)) or not values or not all(
-            isinstance(value, str) for value in values
+        if (
+            not isinstance(values, (list, tuple))
+            or not values
+            or not all(isinstance(value, str) for value in values)
         ):
             return None
         descriptor["enum"] = list(values)
@@ -787,9 +800,7 @@ def _descriptor_from_native_option(option: Any) -> dict[str, Any] | None:
         if maximum is not None:
             descriptor["maximum"] = maximum
 
-    if "default" in option and _valid_native_default(
-        option["default"], option_type, descriptor
-    ):
+    if "default" in option and _valid_native_default(option["default"], option_type, descriptor):
         descriptor["default"] = option["default"]
     return descriptor
 
@@ -840,9 +851,7 @@ def validate_model_options(
         else request_parameters_for_family(family)
     )
     normalized_family = _normalized_family_name(family)
-    manual_descriptors = AUDIO_CPP_REQUEST_PARAMETERS_BY_FAMILY.get(
-        normalized_family, {}
-    )
+    manual_descriptors = AUDIO_CPP_REQUEST_PARAMETERS_BY_FAMILY.get(normalized_family, {})
     result: dict[str, Any] = {}
     for key, value in _normalize_option_aliases(normalized_family, options).items():
         if key not in descriptors:
@@ -860,9 +869,7 @@ def validate_model_options(
                 raise ValueError(f"audio.cpp option '{key}' must be a string.")
             if key not in manual_descriptors and "enum" not in descriptor:
                 if "\x00" in value:
-                    raise ValueError(
-                        f"audio.cpp option '{key}' must not contain NUL characters."
-                    )
+                    raise ValueError(f"audio.cpp option '{key}' must not contain NUL characters.")
                 if len(value) > _MAX_GENERIC_STRING_LENGTH:
                     raise ValueError(
                         f"audio.cpp option '{key}' must be at most "
@@ -893,8 +900,6 @@ def validate_model_options(
                 raise ValueError(f"audio.cpp option '{key}' must be {symbol} {bound}.")
         result[key] = normalized
     return result
-
-
 
 
 __all__ = [

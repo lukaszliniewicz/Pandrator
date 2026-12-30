@@ -32,9 +32,9 @@ from werkzeug.test import Client
 
 from pandrator.runtime import DataPaths, startup_status
 from pandrator.web import cli
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app, static_directory
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.database import SCHEMA_HEAD
+from pandrator.web.db.database import SCHEMA_HEAD
 from pandrator.web.startup_gate import MANAGER_BROWSER_BOOTSTRAP_PATH, StartupGate
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -71,9 +71,7 @@ def data_folder_with_0089(tmp_path: Path, name: str) -> DataPaths:
 def subprocess_environment() -> dict[str, str]:
     environment = dict(os.environ)
     inherited = environment.get("PYTHONPATH")
-    environment["PYTHONPATH"] = (
-        os.pathsep.join([str(ROOT), inherited]) if inherited else str(ROOT)
-    )
+    environment["PYTHONPATH"] = os.pathsep.join([str(ROOT), inherited]) if inherited else str(ROOT)
     environment["PYTHONNOUSERSITE"] = "1"
     # A test never starts a remote server with an owner password it did not set.
     environment.pop("PANDRATOR_OWNER_PASSWORD", None)
@@ -181,13 +179,9 @@ def wait_for_health(
     last: object = "no answer"
     while time.monotonic() < deadline:
         if run.poll() is not None:
-            raise AssertionError(
-                f"the server ended before it answered: {run.stderr_text()}"
-            )
+            raise AssertionError(f"the server ended before it answered: {run.stderr_text()}")
         try:
-            response = requests.get(
-                BASE.format(port=run.port) + "/api/v1/health", timeout=2
-            )
+            response = requests.get(BASE.format(port=run.port) + "/api/v1/health", timeout=2)
             if response.status_code == 200:
                 payload = response.json()
                 if matches(payload):
@@ -196,9 +190,7 @@ def wait_for_health(
         except (requests.RequestException, ValueError) as error:
             last = error
         time.sleep(0.1)
-    raise AssertionError(
-        f"health never answered as expected: {last}; {run.stderr_text()}"
-    )
+    raise AssertionError(f"health never answered as expected: {last}; {run.stderr_text()}")
 
 
 def gate_for(*, remote: bool = False, static_dir: Path = STATIC) -> StartupGate:
@@ -210,9 +202,7 @@ def gate_for(*, remote: bool = False, static_dir: Path = STATIC) -> StartupGate:
     )
 
 
-def tiny_app(
-    environ: WSGIEnvironment, start_response: StartResponse
-) -> Iterable[bytes]:
+def tiny_app(environ: WSGIEnvironment, start_response: StartResponse) -> Iterable[bytes]:
     start_response("200 OK", [("Content-Type", "text/plain")])
     return [b"the app"]
 
@@ -291,10 +281,7 @@ def test_g1_the_gate_answers_for_a_server_that_is_not_ready_yet(
     assert client.get("/_app/x.js").status_code == 503
 
     assert client.get("/", headers={"Host": "evil.example"}).status_code == 400
-    assert (
-        client.get("/favicon-32.png", headers={"Host": "evil.example"}).status_code
-        == 400
-    )
+    assert client.get("/favicon-32.png", headers={"Host": "evil.example"}).status_code == 400
 
     icon = client.get("/favicon-32.png")
     assert icon.status_code == 200
@@ -303,9 +290,10 @@ def test_g1_the_gate_answers_for_a_server_that_is_not_ready_yet(
     logo = client.get("/pandrator-logo.webp")
     assert logo.headers["Content-Type"] == "image/webp"
     assert logo.data == (STATIC / "pandrator-logo.webp").read_bytes()
-    assert Client(gate_for(static_dir=tmp_path / "no-assets")).get(
-        "/favicon-32.png"
-    ).status_code == 404
+    assert (
+        Client(gate_for(static_dir=tmp_path / "no-assets")).get("/favicon-32.png").status_code
+        == 404
+    )
 
     startup_status.fail("boom")
     failed = client.get("/api/v1/health").get_json()
@@ -336,8 +324,9 @@ def test_g2_a_server_prepares_behind_a_held_lock_and_then_serves(tmp_path: Path)
             lock.execute("BEGIN IMMEDIATE")
             payload = wait_for_health(
                 run,
-                lambda answer: answer["startup"]["phase"]
-                in {startup_status.BACKUP, startup_status.MIGRATING},
+                lambda answer: (
+                    answer["startup"]["phase"] in {startup_status.BACKUP, startup_status.MIGRATING}
+                ),
             )
             assert payload["ready"] is False
             assert payload["migration"] == "running"
@@ -360,9 +349,7 @@ def test_g2_a_server_prepares_behind_a_held_lock_and_then_serves(tmp_path: Path)
             lock.execute("ROLLBACK")
             lock.close()
 
-        ready = wait_for_health(
-            run, lambda answer: answer["ready"] is True, timeout=300
-        )
+        ready = wait_for_health(run, lambda answer: answer["ready"] is True, timeout=300)
         assert ready["ready"] is True
         index = requests.get(BASE.format(port=run.port) + "/", timeout=10)
         assert index.text == (STATIC / "index.html").read_text(encoding="utf-8")
@@ -425,8 +412,9 @@ def test_g4_a_server_stopped_while_preparing_leaves_the_upgrade_to_the_next_run(
             # Held by this writer, so the server is in its upgrade and waiting.
             wait_for_health(
                 run,
-                lambda answer: answer["startup"]["phase"]
-                in {startup_status.BACKUP, startup_status.MIGRATING},
+                lambda answer: (
+                    answer["startup"]["phase"] in {startup_status.BACKUP, startup_status.MIGRATING}
+                ),
             )
             code = run.terminate()
             assert code == 3
@@ -453,9 +441,7 @@ def test_g4_a_server_stopped_while_preparing_leaves_the_upgrade_to_the_next_run(
     assert migrated.returncode == 0, migrated.stderr
     with sqlite3.connect(paths.database) as db:
         assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
-        assert db.execute("SELECT version_num FROM alembic_version").fetchall() == [
-            (SCHEMA_HEAD,)
-        ]
+        assert db.execute("SELECT version_num FROM alembic_version").fetchall() == [(SCHEMA_HEAD,)]
 
 
 def test_g5_a_worker_waits_while_the_server_prepares(tmp_path: Path) -> None:
@@ -506,10 +492,7 @@ def test_g6_remote_serve_without_an_owner_password_stops_with_3(tmp_path: Path) 
     ) as run:
         code = run.wait(timeout=60)
         assert code == 3
-        assert (
-            "Remote mode requires an initialized owner password."
-            in run.stderr_text()
-        )
+        assert "Remote mode requires an initialized owner password." in run.stderr_text()
 
 
 def test_serve_listens_before_it_prepares(
@@ -521,9 +504,7 @@ def test_serve_listens_before_it_prepares(
     closed: list[str] = []
     application = SimpleNamespace(
         extensions={
-            "pandrator": {
-                "services": SimpleNamespace(close=lambda: closed.append("closed"))
-            }
+            "pandrator": {"services": SimpleNamespace(close=lambda: closed.append("closed"))}
         }
     )
     monkeypatch.setattr(
@@ -605,9 +586,7 @@ def test_h1_the_manager_gets_a_browser_token_while_the_server_prepares(
     manager = {"Authorization": f"Bearer {MANAGER_SECRET}"}
     loopback = {"REMOTE_ADDR": "127.0.0.1"}
 
-    handed = client.post(
-        MANAGER_BROWSER_BOOTSTRAP_PATH, headers=manager, environ_base=loopback
-    )
+    handed = client.post(MANAGER_BROWSER_BOOTSTRAP_PATH, headers=manager, environ_base=loopback)
     assert handed.status_code == 200
     payload = handed.get_json()
     assert payload["expires_in_seconds"] == 120
@@ -631,9 +610,7 @@ def test_h1_the_manager_gets_a_browser_token_while_the_server_prepares(
 
     # Behind a proxy the peer is the proxy, so the gate hands out nothing.
     proxied = Client(gate_for())
-    held = proxied.post(
-        MANAGER_BROWSER_BOOTSTRAP_PATH, headers=manager, environ_base=loopback
-    )
+    held = proxied.post(MANAGER_BROWSER_BOOTSTRAP_PATH, headers=manager, environ_base=loopback)
     assert held.status_code == 503
     assert held.get_json()["error"]["code"] == "starting"
 
@@ -641,9 +618,7 @@ def test_h1_the_manager_gets_a_browser_token_while_the_server_prepares(
     gate.open(tiny_app, grant_pending=granted.append)
     assert granted == [[token]]
     # From now on the app answers the handoff itself.
-    after = client.post(
-        MANAGER_BROWSER_BOOTSTRAP_PATH, headers=manager, environ_base=loopback
-    )
+    after = client.post(MANAGER_BROWSER_BOOTSTRAP_PATH, headers=manager, environ_base=loopback)
     assert after.get_data() == b"the app"
 
     monkeypatch.delenv("PANDRATOR_MANAGER_CREDENTIAL")
@@ -656,9 +631,7 @@ def test_h1_the_manager_gets_a_browser_token_while_the_server_prepares(
             manager_handoff=True,
         )
     )
-    refused = unmanaged.post(
-        MANAGER_BROWSER_BOOTSTRAP_PATH, headers=manager, environ_base=loopback
-    )
+    refused = unmanaged.post(MANAGER_BROWSER_BOOTSTRAP_PATH, headers=manager, environ_base=loopback)
     assert refused.status_code == 503
     assert refused.get_json()["error"]["code"] == "manager_not_configured"
 
@@ -717,8 +690,9 @@ def test_h4_open_in_the_manager_during_an_upgrade_signs_the_browser_in(
             lock.execute("BEGIN IMMEDIATE")
             wait_for_health(
                 run,
-                lambda answer: answer["startup"]["phase"]
-                in {startup_status.BACKUP, startup_status.MIGRATING},
+                lambda answer: (
+                    answer["startup"]["phase"] in {startup_status.BACKUP, startup_status.MIGRATING}
+                ),
             )
             handed = requests.post(
                 url + MANAGER_BROWSER_BOOTSTRAP_PATH, headers=manager, timeout=10
@@ -731,15 +705,11 @@ def test_h4_open_in_the_manager_during_an_upgrade_signs_the_browser_in(
 
         wait_for_health(run, lambda answer: answer["ready"] is True, timeout=300)
         browser = requests.Session()
-        signed_in = browser.post(
-            url + "/api/v1/auth/bootstrap", json={"token": token}, timeout=10
-        )
+        signed_in = browser.post(url + "/api/v1/auth/bootstrap", json={"token": token}, timeout=10)
         assert signed_in.status_code == 200, signed_in.text
         assert browser.get(url + "/api/v1/sessions", timeout=10).status_code == 200
         # And the app's own handoff, now that it is open.
-        later = requests.post(
-            url + MANAGER_BROWSER_BOOTSTRAP_PATH, headers=manager, timeout=10
-        )
+        later = requests.post(url + MANAGER_BROWSER_BOOTSTRAP_PATH, headers=manager, timeout=10)
         assert later.status_code == 200
         assert later.json()["token"] != token
         run.terminate()

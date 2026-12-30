@@ -12,10 +12,7 @@ FLASH = "MAI-Voice-2.1-Flash"
 ETHAN = f"en-US-Ethan:{MODEL}"
 GRANT = f"en-US-Grant:{MODEL}"
 CATALOGUE_PATH = (
-    Path(__file__).resolve().parents[1]
-    / "pandrator"
-    / "logic"
-    / "azure_mai_voice_catalogue.json"
+    Path(__file__).resolve().parents[1] / "pandrator" / "logic" / "azure_mai_voice_catalogue.json"
 )
 
 
@@ -55,9 +52,7 @@ def test_capability_profile_uses_exact_models_and_selected_voice_styles():
     assert grant["emotion"]["tags"] == source_styles("en-US-Grant")
     assert "educational" not in ethan["emotion"]["tags"]
     assert "educational" in grant["emotion"]["tags"]
-    unknown_voice = capabilities_for_endpoint_model(
-        MODEL, endpoint, voice=f"unlisted:{MODEL}"
-    )
+    unknown_voice = capabilities_for_endpoint_model(MODEL, endpoint, voice=f"unlisted:{MODEL}")
     assert unknown_voice["emotion"]["tags"] == []
 
     unknown = capabilities_for_endpoint_model("MAI-Voice-2", endpoint, voice=ETHAN)
@@ -80,12 +75,8 @@ def test_resolver_uses_model_default_voice_and_caches_per_selected_voice(monkeyp
     assert profile["emotion"]["tags"] == source_styles("en-US-Grant")
 
     cache = {}
-    grant_profile = resolve_capabilities(
-        {**settings, "voice": GRANT}, _service_config_cache=cache
-    )
-    ethan_profile = resolve_capabilities(
-        {**settings, "voice": ETHAN}, _service_config_cache=cache
-    )
+    grant_profile = resolve_capabilities({**settings, "voice": GRANT}, _service_config_cache=cache)
+    ethan_profile = resolve_capabilities({**settings, "voice": ETHAN}, _service_config_cache=cache)
     assert "educational" in grant_profile["emotion"]["tags"]
     assert "educational" not in ethan_profile["emotion"]["tags"]
     profile_keys = [key for key in cache if key[0] == "resolved_capabilities"]
@@ -127,9 +118,7 @@ def test_whole_request_and_uniform_markup_emotion_lower_to_azure_style():
             "voice": ETHAN,
             "_performance_markup_scope": {
                 "root_delivery": {"emotion": "neutral"},
-                "spans": [
-                    {"start": 0, "end": 6, "delivery": {"emotion": "neutral"}}
-                ],
+                "spans": [{"start": 0, "end": 6, "delivery": {"emotion": "neutral"}}],
             },
         },
         endpoint,
@@ -189,8 +178,7 @@ def test_phrase_and_unknown_emotions_are_unsupported_and_never_become_prose():
     assert phrase_only.instructions == ""
     assert phrase_only.request_options == {}
     assert any(
-        row["status"] == "unsupported" and row["control"] == "emotion"
-        for row in phrase_only.report
+        row["status"] == "unsupported" and row["control"] == "emotion" for row in phrase_only.report
     )
 
     unknown = compile_performance(
@@ -247,9 +235,7 @@ def test_azure_adapter_consumes_only_style_options_into_escaped_ssml(monkeypatch
     calls = []
 
     def fake_post_native_speech(url, *, request_label, request_options):
-        calls.append(
-            {"url": url, "request_label": request_label, **request_options()}
-        )
+        calls.append({"url": url, "request_label": request_label, **request_options()})
         return calls[-1]
 
     monkeypatch.setattr(

@@ -15,21 +15,21 @@ from sqlalchemy import func, select
 
 from pandrator.logic import google_tts_catalogue_http, tts_handler
 from pandrator.logic.google_voice_scope import google_voice_scope
-from pandrator.web import google_voice_design as design
-from pandrator.web import models as m
 from pandrator.web.access.contracts import AccessDenied
 from pandrator.web.access.voice_sample_execution_policy import (
     require_voice_sample_execution_workspace,
 )
 from pandrator.web.accounts.execution_actor import HostActor, execution_actor_scope
-from pandrator.web.credentials import database_reference, tts_service_credential_key
-from pandrator.web.voice_provider_effects import (
+from pandrator.web.credentials.credentials import database_reference, tts_service_credential_key
+from pandrator.web.db import models as m
+from pandrator.web.providers.voice_provider_settings import capture_voice_provider_settings
+from pandrator.web.voices import google_voice_design as design
+from pandrator.web.voices.voice_provider_effects import (
     VoiceProviderEffect,
     VoiceProviderEffectError,
     binding_fingerprint,
     voice_provider_effect_summary,
 )
-from pandrator.web.voice_provider_settings import capture_voice_provider_settings
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_voice_lifecycle_idempotency import silent_wav
 from tests.test_voice_sample_execution_access import claimed, job, run
@@ -595,7 +595,9 @@ def test_concurrent_direct_hosts_have_one_creation_winner_and_replay_without_sec
     try:
         for thread in threads:
             thread.join(timeout=30)
-        assert all(not thread.is_alive() for thread in threads), "Host race exceeded its bounded joins"
+        assert all(not thread.is_alive() for thread in threads), (
+            "Host race exceeded its bounded joins"
+        )
     finally:
         response_release.set()
     assert f.calls == ["create"] and len(results) == len(errors) == 1

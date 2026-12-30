@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from pandrator.logic import tts_endpoint_discovery, tts_handler
-from pandrator.web.settings_policy import adapt_runtime_settings
+from pandrator.web.settings.settings_policy import adapt_runtime_settings
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 
 
@@ -134,11 +134,7 @@ def api_openapi():
                         }
                     },
                     "responses": {
-                        "200": {
-                            "content": {
-                                "audio/wav": {"schema": {"type": "string"}}
-                            }
-                        }
+                        "200": {"content": {"audio/wav": {"schema": {"type": "string"}}}}
                     },
                 }
             },
@@ -256,9 +252,10 @@ def test_discovery_saving_and_speaking_for_every_address_form(case):
                 "authorization": request["headers"].get("Authorization"),
             }
             get_paths = [item["path"] for item in seen if item["method"] == "GET"]
-            assert not any(
-                path.startswith(f"{spec['speech_path']}/") for path in get_paths
-            ), (label, get_paths)
+            assert not any(path.startswith(f"{spec['speech_path']}/") for path in get_paths), (
+                label,
+                get_paths,
+            )
             if spec["openapi"] is not None:
                 assert "/openapi.json" in get_paths
                 assert not any("/api/api/" in path for path in get_paths)

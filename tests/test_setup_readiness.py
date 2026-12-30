@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from pandrator.web.api import create_app
-from pandrator.web.readiness import (
+from pandrator.web.providers.readiness import (
     assess_transcription,
     language_model_readiness,
     speech_readiness,
@@ -107,7 +107,11 @@ AZURE = {
 
 def test_nothing_installed_is_said_before_the_upload_and_a_connected_service_is_offered():
     alone = assess_transcription({"stt_engine": "auto"}, engines(), [])
-    assert (alone["state"], alone["code"], alone["alternatives"]) == ("missing", "engine_missing", [])
+    assert (alone["state"], alone["code"], alone["alternatives"]) == (
+        "missing",
+        "engine_missing",
+        [],
+    )
 
     connected = assess_transcription({"stt_engine": "auto"}, engines(), [AZURE])
     # Nobody's recording goes to a paid service without being asked.
@@ -229,9 +233,7 @@ def web(tmp_path):
 
 
 def test_the_route_answers_for_an_empty_installation_and_only_for_readers(web, monkeypatch):
-    monkeypatch.setattr(
-        web.extension["services"].capabilities, "get", lambda **_options: engines()
-    )
+    monkeypatch.setattr(web.extension["services"].capabilities, "get", lambda **_options: engines())
     assert web.app.test_client().get("/api/v1/readiness").status_code == 401
     answer = web.client.get("/api/v1/readiness", headers=web.headers)
     assert answer.status_code == 200, answer.get_json()

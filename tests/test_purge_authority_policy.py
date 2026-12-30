@@ -11,7 +11,6 @@ from unittest.mock import MagicMock, Mock
 import pytest
 from sqlalchemy import delete, event, select
 
-from pandrator.web import session_purge as service_module
 from pandrator.web.access import purge_policy as policy
 from pandrator.web.access.contracts import AccessDenied
 from pandrator.web.access.job_policy import JobNotFound, job_visibility_clause, require_job_access
@@ -27,10 +26,11 @@ from pandrator.web.accounts.execution_actor import (
     execution_actor_scope,
 )
 from pandrator.web.accounts.models import User, WorkspaceMembership
-from pandrator.web.job_execution import current_job_lease
-from pandrator.web.models import ApiToken, Job, SessionPurge, SessionRecord, new_id, utcnow
+from pandrator.web.db.job_execution import current_job_lease
+from pandrator.web.db.models import ApiToken, Job, SessionPurge, SessionRecord, new_id, utcnow
 from pandrator.web.projects.models import Project, ProjectMembership
-from pandrator.web.session_purge import PurgeBlocked, SessionPurgeService
+from pandrator.web.sessions import session_purge as service_module
+from pandrator.web.sessions.session_purge import PurgeBlocked, SessionPurgeService
 from tests.test_job_access_policy import _context, _job
 from tests.test_job_access_policy import block_network_attempts as block_network_attempts
 from tests.test_job_access_policy import case as case
@@ -155,8 +155,12 @@ def test_content_read_does_not_grant_purge_governance(case, role):
 
 
 def test_invisible_purge_target_remains_not_found(case):
-    context = _context(case, case.outsider, scopes=WRITE | {"app.admin"},
-        workspaces=(case.personal[case.outsider],))
+    context = _context(
+        case,
+        case.outsider,
+        scopes=WRITE | {"app.admin"},
+        workspaces=(case.personal[case.outsider],),
+    )
     with execution_actor_scope(context.actor), case.database.session() as unit:
         with pytest.raises(SessionNotFound):
             policy.require_purge_inspection_access(unit, _target(case))
@@ -463,7 +467,7 @@ def test_raw_filesystem_permission_error_keeps_existing_storage_mapping(monkeypa
     assert caught.value.blockers == ["unsafe_upload_activity:filesystem"]
 
 
-def test_preview_writer_denial_precedes_preflight_catch(monkeypatch):
+def test_a_preview_whose_right_ended_meanwhile_is_refused(monkeypatch):
     service, _database, unit = _mock_service()
     unit.get.side_effect = [SimpleNamespace(revision=1), None]
     monkeypatch.setattr(
@@ -471,15 +475,13 @@ def test_preview_writer_denial_precedes_preflight_catch(monkeypatch):
         "_inspect",
         Mock(return_value={"can_purge": True, "_retained": set(), "blockers": []}),
     )
-    preflight = Mock()
-    monkeypatch.setattr(service, "_preflight_delete", preflight)
     monkeypatch.setattr(
         service_module, "require_purge_inspection_access", Mock(side_effect=[None, AccessDenied()])
     )
     with execution_actor_scope(_synthetic_actor()), pytest.raises(AccessDenied):
         service._preview("target", [])
-    preflight.assert_not_called()
-    assert unit.get.call_count == 2
+    # The project is read once, before the inspection, and not after the refusal.
+    assert unit.get.call_count == 1
 
 
 def test_none_outer_paths_add_no_snapshot_and_committed_cleanup_stays_structural(monkeypatch):
@@ -491,7 +493,7 @@ def test_none_outer_paths_add_no_snapshot_and_committed_cleanup_stays_structural
         service.preview("target")
         service.purge("target", 1, "token")
     database.snapshot_session.assert_not_called()
-    unit.get.return_value = SimpleNamespace(state="complete")
+    unit.get.return_value = SimpleNamespace(state="complete", status="purged")
     forbidden = Mock(side_effect=AssertionError("Committed cleanup has no new actor gates"))
     monkeypatch.setattr(service_module, "require_purge_deletion_access", forbidden)
     monkeypatch.setattr(service_module, "require_purge_inspection_access", forbidden)

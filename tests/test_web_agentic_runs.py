@@ -4,12 +4,8 @@ import unittest
 from sqlalchemy import select
 
 from pandrator.web.accounts.identity import initial_personal_workspace
-from pandrator.web.agentic_runs import AgenticRunStore, stable_payload_hash
-from pandrator.web.context_budget import ContextBudgetService
-from pandrator.web.database import Database
-from pandrator.web.jobs import JobQueue, Worker
-from pandrator.web.knowledge import KnowledgeLedgerStore, KnowledgeValidationError
-from pandrator.web.models import (
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     AgentRun,
     Artifact,
     Job,
@@ -18,8 +14,12 @@ from pandrator.web.models import (
     SessionRecord,
     utcnow,
 )
+from pandrator.web.jobs.agentic_runs import AgenticRunStore, stable_payload_hash
+from pandrator.web.jobs.jobs import JobQueue, Worker
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
 from pandrator.web.projects.identity import create_session_project
+from pandrator.web.providers.context_budget import ContextBudgetService
+from pandrator.web.sources.knowledge import KnowledgeLedgerStore, KnowledgeValidationError
 from tests.web_test_support import prepare_agent_resume, prepare_web_test_data_root
 
 
@@ -32,9 +32,7 @@ class AgenticRunStoreTests(unittest.TestCase):
             record = SessionRecord(name="Resume me", storage_key="resume-store")
             create_session_project(session, record)
             self.session_id = record.id
-            artifact_ownership = resolve_artifact_ownership(
-                session, session_id=record.id
-            )
+            artifact_ownership = resolve_artifact_ownership(session, session_id=record.id)
             artifact = Artifact(
                 session_id=record.id,
                 workspace_id=artifact_ownership.workspace_id,
@@ -244,42 +242,72 @@ class AgenticRunStoreTests(unittest.TestCase):
             research["payload"]["conflicts"][0]["rejected"],
             "Federal Diet",
         )
+        again = store.merge_glossary(
+            self.session_id,
+            source_language="de",
+            target_language="en",
+            entries=[{"source": "Bundestag", "target": "Federal Diet"}],
+            origin="research",
+        )
+        self.assertEqual(1, len(again["payload"]["conflicts"]))
 
     def test_a_run_brings_no_term_back_that_was_changed_while_it_worked(self):
         store = KnowledgeLedgerStore(self.database)
         languages = {"source_language": "de", "target_language": "en"}
         first = {
-            "Bund": "Union", "Land": "Land", "Amt": "Office", "Rat": "Council",
-            "Gift": "poison", "Kasse": "cashier",
+            "Bund": "Union",
+            "Land": "Land",
+            "Amt": "Office",
+            "Rat": "Council",
+            "Gift": "poison",
+            "Kasse": "cashier",
         }
         store.merge_glossary(
-            self.session_id, **languages, origin="translation",
+            self.session_id,
+            **languages,
+            origin="translation",
             entries=[{"source": source, "target": target} for source, target in first.items()],
         )
         given = store.learned_glossary(self.session_id, **languages)
         self.assertEqual({item["source"] for item in given}, set(first))
         # While the run works, a person switches one off, corrects one and removes one.
         ledger = store.get(self.session_id, "glossary", **languages)
-        payload = {**ledger["payload"], "entries": [
-            {
-                **item,
-                "status": "disabled" if item["source"] == "Bund" else "active",
-                "target": {"Land": "State", "Kasse": "Cashier"}.get(item["source"], item["target"]),
-            }
-            for item in ledger["payload"]["entries"]
-            if item["source"] != "Amt"
-        ]}
+        payload = {
+            **ledger["payload"],
+            "entries": [
+                {
+                    **item,
+                    "status": "disabled" if item["source"] == "Bund" else "active",
+                    "target": {"Land": "State", "Kasse": "Cashier"}.get(
+                        item["source"], item["target"]
+                    ),
+                }
+                for item in ledger["payload"]["entries"]
+                if item["source"] != "Amt"
+            ],
+        }
         store.replace(ledger["id"], ledger["revision"], payload)
         found = {
-            "Bund": "Federation", "Land": "Country", "Amt": "Office", "Rat": "Board", "Tag": "Day",
-            "Gift": "Poison", "Kasse": "till",
+            "Bund": "Federation",
+            "Land": "Country",
+            "Amt": "Office",
+            "Rat": "Board",
+            "Tag": "Day",
+            "Gift": "Poison",
+            "Kasse": "till",
         }
         merged = store.merge_glossary(
-            self.session_id, **languages, origin="translation", given=given,
+            self.session_id,
+            **languages,
+            origin="translation",
+            given=given,
             entries=[{"source": source, "target": target} for source, target in found.items()],
         )
         self.assertEqual(
-            {(item["source"], item["target"], item["status"]) for item in merged["payload"]["entries"]},
+            {
+                (item["source"], item["target"], item["status"])
+                for item in merged["payload"]["entries"]
+            },
             {
                 ("Bund", "Union", "disabled"),
                 ("Land", "State", "active"),

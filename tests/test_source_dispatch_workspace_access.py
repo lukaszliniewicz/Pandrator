@@ -13,22 +13,22 @@ from sqlalchemy import event, select
 
 from pandrator.logic.source_cleaning import SourceBlock, SourceDocument
 from pandrator.runtime import DataPaths
-from pandrator.web import source_cleaning_dispatch as dispatch
 from pandrator.web.access import source_dispatch_policy as policy
 from pandrator.web.access.contracts import AccessDenied, ProjectAction
 from pandrator.web.accounts.execution_actor import execution_actor_scope
 from pandrator.web.accounts.models import WorkspaceMembership
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.dispatch import DispatchError
-from pandrator.web.job_execution import JobLease, current_job_lease
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.job_execution import JobLease, current_job_lease
+from pandrator.web.db.models import (
     ApiToken,
     SessionRecord,
     SourceCleaningDispatchBatch,
     SourceCleaningDispatchRun,
     new_id,
 )
+from pandrator.web.dispatch import source_cleaning_dispatch as dispatch
+from pandrator.web.dispatch.dispatch import DispatchError
+from pandrator.web.jobs.jobs import JobQueue
 from pandrator.web.projects.models import Project, ProjectMembership
 from tests.test_job_access_policy import _context
 from tests.test_job_access_policy import block_network_attempts as block_network_attempts
@@ -285,7 +285,7 @@ def test_current_loss_blocks_claim_submit_replay_and_completed_finalize_shortcut
             d.service.retry_finalization_in_session(unit, run_id=d.run_id)
         completed: Any = SimpleNamespace(id=d.run_id, status="completed")
         with pytest.raises(AccessDenied):
-            d.service._retry_finalize(unit, completed)
+            d.service._retry_finalize(unit, completed, dispatch.WorkedOutAhead())
 
 
 def test_foreign_source_and_index_deny_before_artifact_body_path_or_hash(work, monkeypatch):
@@ -311,7 +311,7 @@ def test_foreign_source_and_index_deny_before_artifact_body_path_or_hash(work, m
                     unit, session_id=d.target, source_artifact_id=d.foreign.id
                 ),
                 lambda: d.service._verify_pinned_source(unit, foreign),
-                lambda: d.service._load_index(unit, foreign),
+                lambda: d.service._load_index(unit, foreign, dispatch.WorkedOutAhead()),
             ):
                 with pytest.raises(DispatchError) as caught:
                     operation()
@@ -499,10 +499,10 @@ def test_typed_finalization_denial_is_not_a_retryable_filesystem_failure(
         run.status = "finalizing"
         if failure == "authority":
             with pytest.raises(AccessDenied):
-                d.service._retry_finalize(unit, run)
+                d.service._retry_finalize(unit, run, dispatch.WorkedOutAhead())
             assert run.error_code is None
         else:
-            d.service._retry_finalize(unit, run)
+            d.service._retry_finalize(unit, run, dispatch.WorkedOutAhead())
             assert run.error_code == "materialization_failed"
         assert run.status == "finalizing"
 

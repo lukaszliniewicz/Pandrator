@@ -25,9 +25,7 @@ _SCHEMA = "pandrator.performance/v1"
 _MAX_XML_BYTES = 256 * 1024
 _MAX_NODES = 2048
 _MAX_DEPTH = 24
-_BOUNDARIES = frozenset(
-    {"continuation", "dialogue_turn", "paragraph", "scene", "chapter"}
-)
+_BOUNDARIES = frozenset({"continuation", "dialogue_turn", "paragraph", "scene", "chapter"})
 _CONTROL_FIELDS = {
     "ins": "instruction",
     "em": "emotion",
@@ -62,8 +60,7 @@ def speech_markup_reference() -> dict[str, Any]:
         "root_tag": "segment",
         "element_tags": sorted(_ELEMENT_TAGS),
         "element_attributes": {
-            tag: sorted(attributes)
-            for tag, attributes in sorted(_ELEMENT_ATTRIBUTES.items())
+            tag: sorted(attributes) for tag, attributes in sorted(_ELEMENT_ATTRIBUTES.items())
         },
         "control_tags": dict(_CONTROL_FIELDS),
         "voice_categories": list(VOICE_CATEGORIES),
@@ -122,9 +119,7 @@ class SpeechMarkupEvent:
         }
 
 
-def event_in_range(
-    event: SpeechMarkupEvent, start: int, end: int, transcript_length: int
-) -> bool:
+def event_in_range(event: SpeechMarkupEvent, start: int, end: int, transcript_length: int) -> bool:
     """Assign a boundary event to one adjacent nonempty text range."""
 
     if start >= end:
@@ -197,10 +192,7 @@ def _escape_text(value: str) -> str:
     # Explicitly encode carriage returns so the canonical document reparses to
     # the same ordinary text on every XML implementation.
     return (
-        value.replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-        .replace("\r", "&#13;")
+        value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\r", "&#13;")
     )
 
 
@@ -223,9 +215,7 @@ def plain_speech_markup(segment_id: str, text: str) -> str:
         raise ValueError("segment_id must be a non-empty string")
     if not isinstance(text, str):
         raise TypeError("text must be a string")
-    return (
-        f'<segment id="{_escape_attribute(segment_id)}">{_escape_text(text)}</segment>'
-    )
+    return f'<segment id="{_escape_attribute(segment_id)}">{_escape_text(text)}</segment>'
 
 
 def _parse_xml(xml: str) -> ET.Element:
@@ -249,9 +239,7 @@ def _parse_xml(xml: str) -> ET.Element:
     if re.search(r"<\?(?!xml(?:\s|\?|>))", xml, flags=re.IGNORECASE):
         raise _error("processing instructions are not allowed")
     try:
-        parser = ET.XMLParser(
-            target=ET.TreeBuilder(insert_comments=True, insert_pis=True)
-        )
+        parser = ET.XMLParser(target=ET.TreeBuilder(insert_comments=True, insert_pis=True))
         root = ET.fromstring(xml, parser=parser)
     except (ET.ParseError, ValueError) as exc:
         raise _error("malformed XML") from exc
@@ -364,9 +352,7 @@ def _prepare_tree(root: ET.Element, catalog: tuple[_Character, ...]) -> None:
             if has_ref or has_name:
                 _resolve_speaker(element, catalog)
             elif not (element.attrib.get("g") or element.attrib.get("voice")):
-                raise _error(
-                    "<speaker> without ref or n requires a non-empty g or voice"
-                )
+                raise _error("<speaker> without ref or n requires a non-empty g or voice")
             category = element.attrib.get("g")
             if category is not None and category not in VOICE_CATEGORIES:
                 raise _error(f"invalid speaker voice category: {category!r}")
@@ -374,11 +360,7 @@ def _prepare_tree(root: ET.Element, catalog: tuple[_Character, ...]) -> None:
             voice = element.attrib.get("voice")
             if voice == "":
                 raise _error(f"<{tag}> voice must not be empty")
-        if (
-            tag in {"dialogue", "span"}
-            and "id" in element.attrib
-            and not element.attrib["id"]
-        ):
+        if tag in {"dialogue", "span"} and "id" in element.attrib and not element.attrib["id"]:
             raise _error(f"<{tag}> id must not be empty")
         if tag == "segment":
             if "id" not in element.attrib or not element.attrib["id"]:
@@ -503,9 +485,7 @@ def _scope_for(
     if tag == "speaker":
         speaker_id = element.attrib.get("ref")
         category = element.attrib.get("g") or (
-            categories.get(speaker_id, "unspecified")
-            if speaker_id is not None
-            else "unspecified"
+            categories.get(speaker_id, "unspecified") if speaker_id is not None else "unspecified"
         )
         voice = element.attrib.get("voice")
         dialogue = True
@@ -552,9 +532,7 @@ def _serialize(element: ET.Element) -> str:
         if key not in {name for name, _ in attributes}:
             attributes.append((key, element.attrib[key]))
     opening = (
-        "<"
-        + tag
-        + "".join(f' {key}="{_escape_attribute(value)}"' for key, value in attributes)
+        "<" + tag + "".join(f' {key}="{_escape_attribute(value)}"' for key, value in attributes)
     )
     children = list(element)
     text = element.text or ""
@@ -707,9 +685,7 @@ def parse_speech_markup(
     categories = {entry.identifier: entry.voice_category for entry in catalog}
     transcript, spans, events = _extract(root, categories)
     _check_grapheme_boundaries(transcript, spans, events)
-    direction_count = sum(
-        any(bool(value) for value in span.delivery.values()) for span in spans
-    )
+    direction_count = sum(any(bool(value) for value in span.delivery.values()) for span in spans)
     if direction_count > 32:
         raise _error("document contains more than 32 delivery spans")
     if len(events) > 16:
@@ -764,9 +740,7 @@ def assert_authored_markup_preserved(
     def compare(source_span: SpeechMarkupSpan, result_span: SpeechMarkupSpan) -> None:
         checks: list[tuple[str, Any, Any]] = []
         if source_span.speaker_id:
-            checks.append(
-                ("speaker_id", source_span.speaker_id, result_span.speaker_id)
-            )
+            checks.append(("speaker_id", source_span.speaker_id, result_span.speaker_id))
         if source_span.voice:
             checks.append(("voice", source_span.voice, result_span.voice))
         if source_span.voice_category != "unspecified":
@@ -783,9 +757,7 @@ def assert_authored_markup_preserved(
             checks.append(("dialogue", True, result_span.dialogue))
         for field, value in source_span.delivery.items():
             if nonempty(value):
-                checks.append(
-                    (f"delivery.{field}", value, result_span.delivery.get(field))
-                )
+                checks.append((f"delivery.{field}", value, result_span.delivery.get(field)))
         for field, expected, actual in checks:
             if actual != expected:
                 raise ValueError(
@@ -810,36 +782,38 @@ def assert_authored_markup_preserved(
             if right <= left:
                 continue
             if left > cursor:
-                raise ValueError(
-                    f"Authored speech markup coverage was lost over {cursor}:{left}."
-                )
+                raise ValueError(f"Authored speech markup coverage was lost over {cursor}:{left}.")
             compare(source_span, result_span)
             cursor = max(cursor, right)
             if cursor >= source_span.end:
                 break
         if cursor < source_span.end:
             raise ValueError(
-                "Authored speech markup coverage was lost over "
-                f"{cursor}:{source_span.end}."
+                f"Authored speech markup coverage was lost over {cursor}:{source_span.end}."
             )
 
     result_index = 0
     for source_event in source.events:
-        expected = (source_event.offset, source_event.kind, source_event.duration_ms, source_event.affinity)
+        expected = (
+            source_event.offset,
+            source_event.kind,
+            source_event.duration_ms,
+            source_event.affinity,
+        )
         while result_index < len(result.events):
             result_event = result.events[result_index]
             result_index += 1
-            actual = (result_event.offset, result_event.kind, result_event.duration_ms, result_event.affinity)
+            actual = (
+                result_event.offset,
+                result_event.kind,
+                result_event.duration_ms,
+                result_event.affinity,
+            )
             if actual == expected:
                 break
         else:
-            raise ValueError(
-                f"Authored speech markup event was removed or changed: {expected!r}."
-            )
-    if (
-        source.boundary_after is not None
-        and source.boundary_after != result.boundary_after
-    ):
+            raise ValueError(f"Authored speech markup event was removed or changed: {expected!r}.")
+    if source.boundary_after is not None and source.boundary_after != result.boundary_after:
         raise ValueError(
             "Authored speech markup boundary_after changed: "
             f"{source.boundary_after!r} -> {result.boundary_after!r}."
@@ -851,9 +825,7 @@ def _occurrence(text: str, quote: str, start: int) -> int:
     try:
         return matches.index(start) + 1
     except ValueError as exc:
-        raise _error(
-            "a delivery span cannot be represented as an exact anchor"
-        ) from exc
+        raise _error("a delivery span cannot be represented as an exact anchor") from exc
 
 
 def _anchor(text: str, quote: str, start: int) -> dict[str, Any]:

@@ -20,8 +20,7 @@ from werkzeug.test import TestResponse
 from pandrator.web.access.contracts import AccessContext
 from pandrator.web.accounts.actor_models import JobActorRecord
 from pandrator.web.accounts.execution_actor import actor_from_principal
-from pandrator.web.jobs import Worker
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     Artifact,
     Document,
     Job,
@@ -30,9 +29,11 @@ from pandrator.web.models import (
     SubtitleEvidence,
     TranslationProjectBranch,
 )
-from pandrator.web.projects.copy_publication import ProjectCopyResult
-from pandrator.web.projects.copy_snapshot import capture_current_project
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.project_copy.copy_publication import ProjectCopyResult
+from pandrator.web.project_copy.copy_snapshot import capture_current_project
 from pandrator.web.projects.models import ProjectMembership
+from pandrator.web.sources.knowledge import KnowledgeLedgerStore
 from tests.project_copy_test_support import seed_copy_model, snapshot_destination_connections
 from tests.test_account_authentication_integration import (
     AuthCase,
@@ -72,42 +73,83 @@ def _saved_evidence(case, client, csrf, session_id, artifact_id, text, monkeypat
         recording.setsampwidth(2)
         recording.setframerate(8000)
         recording.writeframes(b"\0\0" * 48000)
-    media = services.artifacts.register(media_path, kind="wav", role="upload", session_id=session_id)
+    media = services.artifacts.register(
+        media_path, kind="wav", role="upload", session_id=session_id
+    )
     services.artifacts.register(
-        path, kind=kind, role=role, session_id=session_id, parent_ids=[media.id], metadata=metadata,
+        path,
+        kind=kind,
+        role=role,
+        session_id=session_id,
+        parent_ids=[media.id],
+        metadata=metadata,
     )
 
     def recognize(output_dir, _clip, _settings, **_kwargs):
         output = Path(output_dir) / "transcript.json"
-        output.write_text(json.dumps({
-            "schema": "pandrator.transcript.v1", "language": "de",
-            "metadata": {"provider": "synthetic", "model": "local-copy-fixture"},
-            "segments": [{"id": "cue-one", "start_ms": 1000, "end_ms": 3500,
-                          "text": text, "words": [{"text": text, "start_ms": 1000, "end_ms": 3500}]}],
-        }))
-        return SimpleNamespace(word_timestamps_path=str(output), engine="whisper", compute_backend="cpu")
+        output.write_text(
+            json.dumps(
+                {
+                    "schema": "pandrator.transcript.v1",
+                    "language": "de",
+                    "metadata": {"provider": "synthetic", "model": "local-copy-fixture"},
+                    "segments": [
+                        {
+                            "id": "cue-one",
+                            "start_ms": 1000,
+                            "end_ms": 3500,
+                            "text": text,
+                            "words": [{"text": text, "start_ms": 1000, "end_ms": 3500}],
+                        }
+                    ],
+                }
+            )
+        )
+        return SimpleNamespace(
+            word_timestamps_path=str(output), engine="whisper", compute_backend="cpu"
+        )
 
-    monkeypatch.setattr("pandrator.web.subtitle_evidence.transcribe_source_file_with_metadata", recognize)
-    admitted = _body(client.post(
-        f"/api/v1/sessions/{session_id}/subtitle-evidence",
-        json={"source_artifact_id": artifact_id, "cue_id": 1,
-              "reason": "Check the saved German wording.", "routes": ["whisper"]},
-        headers=_headers(csrf, "copy-flow-evidence-request"),
-    ), 202)
-    worker = Worker(services.jobs, "copy-flow-evidence-worker", {
-        "subtitle.evidence": services.workflow_handlers.handler_registry["subtitle.evidence"],
-    })
+    monkeypatch.setattr(
+        "pandrator.web.subtitles.subtitle_evidence.transcribe_source_file_with_metadata", recognize
+    )
+    admitted = _body(
+        client.post(
+            f"/api/v1/sessions/{session_id}/subtitle-evidence",
+            json={
+                "source_artifact_id": artifact_id,
+                "cue_id": 1,
+                "reason": "Check the saved German wording.",
+                "routes": ["whisper"],
+            },
+            headers=_headers(csrf, "copy-flow-evidence-request"),
+        ),
+        202,
+    )
+    worker = Worker(
+        services.jobs,
+        "copy-flow-evidence-worker",
+        {
+            "subtitle.evidence": services.workflow_handlers.handler_registry["subtitle.evidence"],
+        },
+    )
     assert worker.run_once()
     job = services.jobs.get(admitted["record"]["job_id"])
     assert job.status == "succeeded", job.error_message
     evidence_id = admitted["record"]["id"]
     current = _body(client.get(f"/api/v1/subtitle-evidence/{evidence_id}"), 200)["record"]
-    return _body(client.post(
-        f"/api/v1/sessions/{session_id}/subtitle-evidence/{evidence_id}/resolve",
-        json={"action": "accepted", "candidate_id": current["candidates"][0]["id"],
-              "note": "Verified against the recording.", "expected_revision": current["revision"]},
-        headers=_headers(csrf, "copy-flow-evidence-decision"),
-    ), 200)["record"]
+    return _body(
+        client.post(
+            f"/api/v1/sessions/{session_id}/subtitle-evidence/{evidence_id}/resolve",
+            json={
+                "action": "accepted",
+                "candidate_id": current["candidates"][0]["id"],
+                "note": "Verified against the recording.",
+                "expected_revision": current["revision"],
+            },
+            headers=_headers(csrf, "copy-flow-evidence-decision"),
+        ),
+        200,
+    )["record"]
 
 
 def test_private_multilingual_copy_survives_creator_departure(
@@ -190,15 +232,23 @@ def test_private_multilingual_copy_survives_creator_departure(
     )
     original_revision, original_german_artifact = _active_transcription(case, german_id)
     original_evidence = _saved_evidence(
-        case, owner, owner_csrf, german_id, original_german_artifact,
-        german_cues[0]["text"], monkeypatch,
+        case,
+        owner,
+        owner_csrf,
+        german_id,
+        original_german_artifact,
+        german_cues[0]["text"],
+        monkeypatch,
     )
     german_cues[0]["evidence_ids"] = [original_evidence["id"]]
-    _body(owner.post(
-        f"/api/v1/sessions/{german_id}/subtitles/transcription/review",
-        json={"expected_revision": original_revision, "segments": german_cues},
-        headers=_headers(owner_csrf, "copy-flow-attach-evidence"),
-    ), 201)
+    _body(
+        owner.post(
+            f"/api/v1/sessions/{german_id}/subtitles/transcription/review",
+            json={"expected_revision": original_revision, "segments": german_cues},
+            headers=_headers(owner_csrf, "copy-flow-attach-evidence"),
+        ),
+        201,
+    )
     original_revision, original_german_artifact = _active_transcription(case, german_id)
     assert alice.get(f"/api/v1/subtitle-evidence/{original_evidence['id']}").status_code == 404
 
@@ -215,22 +265,13 @@ def test_private_multilingual_copy_survives_creator_departure(
         ],
         "conflicts": [{"source": "course", "retained": "Kurs", "rejected": "Lehrgang"}],
     }
-    glossary = _body(
-        owner.post(
-            f"/api/v1/sessions/{german_id}/knowledge/glossary",
-            json=glossary_scope,
-            headers=owner_csrf,
-        ),
-        201,
-    )
-    _body(
-        owner.patch(
-            f"/api/v1/knowledge/{glossary['id']}",
-            json={"payload": glossary_payload},
-            headers={**owner_csrf, "If-Match": f'"{glossary["revision"]}"'},
-        ),
-        200,
-    )
+    ledgers = KnowledgeLedgerStore(case.database)
+
+    def write_ledger(session_id: str, kind: str, scope: dict[str, str], payload: Any) -> str:
+        found = ledgers.get(session_id, kind, **scope)
+        return str(ledgers.replace(found["id"], found["revision"], payload)["id"])
+
+    glossary_id = write_ledger(german_id, "glossary", glossary_scope, glossary_payload)
     research_scope = {"source_language": "en", "target_language": ""}
     research_payload = {
         "evidence": [
@@ -242,22 +283,7 @@ def test_private_multilingual_copy_survives_creator_departure(
         "warnings": ["Confirm the official title"],
         "summary": "Course terminology for translators.",
     }
-    research = _body(
-        owner.post(
-            f"/api/v1/sessions/{source_id}/knowledge/research",
-            json=research_scope,
-            headers=owner_csrf,
-        ),
-        201,
-    )
-    _body(
-        owner.patch(
-            f"/api/v1/knowledge/{research['id']}",
-            json={"payload": research_payload},
-            headers={**owner_csrf, "If-Match": f'"{research["revision"]}"'},
-        ),
-        200,
-    )
+    research_id = write_ledger(source_id, "research", research_scope, research_payload)
 
     # Alice manages the destination; the copier is an ordinary workspace Member.
     team = _body(
@@ -286,20 +312,6 @@ def test_private_multilingual_copy_survives_creator_departure(
     )
     assert alice.get(f"/api/v1/sessions/{source_id}").status_code == 404
     assert alice.get(f"/api/v1/sessions/{german_id}").status_code == 404
-    assert (
-        alice.get(
-            f"/api/v1/sessions/{german_id}/knowledge/glossary", query_string=glossary_scope
-        ).status_code
-        == 404
-    )
-    assert (
-        alice.patch(
-            f"/api/v1/knowledge/{glossary['id']}",
-            json={"payload": glossary_payload},
-            headers={**alice_csrf, "If-Match": '"2"'},
-        ).status_code
-        == 404
-    )
 
     principal = current_browser_principal(replace(case, client=owner))
     actor = actor_from_principal(principal)
@@ -464,7 +476,8 @@ def test_private_multilingual_copy_survives_creator_departure(
 
     copied_german = copied_branches["de"]
     copied_evidence = _body(
-        alice.get(f"/api/v1/sessions/{copied_german}/subtitle-evidence"), 200,
+        alice.get(f"/api/v1/sessions/{copied_german}/subtitle-evidence"),
+        200,
     )["items"][0]["record"]
     assert copied_evidence["id"] != original_evidence["id"]
     assert copied_evidence["job_id"] is None and copied_evidence["audio_model_ids"] == []
@@ -478,47 +491,18 @@ def test_private_multilingual_copy_survives_creator_departure(
         assert copied_evidence["source_revision_id"] != active_document.active_revision_id
         stored_evidence = db.get_one(SubtitleEvidence, copied_evidence["id"])
         assert stored_evidence.session_id == copied_german and stored_evidence.job_id is None
-    copied_glossary = _body(
-        alice.get(
-            f"/api/v1/sessions/{copied_german}/knowledge/glossary",
-            query_string=glossary_scope,
-        ),
-        200,
-    )
-    assert copied_glossary["id"] != glossary["id"] and copied_glossary["revision"] == 1
+    copied_glossary = ledgers.get(copied_german, "glossary", **glossary_scope)
+    assert copied_glossary["id"] != glossary_id and copied_glossary["revision"] == 1
     assert copied_glossary["payload"] == glossary_payload
-    copied_research = _body(
-        alice.get(
-            f"/api/v1/sessions/{copied.source_session_id}/knowledge/research",
-            query_string=research_scope,
-        ),
-        200,
-    )
-    assert (
-        copied_research["id"] != research["id"] and copied_research["payload"] == research_payload
-    )
+    copied_research = ledgers.get(copied.source_session_id, "research", **research_scope)
+    assert copied_research["id"] != research_id and copied_research["payload"] == research_payload
     changed_glossary = {
         **glossary_payload,
         "entries": [dict(item) for item in glossary_payload["entries"]],
     }
     changed_glossary["entries"][0]["target"] = "gemeinschaftlicher Kurs"
-    _body(
-        alice.patch(
-            f"/api/v1/knowledge/{copied_glossary['id']}",
-            json={"payload": changed_glossary},
-            headers={**alice_csrf, "If-Match": '"1"'},
-        ),
-        200,
-    )
-    assert (
-        _body(
-            owner.get(
-                f"/api/v1/sessions/{german_id}/knowledge/glossary", query_string=glossary_scope
-            ),
-            200,
-        )["payload"]
-        == glossary_payload
-    )
+    write_ledger(copied_german, "glossary", glossary_scope, changed_glossary)
+    assert ledgers.get(german_id, "glossary", **glossary_scope)["payload"] == glossary_payload
     copied_revision, copied_german_artifact = _active_transcription(case, copied_german)
     _assert_srt(
         alice,
@@ -527,7 +511,8 @@ def test_private_multilingual_copy_survives_creator_departure(
     )
     changed_cues = [*german_cues]
     changed_cues[0] = {
-        **changed_cues[0], "text": "Willkommen zu unserer neuen Fassung.",
+        **changed_cues[0],
+        "text": "Willkommen zu unserer neuen Fassung.",
         "evidence_ids": [copied_evidence["id"]],
     }
     _body(
@@ -557,33 +542,27 @@ def test_private_multilingual_copy_survives_creator_departure(
     assert owner.get(f"/api/v1/sessions/{copied_german}").status_code == 404
     assert owner.get(f"/api/v1/sessions/{german_id}").status_code == 200
     assert owner.get(f"/api/v1/project-copies/{queued['id']}").status_code == 404
-    assert (
-        owner.get(
-            f"/api/v1/sessions/{copied_german}/knowledge/glossary", query_string=glossary_scope
-        ).status_code
-        == 404
-    )
-    assert (
-        _body(
-            alice.get(
-                f"/api/v1/sessions/{copied_german}/knowledge/glossary", query_string=glossary_scope
-            ),
-            200,
-        )["payload"]
-        == changed_glossary
-    )
     assert owner.post(copy_url, json=copy_payload, headers=copy_headers).status_code == 404
     assert alice.get(f"/api/v1/sessions/{german_id}").status_code == 404
     assert owner.get(f"/api/v1/subtitle-evidence/{copied_evidence['id']}").status_code == 404
-    revised_evidence = _body(alice.post(
-        f"/api/v1/sessions/{copied_german}/subtitle-evidence/{copied_evidence['id']}/resolve",
-        json={"action": "edited", "text": changed_cues[0]["text"],
-              "note": "The team keeps this evidence after the copier leaves.",
-              "expected_revision": copied_evidence["revision"]},
-        headers=_headers(alice_csrf, "copy-flow-evidence-after-departure"),
-    ), 200)["record"]
+    revised_evidence = _body(
+        alice.post(
+            f"/api/v1/sessions/{copied_german}/subtitle-evidence/{copied_evidence['id']}/resolve",
+            json={
+                "action": "edited",
+                "text": changed_cues[0]["text"],
+                "note": "The team keeps this evidence after the copier leaves.",
+                "expected_revision": copied_evidence["revision"],
+            },
+            headers=_headers(alice_csrf, "copy-flow-evidence-after-departure"),
+        ),
+        200,
+    )["record"]
     assert revised_evidence["resolution"]["text"] == changed_cues[0]["text"]
-    assert _body(owner.get(f"/api/v1/subtitle-evidence/{original_evidence['id']}"), 200)["record"] == original_evidence
+    assert (
+        _body(owner.get(f"/api/v1/subtitle-evidence/{original_evidence['id']}"), 200)["record"]
+        == original_evidence
+    )
     export_id = _run_export(
         case,
         alice,

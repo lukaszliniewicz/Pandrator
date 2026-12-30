@@ -63,9 +63,7 @@ def upgrade() -> None:
             ),
         )
         for key in ("performance_plan_id", "status"):
-            op.create_index(
-                f"ix_performance_batches_{key}", "performance_batches", [key]
-            )
+            op.create_index(f"ix_performance_batches_{key}", "performance_batches", [key])
 
 
 def downgrade() -> None:

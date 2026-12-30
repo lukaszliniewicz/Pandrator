@@ -15,11 +15,11 @@ import pytest
 from sqlalchemy import delete, select, text
 
 from pandrator.logic.dubbing import cloud_stt
-from pandrator.web import models as m
 from pandrator.web.access.contracts import AccessDenied
 from pandrator.web.access.private_transcription_execution_policy import (
     require_private_transcription_execution,
 )
+from pandrator.web.accounts.auth import AuthService
 from pandrator.web.accounts.auth_models import BrowserAuthSession
 from pandrator.web.accounts.commands import AccountActor
 from pandrator.web.accounts.credential_resources import CredentialResources
@@ -32,14 +32,16 @@ from pandrator.web.accounts.execution_actor import (
 from pandrator.web.accounts.models import Workspace, WorkspaceMembership
 from pandrator.web.accounts.private_work_models import QuickTranscriptionOwner
 from pandrator.web.accounts.resource_grant_models import ApiTokenWorkspaceGrant
-from pandrator.web.auth import AuthService
-from pandrator.web.credentials import upsert_credential
-from pandrator.web.database import Database
-from pandrator.web.job_execution import JobLease, current_job_lease
-from pandrator.web.jobs import JobQueue
-from pandrator.web.quick_transcription_execution import prepare_private_transcription_execution
-from pandrator.web.sessions import SessionService
-from pandrator.web.stt_resources import stt_resource_keys
+from pandrator.web.credentials.credentials import upsert_credential
+from pandrator.web.db import models as m
+from pandrator.web.db.database import Database
+from pandrator.web.db.job_execution import JobLease, current_job_lease
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.jobs.stt_resources import stt_resource_keys
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.transcription.quick_transcription_execution import (
+    prepare_private_transcription_execution,
+)
 from tests.web_test_support import AccountCommands, prepare_web_test_data_root
 
 
@@ -388,11 +390,12 @@ def test_final_writer_allows_only_captured_finished_and_refreshes_ttl(private):
         with pytest.raises(KeyError):
             _prepare(f, work)
 
+
 @pytest.mark.parametrize("change", ["key", "connection", "environment"])
 def test_cloud_freezes_effective_scoped_identity_and_never_uses_named_host_env(
     private, monkeypatch, change
 ):
-    from pandrator.web import quick_transcription_execution as execution
+    from pandrator.web.transcription import quick_transcription_execution as execution
 
     f = private
     work = _work(f)
@@ -504,8 +507,8 @@ def _azure_connection(f, work, engine, settings=None):
 
 def _stored_seed(f, work, requested):
     """What Quick Transcribe stores: built-in defaults, the connection's, the request's."""
-    from pandrator.web.quick_transcription import with_connection_defaults
-    from pandrator.web.settings_policy import BUILTIN_DEFAULTS
+    from pandrator.web.settings.settings_policy import BUILTIN_DEFAULTS
+    from pandrator.web.transcription.quick_transcription import with_connection_defaults
 
     seed = {**copy.deepcopy(BUILTIN_DEFAULTS["stt"]), **requested}
     with f.database.snapshot_session() as unit:
@@ -532,13 +535,13 @@ def _runtime(f, work, seed):
         ("azure_mai_transcribe_2_5", None, "clean"),
     ],
 )
-def test_a_connections_saved_style_outranks_the_builtin_default(
-    private, engine, saved_style, sent
-):
+def test_a_connections_saved_style_outranks_the_builtin_default(private, engine, saved_style, sent):
     f = private
     work = _work(f)
     _azure_connection(
-        f, work, engine,
+        f,
+        work,
+        engine,
         {"stt_transcribe_style": saved_style} if saved_style is not None else None,
     )
     seed = _stored_seed(f, work, {"stt_engine": engine, "stt_language": "en"})
@@ -547,9 +550,7 @@ def test_a_connections_saved_style_outranks_the_builtin_default(
     assert enhanced.get("modelOptions", enhanced).get("transcribeStyle") == sent
 
 
-@pytest.mark.parametrize(
-    ("requested", "isolation"), [("off", "off"), (None, "bs_roformer")]
-)
+@pytest.mark.parametrize(("requested", "isolation"), [("off", "off"), (None, "bs_roformer")])
 def test_a_requested_vocal_isolation_outranks_the_connections_saved_one(
     private, requested, isolation
 ):
@@ -568,18 +569,14 @@ def test_a_requested_vocal_isolation_outranks_the_connections_saved_one(
     assert _runtime(f, work, seed)["transcription_vocal_isolation"] == isolation
 
 
-@pytest.mark.parametrize(
-    ("requested_language", "sent"), [("en", "en"), (None, "de")]
-)
+@pytest.mark.parametrize(("requested_language", "sent"), [("en", "en"), (None, "de")])
 def test_a_requested_language_outranks_the_connections_saved_language(
     private, requested_language, sent
 ):
     f = private
     work = _work(f)
     engine = "azure_mai_transcribe_2_5"
-    _azure_connection(
-        f, work, engine, {"stt_language": "de", "stt_transcribe_style": "verbatim"}
-    )
+    _azure_connection(f, work, engine, {"stt_language": "de", "stt_transcribe_style": "verbatim"})
     chosen = {"stt_engine": engine}
     if requested_language is not None:
         chosen["stt_language"] = requested_language
@@ -588,9 +585,7 @@ def test_a_requested_language_outranks_the_connections_saved_language(
     # The connection's other settings still rank above the defaults.
     assert runtime["stt_transcribe_style"] == "verbatim"
     locales = cloud_stt.build_azure_definition(runtime).get("locales") or []
-    assert locales and all(
-        locale.casefold().split("-", 1)[0] == sent for locale in locales
-    )
+    assert locales and all(locale.casefold().split("-", 1)[0] == sent for locale in locales)
 
 
 def test_a_connection_edited_after_admission_does_not_change_the_reserved_resources(
@@ -632,7 +627,7 @@ def test_a_connection_edited_after_admission_does_not_change_the_reserved_resour
 def test_every_setting_the_reservation_reads_is_frozen_for_the_run():
     # A new key read by stt_resource_keys must join RESOURCE_SETTING_KEYS, or a
     # connection could change it after admission.
-    from pandrator.web.stt_resources import RESOURCE_SETTING_KEYS
+    from pandrator.web.jobs.stt_resources import RESOURCE_SETTING_KEYS
 
     class Recording(dict):
         read: set[str] = set()
@@ -662,10 +657,12 @@ def test_a_seed_stored_before_the_connection_layer_keeps_its_precedence(private)
     work = _work(f)
     engine = "azure_mai_transcribe_2_5"
     _azure_connection(
-        f, work, engine,
+        f,
+        work,
+        engine,
         {"transcription_vocal_isolation": "off", "stt_cloud_max_chunk_seconds": 300},
     )
-    from pandrator.web.settings_policy import BUILTIN_DEFAULTS
+    from pandrator.web.settings.settings_policy import BUILTIN_DEFAULTS
 
     seed = {
         **copy.deepcopy(BUILTIN_DEFAULTS["stt"]),
@@ -683,7 +680,7 @@ def test_a_seed_stored_before_the_connection_layer_keeps_its_precedence(private)
 @pytest.mark.parametrize("owner", ["original", "shared"])
 def test_saved_local_settings_use_a_host_field_only_from_the_original_workspace(private, owner):
     """An upload whose settings were saved before 0.18.2 is checked again when it runs."""
-    from pandrator.web.connection_fields import HostFieldRefused
+    from pandrator.web.settings.connection_fields import HostFieldRefused
 
     f = private
     work = _work(f, user_id=f.initial.user_id if owner == "original" else None)
@@ -705,7 +702,7 @@ def test_saved_local_settings_use_a_host_field_only_from_the_original_workspace(
 
 
 def test_a_cloud_provider_record_host_field_refusal_is_kept_for_the_job(private):
-    from pandrator.web.connection_fields import HostFieldRefused
+    from pandrator.web.settings.connection_fields import HostFieldRefused
 
     f = private
     work = _work(f)

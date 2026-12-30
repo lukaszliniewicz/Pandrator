@@ -50,10 +50,14 @@ class _LLMServer:
                 owner.requests.append(
                     {"path": self.path, "headers": dict(self.headers), "body": payload}
                 )
-                answer = owner.answers.pop(0) if owner.answers else (
-                    500,
-                    {"Content-Type": "application/json"},
-                    json.dumps({"error": {"message": "no synthetic answer left"}}).encode(),
+                answer = (
+                    owner.answers.pop(0)
+                    if owner.answers
+                    else (
+                        500,
+                        {"Content-Type": "application/json"},
+                        json.dumps({"error": {"message": "no synthetic answer left"}}).encode(),
+                    )
                 )
                 if callable(answer):
                     answer = answer()
@@ -152,9 +156,7 @@ def _complete(api_base: str, **overrides):
 
 
 def test_401_is_named_at_once_and_the_key_is_redacted():
-    with _LLMServer([
-        _error(401, f"Incorrect API key provided: {SECRET_KEY}")
-    ]) as server:
+    with _LLMServer([_error(401, f"Incorrect API key provided: {SECRET_KEY}")]) as server:
         waited = Mock()
         with patch.object(llm_handler, "wait_for_retry", waited):
             with pytest.raises(llm_handler.LLMRequestError) as raised:
@@ -180,10 +182,12 @@ def test_404_is_named_at_once():
 
 
 def test_429_with_retry_after_is_waited_out():
-    with _LLMServer([
-        _error(429, "slow down", {"Retry-After": "3"}),
-        _success(),
-    ]) as server:
+    with _LLMServer(
+        [
+            _error(429, "slow down", {"Retry-After": "3"}),
+            _success(),
+        ]
+    ) as server:
         delays: list[float] = []
         with patch.object(
             llm_handler,
@@ -212,13 +216,15 @@ def test_429_without_retry_after_uses_backoff_and_recovers():
 
 def test_429_with_a_rate_limit_beyond_the_cap_stops_with_its_end():
     reset_ms = int((time.time() + 7200) * 1000)
-    with _LLMServer([
-        _error(
-            429,
-            "rate limited",
-            {"X-RateLimit-Reset": str(reset_ms)},
-        )
-    ]) as server:
+    with _LLMServer(
+        [
+            _error(
+                429,
+                "rate limited",
+                {"X-RateLimit-Reset": str(reset_ms)},
+            )
+        ]
+    ) as server:
         waited = Mock()
         with patch.object(llm_handler, "wait_for_retry", waited):
             with pytest.raises(llm_handler.LLMRequestError) as raised:
@@ -419,13 +425,16 @@ def test_anthropic_model_refresh_asks_for_full_pages_and_follows_the_cursor():
         page({"data": [{"id": "claude-a"}], "has_more": True, "last_id": "claude-a"}),
         page({"data": [{"id": "claude-b"}], "has_more": False}),
     ]
-    with patch.object(
-        llm_handler,
-        "_litellm_module",
-        SimpleNamespace(module_level_client=http_client),
-    ), patch(
-        "pandrator.logic.llm_handler._get_litellm_clients",
-        return_value=(object(), Mock()),
+    with (
+        patch.object(
+            llm_handler,
+            "_litellm_module",
+            SimpleNamespace(module_level_client=http_client),
+        ),
+        patch(
+            "pandrator.logic.llm_handler._get_litellm_clients",
+            return_value=(object(), Mock()),
+        ),
     ):
         result = llm_handler.discover_provider_models(
             {
@@ -439,9 +448,7 @@ def test_anthropic_model_refresh_asks_for_full_pages_and_follows_the_cursor():
     first = http_client.get.call_args_list[0].kwargs["url"]
     second = http_client.get.call_args_list[1].kwargs["url"]
     assert first == "https://api.anthropic.com/v1/models?limit=1000"
-    assert second == (
-        "https://api.anthropic.com/v1/models?limit=1000&after_id=claude-a"
-    )
+    assert second == ("https://api.anthropic.com/v1/models?limit=1000&after_id=claude-a")
 
 
 def test_gemini_model_refresh_asks_for_full_pages_and_follows_the_token():
@@ -455,13 +462,16 @@ def test_gemini_model_refresh_asks_for_full_pages_and_follows_the_token():
         page({"models": [{"name": "models/gemini-a"}], "nextPageToken": "next-token"}),
         page({"models": [{"name": "models/gemini-b"}]}),
     ]
-    with patch.object(
-        llm_handler,
-        "_litellm_module",
-        SimpleNamespace(module_level_client=http_client),
-    ), patch(
-        "pandrator.logic.llm_handler._get_litellm_clients",
-        return_value=(object(), Mock()),
+    with (
+        patch.object(
+            llm_handler,
+            "_litellm_module",
+            SimpleNamespace(module_level_client=http_client),
+        ),
+        patch(
+            "pandrator.logic.llm_handler._get_litellm_clients",
+            return_value=(object(), Mock()),
+        ),
     ):
         result = llm_handler.discover_provider_models(
             {

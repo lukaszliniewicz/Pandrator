@@ -1,6 +1,5 @@
 import asyncio
 import copy
-import json
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,8 +8,8 @@ from unittest.mock import patch
 
 from pydantic import ValidationError
 
-from pandrator.web.schemas import SubtitleEvidenceCreateRequest
-from pandrator.web.subtitle_evidence import EVIDENCE_ROUTES, evidence_stt_routes
+from pandrator.web.http.schemas import SubtitleEvidenceCreateRequest
+from pandrator.web.subtitles.subtitle_evidence import EVIDENCE_ROUTES, evidence_stt_routes
 from pandrator_mcp.context import McpRuntime
 from pandrator_mcp.schemas.subtitle_evidence import (
     GetSubtitleEvidenceInput,
@@ -93,12 +92,10 @@ class _Application:
 class SubtitleEvidenceMcpTests(unittest.TestCase):
     def test_api_mcp_and_service_route_enums_match_all_seven_routes(self):
         expected = set(evidence_stt_routes()) | {"audio_llm"}
-        mcp_route_type = get_args(
-            RequestSubtitleEvidenceInput.model_fields["routes"].annotation
-        )[0]
-        web_route_type = get_args(
-            SubtitleEvidenceCreateRequest.model_fields["routes"].annotation
-        )[0]
+        mcp_route_type = get_args(RequestSubtitleEvidenceInput.model_fields["routes"].annotation)[0]
+        web_route_type = get_args(SubtitleEvidenceCreateRequest.model_fields["routes"].annotation)[
+            0
+        ]
         mcp_routes = set(get_args(mcp_route_type))
         web_routes = set(get_args(web_route_type))
         self.assertEqual(expected, mcp_routes)
@@ -107,14 +104,20 @@ class SubtitleEvidenceMcpTests(unittest.TestCase):
 
         routes = evidence_stt_routes() + ["audio_llm"]
         values = {
-            "source_artifact_id": "artifact-1", "cue_id": 1,
-            "reason": "Check every supported route.", "routes": routes,
+            "source_artifact_id": "artifact-1",
+            "cue_id": 1,
+            "reason": "Check every supported route.",
+            "routes": routes,
             "audio_model_ids": ["audio-model"],
         }
         web_request = SubtitleEvidenceCreateRequest.model_validate(values)
-        mcp_request = RequestSubtitleEvidenceInput.model_validate({
-            "session_id": "session-1", "idempotency_key": "evidence:all-routes", **values,
-        })
+        mcp_request = RequestSubtitleEvidenceInput.model_validate(
+            {
+                "session_id": "session-1",
+                "idempotency_key": "evidence:all-routes",
+                **values,
+            }
+        )
         self.assertEqual(expected, set(web_request.routes))
         self.assertEqual(expected, set(mcp_request.routes))
 
@@ -136,9 +139,7 @@ class SubtitleEvidenceMcpTests(unittest.TestCase):
 
         registered = asyncio.run(server.list_tools())
         tool = next(
-            item
-            for item in registered
-            if item.name == "pandrator_request_subtitle_evidence"
+            item for item in registered if item.name == "pandrator_request_subtitle_evidence"
         )
         route_schema = tool.input_schema["properties"]["routes"]
         self.assertEqual(
@@ -146,16 +147,24 @@ class SubtitleEvidenceMcpTests(unittest.TestCase):
             set(route_schema["items"]["enum"]),
         )
         self.assertEqual(len(set(evidence_stt_routes()) | {"audio_llm"}), route_schema["maxItems"])
-        resolve_tool = next(item for item in registered if item.name == "pandrator_resolve_subtitle_evidence")
+        resolve_tool = next(
+            item for item in registered if item.name == "pandrator_resolve_subtitle_evidence"
+        )
         self.assertIn("expected_revision", resolve_tool.input_schema["properties"])
-        route_tool = next(item for item in registered if item.name == "pandrator_get_subtitle_evidence_routes")
+        route_tool = next(
+            item for item in registered if item.name == "pandrator_get_subtitle_evidence_routes"
+        )
         self.assertIn("session_id", route_tool.input_schema["properties"])
 
     def test_failed_job_does_not_keep_polling_a_queued_record(self):
-        with patch.object(self.application, "get_subtitle_evidence", return_value={
-            "record": {"id": "evidence-1", "status": "queued", "error_message": None},
-            "job": {"id": "job-1", "status": "failed", "error_message": "Service unavailable"},
-        }):
+        with patch.object(
+            self.application,
+            "get_subtitle_evidence",
+            return_value={
+                "record": {"id": "evidence-1", "status": "queued", "error_message": None},
+                "job": {"id": "job-1", "status": "failed", "error_message": "Service unavailable"},
+            },
+        ):
             outcome = get_subtitle_evidence(
                 self.runtime, GetSubtitleEvidenceInput(evidence_id="evidence-1")
             )
@@ -165,7 +174,9 @@ class SubtitleEvidenceMcpTests(unittest.TestCase):
 
     def setUp(self):
         self.application = _Application()
-        self.runtime = cast(McpRuntime, SimpleNamespace(require_application=lambda: self.application))
+        self.runtime = cast(
+            McpRuntime, SimpleNamespace(require_application=lambda: self.application)
+        )
 
     def test_inputs_are_strict_and_resolution_shapes_are_action_specific(self):
         with self.assertRaises(ValidationError):
@@ -201,7 +212,9 @@ class SubtitleEvidenceMcpTests(unittest.TestCase):
                 idempotency_key="resolve:three",
             )
         with self.assertRaises(ValidationError):
-            GetSubtitleEvidenceInput.model_validate({"evidence_id": "evidence-1", "extra": "rejected"})
+            GetSubtitleEvidenceInput.model_validate(
+                {"evidence_id": "evidence-1", "extra": "rejected"}
+            )
 
     def test_request_projects_the_record_envelope_and_points_to_polling(self):
         outcome = request_subtitle_evidence(
@@ -220,12 +233,8 @@ class SubtitleEvidenceMcpTests(unittest.TestCase):
         self.assertEqual("queued", outcome.result["job_status"])
         self.assertNotIn("private_path", outcome.result)
         self.assertNotIn("unrelated", outcome.result)
-        self.assertEqual(
-            "pandrator_get_subtitle_evidence", outcome.next_actions[0].tool
-        )
-        self.assertEqual(
-            ["whisper", "moss"], self.application.calls[0][1]["routes"]
-        )
+        self.assertEqual("pandrator_get_subtitle_evidence", outcome.next_actions[0].tool)
+        self.assertEqual(["whisper", "moss"], self.application.calls[0][1]["routes"])
         self.assertEqual([], outcome.result["audio_model_ids"])
 
     def test_get_stops_polling_at_terminal_state_and_resolve_is_explicit(self):
@@ -264,14 +273,21 @@ class SubtitleEvidenceMcpTests(unittest.TestCase):
             GetSubtitleEvidenceRoutesInput(session_id="team-source", language="de"),
         )
         self.assertEqual("team-audio-model", result["audio_models"][0]["id"])
-        self.assertEqual({"session_id": "team-source", "language": "de", "include_languages": False}, self.application.calls[-1][1])
+        self.assertEqual(
+            {"session_id": "team-source", "language": "de", "include_languages": False},
+            self.application.calls[-1][1],
+        )
         for revision in (True, 1, "a" * 63, "A" * 64):
             with self.subTest(revision=revision), self.assertRaises(ValidationError):
-                ResolveSubtitleEvidenceInput.model_validate({
-                    "session_id": "session-1", "evidence_id": "evidence-1",
-                    "action": "dismissed", "idempotency_key": "evidence:strict-revision",
-                    "expected_revision": revision,
-                })
+                ResolveSubtitleEvidenceInput.model_validate(
+                    {
+                        "session_id": "session-1",
+                        "evidence_id": "evidence-1",
+                        "action": "dismissed",
+                        "idempotency_key": "evidence:strict-revision",
+                        "expected_revision": revision,
+                    }
+                )
 
     def test_summary_projects_candidates_across_request_get_and_resolve(self):
         candidate = {
@@ -421,27 +437,6 @@ class SubtitleEvidenceMcpTests(unittest.TestCase):
             )
         self.assertEqual(original_candidates, self.application.candidates)
 
-        encoded = json.dumps([candidate], ensure_ascii=False)
-        with patch.object(
-            self.application,
-            "get_subtitle_evidence",
-            return_value={
-                "record": {
-                    "id": "evidence-1",
-                    "status": "completed",
-                    "candidates_json": encoded,
-                }
-            },
-        ):
-            encoded_result = get_subtitle_evidence(
-                self.runtime,
-                GetSubtitleEvidenceInput(evidence_id="evidence-1"),
-            ).result
-        encoded_candidates = json.loads(encoded_result["candidates_json"])
-        self.assertNotIn("segments", encoded_candidates[0])
-        self.assertNotIn("words", encoded_candidates[0])
-        self.assertNotIn("private_path", encoded_candidates[0])
-
     def test_full_detail_preserves_candidate_timing_arrays(self):
         candidate = {
             "id": "whisper-1",
@@ -460,7 +455,9 @@ class SubtitleEvidenceMcpTests(unittest.TestCase):
         self.assertEqual([candidate], outcome.result["candidates"])
         self.assertEqual("summary", GetSubtitleEvidenceInput(evidence_id="evidence-1").detail)
         with self.assertRaises(ValidationError):
-            GetSubtitleEvidenceInput.model_validate({"evidence_id": "evidence-1", "detail": "invalid"})
+            GetSubtitleEvidenceInput.model_validate(
+                {"evidence_id": "evidence-1", "detail": "invalid"}
+            )
 
 
 if __name__ == "__main__":

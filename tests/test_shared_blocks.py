@@ -17,14 +17,10 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy import func, insert, select, text
 
-from pandrator.web import models as m
-from pandrator.web import performance_entries, performance_plans, plan_blocks
-from pandrator.web.audiobook_resegmentation import copy_unchanged_annotations
-from pandrator.web.database import Database
-from pandrator.web.generation_review import revise_topology_batch_in_session
-from pandrator.web.generation_topology import GenerationTopologyService, TopologyBatch
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db import models as m
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     Artifact,
     AudioTake,
     GenerationPlan,
@@ -37,14 +33,19 @@ from pandrator.web.models import (
     generation_blocks_table,
     generation_revision_blocks_table,
 )
+from pandrator.web.generation.generation_review import revise_topology_batch_in_session
+from pandrator.web.generation.generation_service import GenerationService
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.plans import performance_entries, performance_plans
+from pandrator.web.plans.audiobook_resegmentation import copy_unchanged_annotations
+from pandrator.web.plans.generation_topology import GenerationTopologyService, TopologyBatch
+from pandrator.web.plans.speech_plan_context import plan_signature_parts
 from pandrator.web.projects.identity import initial_personal_workspace, session_project
-from pandrator.web.sessions import SessionService
-from pandrator.web.sound_mix_inputs import _take_data_in_session
-from pandrator.web.sound_project_models import ProjectSoundCue, ProjectSoundPlan
-from pandrator.web.sound_resolution_freshness import active_rows
-from pandrator.web.speech_plan_context import plan_signature_parts
-from pandrator.web.workspace import GenerationService
-from pandrator.web.workspace_settings import WorkspaceSettingsService
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
+from pandrator.web.sounds.sound_mix_inputs import _take_data_in_session
+from pandrator.web.sounds.sound_project_models import ProjectSoundCue, ProjectSoundPlan
+from pandrator.web.sounds.sound_resolution_freshness import active_rows
 from pandrator_mcp.tools.generation import _topology_receipt
 from tests.web_test_support import prepare_web_test_data_root
 
@@ -52,9 +53,7 @@ TEXTS = tuple(f"Block {number} sentence." for number in range(1, 7))
 
 
 def generation(database: Database) -> GenerationService:
-    return GenerationService(
-        database, JobQueue(database), WorkspaceSettingsService(database)
-    )
+    return GenerationService(database, JobQueue(database), WorkspaceSettingsService(database))
 
 
 def make_plan(tmp_path: Path) -> SimpleNamespace:
@@ -101,9 +100,7 @@ def block_ids(database: Database, revision_id: str) -> list[str]:
         )
 
 
-def revision_rows(
-    database: Database, revision_id: str
-) -> list[tuple[str, int, bool]]:
+def revision_rows(database: Database, revision_id: str) -> list[tuple[str, int, bool]]:
     with database.snapshot_session() as session:
         return [
             (row.id, row.ordinal, row.removed)
@@ -121,9 +118,7 @@ def row_counts(database: Database) -> tuple[int, int]:
     with database.snapshot_session() as session:
         return (
             session.scalar(select(func.count()).select_from(generation_blocks_table)),
-            session.scalar(
-                select(func.count()).select_from(generation_revision_blocks_table)
-            ),
+            session.scalar(select(func.count()).select_from(generation_revision_blocks_table)),
         )
 
 
@@ -230,10 +225,7 @@ def test_a_split_lists_the_five_untouched_blocks_under_their_own_ids(book) -> No
             assert take is not None
             assert take.generation_segment_id == block_id
             for revision_id in (first, second):
-                assert (
-                    plan_blocks.block_in_revision(session, revision_id, block_id)
-                    is not None
-                )
+                assert plan_blocks.block_in_revision(session, revision_id, block_id) is not None
 
     lineage = lineage_of(book.database, second)
     assert set(lineage) == set(book.block_ids)
@@ -430,8 +422,7 @@ def test_a_restore_lists_the_first_revisions_blocks_again(book) -> None:
     # The restore lists the first revision's blocks; it creates no block row,
     # so only the split's two halves name parents.
     assert parent_rows(book.database) == sorted(
-        (child, first_ids[0])
-        for child in lineage_of(book.database, split_revision)[first_ids[0]]
+        (child, first_ids[0]) for child in lineage_of(book.database, split_revision)[first_ids[0]]
     )
 
 
@@ -599,8 +590,7 @@ def sound_cues(book: SimpleNamespace) -> list[dict[str, Any]]:
             )
         )
         return [
-            {"anchor": dict(row.anchor_json), "placement": row.placement_status}
-            for row in rows
+            {"anchor": dict(row.anchor_json), "placement": row.placement_status} for row in rows
         ]
 
 
@@ -798,9 +788,7 @@ def test_a_staged_revision_gets_its_own_copy_of_every_block(book) -> None:
         # The copy of a block with audio has a copy of the take; the take of
         # the plan people are working on is where it was.
         (clone,) = session.scalars(
-            select(AudioTake).where(
-                AudioTake.generation_segment_id == copies[untouched[0]][0]
-            )
+            select(AudioTake).where(AudioTake.generation_segment_id == copies[untouched[0]][0])
         )
         assert clone.parent_take_id == original_take
         original = session.get(AudioTake, original_take)
@@ -836,7 +824,7 @@ def test_first_revisions_names_the_revision_that_created_each_block(book) -> Non
 
 
 def test_the_review_refusal_numbers_a_block_as_its_revision_lists_it(book) -> None:
-    from pandrator.web.generation_performance_snapshot import refuse_review_segments
+    from pandrator.web.plans.generation_performance_snapshot import refuse_review_segments
 
     first = book.revision_id
     (split_id, *untouched) = book.block_ids
@@ -909,9 +897,7 @@ def book_with(tmp_path: Path, segments: list[dict[str, Any]]) -> SimpleNamespace
     database = Database(paths.database)
     record = SessionService(database).create("Shared blocks", source_language="en")
     service = generation(database)
-    created = service.create_plan(
-        record.id, source_revision_id=None, segments=segments
-    )
+    created = service.create_plan(record.id, source_revision_id=None, segments=segments)
     revision_id = created["active_revision_id"]
     return SimpleNamespace(
         database=database,
@@ -953,9 +939,7 @@ def merge(book: SimpleNamespace, left_id: str, right_id: str) -> dict[str, Any]:
     return result
 
 
-def list_rows(
-    book: SimpleNamespace, revision_id: str
-) -> list[tuple[str, int, str | None, bool]]:
+def list_rows(book: SimpleNamespace, revision_id: str) -> list[tuple[str, int, str | None, bool]]:
     """The revision's list rows as they are stored: block, ordinal, group, removed."""
 
     with book.database.snapshot_session() as session:
@@ -1012,9 +996,7 @@ def complete_plan(book: SimpleNamespace) -> str:
         )
         session.add(plan)
         session.flush()
-        markup = {
-            row.id: f'<segment id="{row.id}">{row.text}</segment>' for row in rows
-        }
+        markup = {row.id: f'<segment id="{row.id}">{row.text}</segment>' for row in rows}
         performance_entries.write_plan(
             session,
             plan,
@@ -1034,10 +1016,7 @@ def complete_plan(book: SimpleNamespace) -> str:
                 }
                 for row in rows
             ],
-            {
-                row.id: {"locked": False, "_speech_xml": markup[row.id]}
-                for row in rows
-            },
+            {row.id: {"locked": False, "_speech_xml": markup[row.id]} for row in rows},
         )
         return plan.id
 
@@ -1157,7 +1136,18 @@ def cue_run_book(tmp_path: Path) -> SimpleNamespace:
     # Runs of two to four blocks share a cue; ``None`` is the block that covers
     # the cues c3 and c4 in one piece.
     runs: tuple[str | None, ...] = (
-        "c1", "c1", "c2", "c2", "c2", None, "c3", "c4", "c4", "c4", "c5", "c5",
+        "c1",
+        "c1",
+        "c2",
+        "c2",
+        "c2",
+        None,
+        "c3",
+        "c4",
+        "c4",
+        "c4",
+        "c5",
+        "c5",
     )
     segments: list[dict[str, Any]] = []
     for index, reference in enumerate(runs):
@@ -1227,9 +1217,9 @@ def test_a_split_and_a_merge_regroup_from_the_source_cues(tmp_path: Path) -> Non
         before_merge = book.revision_id
         merged = merge(book, left, right)
         merged_id = merged["lineage"][left][0]
-        merged_value = {
-            value["id"]: value for value in full_values(book, book.revision_id)
-        }[merged_id]
+        merged_value = {value["id"]: value for value in full_values(book, book.revision_id)}[
+            merged_id
+        ]
         reference = [
             merged_value if value["id"] == left else dict(value)
             for value in full_values(book, before_merge)
@@ -1286,9 +1276,7 @@ def test_a_split_of_a_running_block_names_what_it_wrote(tmp_path: Path) -> None:
 
 
 def test_list_blocks_writes_a_long_list_in_one_call(tmp_path: Path) -> None:
-    book = book_with(
-        tmp_path / "long", [{"text": f"Block {number}."} for number in range(1, 1201)]
-    )
+    book = book_with(tmp_path / "long", [{"text": f"Block {number}."} for number in range(1, 1201)])
     try:
         ids = book.block_ids
         rows = [
@@ -1297,9 +1285,7 @@ def test_list_blocks_writes_a_long_list_in_one_call(tmp_path: Path) -> None:
         ]
         with book.database.immediate_session() as session:
             plan = session.scalar(
-                select(GenerationPlan).where(
-                    GenerationPlan.session_id == book.session_id
-                )
+                select(GenerationPlan).where(GenerationPlan.session_id == book.session_id)
             )
             assert plan is not None
             revision = GenerationPlanRevision(

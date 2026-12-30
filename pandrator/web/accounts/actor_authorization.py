@@ -7,8 +7,8 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..model_base import utcnow
-from ..models import ApiToken, AutomationClient
+from ..db.model_base import utcnow
+from ..db.models import ApiToken, AutomationClient
 from .auth_models import BrowserAuthSession
 from .auth_state import AccountState, account_state_in_session
 from .execution_actor import (
@@ -101,11 +101,7 @@ def _resolve_api_token(
         or row.user_id != actor.user_id
         or row.user_auth_revision != actor.auth_revision
         or row.revoked_at is not None
-        or (
-            require_unexpired
-            and row.expires_at is not None
-            and _aware(row.expires_at) <= now
-        )
+        or (require_unexpired and row.expires_at is not None and _aware(row.expires_at) <= now)
     ):
         return None
     subject = row.subject or f"api-token:{actor.token_id}"

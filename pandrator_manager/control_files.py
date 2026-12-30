@@ -218,10 +218,7 @@ def write_authenticated_json(
 def detached_process_options() -> DetachedProcessOptions:
     if os.name == "nt":
         return {
-            "creationflags": (
-                subprocess.CREATE_NEW_PROCESS_GROUP
-                | subprocess.CREATE_NO_WINDOW
-            )
+            "creationflags": (subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW)
         }
     return {"start_new_session": True}
 
@@ -421,10 +418,7 @@ def remove_tree(path: Path, *, attempts: int = 30) -> None:
             time.sleep(min(0.5, 0.05 * (attempt + 1)))
             continue
         except OSError as error:
-            retryable = bool(
-                error.errno == errno.ENOTEMPTY
-                or held_by_another_program(error)
-            )
+            retryable = bool(error.errno == errno.ENOTEMPTY or held_by_another_program(error))
             if not retryable or attempt + 1 >= attempts:
                 raise
             time.sleep(min(0.5, 0.05 * (attempt + 1)))
@@ -473,9 +467,7 @@ def require_regular_file(
     description: str,
     error_code: str,
 ) -> None:
-    if os.path.lexists(path) and (
-        is_link_or_junction(path) or not path.is_file()
-    ):
+    if os.path.lexists(path) and (is_link_or_junction(path) or not path.is_file()):
         raise ManagerError(
             error_code,
             f"The {description} is not a regular file.",

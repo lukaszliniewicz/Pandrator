@@ -9,7 +9,6 @@ import pytest
 from sqlalchemy import event, select
 from sqlalchemy.dialects import sqlite
 
-from pandrator.web import models as m
 from pandrator.web.access.source_dependency_visibility import (
     current_source_dependency_clause,
 )
@@ -19,12 +18,13 @@ from pandrator.web.accounts.execution_actor import (
     actor_from_principal,
     execution_actor_scope,
 )
-from pandrator.web.models import (
+from pandrator.web.db import models as m
+from pandrator.web.db.models import (
     Document,
     DocumentRevision,
 )
 from pandrator.web.projects.models import ProjectMembership
-from pandrator.web.source_document_reads import list_session_documents
+from pandrator.web.sources.source_document_reads import list_session_documents
 from tests.test_account_authentication_integration import current_browser_principal
 from tests.test_evidence_access_routes import body, headers
 from tests.test_provider_workspace_access import scoped_token
@@ -110,9 +110,7 @@ def _viewed_source(f, *, role: str = "primary"):
     assert artifact_id is not None
     attachment = _attach(f.u.owner, f.u.oh, target, f.original.id, role=role)
     _share_viewer(f.u.owner, f.u.oh, target, f.u.alice_id)
-    _token, bearer = scoped_token(
-        f.case, f.u.alice_id, {"app.read"}, project=target["project_id"]
-    )
+    _token, bearer = scoped_token(f.case, f.u.alice_id, {"app.read"}, project=target["project_id"])
     return target, artifact_id, attachment, bearer
 
 
@@ -132,9 +130,7 @@ def test_project_token_reads_selected_global_and_other_project_source_bytes_only
     _attach(u.owner, u.oh, target, f.original.id, role="primary")
     _attach(u.owner, u.oh, target, origin_asset, role="secondary")
     _share_viewer(u.owner, u.oh, target, u.alice_id)
-    _token, bearer = scoped_token(
-        f.case, u.alice_id, {"app.read"}, project=target["project_id"]
-    )
+    _token, bearer = scoped_token(f.case, u.alice_id, {"app.read"}, project=target["project_id"])
     api = f.case.app.test_client()
 
     for artifact_id, expected in (
@@ -143,13 +139,20 @@ def test_project_token_reads_selected_global_and_other_project_source_bytes_only
     ):
         response = api.get(f"/api/v1/artifacts/{artifact_id}/content", headers=bearer)
         assert response.status_code == 200 and response.data == expected
-        assert api.get(f"/api/v1/artifacts/{artifact_id}/context", headers=bearer).status_code == 404
+        assert (
+            api.get(f"/api/v1/artifacts/{artifact_id}/context", headers=bearer).status_code == 404
+        )
 
     listed = body(api.get("/api/v1/artifacts", headers=bearer))["items"]
     assert not {global_artifact, origin_artifact}.intersection(item["id"] for item in listed)
-    assert api.get(
-        "/api/v1/sources", headers=bearer, query_string={"workspace_id": f.original.workspace_id}
-    ).status_code == 404
+    assert (
+        api.get(
+            "/api/v1/sources",
+            headers=bearer,
+            query_string={"workspace_id": f.original.workspace_id},
+        ).status_code
+        == 404
+    )
 
     unselected_artifact, unselected_asset, _expected = _source_artifact(
         f, f.original.workspace_id, "unselected private source"
@@ -190,8 +193,7 @@ def test_ordinary_content_hit_skips_dependency_sql_and_miss_uses_combined_fallba
     assert ordinary.status_code == 200
     assert len(statements) == 1
     assert not any(
-        name in statements[0]
-        for name in ("source_assets", "session_sources", "project_sound_cues")
+        name in statements[0] for name in ("source_assets", "session_sources", "project_sound_cues")
     )
 
     _target, selected_artifact, _attachment, bearer = _viewed_source(f)
@@ -207,8 +209,7 @@ def test_ordinary_content_hit_skips_dependency_sql_and_miss_uses_combined_fallba
     assert len(statements) == 2
     assert "source_assets" not in statements[0] and "session_sources" not in statements[0]
     assert all(
-        name in statements[1]
-        for name in ("source_assets", "session_sources", "project_sound_cues")
+        name in statements[1] for name in ("source_assets", "session_sources", "project_sound_cues")
     )
 
 

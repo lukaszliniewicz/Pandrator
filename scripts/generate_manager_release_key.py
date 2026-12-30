@@ -33,13 +33,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--output",
         type=Path,
-        default=(
-            Path.home()
-            / ".config"
-            / "pandrator"
-            / "release-keys"
-            / f"{DEFAULT_KEY_ID}.json"
-        ),
+        default=(Path.home() / ".config" / "pandrator" / "release-keys" / f"{DEFAULT_KEY_ID}.json"),
     )
     return parser.parse_args()
 

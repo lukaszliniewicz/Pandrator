@@ -5,13 +5,13 @@ from collections.abc import Generator
 from unittest.mock import Mock, patch
 
 from pandrator.logic import tts_handler
-from pandrator.web.tts_providers import (
+from pandrator.web.providers.tts_providers import (
     TtsBatchItem,
     TtsCapabilities,
     TtsProviderError,
     TtsProviderRegistry,
 )
-from pandrator.web.workflow_handlers import WorkflowHandlers
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 
 
 class ParallelTtsGenerationTests(unittest.TestCase):
@@ -41,12 +41,8 @@ class ParallelTtsGenerationTests(unittest.TestCase):
         with patch.object(registry, "synthesize", side_effect=synthesize):
             results = list(registry.synthesize_batch(self._items(), batch_size=3))
 
-        self.assertEqual(
-            [str(index) for index in range(6)], [item.id for item in results]
-        )
-        self.assertEqual(
-            [f"text-{index}" for index in range(6)], [item.audio for item in results]
-        )
+        self.assertEqual([str(index) for index in range(6)], [item.id for item in results])
+        self.assertEqual([f"text-{index}" for index in range(6)], [item.audio for item in results])
         self.assertEqual(3, maximum)
 
     def test_parallel_batches_keep_order_when_completions_are_out_of_order(self):
@@ -80,11 +76,15 @@ class ParallelTtsGenerationTests(unittest.TestCase):
             current_execution_actor,
             execution_actor_scope,
         )
-        from pandrator.web.job_execution import JobLease, current_job_lease
+        from pandrator.web.db.job_execution import JobLease, current_job_lease
 
         registry = TtsProviderRegistry()
         actor = HostActor("pandrator-cli")
-        lease: JobLease = {"job_id": "synthetic-parallel-job", "owner_id": "worker", "lease_generation": 1}
+        lease: JobLease = {
+            "job_id": "synthetic-parallel-job",
+            "owner_id": "worker",
+            "lease_generation": 1,
+        }
         barrier = threading.Barrier(2)
         calls = []
 
@@ -110,7 +110,8 @@ class ParallelTtsGenerationTests(unittest.TestCase):
                 return {"headers": {}, "timeout": 3, "json": {"input": text}}
 
             response = post_native_speech(
-                "https://parallel.invalid/speech", request_label="Parallel fixture",
+                "https://parallel.invalid/speech",
+                request_label="Parallel fixture",
                 request_options=options,
             )
             self.assertEqual(200, response.status_code)
@@ -148,7 +149,8 @@ class ParallelTtsGenerationTests(unittest.TestCase):
                 return {"headers": {}, "timeout": 3, "json": {"input": text}}
 
             post_native_speech(
-                "https://parallel.invalid/speech", request_label="Parallel denial",
+                "https://parallel.invalid/speech",
+                request_label="Parallel denial",
                 request_options=options,
             )
             return text
@@ -230,21 +232,15 @@ class ParallelTtsGenerationTests(unittest.TestCase):
         for service in ("audio_cpp", "xtts", "kobold_qwen"):
             with self.subTest(service=service):
                 self.assertFalse(
-                    registry.synthesis_capabilities(
-                        {"service": service}
-                    ).parallel_synthesis
+                    registry.synthesis_capabilities({"service": service}).parallel_synthesis
                 )
         audio_cpp = registry.synthesis_capabilities({"service": "audio_cpp"})
         self.assertFalse(audio_cpp.batch_synthesis)
         self.assertFalse(audio_cpp.streaming_batch)
         self.assertEqual(1, audio_cpp.max_batch_size)
+        self.assertTrue(registry.synthesis_capabilities({"service": "openai"}).parallel_synthesis)
         self.assertTrue(
-            registry.synthesis_capabilities({"service": "openai"}).parallel_synthesis
-        )
-        self.assertTrue(
-            registry.synthesis_capabilities(
-                {"service": "elevenlabs"}
-            ).parallel_synthesis
+            registry.synthesis_capabilities({"service": "elevenlabs"}).parallel_synthesis
         )
         self.assertIsInstance(
             registry.synthesis_capabilities({"service": "openai"}),
@@ -266,14 +262,11 @@ class ParallelTtsGenerationTests(unittest.TestCase):
             "get_kobold_qwen_batch_capabilities",
             return_value=advertised,
         ):
-            capabilities = registry.synthesis_capabilities(
-                {"service": "kobold_qwen"}
-            )
+            capabilities = registry.synthesis_capabilities({"service": "kobold_qwen"})
 
         self.assertTrue(capabilities.batch_synthesis)
         self.assertTrue(capabilities.streaming_batch)
         self.assertEqual(32, capabilities.max_batch_size)
-
 
     def test_custom_transport_controls_parallel_eligibility(self):
         registry = TtsProviderRegistry()
@@ -298,9 +291,7 @@ class ParallelTtsGenerationTests(unittest.TestCase):
                         expected,
                         registry.synthesis_capabilities(settings).parallel_synthesis,
                     )
-                    self.assertEqual(
-                        expected, registry.capabilities(provider).parallel_synthesis
-                    )
+                    self.assertEqual(expected, registry.capabilities(provider).parallel_synthesis)
 
     def test_local_openai_compatible_profiles_stay_serial(self):
         registry = TtsProviderRegistry()
@@ -321,9 +312,7 @@ class ParallelTtsGenerationTests(unittest.TestCase):
                 "tts_concurrent_requests": 8,
             }
             self.assertFalse(registry.capabilities(provider).parallel_synthesis)
-            self.assertFalse(
-                registry.synthesis_capabilities(settings).parallel_synthesis
-            )
+            self.assertFalse(registry.synthesis_capabilities(settings).parallel_synthesis)
 
     def test_workflow_negotiates_parallel_requests_independently_of_batch_size(self):
         handlers = object.__new__(WorkflowHandlers)

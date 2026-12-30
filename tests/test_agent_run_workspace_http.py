@@ -10,9 +10,9 @@ import pytest
 from flask.wrappers import Request
 from sqlalchemy import event, func, select
 
-from pandrator.web import models as m
 from pandrator.web.accounts.execution_actor import HostActor, execution_actor_scope
 from pandrator.web.accounts.models import WorkspaceMembership
+from pandrator.web.db import models as m
 from pandrator.web.openapi import build_openapi_document
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_evidence_access_routes import body

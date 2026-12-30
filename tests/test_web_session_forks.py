@@ -1,14 +1,16 @@
+import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
+from unittest import mock
 
 from sqlalchemy import select
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.artifact_lineage import artifact_ancestor_ids
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.job_identity import job_creation_ownership
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifact_lineage import artifact_ancestor_ids
+from pandrator.web.db.models import (
     Artifact,
     ArtifactEdge,
     Document,
@@ -19,6 +21,8 @@ from pandrator.web.models import (
     SessionSetting,
     SessionSource,
 )
+from pandrator.web.ownership.job_identity import job_creation_ownership
+from pandrator.web.sessions import fork_file_preparation, session_forks
 from tests.web_test_support import prepare_web_test_data_root
 
 SRT = "1\n00:00:00,000 --> 00:00:01,000\n{}\n"
@@ -36,9 +40,9 @@ class WebSessionForkTests(unittest.TestCase):
             bootstrap_tokens=bootstrap,
         )
         self.client = self.app.test_client()
-        csrf = self.client.post(
-            "/api/v1/auth/bootstrap", json={"token": token}
-        ).get_json()["csrf_token"]
+        csrf = self.client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
+            "csrf_token"
+        ]
         self.headers = {"X-CSRF-Token": csrf}
         response = self.client.post(
             "/api/v1/sessions",
@@ -123,9 +127,7 @@ class WebSessionForkTests(unittest.TestCase):
                 session_id=self.record["id"],
                 status="succeeded",
             )
-            ownership = job_creation_ownership(
-                session, session_id=self.record["id"]
-            )
+            ownership = job_creation_ownership(session, session_id=self.record["id"])
             job.workspace_id = ownership.workspace_id
             job.project_id = ownership.project_id
             session.add(job)
@@ -155,7 +157,7 @@ class WebSessionForkTests(unittest.TestCase):
             parent_ids=[parent.id],
             metadata={"language": "pl" if role == "translation" else "en"},
         )
-        self.handlers._store_srt_document(
+        self.handlers.subtitles.store_srt_document(
             session_id,
             artifact,
             role,
@@ -165,9 +167,7 @@ class WebSessionForkTests(unittest.TestCase):
         return artifact
 
     def test_translation_fork_copies_the_checkpoint_path_but_not_later_work(self):
-        current = self.client.get(
-            f"/api/v1/sessions/{self.record['id']}"
-        ).get_json()
+        current = self.client.get(f"/api/v1/sessions/{self.record['id']}").get_json()
         mode_update = self.client.patch(
             f"/api/v1/sessions/{self.record['id']}",
             json={"interface_mode": "advanced"},
@@ -222,9 +222,7 @@ class WebSessionForkTests(unittest.TestCase):
                 cloned_translation.metadata_json["forked_from_artifact_id"],
             )
 
-            self.assertTrue(
-                self.paths.managed_path(cloned_translation.relative_path).is_file()
-            )
+            self.assertTrue(self.paths.managed_path(cloned_translation.relative_path).is_file())
             documents = list(
                 session.scalars(
                     select(Document)
@@ -242,9 +240,7 @@ class WebSessionForkTests(unittest.TestCase):
             )
             self.assertEqual(
                 "translation",
-                session.get(OutcomePlan, forked["id"]).value_json["inputs"][
-                    "generation"
-                ],
+                session.get(OutcomePlan, forked["id"]).value_json["inputs"]["generation"],
             )
             original_source = session.scalar(
                 select(SessionSource).where(
@@ -256,16 +252,10 @@ class WebSessionForkTests(unittest.TestCase):
                 select(SessionSource).where(SessionSource.session_id == forked["id"])
             )
             self.assertNotEqual(original_source.id, fork_source.id)
-            self.assertEqual(
-                original_source.source_asset_id, fork_source.source_asset_id
-            )
-            self.assertIsNone(
-                session.scalar(select(Job).where(Job.session_id == forked["id"]))
-            )
+            self.assertEqual(original_source.source_asset_id, fork_source.source_asset_id)
+            self.assertIsNone(session.scalar(select(Job).where(Job.session_id == forked["id"])))
 
-        workflow = self.client.get(
-            f"/api/v1/sessions/{forked['id']}/workflow"
-        ).get_json()
+        workflow = self.client.get(f"/api/v1/sessions/{forked['id']}/workflow").get_json()
         stages = {item["key"]: item for item in workflow["stages"]}
         self.assertEqual(
             forked["checkpoint_artifact_id"],
@@ -343,9 +333,7 @@ class WebSessionForkTests(unittest.TestCase):
                 session.get(ArtifactEdge, (child_correction.id, child_translation.id))
             )
 
-        workflow = self.client.get(
-            f"/api/v1/sessions/{forked['id']}/workflow"
-        ).get_json()
+        workflow = self.client.get(f"/api/v1/sessions/{forked['id']}/workflow").get_json()
         stages = {item["key"]: item for item in workflow["stages"]}
         self.assertEqual("completed", stages["translate"]["status"])
         self.assertEqual("ready", stages["generate_audio"]["status"])
@@ -389,7 +377,6 @@ class WebSessionForkTests(unittest.TestCase):
         self.assertEqual(422, response.status_code, response.get_json())
         self.assertEqual("validation_error", response.get_json()["error"]["code"])
 
-
     def test_fork_copies_attribution_only_from_the_revision_it_reads(self):
         with self.database.session() as session:
             translation_artifact = session.get(Artifact, self.translation.id)
@@ -421,13 +408,71 @@ class WebSessionForkTests(unittest.TestCase):
         )
         self.assertEqual(201, response.status_code, response.get_json())
         with self.database.session() as session:
-            copied = session.get(
-                Artifact, response.get_json()["checkpoint_artifact_id"]
-            )
-            copied_revision = session.get(
-                DocumentRevision, copied.metadata_json["revision_id"]
-            )
+            copied = session.get(Artifact, response.get_json()["checkpoint_artifact_id"])
+            copied_revision = session.get(DocumentRevision, copied.metadata_json["revision_id"])
             self.assertIsNone(copied_revision.attribution_json)
+
+    def _branch(self):
+        return self.client.post(
+            f"/api/v1/sessions/{self.record['id']}/forks",
+            json={"checkpoint_artifact_id": self.translation.id},
+            headers=self.headers,
+        )
+
+    def _folders(self) -> set[str]:
+        return {path.name for path in self.paths.sessions.iterdir()}
+
+    def test_others_can_save_while_the_files_of_a_branch_are_read(self):
+        read = []
+        real = fork_file_preparation.sha256_file
+
+        def read_while_another_saves(path):
+            read.append(Path(path).name)
+            with closing(sqlite3.connect(self.paths.database, timeout=0)) as other:
+                other.execute("BEGIN IMMEDIATE")
+                other.execute("ROLLBACK")
+            return real(path)
+
+        with (
+            mock.patch.object(fork_file_preparation, "sha256_file", read_while_another_saves),
+            mock.patch.object(session_forks, "sha256_file", side_effect=AssertionError),
+        ):
+            answer = self._branch()
+
+        self.assertEqual(201, answer.status_code, answer.get_json())
+        self.assertEqual(3, len(read))
+        # The branch goes on using the film itself, so nobody reads it again.
+        self.assertNotIn("source.mp4", read)
+
+    def test_a_text_that_changes_while_its_files_are_read_is_not_branched(self):
+        before = self._folders()
+        materialize = fork_file_preparation._PreparedForkFiles.materialize
+
+        def change_after(prepared):
+            materialize(prepared)
+            with self.database.session() as session:
+                session.get(Artifact, self.correction.id).state = "stale"
+
+        with mock.patch.object(
+            fork_file_preparation._PreparedForkFiles, "materialize", change_after
+        ):
+            answer = self._branch()
+
+        self.assertEqual(409, answer.status_code, answer.get_json())
+        self.assertEqual(before, self._folders())
+        with self.database.session() as session:
+            self.assertEqual(1, len(session.scalars(select(SessionRecord)).all()))
+
+    def test_a_missing_file_is_named_and_leaves_nothing_behind(self):
+        before = self._folders()
+        self.paths.managed_path(self.correction.relative_path).unlink()
+
+        answer = self._branch()
+
+        self.assertEqual(409, answer.status_code, answer.get_json())
+        self.assertEqual("checkpoint_missing", answer.get_json()["error"]["code"])
+        self.assertIn("correction file is missing", answer.get_json()["error"]["message"])
+        self.assertEqual(before, self._folders())
 
 
 if __name__ == "__main__":

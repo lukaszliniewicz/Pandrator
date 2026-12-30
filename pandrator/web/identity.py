@@ -10,8 +10,8 @@ from pydantic import BaseModel, ConfigDict
 
 from pandrator.version import PANDRATOR_VERSION
 
-from .database import Database
-from .models import AppSetting
+from .db.database import Database
+from .db.models import AppSetting
 
 IDENTITY_SETTING_KEY = "system.identity"
 IDENTITY_SCHEMA_VERSION = "1"

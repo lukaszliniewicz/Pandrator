@@ -45,9 +45,7 @@ def _brute_force_resolve(
 
     basename = posixpath.basename(normalized)
     fallback = [
-        key
-        for key in parsed_documents
-        if posixpath.basename(normalize(str(key))) == basename
+        key for key in parsed_documents if posixpath.basename(normalize(str(key))) == basename
     ]
     return fallback[0] if len(fallback) == 1 else None
 
@@ -138,20 +136,20 @@ def test_exact_unique_path_wins_over_ambiguous_basename() -> None:
         "Other/note.xhtml": {},
     }
 
-    assert footnotes._resolve_target_document(
-        "OPS/Text/chapter.xhtml",
-        "../Notes/note.xhtml",
-        parsed_documents,
-    ) == "OPS/Notes/note.xhtml"
+    assert (
+        footnotes._resolve_target_document(
+            "OPS/Text/chapter.xhtml",
+            "../Notes/note.xhtml",
+            parsed_documents,
+        )
+        == "OPS/Notes/note.xhtml"
+    )
 
 
 def test_index_normalizes_once_per_document_and_once_per_lookup(monkeypatch) -> None:
     document_count = 300
     lookup_count = 300
-    parsed_documents = {
-        f"OPS/Text/notes/{index}.xhtml": {}
-        for index in range(document_count)
-    }
+    parsed_documents = {f"OPS/Text/notes/{index}.xhtml": {} for index in range(document_count)}
     original_normalize = note_targets.normalize_archive_path
     normalization_count = 0
 

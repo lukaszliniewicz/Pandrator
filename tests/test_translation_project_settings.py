@@ -8,10 +8,13 @@ from types import SimpleNamespace
 import pytest
 from pydantic import ValidationError
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.translation_project_settings import patch_project_settings
-from pandrator.web.translation_projects import create_branches_in_session, create_project_in_session
+from pandrator.web.languages.translation_project_settings import patch_project_settings
+from pandrator.web.languages.translation_projects import (
+    create_branches_in_session,
+    create_project_in_session,
+)
 from pandrator_mcp.errors import PandratorMcpError
 from pandrator_mcp.schemas import PatchTranslationProjectSettingsInput
 from pandrator_mcp.tools.session_branches import patch_translation_project_settings
@@ -28,11 +31,13 @@ def project(tmp_path, request):
     services = app.extensions["pandrator"]["services"]
     request.addfinalizer(services.close)
     client = app.test_client()
-    csrf = client.post(
-        "/api/v1/auth/bootstrap", json={"token": bootstrap.issue()}
-    ).get_json()["csrf_token"]
+    csrf = client.post("/api/v1/auth/bootstrap", json={"token": bootstrap.issue()}).get_json()[
+        "csrf_token"
+    ]
     source = services.sessions.create(
-        "Source", workflow_kind="subtitles", source_language="en",
+        "Source",
+        workflow_kind="subtitles",
+        source_language="en",
         included_stages=["correct", "translate", "export"],
     )
     directory = services.paths.sessions / source.storage_key
@@ -42,7 +47,7 @@ def project(tmp_path, request):
     checkpoint = services.artifacts.register(
         path, kind="srt", role="correction", session_id=source.id, metadata={"language": "en"}
     )
-    services.workflow_handlers._store_srt_document(
+    services.workflow_handlers.subtitles.store_srt_document(
         source.id, checkpoint, "correction", language="en"
     )
     with services.database.immediate_session() as db:
@@ -51,9 +56,12 @@ def project(tmp_path, request):
         )["project"]
     with services.database.immediate_session() as db:
         created = create_branches_in_session(
-            db, created["id"], created["revision"],
+            db,
+            created["id"],
+            created["revision"],
             [{"target_language": "de"}, {"target_language": "ja"}],
-            session_forks=services.session_forks, paths=services.paths,
+            session_forks=services.session_forks,
+            paths=services.paths,
             created_directories=[],
         )["project"]
 
@@ -67,16 +75,12 @@ def project(tmp_path, request):
                 headers={"X-CSRF-Token": csrf, "Idempotency-Key": idempotency_key},
             )
             if response.status_code >= 400:
-                raise PandratorMcpError(
-                    "validation_error", response.get_json()["error"]["message"]
-                )
+                raise PandratorMcpError("validation_error", response.get_json()["error"]["message"])
             return response.get_json()
 
     sessions = {item["target_language"]: item["session_id"] for item in created["branches"]}
     runtime = SimpleNamespace(require_application=Application)
-    return SimpleNamespace(
-        id=created["id"], services=services, sessions=sessions, runtime=runtime
-    )
+    return SimpleNamespace(id=created["id"], services=services, sessions=sessions, runtime=runtime)
 
 
 def _patch(project, **arguments):
@@ -151,9 +155,14 @@ def test_the_section_name_is_made_canonical_before_voices_are_refused(project):
     with pytest.raises(ValueError, match="each language project"):
         with project.services.database.immediate_session() as session:
             patch_project_settings(
-                session, project.services.workspace_settings, project_id=project.id,
-                section=" TTS ", patch={"speed": 1.1}, languages=None,
-                exceptions={}, expected_revisions=None,
+                session,
+                project.services.workspace_settings,
+                project_id=project.id,
+                section=" TTS ",
+                patch={"speed": 1.1},
+                languages=None,
+                exceptions={},
+                expected_revisions=None,
             )
 
 
@@ -170,7 +179,10 @@ def test_an_alias_is_compared_as_it_is_stored(project):
     assert repeated["revision"] == only["revision"]
 
     other = _patch(
-        project, section="stt", patch={"engine": "parakeet"}, languages=["de"],
+        project,
+        section="stt",
+        patch={"engine": "parakeet"},
+        languages=["de"],
         exceptions={"de": {"stt_engine": "whisper"}},
     )
     assert other["languages"][0]["changed"] == {"stt_engine": "whisper"}
@@ -179,7 +191,8 @@ def test_an_alias_is_compared_as_it_is_stored(project):
 def test_a_moved_field_with_the_value_in_use_counts_as_already_set(project):
     in_use = _get(project, "de")["effective"]["max_lines"]
     result = _patch(
-        project, section="stt",
+        project,
+        section="stt",
         patch={"subtitle_max_lines": in_use, "subtitle_max_chars_per_line": 33},
         languages=["de"],
     )

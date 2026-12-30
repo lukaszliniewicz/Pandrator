@@ -13,16 +13,10 @@ from unittest.mock import patch
 from pydub import AudioSegment
 from sqlalchemy import event, func, select
 
-from pandrator.web import plan_blocks
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.generation_audio_identity import (
-    IDENTITY_KEY,
-    AudioIdentityContext,
-    identity_for_storage,
-    plan_audio_identities,
-)
-from pandrator.web.models import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db.models import (
     Artifact,
     AudioTake,
     GenerationRun,
@@ -33,8 +27,15 @@ from pandrator.web.models import (
     generation_run_takes_table,
     utcnow,
 )
+from pandrator.web.plans.generation_audio_identity import (
+    IDENTITY_KEY,
+    AudioIdentityContext,
+    identity_for_storage,
+    plan_audio_identities,
+)
 from pandrator.web.projects.identity import initial_personal_workspace
-from pandrator.web.tts_providers import TtsBatchResult, TtsCapabilities
+from pandrator.web.providers.tts_providers import TtsBatchResult, TtsCapabilities
+from tests.web_test_support import assemblies_of
 
 # Vertex AI's native TTS limit, in UTF-8 bytes of input plus instructions. The
 # route is configured in the run override below; nothing is sent anywhere.
@@ -55,177 +56,212 @@ OVERLONG_TEXT = " ".join(["word"] * 3000)
 
 # Default TTS and audio settings from the 0.22 base tree (joined-0.22),
 # including the retired TTS defaults that take hashes still cover.
-_OLD_TTS_DEFAULTS = {'casting_enabled': False,
- 'chatterbox_cfg_weight': 0.5,
- 'chatterbox_exaggeration': 0.5,
- 'chatterbox_min_p': 0.05,
- 'chatterbox_norm_loudness': True,
- 'chatterbox_repetition_penalty': 1.2,
- 'chatterbox_temperature': 0.8,
- 'chatterbox_top_k': 1000,
- 'chatterbox_top_p': 0.95,
- 'do_sample': True,
- 'elevenlabs_voice_settings': {},
- 'enable_text_splitting': True,
- 'external_server_url': '',
- 'fishs2_chunk_length': 200,
- 'fishs2_latency': 'balanced',
- 'fishs2_max_new_tokens': None,
- 'fishs2_min_tokens_before_end': None,
- 'fishs2_n_threads': None,
- 'fishs2_normalize': True,
- 'fishs2_normalize_loudness': True,
- 'fishs2_prosody_volume': 0,
- 'fishs2_temperature': 0.7,
- 'fishs2_top_k': None,
- 'fishs2_top_p': 0.7,
- 'fishs2_verbose': None,
- 'generation_prompt': '',
- 'gpt_cond_chunk_len': 4,
- 'gpt_cond_len': 12,
- 'kokoro_default_voices': {'en': 'af_heart'},
- 'language': 'en',
- 'length_penalty': 1.0,
- 'max_attempts': 10,
- 'max_ref_len': 12,
- 'model': '',
- 'num_beams': 1,
- 'openai_audio_endpoint': '',
- 'openai_audio_instructions': '',
- 'overlap_wav_len': 1024,
- 'performance_allow_vocalizations': False,
- 'performance_context_after': 1,
- 'performance_context_before': 2,
- 'performance_context_max_chars': 4000,
- 'performance_enabled': False,
- 'repetition_penalty': 5.0,
- 'retry_timeout_seconds': 900,
- 'service': 'audio_cpp',
- 'silero_sample_rate': 48000,
- 'silero_stress_mode': 'auto',
- 'sound_norm_refs': False,
- 'speech_analysis_preferences': {},
- 'speech_block_continuation_threshold_ms': 3000,
- 'speech_block_early_repair_enabled': False,
- 'speech_block_early_repair_min_advance_ms': 1000,
- 'speech_block_early_repair_min_child_span_ms': 1000,
- 'speech_block_early_repair_min_shortfall_ms': 1000,
- 'speech_block_early_repair_min_shortfall_percent': 20,
- 'speech_block_generation_mode': 'passage',
- 'speech_block_max_chars': 220,
- 'speech_block_max_internal_gap_ms': 4000,
- 'speech_block_merge_threshold': 1500,
- 'speech_block_min_chars': 10,
- 'speech_block_regroup_enabled': False,
- 'speech_block_regroup_max_boundary_shift_ms': 500,
- 'speech_block_regroup_max_gap_ms': 300,
- 'speech_block_regroup_max_mismatch_ms': 500,
- 'speech_block_regroup_max_mismatch_percent': 15,
- 'speech_block_regroup_max_passages': 3,
- 'speed': 1.0,
- 'stream_chunk_size': 100,
- 'temperature': 0.75,
- 'top_k': 50,
- 'top_p': 0.85,
- 'tts_batch_size': 10,
- 'tts_concurrent_requests': 1,
- 'tts_context_mode': 'off',
- 'use_external_server': False,
- 'voice': '',
- 'voice_mode_version': 0,
- 'voxcpm_cfg_value': 1.5,
- 'voxcpm_denoise': False,
- 'voxcpm_inference_timesteps': 15,
- 'voxcpm_max_len': 4096,
- 'voxcpm_min_len': 2,
- 'voxcpm_normalize': False,
- 'voxcpm_retry_badcase': True,
- 'voxcpm_retry_badcase_max_times': 3,
- 'voxcpm_retry_badcase_ratio_threshold': 6.0,
- 'voxtral_chunk': False,
- 'voxtral_chunk_silence_ms': 0,
- 'voxtral_euler_steps': 8,
- 'voxtral_level_audio': False,
- 'voxtral_max_chunk_chars': 500,
- 'voxtral_max_frames': 1024,
- 'voxtral_strip_diacritics': False,
- 'voxtral_strip_quotes': False,
- 'xtts_send_do_sample': False,
- 'xtts_send_enable_text_splitting': False,
- 'xtts_send_gpt_cond_chunk_len': False,
- 'xtts_send_gpt_cond_len': False,
- 'xtts_send_length_penalty': False,
- 'xtts_send_max_ref_len': False,
- 'xtts_send_num_beams': False,
- 'xtts_send_overlap_wav_len': False,
- 'xtts_send_repetition_penalty': False,
- 'xtts_send_sound_norm_refs': False,
- 'xtts_send_stream_chunk_size': False,
- 'xtts_send_temperature': False,
- 'xtts_send_top_k': False,
- 'xtts_send_top_p': False}
-_OLD_AUDIO_DEFAULTS = {'audio_verification_mode': 'off',
- 'chapter_silence_ms': 3000,
- 'chapter_title_silence_ms': 1750,
- 'clause_silence_ms': 83,
- 'fade_enabled': False,
- 'fade_in_ms': 0,
- 'fade_out_ms': 0,
- 'in_segment_voice_change_silence_ms': 100,
- 'paragraph_silence_ms': 700,
- 'sentence_silence_ms': 250,
- 'synchronization_delay_ms': 800,
- 'synchronization_min_block_gap_ms': 100,
- 'synchronization_sentence_gap_ms': 100,
- 'synchronization_slowdown_enabled': True,
- 'synchronization_speed': 1.15,
- 'synchronization_trim_silence': True,
- 'trailing_breath_removal_enabled': False,
- 'voice_change_silence_ms': 0}
+_OLD_TTS_DEFAULTS = {
+    "casting_enabled": False,
+    "chatterbox_cfg_weight": 0.5,
+    "chatterbox_exaggeration": 0.5,
+    "chatterbox_min_p": 0.05,
+    "chatterbox_norm_loudness": True,
+    "chatterbox_repetition_penalty": 1.2,
+    "chatterbox_temperature": 0.8,
+    "chatterbox_top_k": 1000,
+    "chatterbox_top_p": 0.95,
+    "do_sample": True,
+    "elevenlabs_voice_settings": {},
+    "enable_text_splitting": True,
+    "external_server_url": "",
+    "fishs2_chunk_length": 200,
+    "fishs2_latency": "balanced",
+    "fishs2_max_new_tokens": None,
+    "fishs2_min_tokens_before_end": None,
+    "fishs2_n_threads": None,
+    "fishs2_normalize": True,
+    "fishs2_normalize_loudness": True,
+    "fishs2_prosody_volume": 0,
+    "fishs2_temperature": 0.7,
+    "fishs2_top_k": None,
+    "fishs2_top_p": 0.7,
+    "fishs2_verbose": None,
+    "generation_prompt": "",
+    "gpt_cond_chunk_len": 4,
+    "gpt_cond_len": 12,
+    "kokoro_default_voices": {"en": "af_heart"},
+    "language": "en",
+    "length_penalty": 1.0,
+    "max_attempts": 10,
+    "max_ref_len": 12,
+    "model": "",
+    "num_beams": 1,
+    "openai_audio_endpoint": "",
+    "openai_audio_instructions": "",
+    "overlap_wav_len": 1024,
+    "performance_allow_vocalizations": False,
+    "performance_context_after": 1,
+    "performance_context_before": 2,
+    "performance_context_max_chars": 4000,
+    "performance_enabled": False,
+    "repetition_penalty": 5.0,
+    "retry_timeout_seconds": 900,
+    "service": "audio_cpp",
+    "silero_sample_rate": 48000,
+    "silero_stress_mode": "auto",
+    "sound_norm_refs": False,
+    "speech_analysis_preferences": {},
+    "speech_block_continuation_threshold_ms": 3000,
+    "speech_block_early_repair_enabled": False,
+    "speech_block_early_repair_min_advance_ms": 1000,
+    "speech_block_early_repair_min_child_span_ms": 1000,
+    "speech_block_early_repair_min_shortfall_ms": 1000,
+    "speech_block_early_repair_min_shortfall_percent": 20,
+    "speech_block_generation_mode": "passage",
+    "speech_block_max_chars": 220,
+    "speech_block_max_internal_gap_ms": 4000,
+    "speech_block_merge_threshold": 1500,
+    "speech_block_min_chars": 10,
+    "speech_block_regroup_enabled": False,
+    "speech_block_regroup_max_boundary_shift_ms": 500,
+    "speech_block_regroup_max_gap_ms": 300,
+    "speech_block_regroup_max_mismatch_ms": 500,
+    "speech_block_regroup_max_mismatch_percent": 15,
+    "speech_block_regroup_max_passages": 3,
+    "speed": 1.0,
+    "stream_chunk_size": 100,
+    "temperature": 0.75,
+    "top_k": 50,
+    "top_p": 0.85,
+    "tts_batch_size": 10,
+    "tts_concurrent_requests": 1,
+    "tts_context_mode": "off",
+    "use_external_server": False,
+    "voice": "",
+    "voice_mode_version": 0,
+    "voxcpm_cfg_value": 1.5,
+    "voxcpm_denoise": False,
+    "voxcpm_inference_timesteps": 15,
+    "voxcpm_max_len": 4096,
+    "voxcpm_min_len": 2,
+    "voxcpm_normalize": False,
+    "voxcpm_retry_badcase": True,
+    "voxcpm_retry_badcase_max_times": 3,
+    "voxcpm_retry_badcase_ratio_threshold": 6.0,
+    "voxtral_chunk": False,
+    "voxtral_chunk_silence_ms": 0,
+    "voxtral_euler_steps": 8,
+    "voxtral_level_audio": False,
+    "voxtral_max_chunk_chars": 500,
+    "voxtral_max_frames": 1024,
+    "voxtral_strip_diacritics": False,
+    "voxtral_strip_quotes": False,
+    "xtts_send_do_sample": False,
+    "xtts_send_enable_text_splitting": False,
+    "xtts_send_gpt_cond_chunk_len": False,
+    "xtts_send_gpt_cond_len": False,
+    "xtts_send_length_penalty": False,
+    "xtts_send_max_ref_len": False,
+    "xtts_send_num_beams": False,
+    "xtts_send_overlap_wav_len": False,
+    "xtts_send_repetition_penalty": False,
+    "xtts_send_sound_norm_refs": False,
+    "xtts_send_stream_chunk_size": False,
+    "xtts_send_temperature": False,
+    "xtts_send_top_k": False,
+    "xtts_send_top_p": False,
+}
+_OLD_AUDIO_DEFAULTS = {
+    "audio_verification_mode": "off",
+    "chapter_silence_ms": 3000,
+    "chapter_title_silence_ms": 1750,
+    "clause_silence_ms": 83,
+    "fade_enabled": False,
+    "fade_in_ms": 0,
+    "fade_out_ms": 0,
+    "in_segment_voice_change_silence_ms": 100,
+    "paragraph_silence_ms": 700,
+    "sentence_silence_ms": 250,
+    "synchronization_delay_ms": 800,
+    "synchronization_min_block_gap_ms": 100,
+    "synchronization_sentence_gap_ms": 100,
+    "synchronization_slowdown_enabled": True,
+    "synchronization_speed": 1.15,
+    "synchronization_trim_silence": True,
+    "trailing_breath_removal_enabled": False,
+    "voice_change_silence_ms": 0,
+}
 
 
 class GenerationAudioIdentityTests(unittest.TestCase):
     def test_retry_policy_changes_preserve_audio_compatibility(self):
-        from pandrator.web.generation_audio_identity import _material_settings
+        from pandrator.web.plans.generation_audio_identity import _material_settings
 
         tts = {"service": "Silero", "model": "v3_en", "voice": "en_0", "language": "en"}
         original = _material_settings({"tts": {**tts, "max_attempts": 5}})
-        changed = _material_settings({"tts": {
-            **tts, "max_attempts": 10, "retry_timeout_seconds": 600,
-        }})
+        changed = _material_settings(
+            {
+                "tts": {
+                    **tts,
+                    "max_attempts": 10,
+                    "retry_timeout_seconds": 600,
+                }
+            }
+        )
         self.assertEqual(original, changed)
 
     def test_cast_pause_changes_preserve_raw_identity_and_new_policy_marker(self):
-        from pandrator.web.generation_audio_identity import _material_settings
-        from pandrator.web.generation_controls import save_generation_controls
-        from pandrator.web.settings_policy import stable_hash as _hash
+        from pandrator.web.cast.generation_controls import save_generation_controls
+        from pandrator.web.plans.generation_audio_identity import _material_settings
+        from pandrator.web.settings.settings_policy import stable_hash as _hash
 
         session_id, _, segment_ids = self._create_case([{"text": "First quiet line."}])
         with self.database.session() as session:
-            save_generation_controls(session, session_id, expected_revision=0,
-                                     characters=[], cast={"narrator": {"voice": "Kore"}})
+            save_generation_controls(
+                session,
+                session_id,
+                expected_revision=0,
+                characters=[],
+                cast={"narrator": {"voice": "Kore"}},
+            )
         identities = []
         for pause in (100, 300):
-            snapshot = self._resolved(session_id, {
-                "tts": {"service": "gemini", "model": "gemini-2.5-flash-tts",
-                        "voice": "Kore", "casting_enabled": True},
-                "audio": {"in_segment_voice_change_silence_ms": pause,
-                          "voice_change_silence_ms": pause, "paragraph_silence_ms": pause},
-            })
+            snapshot = self._resolved(
+                session_id,
+                {
+                    "tts": {
+                        "service": "gemini",
+                        "model": "gemini-2.5-flash-tts",
+                        "voice": "Kore",
+                        "casting_enabled": True,
+                    },
+                    "audio": {
+                        "in_segment_voice_change_silence_ms": pause,
+                        "voice_change_silence_ms": pause,
+                        "paragraph_silence_ms": pause,
+                    },
+                },
+            )
             with self.database.session() as session:
-                identities.append(AudioIdentityContext(session, snapshot).for_segment(plan_blocks.block_by_id(session, segment_ids[0])))
+                identities.append(
+                    AudioIdentityContext(session, snapshot).for_segment(
+                        plan_blocks.block_by_id(session, segment_ids[0])
+                    )
+                )
         self.assertEqual(identities[0], identities[1])
         self.assertIn("performance_request_hash", identities[0])
         # Legacy cast hashes were lists with optional baked silence values.
         self.assertNotEqual(_hash([]), identities[0]["performance_request_hash"])
-        self.assertEqual(_material_settings({"tts": {"service": "Silero"}, "audio": {"in_segment_voice_change_silence_ms": 100}}),
-                         _material_settings({"tts": {"service": "Silero"}, "audio": {"in_segment_voice_change_silence_ms": 300}}))
+        self.assertEqual(
+            _material_settings(
+                {"tts": {"service": "Silero"}, "audio": {"in_segment_voice_change_silence_ms": 100}}
+            ),
+            _material_settings(
+                {"tts": {"service": "Silero"}, "audio": {"in_segment_voice_change_silence_ms": 300}}
+            ),
+        )
 
     def test_transient_identity_copy_policy_preserves_frozen_and_unfrozen_identity_bytes(self):
         from copy import deepcopy
 
-        from pandrator.web.generation_controls import save_generation_controls
-        from pandrator.web.generation_performance_snapshot import (
+        from pandrator.web.cast.generation_controls import save_generation_controls
+        from pandrator.web.plans.generation_performance_snapshot import (
             freeze_generation_performance_snapshot,
         )
 
@@ -235,16 +271,24 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         )
         with self.database.session() as session:
             save_generation_controls(
-                session, session_id, expected_revision=0, characters=[],
+                session,
+                session_id,
+                expected_revision=0,
+                characters=[],
                 cast={"narrator": {"voice": "Kore"}},
             )
-        snapshot = self._resolved(session_id, {
-            "tts": {
-                "service": "gemini", "model": "gemini-2.5-flash-tts",
-                "voice": "Kore", "casting_enabled": True,
+        snapshot = self._resolved(
+            session_id,
+            {
+                "tts": {
+                    "service": "gemini",
+                    "model": "gemini-2.5-flash-tts",
+                    "voice": "Kore",
+                    "casting_enabled": True,
+                },
+                "audio": {"voice_change_silence_ms": 0},
             },
-            "audio": {"voice_change_silence_ms": 0},
-        })
+        )
         original = deepcopy(snapshot)
         with self.database.session() as session:
             segments = [plan_blocks.block_by_id(session, segment_id) for segment_id in segment_ids]
@@ -264,7 +308,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         self.assertEqual(snapshot, original)
 
     def test_material_settings_memo_uses_complete_input_and_isolates_results(self):
-        from pandrator.web import generation_audio_identity
+        from pandrator.web.plans import generation_audio_identity
 
         context = object.__new__(AudioIdentityContext)
         context._service_config_cache = {}
@@ -359,9 +403,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         }
 
     def _resolved(self, session_id, override):
-        snapshot, _ = self.services["workspace_settings"].resolve(
-            session_id, run_override=override
-        )
+        snapshot, _ = self.services["workspace_settings"].resolve(session_id, run_override=override)
         return snapshot
 
     def _wave_path(self, label):
@@ -389,16 +431,12 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             expected = {
                 segment.id: context.for_segment(segment)
                 for segment in session.scalars(
-                    select(GenerationSegment).where(
-                        GenerationSegment.id.in_(segment_ids)
-                    )
+                    select(GenerationSegment).where(GenerationSegment.id.in_(segment_ids))
                 )
             }
         take_ids = {}
         for segment_id in segment_ids:
-            metadata = (
-                {IDENTITY_KEY: expected[segment_id]} if include_identity else {}
-            )
+            metadata = {IDENTITY_KEY: expected[segment_id]} if include_identity else {}
             artifact = self.services["artifacts"].register(
                 self._wave_path(segment_id),
                 kind="audio",
@@ -437,9 +475,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
                         generation_run_takes_table.c.block_id,
                         generation_run_takes_table.c.take_id,
                     ).where(generation_run_takes_table.c.run_id == run_id)
-                )
-                
-                .all()
+                ).all()
             )
 
     def _job_segment_ids(self, job_id):
@@ -480,9 +516,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             self.assertEqual(
                 0,
                 session.scalar(
-                    select(AudioTake.id).where(
-                        AudioTake.generation_run_id == result["id"]
-                    ).limit(1)
+                    select(AudioTake.id).where(AudioTake.generation_run_id == result["id"]).limit(1)
                 )
                 is not None,
             )
@@ -498,9 +532,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
                 base = self._override()
                 self._seed_takes(session_id, segment_ids, base)
                 result = self._start_stale(session_id, self._override(**changed))
-                self.assertCountEqual(
-                    segment_ids, self._job_segment_ids(result["job_id"])
-                )
+                self.assertCountEqual(segment_ids, self._job_segment_ids(result["job_id"]))
 
     def test_language_change_only_stales_blocks_following_session_language(self):
         session_id, _revision_id, segment_ids = self._create_case(
@@ -525,32 +557,58 @@ class GenerationAudioIdentityTests(unittest.TestCase):
                 {"text": "Missing"},
             ]
         )
-        self._seed_takes(session_id, segment_ids[:1], self._override(voice="voice-a", voice_mode_version=0))
+        self._seed_takes(
+            session_id, segment_ids[:1], self._override(voice="voice-a", voice_mode_version=0)
+        )
 
-        result = self._start_stale(session_id, self._override(voice="voice-b", voice_mode_version=0))
+        result = self._start_stale(
+            session_id, self._override(voice="voice-b", voice_mode_version=0)
+        )
 
         self.assertEqual([segment_ids[1]], self._job_segment_ids(result["job_id"]))
         self.assertEqual({segment_ids[0]}, set(self._listed_takes(result["id"])))
 
     def test_strict_single_identity_ignores_stored_and_alternate_voice_assignments(self):
         session_id, revision_id, _ids = self._create_case()
-        snapshot = self._resolved(session_id, self._override(voice_mode_version=1, casting_enabled=False))
-        snapshot["selected_segment_override"] = {"tts": {"voice": "ignored-alternate", "casting_enabled": True}}
+        snapshot = self._resolved(
+            session_id, self._override(voice_mode_version=1, casting_enabled=False)
+        )
+        snapshot["selected_segment_override"] = {
+            "tts": {"voice": "ignored-alternate", "casting_enabled": True}
+        }
         with self.database.session() as session:
             context = AudioIdentityContext(session, snapshot)
-            plain = GenerationSegment(id="plain", plan_revision_id=revision_id, ordinal=0, text="Hello")
-            assigned = GenerationSegment(id="assigned", plan_revision_id=revision_id, ordinal=1, text="Hello", voice="ignored-block", voice_id="ignored-managed")
-            with patch("pandrator.web.generation_cast_runtime.resolve_binding", side_effect=AssertionError("Inactive binding was resolved")):
+            plain = GenerationSegment(
+                id="plain", plan_revision_id=revision_id, ordinal=0, text="Hello"
+            )
+            assigned = GenerationSegment(
+                id="assigned",
+                plan_revision_id=revision_id,
+                ordinal=1,
+                text="Hello",
+                voice="ignored-block",
+                voice_id="ignored-managed",
+            )
+            with patch(
+                "pandrator.web.cast.generation_cast_runtime.resolve_binding",
+                side_effect=AssertionError("Inactive binding was resolved"),
+            ):
                 expected = context.for_segment(plain)
                 actual = context.for_segment(assigned)
             self.assertEqual(expected, actual)
             self.assertNotIn("performance_error", actual)
 
     def test_analysis_preferences_do_not_invalidate_recorded_audio(self):
-        from pandrator.web.generation_audio_identity import _material_settings
+        from pandrator.web.plans.generation_audio_identity import _material_settings
 
-        first = self._override(voice_mode_version=1, speech_analysis_preferences={"speakers": {"instructions": "First draft"}})
-        second = self._override(voice_mode_version=1, speech_analysis_preferences={"speakers": {"instructions": "Different guidance"}})
+        first = self._override(
+            voice_mode_version=1,
+            speech_analysis_preferences={"speakers": {"instructions": "First draft"}},
+        )
+        second = self._override(
+            voice_mode_version=1,
+            speech_analysis_preferences={"speakers": {"instructions": "Different guidance"}},
+        )
         self.assertEqual(_material_settings(first), _material_settings(second))
 
     def test_topology_split_regenerates_children_and_reuses_untouched_block(self):
@@ -578,14 +636,14 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         )
         self.assertEqual(201, response.status_code, response.get_json())
         split = response.get_json()
-        children = split["lineage"][segment_ids[0]]
-        untouched_id = split["lineage"][segment_ids[1]][0]
+        children = split["changed_entries"][segment_ids[0]]
+        self.assertEqual(1, split["unchanged_count"])
 
         result = self._start_stale(session_id, self._override())
 
         self.assertCountEqual(children, self._job_segment_ids(result["job_id"]))
         # The untouched block is kept as the block it is, with its own take.
-        self.assertEqual({untouched_id}, set(self._listed_takes(result["id"])))
+        self.assertEqual({segment_ids[1]}, set(self._listed_takes(result["id"])))
 
     def test_replaced_managed_voice_sample_hash_prevents_reuse(self):
         session_id, _revision_id, segment_ids = self._create_case(
@@ -658,7 +716,10 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             voice_workspace_id = voice.workspace_id
         for index in range(2):
             artifact = self.services["artifacts"].register(
-                self._wave_path(f"sample-{index}"), kind="audio", role=f"voice_sample_{index}", session_id=session_id,
+                self._wave_path(f"sample-{index}"),
+                kind="audio",
+                role=f"voice_sample_{index}",
+                session_id=session_id,
             )
             with self.database.session() as session:
                 assert artifact.workspace_id == voice_workspace_id
@@ -666,15 +727,17 @@ class GenerationAudioIdentityTests(unittest.TestCase):
                     workspace_id=voice_workspace_id,
                     voice_id=voice_id,
                     artifact_id=artifact.id,
-                    created_at=utcnow() - timedelta(days=1-index),
+                    created_at=utcnow() - timedelta(days=1 - index),
                 )
                 session.add(sample)
                 session.flush()
                 samples.append(sample.id)
-        override = self._override(service="audio_cpp", model="qwen3_tts_1_7b_base_q8_0", voice="linked-voice")
+        override = self._override(
+            service="audio_cpp", model="qwen3_tts_1_7b_base_q8_0", voice="linked-voice"
+        )
         self._seed_takes(session_id, segment_ids[:1], override)
         snapshot = self._resolved(session_id, override)
-        before = self.handlers.prepare_audio_cpp_voice_reference(snapshot["tts"])
+        before = self.handlers.voice_references.prepare_audio_cpp(snapshot["tts"])
         # Editing an unused older reference must not discard current audio.
         with self.database.session() as session:
             old = session.get(VoiceSample, samples[0])
@@ -685,7 +748,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         prepared = self.generation.prepare_start(session_id, run_override=override, stale_only=True)
         try:
             self.assertEqual(segment_ids[1:], prepared["requested_segment_ids"])
-            after = self.handlers.prepare_audio_cpp_voice_reference(snapshot["tts"])
+            after = self.handlers.voice_references.prepare_audio_cpp(snapshot["tts"])
             self.assertEqual(before["audio_cpp_voice_ref_hash"], after["audio_cpp_voice_ref_hash"])
         finally:
             self.generation.cleanup_prepared_start(prepared)
@@ -720,13 +783,16 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         session_id, _revision_id, segment_ids = self._create_case()
         override = self._override()
         self._seed_takes(session_id, segment_ids[:1], override)
-        changed = {**override, "output": {"format": "mp3", "mix_voice_gain_db": -5},
-                   "audio": {"sentence_silence_ms": 500, "synchronization_delay_ms": 1200}}
+        changed = {
+            **override,
+            "output": {"format": "mp3", "mix_voice_gain_db": -5},
+            "audio": {"sentence_silence_ms": 500, "synchronization_delay_ms": 1200},
+        }
         prepared = self.generation.prepare_start(session_id, run_override=changed, stale_only=True)
         self.assertEqual(segment_ids[1:], prepared["requested_segment_ids"])
 
     def test_trim_silence_setting_stays_out_of_the_take_identity(self):
-        from pandrator.web.generation_audio_identity import _material_settings
+        from pandrator.web.plans.generation_audio_identity import _material_settings
 
         session_id, _revision_id, _segment_ids = self._create_case()
         snapshot = self._resolved(session_id, self._override())
@@ -756,9 +822,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             self.assertEqual(
                 0,
                 session.scalar(
-                    select(AudioTake.id).where(
-                        AudioTake.generation_run_id == result["id"]
-                    ).limit(1)
+                    select(AudioTake.id).where(AudioTake.generation_run_id == result["id"]).limit(1)
                 )
                 is not None,
             )
@@ -777,12 +841,11 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         )
         self.assertEqual(200, changed.status_code, changed.get_json())
 
-        history = self.client.get(
-            f"/api/v1/sessions/{session_id}/generation-plan/revisions",
+        detail = self.client.get(
+            f"/api/v1/sessions/{session_id}/generation-plan/revisions/{revision_id}",
             headers=self.headers,
         ).get_json()
-        item = history["items"][0]
-        self.assertEqual(revision_id, history["active_revision_id"])
+        item = detail["revision"]
         self.assertEqual(0, item["reusable_segment_count"])
         self.assertEqual(len(segment_ids), item["stale_segment_count"])
         self.assertEqual(len(segment_ids), item["audio_settings_stale_segment_count"])
@@ -809,14 +872,17 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             return AudioSegment.silent(duration=20)
 
         capabilities = TtsCapabilities(batch_synthesis=False, streaming_batch=False)
-        with patch.object(
-            self.handlers.tts_providers,
-            "synthesize",
-            side_effect=synthesize,
-        ), patch.object(
-            self.handlers.tts_providers,
-            "synthesis_capabilities",
-            return_value=capabilities,
+        with (
+            patch.object(
+                self.handlers.tts_providers,
+                "synthesize",
+                side_effect=synthesize,
+            ),
+            patch.object(
+                self.handlers.tts_providers,
+                "synthesis_capabilities",
+                return_value=capabilities,
+            ),
         ):
             result = self.handlers._run_reviewable_generation(
                 {
@@ -855,16 +921,20 @@ class GenerationAudioIdentityTests(unittest.TestCase):
                 )
 
         with self.assertRaisesRegex(ValueError, "no missing or stale"):
-            self.generation.prepare_start(session_id, run_override=self._override(), stale_only=True)
-        changed = self.generation.prepare_start(session_id, run_override=self._override(voice="voice-b"), stale_only=True)
+            self.generation.prepare_start(
+                session_id, run_override=self._override(), stale_only=True
+            )
+        changed = self.generation.prepare_start(
+            session_id, run_override=self._override(voice="voice-b"), stale_only=True
+        )
         self.assertCountEqual(segment_ids, changed["requested_segment_ids"])
 
     def test_retired_defaults_keep_take_settings_hashes(self):
-        from pandrator.web.generation_audio_identity import (
+        from pandrator.web.plans.generation_audio_identity import (
             _material_settings,
             settings_source_material_diff,
         )
-        from pandrator.web.settings_policy import stable_hash
+        from pandrator.web.settings.settings_policy import stable_hash
 
         retired = {
             "use_external_server": True,
@@ -880,9 +950,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
 
         def identity_hash(snapshot):
             material = _material_settings(snapshot)
-            return stable_hash(
-                {"tts": material, "rvc": snapshot.get("rvc") or {}}
-            )
+            return stable_hash({"tts": material, "rvc": snapshot.get("rvc") or {}})
 
         old_default = {
             "tts": {
@@ -896,9 +964,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         new_default = {
             **old_default,
             "tts": {
-                key: value
-                for key, value in old_default["tts"].items()
-                if key not in retired_keys
+                key: value for key, value in old_default["tts"].items() if key not in retired_keys
             },
         }
         # Literal hashes computed with the 0.22 base tree (joined-0.22)
@@ -971,11 +1037,9 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         )
 
     def test_resolved_stored_retired_tts_values_reach_material_settings(self):
-        from pandrator.web.generation_audio_identity import _material_settings
+        from pandrator.web.plans.generation_audio_identity import _material_settings
 
-        session_id, _revision_id, _segment_ids = self._create_case(
-            name="Retired TTS values"
-        )
+        session_id, _revision_id, _segment_ids = self._create_case(name="Retired TTS values")
         retired = {
             "use_external_server": True,
             "external_server_url": "http://127.0.0.1:9/v1",
@@ -997,7 +1061,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             self.assertEqual(value, material[key])
 
     def test_take_with_the_literal_old_audio_identity_is_reusable(self):
-        from pandrator.web.generation_audio_identity import IDENTITY_KEY
+        from pandrator.web.plans.generation_audio_identity import IDENTITY_KEY
 
         session_id, _revision_id, segment_ids = self._create_case(
             [{"text": "One"}, {"text": "Two"}],
@@ -1019,9 +1083,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         snapshot = self._resolved(session_id, override)
         with self.database.session() as session:
             context = AudioIdentityContext(session, snapshot)
-            expected = context.for_segment(
-                plan_blocks.block_by_id(session, segment_ids[0])
-            )
+            expected = context.for_segment(plan_blocks.block_by_id(session, segment_ids[0]))
             self.assertEqual(old_hash, expected["settings_hash"])
         seeded = self._seed_takes(session_id, segment_ids[:1], override)
         with self.database.session() as session:
@@ -1035,16 +1097,14 @@ class GenerationAudioIdentityTests(unittest.TestCase):
 
         result = self._start_stale(session_id, override)
         self.assertEqual([segment_ids[1]], self._job_segment_ids(result["job_id"]))
-        self.assertEqual(
-            {segment_ids[0]}, set(self._listed_takes(result["id"]))
-        )
+        self.assertEqual({segment_ids[0]}, set(self._listed_takes(result["id"])))
 
     def test_removed_settings_stored_by_older_version_leave_plan_and_run_current(self):
         import io
         import re
 
-        from pandrator.web.global_settings import GlobalSettingsService
-        from pandrator.web.models import GenerationPlan, OutcomePlan, SessionRecord
+        from pandrator.web.db.models import GenerationPlan, OutcomePlan, SessionRecord
+        from pandrator.web.settings.global_settings import GlobalSettingsService
 
         removed = {
             "text": {
@@ -1101,9 +1161,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
                     f"defaults.{section}", values, str(current_defaults["revision"])
                 )
                 current = workspace_service.get(session_id, section)
-                workspace_service.update(
-                    session_id, section, current["revision"], values
-                )
+                workspace_service.update(session_id, section, current["revision"], values)
             with self.database.session() as session:
                 stored = session.get(SessionRecord, session_id)
                 self.assertIsNotNone(stored)
@@ -1114,12 +1172,13 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             def synthesize(_text, _settings, **_kwargs):
                 return AudioSegment.silent(duration=20)
 
-            with patch.object(
-                self.handlers.tts_providers, "synthesize", side_effect=synthesize
-            ), patch.object(
-                self.handlers.tts_providers,
-                "synthesis_capabilities",
-                return_value=capabilities,
+            with (
+                patch.object(self.handlers.tts_providers, "synthesize", side_effect=synthesize),
+                patch.object(
+                    self.handlers.tts_providers,
+                    "synthesis_capabilities",
+                    return_value=capabilities,
+                ),
             ):
                 return self.handlers._run_reviewable_generation(
                     {
@@ -1193,16 +1252,12 @@ class GenerationAudioIdentityTests(unittest.TestCase):
                         payload["source_artifact_id"] = clean.id
                         with patch(
                             "pandrator.logic.sentence_segmenter.split_text",
-                            side_effect=lambda text: re.split(
-                                r"(?<=[.!?])\s+", text
-                            ),
+                            side_effect=lambda text: re.split(r"(?<=[.!?])\s+", text),
                         ):
                             result = self.handlers.prepare_text(
                                 payload, lambda *_: None, threading.Event()
                             )
-                        artifact, _path = self.services["artifacts"].resolve(
-                            result["artifact_id"]
-                        )
+                        artifact, _path = self.services["artifacts"].resolve(result["artifact_id"])
                         return result["generation_plan_revision_id"], artifact.id
 
                     revision_id, source_artifact_id = prepare()
@@ -1252,13 +1307,9 @@ class GenerationAudioIdentityTests(unittest.TestCase):
                     revision_id, source_artifact_id = prepare()
 
                 if kind == "voiceover":
-                    generated = run_generation(
-                        session_id, source_artifact_id, revision_id
-                    )
+                    generated = run_generation(session_id, source_artifact_id, revision_id)
                 else:
-                    generated = run_generation(
-                        session_id, source_artifact_id, revision_id
-                    )
+                    generated = run_generation(session_id, source_artifact_id, revision_id)
                 self.assertEqual("completed", generated["status"])
                 if kind == "audiobook":
                     freshness = {
@@ -1274,34 +1325,21 @@ class GenerationAudioIdentityTests(unittest.TestCase):
                 else:
                     self.assertEqual(
                         [],
-                        self.handlers.settings_mismatches(
-                            session_id, "generate_audio"
-                        ),
+                        self.handlers.settings_mismatches(session_id, "generate_audio"),
                     )
-                revision_history = self.client.get(
-                    f"/api/v1/sessions/{session_id}/generation-plan/revisions",
+                active = self.client.get(
+                    f"/api/v1/sessions/{session_id}/generation-plan/revisions/{revision_id}",
                     headers=self.headers,
-                ).get_json()
-                active = next(
-                    item for item in revision_history["items"] if item["is_active"]
-                )
+                ).get_json()["revision"]
                 self.assertEqual(0, active["stale_segment_count"])
-                self.assertEqual(
-                    active["active_segment_count"], active["reusable_segment_count"]
-                )
+                self.assertEqual(active["active_segment_count"], active["reusable_segment_count"])
                 run_history = self.client.get(
                     f"/api/v1/sessions/{session_id}/generation-plan/revisions",
                     query_string={"generation_run_id": generated["generation_run_id"]},
                     headers=self.headers,
                 ).get_json()
-                run_active = next(
-                    item for item in run_history["items"] if item["is_active"]
-                )
-                self.assertEqual(0, run_active["stale_segment_count"])
-                self.assertEqual(
-                    run_active["active_segment_count"],
-                    run_active["reusable_segment_count"],
-                )
+                self.assertEqual("selected_run", run_history["reuse_basis"])
+                self.assertFalse(run_history["audio_reuse_checked"])
                 with self.assertRaisesRegex(ValueError, "no missing or stale"):
                     self.generation.prepare_start(session_id, stale_only=True)
 
@@ -1324,14 +1362,17 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             return AudioSegment.silent(duration=20)
 
         capabilities = TtsCapabilities(batch_synthesis=False, streaming_batch=False)
-        with patch.object(
-            self.handlers.tts_providers,
-            "synthesize",
-            side_effect=synthesize,
-        ), patch.object(
-            self.handlers.tts_providers,
-            "synthesis_capabilities",
-            return_value=capabilities,
+        with (
+            patch.object(
+                self.handlers.tts_providers,
+                "synthesize",
+                side_effect=synthesize,
+            ),
+            patch.object(
+                self.handlers.tts_providers,
+                "synthesis_capabilities",
+                return_value=capabilities,
+            ),
         ):
             generated = self.handlers.run_generation(
                 {"generation_run_id": result["id"]},
@@ -1344,9 +1385,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             expected = run.settings_snapshot_json["generation_audio_identities"]
             takes = list(
                 session.scalars(
-                    select(AudioTake).where(
-                        AudioTake.generation_run_id == result["id"]
-                    )
+                    select(AudioTake).where(AudioTake.generation_run_id == result["id"])
                 )
             )
             for take in takes:
@@ -1365,14 +1404,17 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             run.pause_requested = False
 
         calls.clear()
-        with patch.object(
-            self.handlers.tts_providers,
-            "synthesize",
-            side_effect=synthesize,
-        ), patch.object(
-            self.handlers.tts_providers,
-            "synthesis_capabilities",
-            return_value=capabilities,
+        with (
+            patch.object(
+                self.handlers.tts_providers,
+                "synthesize",
+                side_effect=synthesize,
+            ),
+            patch.object(
+                self.handlers.tts_providers,
+                "synthesis_capabilities",
+                return_value=capabilities,
+            ),
         ):
             resumed = self.handlers.run_generation(
                 {
@@ -1389,15 +1431,13 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         self.assertEqual(["One"], calls)
 
     def test_grouped_preparation_reports_progress_and_validates_identities_once(self):
-        from pandrator.web import generation_audio_identity
+        from pandrator.web.plans import generation_audio_identity
 
         segments = [{"text": f"Grouped line {index}."} for index in range(30)]
         session_id, _revision_id, segment_ids = self._create_case(
             segments, name="grouped-preparation-progress"
         )
-        started = self.generation.start(
-            session_id, run_override=self._override(tts_batch_size=32)
-        )
+        started = self.generation.start(session_id, run_override=self._override(tts_batch_size=32))
         progress_events = []
         batch_starts = []
         capabilities = TtsCapabilities(
@@ -1408,14 +1448,10 @@ class GenerationAudioIdentityTests(unittest.TestCase):
 
         def start_batch(items, **_kwargs):
             batch_starts.append([item[0] for item in items])
-            self.assertEqual(
-                "Preparing speech requests: 30 of 30", progress_events[-1][1]
-            )
+            self.assertEqual("Preparing speech requests: 30 of 30", progress_events[-1][1])
             self.assertEqual(2, identity_context.call_count)
             return iter(
-                TtsBatchResult(
-                    id=segment_id, audio=AudioSegment.silent(duration=20)
-                )
+                TtsBatchResult(id=segment_id, audio=AudioSegment.silent(duration=20))
                 for segment_id, _text, _settings in items
             )
 
@@ -1470,15 +1506,13 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         )
 
     def test_grouped_preparation_detects_identity_change_before_provider_start(self):
-        from pandrator.web import generation_audio_identity
+        from pandrator.web.plans import generation_audio_identity
 
         session_id, _revision_id, segment_ids = self._create_case(
             [{"text": "First."}, {"text": "Second."}, {"text": "Third."}],
             name="grouped-preparation-identity-change",
         )
-        started = self.generation.start(
-            session_id, run_override=self._override(tts_batch_size=3)
-        )
+        started = self.generation.start(session_id, run_override=self._override(tts_batch_size=3))
         capabilities = TtsCapabilities(
             batch_synthesis=True,
             streaming_batch=True,
@@ -1587,9 +1621,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             patch.object(
                 self.handlers.tts_providers,
                 "synthesis_capabilities",
-                return_value=TtsCapabilities(
-                    batch_synthesis=False, streaming_batch=False
-                ),
+                return_value=TtsCapabilities(batch_synthesis=False, streaming_batch=False),
             ),
             patch.object(self.handlers.tts_providers, "synthesize", side_effect=synthesize),
         ):
@@ -1603,7 +1635,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         self.assertEqual(["First."], calls)
 
     def test_cast_identity_guard_still_runs_before_synthesis(self):
-        from pandrator.web.generation_controls import save_generation_controls
+        from pandrator.web.cast.generation_controls import save_generation_controls
 
         session_id, _revision_id, segment_ids = self._create_case(
             [{"text": "A narrated line.", "speaker": "Narrator"}],
@@ -1642,20 +1674,19 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             patch.object(
                 self.handlers.tts_providers,
                 "synthesis_capabilities",
-                return_value=TtsCapabilities(
-                    batch_synthesis=False, streaming_batch=False
-                ),
+                return_value=TtsCapabilities(batch_synthesis=False, streaming_batch=False),
             ),
             patch.object(
-                self.handlers,
-                "prepare_audio_cpp_voice_reference",
+                self.handlers.voice_references,
+                "prepare_audio_cpp",
                 side_effect=mutate_segment_language,
             ),
             patch.object(
                 self.handlers.tts_providers,
                 "synthesize",
-                side_effect=lambda *_args, **_kwargs: calls.append("synthesized")
-                or AudioSegment.silent(duration=20),
+                side_effect=lambda *_args, **_kwargs: (
+                    calls.append("synthesized") or AudioSegment.silent(duration=20)
+                ),
             ),
         ):
             with self.assertRaisesRegex(ValueError, "changed during generation"):
@@ -1667,7 +1698,6 @@ class GenerationAudioIdentityTests(unittest.TestCase):
 
         self.assertTrue(changed)
         self.assertEqual([], calls)
-
 
     def _job_payload(self, job_id):
         with self.database.session() as session:
@@ -1696,9 +1726,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             return AudioSegment.silent(duration=20)
 
         with (
-            patch.object(
-                self.handlers.tts_providers, "synthesize", side_effect=synthesize
-            ),
+            patch.object(self.handlers.tts_providers, "synthesize", side_effect=synthesize),
             patch.object(
                 self.handlers.tts_providers,
                 "synthesis_capabilities",
@@ -1710,14 +1738,12 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             )
 
     def _assert_plan_signature_still_matches(self, run_id, revision_id):
-        from pandrator.web.speech_plan_context import signature_matches
+        from pandrator.web.plans.speech_plan_context import signature_matches
 
         with self.database.session() as session:
             snapshot = session.get(GenerationRun, run_id).settings_snapshot_json or {}
             self.assertTrue(
-                signature_matches(
-                    session, revision_id, snapshot.get("speech_plan_signature")
-                )
+                signature_matches(session, revision_id, snapshot.get("speech_plan_signature"))
             )
 
     def _adopt_performance_plan(self, session_id, revision_id):
@@ -1751,9 +1777,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         self._assert_plan_signature_still_matches(started["id"], revision_id)
         calls = []
         with self._identity_changed_for(segment_ids[0]):
-            finished = self._run_job(
-                self._job_payload(started["job_id"]), calls=calls
-            )
+            finished = self._run_job(self._job_payload(started["job_id"]), calls=calls)
         self.assertEqual("completed", finished["status"])
         self.assertEqual(["Three"], calls)
         # The kept takes stay this run's audio and the blocks' selection.
@@ -1768,15 +1792,11 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         kept = self._seed_takes(session_id, segment_ids, self._override())
         with self.database.session() as session:
             plan_blocks.block_by_id(session, segment_ids[-1]).status = "ready"
-        started = self.generation.start(
-            session_id, run_override=self._override(), stale_only=True
-        )
+        started = self.generation.start(session_id, run_override=self._override(), stale_only=True)
         self._assert_plan_signature_still_matches(started["id"], revision_id)
         calls = []
         with self._identity_changed_for(segment_ids[0]):
-            finished = self._run_job(
-                self._job_payload(started["job_id"]), calls=calls
-            )
+            finished = self._run_job(self._job_payload(started["job_id"]), calls=calls)
         self.assertEqual("completed", finished["status"])
         self.assertEqual(["Three"], calls)
         self.assertEqual(
@@ -1838,7 +1858,8 @@ class GenerationAudioIdentityTests(unittest.TestCase):
                 session.get(GenerationRun, started["id"]).pause_requested = True
 
         first = self._run_job(
-            self._job_payload(started["job_id"]), calls=calls,
+            self._job_payload(started["job_id"]),
+            calls=calls,
             progress=pause_after_first_block,
         )
         self.assertEqual("paused", first["status"])
@@ -1854,9 +1875,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         with self.database.session() as session:
             stored = session.get(GenerationRun, started["id"]).settings_snapshot_json
         # The run froze the two blocks it renders and says so.
-        self.assertEqual(
-            sorted(segment_ids[1:]), stored["performance_snapshot"]["scope"]
-        )
+        self.assertEqual(sorted(segment_ids[1:]), stored["performance_snapshot"]["scope"])
         self.assertEqual(sorted(kept.items()), sorted(self._listed_takes(started["id"]).items()))
         with self.database.session() as session:
             for take_id in kept.values():
@@ -1865,7 +1884,8 @@ class GenerationAudioIdentityTests(unittest.TestCase):
     def _partial_book(self, name):
         """A four-block audiobook with an adopted speaker plan, nothing rendered."""
         session_id, revision_id, segment_ids = self._create_case(
-            [{"text": f"Frozen line {index}."} for index in range(4)], name=name,
+            [{"text": f"Frozen line {index}."} for index in range(4)],
+            name=name,
         )
         self._adopt_performance_plan(session_id, revision_id)
         return session_id, revision_id, segment_ids
@@ -1881,26 +1901,24 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         self._seed_takes(session_id, [segment_ids[0], segment_ids[3]], self._override())
         whole = self.generation.prepare_start(session_id, run_override=override)
         try:
-            annotated = deepcopy(
-                whole["frozen_snapshot"]["performance_snapshot"]["annotations"]
-            )
+            annotated = deepcopy(whole["frozen_snapshot"]["performance_snapshot"]["annotations"])
         finally:
             self.generation.cleanup_prepared_start(whole)
-        started = self.generation.start(
-            session_id, run_override=override, segment_ids=rendered
-        )
+        started = self.generation.start(session_id, run_override=override, segment_ids=rendered)
         calls = []
         finished = self._run_job(self._job_payload(started["job_id"]), calls=calls)
         # An explicit start lists none of the takes it keeps, so this run
         # covers two of the four blocks and finishes partial.
         self.assertEqual("partial", finished["status"])
         with self.database.session() as session:
-            stored = deepcopy(
-                session.get(GenerationRun, started["id"]).settings_snapshot_json
+            stored = deepcopy(session.get(GenerationRun, started["id"]).settings_snapshot_json)
+            takes = list(
+                session.scalars(
+                    select(AudioTake).where(
+                        AudioTake.generation_run_id == started["id"],
+                    )
+                )
             )
-            takes = list(session.scalars(select(AudioTake).where(
-                AudioTake.generation_run_id == started["id"],
-            )))
         cast = stored["generation_control_snapshot"]
         self.assertEqual(set(rendered), set(cast["segments"]))
         self.assertEqual(sorted(rendered), cast["scope"])
@@ -1949,9 +1967,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
                 some["performance_snapshot"]["annotations"][identifier],
             )
         self.assertEqual(every["speech_boundaries"], some["speech_boundaries"])
-        self.assertEqual(
-            every["semantic_context_snapshot"], some["semantic_context_snapshot"]
-        )
+        self.assertEqual(every["semantic_context_snapshot"], some["semantic_context_snapshot"])
         whole_cast = every["generation_control_snapshot"]
         partial_cast = some["generation_control_snapshot"]
         narrowed = {"segments", "scope", "resolved_bindings"}
@@ -1967,16 +1983,8 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         partial_performance = some["performance_snapshot"]
         narrowed = {"annotations", "scope"}
         self.assertEqual(
-            {
-                key: value
-                for key, value in whole_performance.items()
-                if key not in narrowed
-            },
-            {
-                key: value
-                for key, value in partial_performance.items()
-                if key not in narrowed
-            },
+            {key: value for key, value in whole_performance.items() if key not in narrowed},
+            {key: value for key, value in partial_performance.items() if key not in narrowed},
         )
 
     def test_a_start_of_every_block_stores_a_whole_unscoped_snapshot(self):
@@ -1986,18 +1994,14 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         session_id, _revision, segment_ids = self._partial_book("every-block")
         override = self._override(performance_enabled=True)
         # Nothing is rendered yet, so missing-only names every block.
-        missing = self.generation.start(
-            session_id, run_override=override, missing_only=True
-        )
+        missing = self.generation.start(session_id, run_override=override, missing_only=True)
         # And an explicit start listing every ID.
         listed = self.generation.start(
             session_id, run_override=override, segment_ids=list(segment_ids)
         )
         for run in (missing, listed):
             with self.database.session() as session:
-                stored = deepcopy(
-                    session.get(GenerationRun, run["id"]).settings_snapshot_json
-                )
+                stored = deepcopy(session.get(GenerationRun, run["id"]).settings_snapshot_json)
             cast = stored["generation_control_snapshot"]
             self.assertNotIn("scope", cast)
             self.assertEqual(set(segment_ids), set(cast["segments"]))
@@ -2015,23 +2019,19 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         whole = self.generation.prepare_start(session_id, run_override=override)
         try:
             boundaries = whole["frozen_snapshot"]["speech_boundaries"]
-            expected = [
-                boundaries[identifier]["silence_after_ms"]
-                for identifier in segment_ids
-            ]
+            expected = [boundaries[identifier]["silence_after_ms"] for identifier in segment_ids]
         finally:
             self.generation.cleanup_prepared_start(whole)
-        started = self.generation.start(
-            session_id, run_override=override, missing_only=True
-        )
+        started = self.generation.start(session_id, run_override=override, missing_only=True)
         calls = []
         finished = self._run_job(self._job_payload(started["job_id"]), calls=calls)
         self.assertEqual("completed", finished["status"])
         with self.database.session() as session:
             stored = session.get(GenerationRun, started["id"]).settings_snapshot_json
         self.assertEqual(sorted(rendered), stored["generation_control_snapshot"]["scope"])
-        queued = self.generation.create_assembly(
-            session_id, generation_run_id=started["id"],
+        queued = assemblies_of(self.generation).create(
+            session_id,
+            generation_run_id=started["id"],
             run_override={"output": {"format": "wav"}},
         )
         result = self.handlers.assemble_generation_output(
@@ -2045,8 +2045,8 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         self.assertEqual(0, pauses[-1])
 
     def test_a_job_decodes_the_frozen_context_windows_once(self):
-        from pandrator.web import generation_performance_snapshot
-        from pandrator.web.generation_controls import save_generation_controls
+        from pandrator.web.cast.generation_controls import save_generation_controls
+        from pandrator.web.plans import generation_performance_snapshot
 
         session_id, _revision_id, segment_ids = self._create_case(
             [{"text": f"Directed line {index}."} for index in range(5)],
@@ -2054,7 +2054,10 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         )
         with self.database.session() as session:
             save_generation_controls(
-                session, session_id, expected_revision=0, characters=[],
+                session,
+                session_id,
+                expected_revision=0,
+                characters=[],
                 cast={"narrator": {"voice": "Kore"}},
             )
         override = {
@@ -2079,9 +2082,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         with patch.object(
             generation_performance_snapshot, "frozen_semantic_contexts", count_decode
         ):
-            finished = self._run_job(
-                self._job_payload(started["job_id"]), calls=calls
-            )
+            finished = self._run_job(self._job_payload(started["job_id"]), calls=calls)
         self.assertEqual("completed", finished["status"])
         self.assertEqual(len(segment_ids), len(calls))
         self.assertEqual(1, len(decoded))
@@ -2107,22 +2108,18 @@ class GenerationAudioIdentityTests(unittest.TestCase):
 
             event.listen(engine, "before_cursor_execute", record)
             try:
-                finished = self._run_job(
-                    self._job_payload(started["job_id"]), calls=[]
-                )
+                finished = self._run_job(self._job_payload(started["job_id"]), calls=[])
             finally:
                 event.remove(engine, "before_cursor_execute", record)
             # The status is the run's own accounting; the subject is the reads.
             self.assertIn(finished["status"], {"completed", "partial"})
             self.assertEqual(rendered, finished["generated"])
-            return sum(
-                "settings_snapshot_json" in statement for statement in statements
-            )
+            return sum("settings_snapshot_json" in statement for statement in statements)
 
         self.assertEqual(snapshot_reads(1), snapshot_reads(4))
 
     def test_attempt_catalogue_reuse_keeps_identity_checks_fresh_and_isolated(self):
-        from pandrator.web.generation_controls import save_generation_controls
+        from pandrator.web.cast.generation_controls import save_generation_controls
 
         override = {
             "tts": {
@@ -2139,7 +2136,10 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             )
             with self.database.session() as session:
                 save_generation_controls(
-                    session, session_id, expected_revision=0, characters=[],
+                    session,
+                    session_id,
+                    expected_revision=0,
+                    characters=[],
                     cast={"narrator": {"voice": "Kore"}},
                 )
             return self.generation.start(session_id, run_override=override), segment_ids[0]
@@ -2163,13 +2163,17 @@ class GenerationAudioIdentityTests(unittest.TestCase):
 
         with (
             patch.object(AudioIdentityContext, "__init__", new=observe_identity),
-            patch.object(self.handlers.tts_providers, "synthesis_capabilities",
-                return_value=TtsCapabilities(batch_synthesis=False, streaming_batch=False)),
+            patch.object(
+                self.handlers.tts_providers,
+                "synthesis_capabilities",
+                return_value=TtsCapabilities(batch_synthesis=False, streaming_batch=False),
+            ),
             patch.object(self.handlers.tts_providers, "synthesize", side_effect=synthesize),
         ):
             with self.assertRaisesRegex(ValueError, "changed during generation"):
                 self.handlers.run_generation(
-                    {"generation_run_id": started["id"]}, lambda *_args: None,
+                    {"generation_run_id": started["id"]},
+                    lambda *_args: None,
                     threading.Event(),
                 )
             self.assertEqual(["synthesized"], calls)
@@ -2178,12 +2182,19 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             first_cache = checks[0][1]
             self.assertTrue(all(cache is first_cache for _identity, cache in checks))
             with self.database.session() as session:
-                self.assertEqual([], list(session.scalars(select(AudioTake).where(
-                    AudioTake.generation_segment_id == segment_id))))
+                self.assertEqual(
+                    [],
+                    list(
+                        session.scalars(
+                            select(AudioTake).where(AudioTake.generation_segment_id == segment_id)
+                        )
+                    ),
+                )
             checks.clear()
             next_run, _next_segment_id = start_case("attempt-catalogue-next")
             completed = self.handlers.run_generation(
-                {"generation_run_id": next_run["id"]}, lambda *_args: None,
+                {"generation_run_id": next_run["id"]},
+                lambda *_args: None,
                 threading.Event(),
             )
             self.assertEqual("completed", completed["status"])
@@ -2192,7 +2203,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             self.assertIsNot(first_cache, checks[0][1])
 
     def test_enabling_casting_stales_earlier_takes(self):
-        from pandrator.web.generation_audio_identity import take_reuse_reason
+        from pandrator.web.plans.generation_audio_identity import take_reuse_reason
 
         session_id, revision_id, segment_ids = self._create_case()
         self._seed_takes(session_id, segment_ids, self._override())
@@ -2207,11 +2218,11 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         )
         self.assertEqual(200, changed.status_code, changed.get_json())
 
-        history = self.client.get(
-            f"/api/v1/sessions/{session_id}/generation-plan/revisions",
+        detail = self.client.get(
+            f"/api/v1/sessions/{session_id}/generation-plan/revisions/{revision_id}",
             headers=self.headers,
         ).get_json()
-        item = next(row for row in history["items"] if row["id"] == revision_id)
+        item = detail["revision"]
         self.assertEqual(0, item["reusable_segment_count"])
         self.assertEqual(len(segment_ids), item["stale_segment_count"])
         with self.database.session() as session:
@@ -2231,9 +2242,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
                 artifact = session.get(Artifact, take.artifact_id)
                 self.assertNotEqual(
                     "reusable",
-                    take_reuse_reason(
-                        segment, take, artifact, context.for_segment(segment)
-                    ),
+                    take_reuse_reason(segment, take, artifact, context.for_segment(segment)),
                 )
 
     def _persist_tts(self, session_id, values):
@@ -2249,9 +2258,9 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         self.assertEqual(200, saved.status_code, saved.get_json())
 
     def test_review_counts_each_reuse_bucket_separately(self):
-        from pandrator.web.generation_audio_identity import IDENTITY_KEY as key
+        from pandrator.web.plans.generation_audio_identity import IDENTITY_KEY as key
 
-        session_id, _revision_id, segment_ids = self._create_case(
+        session_id, revision_id, segment_ids = self._create_case(
             [{"text": f"Block {index}"} for index in range(7)]
         )
         self._persist_tts(session_id, self._override()["tts"])
@@ -2277,13 +2286,12 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             artifacts[segment_ids[4]].metadata_json = unknown
             session.get(AudioTake, seeded[segment_ids[5]]).status = "failed"
 
-        history = self.client.get(
-            f"/api/v1/sessions/{session_id}/generation-plan/revisions",
+        detail = self.client.get(
+            f"/api/v1/sessions/{session_id}/generation-plan/revisions/{revision_id}",
             headers=self.headers,
-        ).get_json()
-        item = history["items"][0]
+        ).get_json()["revision"]
+        item = detail
 
-        self.assertEqual("current_settings", history["reuse_basis"])
         self.assertEqual("current_settings", item["reuse_basis"])
         self.assertEqual(7, item["active_segment_count"])
         self.assertEqual(1, item["reusable_segment_count"])
@@ -2311,8 +2319,8 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         )
 
     def test_selected_run_review_agrees_with_its_segment_rows(self):
-        from pandrator.web.generation_audio_identity import IDENTITY_KEY as key
-        from pandrator.web.generation_review import revision_history
+        from pandrator.web.generation.generation_review import revision_detail, revision_history
+        from pandrator.web.plans.generation_audio_identity import IDENTITY_KEY as key
 
         session_id, revision_id, segment_ids = self._create_case(
             [{"text": f"Block {index}"} for index in range(3)]
@@ -2352,16 +2360,6 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         )
         self.assertEqual(200, saved.status_code, saved.get_json())
 
-        history = revision_history(
-            self.database, session_id, generation_run_id=run_id
-        )
-        item = history["items"][0]
-        self.assertEqual("selected_run", history["reuse_basis"])
-        self.assertEqual("selected_run", item["reuse_basis"])
-        self.assertEqual(2, item["reusable_segment_count"])
-        self.assertEqual(1, item["generation_settings_changed_segment_count"])
-        self.assertEqual(1, item["stale_segment_count"])
-
         rows = self.client.get(
             f"/api/v1/sessions/{session_id}/generation-segments",
             query_string={
@@ -2373,36 +2371,34 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         reasons = {row["id"]: row["audio_reuse_reason"] for row in rows["items"]}
         self.assertEqual(3, len(reasons))
         self.assertEqual("generation_settings_changed", reasons[segment_ids[1]])
+        self.assertEqual(2, sum(1 for reason in reasons.values() if reason == "reusable"))
         self.assertEqual(
-            item["reusable_segment_count"],
-            sum(1 for reason in reasons.values() if reason == "reusable"),
+            1, sum(1 for reason in reasons.values() if reason == "generation_settings_changed")
         )
-        self.assertEqual(
-            item["generation_settings_changed_segment_count"],
-            sum(
-                1
-                for reason in reasons.values()
-                if reason == "generation_settings_changed"
-            ),
-        )
-        self.assertEqual(
-            item["stale_segment_count"],
-            sum(1 for reason in reasons.values() if reason != "reusable"),
-        )
-        # Without a selected run the same review reports current settings.
+        self.assertEqual(1, sum(1 for reason in reasons.values() if reason != "reusable"))
+
+        history = revision_history(self.database, session_id, generation_run_id=run_id)
+        item = history["items"][0]
+        self.assertEqual("selected_run", history["reuse_basis"])
+        self.assertEqual("selected_run", item["reuse_basis"])
+        self.assertFalse(item["audio_reuse_checked"])
+        # Current settings drift after the run froze; the one-revision detail
+        # counts against current settings, unlike the run's segment rows.
+        detail = revision_detail(self.database, session_id, revision_id)["revision"]
+        self.assertEqual("current_settings", detail["reuse_basis"])
         current_basis = revision_history(self.database, session_id)
         self.assertEqual("current_settings", current_basis["reuse_basis"])
 
     def test_cast_reassignment_stales_frozen_takes(self):
         from copy import deepcopy
 
-        from pandrator.web.generation_audio_identity import take_reuse_reason
-        from pandrator.web.generation_cast_runtime import freeze_cast_snapshot
-        from pandrator.web.generation_controls import (
+        from pandrator.web.cast.generation_cast_runtime import freeze_cast_snapshot
+        from pandrator.web.cast.generation_controls import (
             get_generation_controls,
             save_generation_controls,
         )
-        from pandrator.web.generation_performance_snapshot import performance_runtime_settings
+        from pandrator.web.plans.generation_audio_identity import take_reuse_reason
+        from pandrator.web.plans.generation_performance_snapshot import performance_runtime_settings
 
         session_id, revision_id, segment_ids = self._create_case(
             [
@@ -2448,9 +2444,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             identities = {
                 segment.id: context.for_segment(segment)
                 for segment in session.scalars(
-                    select(GenerationSegment).where(
-                        GenerationSegment.id.in_(segment_ids)
-                    )
+                    select(GenerationSegment).where(GenerationSegment.id.in_(segment_ids))
                 )
             }
         for segment_id in segment_ids:
@@ -2495,9 +2489,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             changed = {
                 segment.id: context.for_segment(segment)
                 for segment in session.scalars(
-                    select(GenerationSegment).where(
-                        GenerationSegment.id.in_(segment_ids)
-                    )
+                    select(GenerationSegment).where(GenerationSegment.id.in_(segment_ids))
                 )
             }
         self.assertNotEqual(identities, changed)
@@ -2516,28 +2508,25 @@ class GenerationAudioIdentityTests(unittest.TestCase):
                 artifact = session.get(Artifact, take.artifact_id)
                 self.assertEqual(
                     "reusable",
-                    take_reuse_reason(
-                        segment, take, artifact, identities[segment_id]
-                    ),
+                    take_reuse_reason(segment, take, artifact, identities[segment_id]),
                     "unchanged cast must stay reusable (no false stale)",
                 )
                 self.assertEqual(
                     expect_reusable,
-                    take_reuse_reason(segment, take, artifact, changed[segment_id])
-                    == "reusable",
+                    take_reuse_reason(segment, take, artifact, changed[segment_id]) == "reusable",
                     "reassigned character voice must stale only its own speaker",
                 )
 
     def test_frozen_per_segment_bindings_survive_shared_identity_cache(self):
         from copy import deepcopy
 
-        from pandrator.web.generation_cast_runtime import (
+        from pandrator.web.cast.generation_cast_runtime import (
             cast_resolution_key,
             freeze_cast_snapshot,
             resolve_binding,
         )
-        from pandrator.web.generation_controls import save_generation_controls
-        from pandrator.web.generation_performance_snapshot import performance_runtime_settings
+        from pandrator.web.cast.generation_controls import save_generation_controls
+        from pandrator.web.plans.generation_performance_snapshot import performance_runtime_settings
 
         session_id, revision_id, segment_ids = self._create_case(
             [
@@ -2570,9 +2559,9 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             # Simulate an in-place voice edit after the freeze: the frozen
             # per-segment binding differs while the raw triple stays shared.
             other = {"voice": "AltVoice"}
-            frozen["generation_control_snapshot"]["segments"][segment_ids[1]][
-                "voice_binding"
-            ] = other
+            frozen["generation_control_snapshot"]["segments"][segment_ids[1]]["voice_binding"] = (
+                other
+            )
             frozen["generation_control_snapshot"]["resolved_bindings"][
                 cast_resolution_key(other, f"segment:{segment_ids[1]}", schema_version=2)
             ] = resolve_binding(session, other, settings)
@@ -2580,9 +2569,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             segments = {
                 segment.id: segment
                 for segment in session.scalars(
-                    select(GenerationSegment).where(
-                        GenerationSegment.id.in_(segment_ids)
-                    )
+                    select(GenerationSegment).where(GenerationSegment.id.in_(segment_ids))
                 )
             }
             first = context.for_segment(segments[segment_ids[0]])
@@ -2592,29 +2579,38 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             self.assertEqual(second, fresh.for_segment(segments[segment_ids[1]]))
             self.assertEqual(first, fresh.for_segment(segments[segment_ids[0]]))
 
-
     def test_revision_history_counts_a_kept_block_as_the_live_view_does(self):
         from copy import deepcopy
 
-        from pandrator.web.generation_cast_runtime import freeze_cast_snapshot
-        from pandrator.web.generation_controls import save_generation_controls
-        from pandrator.web.generation_performance_snapshot import performance_runtime_settings
-        from pandrator.web.generation_review import revision_history
+        from pandrator.web.cast.generation_cast_runtime import freeze_cast_snapshot
+        from pandrator.web.cast.generation_controls import save_generation_controls
+        from pandrator.web.generation.generation_review import revision_detail, revision_history
+        from pandrator.web.plans.generation_performance_snapshot import performance_runtime_settings
         from tests.web_test_support import narrow_stored_run
 
         session_id, revision_id, segment_ids = self._create_case(
             [{"text": f"Cast line {index}."} for index in range(4)],
             name="narrow-history",
         )
-        base = {"tts": {"service": "gemini", "model": "gemini-2.5-flash-tts",
-                        "voice": "Kore", "casting_enabled": True}}
+        base = {
+            "tts": {
+                "service": "gemini",
+                "model": "gemini-2.5-flash-tts",
+                "voice": "Kore",
+                "casting_enabled": True,
+            }
+        }
         self._persist_tts(session_id, base["tts"])
         with self.database.session() as session:
             save_generation_controls(
-                session, session_id, expected_revision=0,
+                session,
+                session_id,
+                expected_revision=0,
                 characters=[{"id": "c-scrooge", "display_name": "Scrooge"}],
-                cast={"narrator": {"voice": "Kore"},
-                      "characters": {"c-scrooge": {"voice": "Puck"}}},
+                cast={
+                    "narrator": {"voice": "Kore"},
+                    "characters": {"c-scrooge": {"voice": "Puck"}},
+                },
             )
         snapshot = self._resolved(session_id, base)
         with self.database.session() as session:
@@ -2626,14 +2622,14 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             identities = {
                 segment.id: context.for_segment(segment)
                 for segment in session.scalars(
-                    select(GenerationSegment).where(
-                        GenerationSegment.id.in_(segment_ids)
-                    )
+                    select(GenerationSegment).where(GenerationSegment.id.in_(segment_ids))
                 )
             }
             run = GenerationRun(
-                session_id=session_id, plan_revision_id=revision_id,
-                status="completed", sequence_number=1,
+                session_id=session_id,
+                plan_revision_id=revision_id,
+                status="completed",
+                sequence_number=1,
                 settings_snapshot_json=frozen,
             )
             session.add(run)
@@ -2641,62 +2637,59 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             run_id = run.id
         for segment_id in segment_ids:
             artifact = self.services["artifacts"].register(
-                self._wave_path(segment_id), kind="audio", role="generation_take",
-                session_id=session_id, metadata={IDENTITY_KEY: identities[segment_id]},
+                self._wave_path(segment_id),
+                kind="audio",
+                role="generation_take",
+                session_id=session_id,
+                metadata={IDENTITY_KEY: identities[segment_id]},
             )
             with self.database.session() as session:
                 plan_blocks.block_by_id(session, segment_id).status = "completed"
-                session.add(AudioTake(
-                    generation_segment_id=segment_id, artifact_id=artifact.id,
-                    status="completed", is_active=True, duration_ms=100,
-                ))
+                session.add(
+                    AudioTake(
+                        generation_segment_id=segment_id,
+                        artifact_id=artifact.id,
+                        status="completed",
+                        is_active=True,
+                        duration_ms=100,
+                    )
+                )
 
         def counters(item):
             return {
-                key: value for key, value in item.items()
-                if key.endswith("_count") and key != "segment_count"
+                key: value
+                for key, value in item.items()
+                if key.endswith("_count")
+                and key != "segment_count"
                 and key != "active_segment_count"
             }
 
-        live = counters(revision_history(self.database, session_id)["items"][0])
+        assert (
+            revision_history(self.database, session_id)["items"][0]["reusable_segment_count"]
+            is None
+        )
+        live = counters(revision_detail(self.database, session_id, revision_id)["revision"])
         assert live["reusable_segment_count"] == len(segment_ids), live
-        # Stored whole, the run agrees with the live plan.
-        assert counters(
-            revision_history(self.database, session_id, generation_run_id=run_id)["items"][0]
-        ) == live
 
         original = narrow_stored_run(self.database, run_id, segment_ids[:2])
         try:
-            # Cut to the two blocks it froze, the run still counts the rest as
-            # the live plan does, rather than as an unknown identity.
-            assert counters(
-                revision_history(
-                    self.database, session_id, generation_run_id=run_id
-                )["items"][0]
-            ) == live
             # A later change of the session's own delivery setting moves the
-            # live view only: the cut run and the whole one keep counting every
-            # block reusable, because a block they did not freeze is judged
-            # under their own settings, with the cast and the speaker plan as
-            # they are now.
+            # live view only: the detail counts against current settings.
             self._persist_tts(session_id, {**base["tts"], "generation_prompt": "Read quietly."})
-            assert counters(
-                revision_history(self.database, session_id)["items"][0]
-            )["reusable_segment_count"] == 0
-            assert counters(
-                revision_history(
-                    self.database, session_id, generation_run_id=run_id
-                )["items"][0]
-            ) == live
+            assert (
+                counters(revision_detail(self.database, session_id, revision_id)["revision"])[
+                    "reusable_segment_count"
+                ]
+                == 0
+            )
+            # A run's own frozen basis is named by the short list.
+            assert (
+                revision_history(self.database, session_id, generation_run_id=run_id)["reuse_basis"]
+                == "selected_run"
+            )
         finally:
             with self.database.session() as session:
                 session.get_one(GenerationRun, run_id).settings_snapshot_json = original
-        # Stored whole, the run counts the same blocks as before.
-        assert counters(
-            revision_history(
-                self.database, session_id, generation_run_id=run_id
-            )["items"][0]
-        ) == live
 
     # A block that fails to compile after a clean freeze keeps its failure for
     # itself. One block over the route's request limit is the only per-block
@@ -2747,8 +2740,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
     def _segment_statuses(self, segment_ids):
         with self.database.session() as session:
             return [
-                plan_blocks.block_by_id(session, segment_id).status
-                for segment_id in segment_ids
+                plan_blocks.block_by_id(session, segment_id).status for segment_id in segment_ids
             ]
 
     def test_only_the_overlong_block_is_stored_unavailable(self):
@@ -2768,9 +2760,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         self.assertEqual("unavailable", stored[failing]["performance_request_hash"])
         self.assertIn("maximum is 8000 bytes", stored[failing]["performance_error"])
         for segment_id in (segment_ids[0], segment_ids[1], *segment_ids[3:]):
-            self.assertNotEqual(
-                "unavailable", stored[segment_id]["performance_request_hash"]
-            )
+            self.assertNotEqual("unavailable", stored[segment_id]["performance_request_hash"])
             self.assertNotIn("performance_error", stored[segment_id])
 
     def test_a_run_renders_the_block_after_the_failing_one(self):
@@ -2780,9 +2770,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         whole revision, so they agree; block 4's per-block check compares two
         real hashes and continues. Only block 3's take is non-reusable.
         """
-        session_id, _revision_id, segment_ids, texts = self._overlong_case(
-            name="overlong-run"
-        )
+        session_id, _revision_id, segment_ids, texts = self._overlong_case(name="overlong-run")
         result = self.generation.start(session_id, run_override=self._vertex_override())
         calls = []
         capabilities = TtsCapabilities(batch_synthesis=False, streaming_batch=False)
@@ -2823,14 +2811,10 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         block is stamped with its own identity: only block 3's take is
         non-reusable.
         """
-        session_id, _revision_id, segment_ids, _texts = self._overlong_case(
-            name="overlong-grouped"
-        )
+        session_id, _revision_id, segment_ids, _texts = self._overlong_case(name="overlong-grouped")
         result = self.generation.start(session_id, run_override=self._vertex_override())
         payload = self._job_payload(result["job_id"])
-        capabilities = TtsCapabilities(
-            batch_synthesis=True, streaming_batch=True, max_batch_size=8
-        )
+        capabilities = TtsCapabilities(batch_synthesis=True, streaming_batch=True, max_batch_size=8)
         synthesized = []
 
         def start_batch(items, **_kwargs):
@@ -2846,13 +2830,9 @@ class GenerationAudioIdentityTests(unittest.TestCase):
                 "synthesis_capabilities",
                 return_value=capabilities,
             ),
-            patch.object(
-                self.handlers, "_start_streaming_tts_batch", side_effect=start_batch
-            ),
+            patch.object(self.handlers, "_start_streaming_tts_batch", side_effect=start_batch),
         ):
-            finished = self.handlers.run_generation(
-                payload, lambda *_args: None, threading.Event()
-            )
+            finished = self.handlers.run_generation(payload, lambda *_args: None, threading.Event())
         self.assertEqual(6, len(synthesized))
         self.assertEqual("completed", finished["status"])
         self.assertEqual(["completed"] * 6, self._segment_statuses(segment_ids))
@@ -2872,18 +2852,13 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         There is then nothing for any block to compile against, so every block
         is stored with the revision's failure, whatever its own text is.
         """
-        from pandrator.web import generation_performance_snapshot
+        from pandrator.web.plans import generation_performance_snapshot
 
-        session_id, _revision_id, segment_ids, _texts = self._overlong_case(
-            name="failed-freeze"
-        )
+        session_id, _revision_id, segment_ids, _texts = self._overlong_case(name="failed-freeze")
         snapshot = self._resolved(session_id, self._vertex_override())
         message = "This revision cannot be frozen for performance."
         with self.database.session() as session:
-            blocks = [
-                plan_blocks.block_by_id(session, segment_id)
-                for segment_id in segment_ids
-            ]
+            blocks = [plan_blocks.block_by_id(session, segment_id) for segment_id in segment_ids]
             with patch.object(
                 generation_performance_snapshot,
                 "freeze_generation_performance_snapshot",

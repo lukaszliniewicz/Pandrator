@@ -13,11 +13,11 @@ from urllib.parse import parse_qs, urlsplit
 from authlib.common.security import generate_token
 from authlib.oauth2.rfc7636 import create_s256_code_challenge
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.cli import main as cli_main
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     ApiIdempotency,
     ApiToken,
     AudioTake,
@@ -149,9 +149,7 @@ class AutomationSecurityTests(unittest.TestCase):
     def test_scoped_tokens_fail_closed_for_writes_credentials_and_admin(
         self,
     ):
-        identity = self.extension["identity"].snapshot(
-            observed_origin="https://pandrator.example"
-        )
+        identity = self.extension["identity"].snapshot(observed_origin="https://pandrator.example")
         _record, raw = self.extension["auth"].create_api_token(
             "read only",
             scopes=["app.read"],
@@ -231,9 +229,7 @@ class AutomationSecurityTests(unittest.TestCase):
             self.assertEqual(payload, loaded.get_json())
 
     def test_expired_and_origin_bound_tokens_are_rejected(self):
-        identity = self.extension["identity"].snapshot(
-            observed_origin="https://pandrator.example"
-        )
+        identity = self.extension["identity"].snapshot(observed_origin="https://pandrator.example")
         _expired, expired_raw = self.extension["auth"].create_api_token(
             "expired",
             scopes=["app.read"],
@@ -356,17 +352,13 @@ class AutomationSecurityTests(unittest.TestCase):
         listed = self.client.get("/api/v1/auth/automation-clients")
         self.assertEqual(200, listed.status_code)
         item = next(
-            row
-            for row in listed.get_json()["items"]
-            if row["id"] == authorization["client_id"]
+            row for row in listed.get_json()["items"] if row["id"] == authorization["client_id"]
         )
         for field in ("created_at", "last_used_at"):
             self.assertIsNotNone(item[field])
             self.assertIsNotNone(datetime.fromisoformat(item[field]).tzinfo)
 
-        owner = self.client.post(
-            "/api/v1/auth/bootstrap", json={"token": self.owner_grant}
-        )
+        owner = self.client.post("/api/v1/auth/bootstrap", json={"token": self.owner_grant})
         self.assertEqual(200, owner.status_code)
         csrf = owner.get_json()["csrf_token"]
         revoked = self.client.delete(
@@ -375,9 +367,7 @@ class AutomationSecurityTests(unittest.TestCase):
         )
         self.assertEqual(204, revoked.status_code)
         after = self.client.get("/api/v1/auth/automation-clients").get_json()["items"]
-        item = next(
-            row for row in after if row["id"] == authorization["client_id"]
-        )
+        item = next(row for row in after if row["id"] == authorization["client_id"])
         self.assertIsNotNone(datetime.fromisoformat(item["revoked_at"]).tzinfo)
 
     def test_owner_cli_lists_and_revokes_automation_clients(self):
@@ -664,9 +654,7 @@ class AutomationSecurityTests(unittest.TestCase):
                 path, json=body, headers={**headers, **extra_headers}
             )
             self.assertEqual(400, response.status_code, response.get_json())
-            self.assertEqual(
-                "idempotency_key_required", response.get_json()["error"]["code"]
-            )
+            self.assertEqual("idempotency_key_required", response.get_json()["error"]["code"])
 
         update_headers = {
             **headers,
@@ -746,9 +734,7 @@ class AutomationSecurityTests(unittest.TestCase):
 
         with self.extension["database"].session() as db_session:
             record = db_session.get(SessionRecord, session_id)
-        take_path = (
-            self.extension["paths"].sessions / record.storage_key / "retry-take.wav"
-        )
+        take_path = self.extension["paths"].sessions / record.storage_key / "retry-take.wav"
         take_path.write_bytes(b"RIFFretry")
         artifact = self.extension["artifacts"].register(
             take_path, kind="audio", role="generation_take", session_id=session_id
@@ -770,9 +756,7 @@ class AutomationSecurityTests(unittest.TestCase):
             headers={**headers, "If-Match": f'"{updated.get_json()["revision"]}"'},
         )
         self.assertEqual(400, missing_select.status_code, missing_select.get_json())
-        self.assertEqual(
-            "idempotency_key_required", missing_select.get_json()["error"]["code"]
-        )
+        self.assertEqual("idempotency_key_required", missing_select.get_json()["error"]["code"])
         select_headers = {
             **headers,
             "Idempotency-Key": "retry-generation-take",
@@ -803,9 +787,7 @@ class AutomationSecurityTests(unittest.TestCase):
                 .filter(OutputAssembly.session_id == session_id)
                 .count(),
             )
-            self.assertEqual(
-                2, db_session.query(Job).filter(Job.session_id == session_id).count()
-            )
+            self.assertEqual(2, db_session.query(Job).filter(Job.session_id == session_id).count())
             self.assertEqual(
                 1,
                 db_session.query(DocumentRevision)
@@ -868,6 +850,7 @@ class AutomationSecurityTests(unittest.TestCase):
         def review_publications():
             # Publication names carry a per-attempt suffix for retry safety.
             return list(subtitle_directory.glob("reviewed_transcription_r1_*.srt"))
+
         subtitle_body = {
             "expected_revision": 0,
             "segments": [{"start_ms": 0, "end_ms": 1000, "text": "Retry subtitle"}],
@@ -1086,9 +1069,7 @@ class AutomationSecurityTests(unittest.TestCase):
         )
         self.assertEqual(404, scoped.status_code)
 
-        execute_path = (
-            "/api/v1/workflow-plans/00000000-0000-0000-0000-000000000000/execute"
-        )
+        execute_path = "/api/v1/workflow-plans/00000000-0000-0000-0000-000000000000/execute"
         execution_body = {
             "plan_digest": "a" * 64,
             "accepted_confirmations": [],
@@ -1117,9 +1098,7 @@ class AutomationSecurityTests(unittest.TestCase):
         self.assertEqual(404, run_scoped.status_code)
 
     def test_only_a_signed_in_browser_session_creates_api_tokens(self):
-        owner = self.client.post(
-            "/api/v1/auth/bootstrap", json={"token": self.owner_grant}
-        )
+        owner = self.client.post("/api/v1/auth/bootstrap", json={"token": self.owner_grant})
         self.assertEqual(200, owner.status_code)
         csrf = owner.get_json()["csrf_token"]
         created = self.client.post(
@@ -1147,14 +1126,10 @@ class AutomationSecurityTests(unittest.TestCase):
         assistant = self.client.post(
             "/api/v1/auth/tokens",
             json={"label": "assistant child", "scopes": ["app.read"]},
-            headers=self._automation_headers(
-                "app.read", "app.write", "app.credentials.write"
-            ),
+            headers=self._automation_headers("app.read", "app.write", "app.credentials.write"),
         )
         self.assertEqual(403, assistant.status_code)
-        self.assertEqual(
-            "browser_session_required", assistant.get_json()["error"]["code"]
-        )
+        self.assertEqual("browser_session_required", assistant.get_json()["error"]["code"])
 
     def test_bootstrap_routes_limit_the_body_and_check_the_manager_first(self):
         secret = "synthetic-local-manager-secret"
@@ -1170,9 +1145,7 @@ class AutomationSecurityTests(unittest.TestCase):
         self.assertEqual(413, unauthenticated.status_code)
 
         manager = self.app.test_client()
-        with mock.patch.dict(
-            os.environ, {"PANDRATOR_MANAGER_CREDENTIAL": str(credential_path)}
-        ):
+        with mock.patch.dict(os.environ, {"PANDRATOR_MANAGER_CREDENTIAL": str(credential_path)}):
             refused = manager.post(
                 "/api/v1/auth/manager-bootstrap",
                 data=big,
@@ -1197,9 +1170,7 @@ class AutomationSecurityTests(unittest.TestCase):
         credential_path = Path(self.temporary.name) / "manager-credential"
         credential_path.write_text(secret, encoding="utf-8")
         browser = self.app.test_client()
-        with mock.patch.dict(
-            os.environ, {"PANDRATOR_MANAGER_CREDENTIAL": str(credential_path)}
-        ):
+        with mock.patch.dict(os.environ, {"PANDRATOR_MANAGER_CREDENTIAL": str(credential_path)}):
             response = browser.post(
                 "/api/v1/auth/manager-browser-bootstrap",
                 headers={"Authorization": f"Bearer {secret}"},
@@ -1207,9 +1178,7 @@ class AutomationSecurityTests(unittest.TestCase):
             self.assertEqual(200, response.status_code, response.get_json())
             payload = response.get_json()
             self.assertIn("token", payload)
-            started = browser.post(
-                "/api/v1/auth/bootstrap", json={"token": payload["token"]}
-            )
+            started = browser.post("/api/v1/auth/bootstrap", json={"token": payload["token"]})
             self.assertEqual(200, started.status_code, started.get_json())
             self.assertTrue(started.get_json()["authenticated"])
             self.assertEqual(200, browser.get("/api/v1/sessions").status_code)
@@ -1232,9 +1201,7 @@ class AutomationSecurityTests(unittest.TestCase):
         optional_retry_operations = (
             paths["/api/v1/sessions/{sessionId}/subtitles/{stage}/review"]["post"],
             paths["/api/v1/generation-segments/{segmentId}"]["patch"],
-            paths["/api/v1/generation-segments/{segmentId}/takes/{takeId}/select"][
-                "post"
-            ],
+            paths["/api/v1/generation-segments/{segmentId}/takes/{takeId}/select"]["post"],
             paths["/api/v1/sessions/{sessionId}/generation-runs"]["post"],
             paths["/api/v1/sessions/{sessionId}/output-assemblies"]["post"],
             paths["/api/v1/sessions/{sessionId}/media-edit"]["put"],
@@ -1252,16 +1219,14 @@ class AutomationSecurityTests(unittest.TestCase):
             self.assertFalse(header["required"])
             self.assertIn("Automation principals require it", header["description"])
         boundary = paths["/api/v1/sessions/{sessionId}/media-edit/boundary"]["patch"]
-        self.assertIn(
-            "If-Match", {item["name"] for item in boundary.get("parameters", [])}
-        )
+        self.assertIn("If-Match", {item["name"] for item in boundary.get("parameters", [])})
         self.assertEqual({"200", "409", "422", "428"}, set(boundary["responses"]))
         self.assertIn(
-            {"nativeOAuth": ["app.run"]},
+            {"nativeOAuth": ["app.run", "app.read"]},
             paths["/api/v1/sessions/{sessionId}/workflow-plans"]["post"]["security"],
         )
         self.assertIn(
-            {"nativeOAuth": ["app.run"]},
+            {"nativeOAuth": ["app.run", "app.read"]},
             paths["/api/v1/workflow-plans/{planId}/execute"]["post"]["security"],
         )
 

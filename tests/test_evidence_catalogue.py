@@ -15,7 +15,7 @@ from pandrator.web.accounts.auth_models import UserCredential
 from pandrator.web.accounts.credential_resources import CredentialResources
 from pandrator.web.accounts.models import Workspace, WorkspaceMembership
 from pandrator.web.accounts.resource_grant_models import ApiTokenWorkspaceGrant
-from pandrator.web.models import Provider, ProviderModel
+from pandrator.web.db.models import Provider, ProviderModel
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_collaboration_authentication import PASSWORD, enable, new_account
 from tests.test_provider_workspace_routes import provider_case as provider_case  # noqa: F401
@@ -42,16 +42,14 @@ def _stub_readiness(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         session_id: str | None = None,
         workspace_id: str | None = None,
     ) -> tuple[dict[str, Any], int]:
-        calls["catalogues"].append(
-            {"session_id": session_id, "workspace_id": workspace_id}
-        )
+        calls["catalogues"].append({"session_id": session_id, "workspace_id": workspace_id})
         return {"profiles": []}, 1
 
     monkeypatch.setattr(
-        "pandrator.web.subtitle_evidence._cached_stt_backend_statuses", local_probe
+        "pandrator.web.subtitles.subtitle_evidence._cached_stt_backend_statuses", local_probe
     )
     monkeypatch.setattr(
-        "pandrator.web.subtitle_evidence.stt_catalogue_snapshot", catalogue
+        "pandrator.web.subtitles.subtitle_evidence.stt_catalogue_snapshot", catalogue
     )
     return calls
 
@@ -270,14 +268,12 @@ def test_solo_catalogue_uses_personal_audio_models_and_one_safe_join(
             "model_id": "personal-audio",
             "provider_label": "Personal audio",
             "custom": True,
-        }
+        },
     ]
     assert "private-provider-key" not in response.get_data(as_text=True)
     assert "private.invalid" not in response.get_data(as_text=True)
     assert readiness["local"] == 1
-    assert readiness["catalogues"] == [
-        {"session_id": None, "workspace_id": own_workspace}
-    ]
+    assert readiness["catalogues"] == [{"session_id": None, "workspace_id": own_workspace}]
     assert len(statements) == 1
     sql = statements[0].lower()
     assert "provider_models" in sql and "join providers" in sql
@@ -296,9 +292,7 @@ def test_collaboration_requires_project_read_and_separate_workspace_read(
     alice, alice_headers, alice_id = _login(case, "alice")
     assert owner_id != alice_id
 
-    source_id, project_id = _create_session(
-        alice, alice_headers, name="Alice private evidence"
-    )
+    source_id, project_id = _create_session(alice, alice_headers, name="Alice private evidence")
     alice_workspace = _personal_workspace_id(case.database, alice_id)
     _add_model(
         case.database,
@@ -316,16 +310,12 @@ def test_collaboration_requires_project_read_and_separate_workspace_read(
         modalities=["audio"],
     )
 
-    assert owner.get(
-        f"/api/v1/subtitle-evidence/routes?session_id={source_id}"
-    ).status_code == 404
-    assert owner.get(
-        "/api/v1/subtitle-evidence/routes?session_id=missing-session"
-    ).status_code == 404
+    assert owner.get(f"/api/v1/subtitle-evidence/routes?session_id={source_id}").status_code == 404
+    assert (
+        owner.get("/api/v1/subtitle-evidence/routes?session_id=missing-session").status_code == 404
+    )
     assert owner.get("/api/v1/subtitle-evidence/routes?session_id=").status_code == 422
-    assert owner.get(
-        f"/api/v1/subtitle-evidence/routes?session_id={'x' * 81}"
-    ).status_code == 422
+    assert owner.get(f"/api/v1/subtitle-evidence/routes?session_id={'x' * 81}").status_code == 422
 
     with _capture_provider_sql(case.database.engine) as statements:
         response = owner.get("/api/v1/subtitle-evidence/routes")
@@ -337,16 +327,12 @@ def test_collaboration_requires_project_read_and_separate_workspace_read(
     assert statements == []
     assert readiness == {"local": 0, "catalogues": []}
 
-    alice_response = alice.get(
-        f"/api/v1/subtitle-evidence/routes?session_id={source_id}"
-    )
+    alice_response = alice.get(f"/api/v1/subtitle-evidence/routes?session_id={source_id}")
     assert alice_response.status_code == 200, alice_response.get_json()
     assert [model["model_id"] for model in alice_response.get_json()["audio_models"]] == [
         "alice-audio"
     ]
-    assert readiness["catalogues"] == [
-        {"session_id": None, "workspace_id": alice_workspace}
-    ]
+    assert readiness["catalogues"] == [{"session_id": None, "workspace_id": alice_workspace}]
 
     grant = alice.put(
         f"/api/v1/projects/{project_id}/viewers/{owner_id}",
@@ -359,9 +345,7 @@ def test_collaboration_requires_project_read_and_separate_workspace_read(
         "catalogues": list(readiness["catalogues"]),
     }
     with _capture_provider_sql(case.database.engine) as statements:
-        shared = owner.get(
-            f"/api/v1/subtitle-evidence/routes?session_id={source_id}"
-        )
+        shared = owner.get(f"/api/v1/subtitle-evidence/routes?session_id={source_id}")
     assert shared.status_code == 200, shared.get_json()
     assert shared.get_json()["audio_models"] == []
     assert shared.get_json()["can_select_audio_models"] is False
@@ -375,9 +359,7 @@ def test_collaboration_requires_project_read_and_separate_workspace_read(
         headers=alice_headers,
     )
     assert revoked.status_code == 200, revoked.get_json()
-    assert owner.get(
-        f"/api/v1/subtitle-evidence/routes?session_id={source_id}"
-    ).status_code == 404
+    assert owner.get(f"/api/v1/subtitle-evidence/routes?session_id={source_id}").status_code == 404
     assert alice_account.user_id == alice_id
 
 
@@ -413,18 +395,24 @@ def test_team_catalogue_requires_workspace_grant_even_with_project_token_grant(
     assert accepted.status_code == 200, accepted.get_json()
 
     with case.database.snapshot_session() as session:
-        assert session.scalar(
-            select(WorkspaceMembership.role).where(
-                WorkspaceMembership.workspace_id == team_id,
-                WorkspaceMembership.user_id == owner_id,
+        assert (
+            session.scalar(
+                select(WorkspaceMembership.role).where(
+                    WorkspaceMembership.workspace_id == team_id,
+                    WorkspaceMembership.user_id == owner_id,
+                )
             )
-        ) == "admin"
-        assert session.scalar(
-            select(WorkspaceMembership.role).where(
-                WorkspaceMembership.workspace_id == team_id,
-                WorkspaceMembership.user_id == alice_id,
+            == "admin"
+        )
+        assert (
+            session.scalar(
+                select(WorkspaceMembership.role).where(
+                    WorkspaceMembership.workspace_id == team_id,
+                    WorkspaceMembership.user_id == alice_id,
+                )
             )
-        ) == "member"
+            == "member"
+        )
 
     source_id, project_id = _create_session(
         owner,
@@ -455,9 +443,7 @@ def test_team_catalogue_requires_workspace_grant_even_with_project_token_grant(
     )
 
     for client in (owner, alice):
-        response = client.get(
-            f"/api/v1/subtitle-evidence/routes?session_id={source_id}"
-        )
+        response = client.get(f"/api/v1/subtitle-evidence/routes?session_id={source_id}")
         assert response.status_code == 200, response.get_json()
         body = response.get_json()
         assert body["can_select_audio_models"] is True
@@ -489,9 +475,7 @@ def test_team_catalogue_requires_workspace_grant_even_with_project_token_grant(
     assert readiness == readiness_before_project_only
 
     with case.database.immediate_session() as session:
-        session.add(
-            ApiTokenWorkspaceGrant(token_id=token.id, workspace_id=team_id)
-        )
+        session.add(ApiTokenWorkspaceGrant(token_id=token.id, workspace_id=team_id))
     with _capture_provider_sql(case.database.engine) as statements:
         workspace_granted = case.app.test_client().get(
             f"/api/v1/subtitle-evidence/routes?session_id={source_id}",
@@ -499,9 +483,7 @@ def test_team_catalogue_requires_workspace_grant_even_with_project_token_grant(
         )
     assert workspace_granted.status_code == 200, workspace_granted.get_json()
     assert workspace_granted.get_json()["can_select_audio_models"] is True
-    assert [model["id"] for model in workspace_granted.get_json()["audio_models"]] == [
-        team_model
-    ]
+    assert [model["id"] for model in workspace_granted.get_json()["audio_models"]] == [team_model]
     assert len(statements) == 1
     assert readiness["catalogues"][-1] == {
         "session_id": None,

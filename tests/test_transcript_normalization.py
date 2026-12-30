@@ -22,7 +22,9 @@ class TranscriptNormalizationTests(unittest.TestCase):
             "metadata": {
                 "stt_routing": {"resolved_language": "pl", "requirements": ["runtime"]},
                 "vocal_isolation": {"revision": "pin", "sha256": "hash"},
-                "requested_language": "auto", "unrelated": "private", "engine": "override",
+                "requested_language": "auto",
+                "unrelated": "private",
+                "engine": "override",
             },
         }
         normalized = normalize_transcript(payload)
@@ -38,28 +40,33 @@ class TranscriptNormalizationTests(unittest.TestCase):
 
     def test_qwen_zero_duration_words_survive_native_and_canonical_metadata(self):
         examples = (
-            ("en", "Hello for world.", [("Hello", 100, 400), ("for", 410, 410), ("world.", 450, 950)]),
+            (
+                "en",
+                "Hello for world.",
+                [("Hello", 100, 400), ("for", 410, 410), ("world.", 450, 950)],
+            ),
             ("zh", "你好，世界！", [("你好", 100, 400), ("世", 410, 410), ("界！", 450, 950)]),
         )
 
         def lexical(text):
             return "".join(
-                char for char in unicodedata.normalize("NFKC", text).casefold()
-                if char.isalnum()
+                char for char in unicodedata.normalize("NFKC", text).casefold() if char.isalnum()
             )
 
         for language, text, entries in examples:
             with self.subTest(language=language), tempfile.TemporaryDirectory() as temp_dir:
                 payload = {
                     "crispasr": {"backend": "qwen3", "language": language},
-                    "transcription": [{
-                        "text": text,
-                        "offsets": {"from": 100, "to": 1000},
-                        "words": [
-                            {"text": surface, "offsets": {"from": start, "to": end}}
-                            for surface, start, end in entries
-                        ],
-                    }],
+                    "transcription": [
+                        {
+                            "text": text,
+                            "offsets": {"from": 100, "to": 1000},
+                            "words": [
+                                {"text": surface, "offsets": {"from": start, "to": end}}
+                                for surface, start, end in entries
+                            ],
+                        }
+                    ],
                 }
                 native = normalize_transcript(payload)
                 self.assertEqual(len(native.words), 3)
@@ -67,7 +74,9 @@ class TranscriptNormalizationTests(unittest.TestCase):
                 canonical = normalize_transcript(native.to_dict())
                 self.assertEqual(len(canonical.words), 3)
                 self.assertEqual(canonical.words[1].start_ms, canonical.words[1].end_ms)
-                self.assertEqual(lexical("".join(word.text for word in canonical.words)), lexical(text))
+                self.assertEqual(
+                    lexical("".join(word.text for word in canonical.words)), lexical(text)
+                )
                 path = Path(temp_dir) / "native.json"
                 path.write_text(json.dumps(payload), encoding="utf-8")
                 cues = parse_srt(compose_from_transcript_json(path))
@@ -76,13 +85,16 @@ class TranscriptNormalizationTests(unittest.TestCase):
     def test_non_qwen_zero_duration_word_remains_invalid(self):
         payload = {
             "crispasr": {"backend": "whisper", "language": "en"},
-            "transcription": [{
-                "text": "Hello world", "offsets": {"from": 100, "to": 1000},
-                "words": [
-                    {"text": "Hello", "offsets": {"from": 100, "to": 100}},
-                    {"text": "world", "offsets": {"from": 200, "to": 600}},
-                ],
-            }],
+            "transcription": [
+                {
+                    "text": "Hello world",
+                    "offsets": {"from": 100, "to": 1000},
+                    "words": [
+                        {"text": "Hello", "offsets": {"from": 100, "to": 100}},
+                        {"text": "world", "offsets": {"from": 200, "to": 600}},
+                    ],
+                }
+            ],
         }
         self.assertEqual([word.text for word in normalize_transcript(payload).words], ["world"])
 
@@ -113,7 +125,9 @@ class TranscriptNormalizationTests(unittest.TestCase):
                 self.assertEqual(transcript.source_format, "crispasr")
                 self.assertEqual(transcript.language, "en")
                 self.assertEqual([word.start_ms for word in transcript.words], [1000, 1320])
-                self.assertEqual([word.speaker for word in transcript.words], ["speaker 2", "speaker 2"])
+                self.assertEqual(
+                    [word.speaker for word in transcript.words], ["speaker 2", "speaker 2"]
+                )
                 self.assertEqual(transcript.words[0].confidence, 0.0)
 
     def test_glued_digits_split_only_where_a_word_meets_a_number(self):
@@ -171,16 +185,31 @@ class TranscriptNormalizationTests(unittest.TestCase):
 
         self.assertEqual(
             [
-                "We", "worked", "for 16", "years", "and",
-                "in 1900", "it", "was", "the 19th", "century.",
+                "We",
+                "worked",
+                "for 16",
+                "years",
+                "and",
+                "in 1900",
+                "it",
+                "was",
+                "the 19th",
+                "century.",
             ],
             [word.text for word in segment.words],
         )
         self.assertEqual(
             [(word.start_ms, word.end_ms) for word in segment.words],
             [
-                (0, 200), (220, 500), (520, 900), (920, 1200), (1220, 1400),
-                (1420, 1800), (1820, 1900), (1920, 2100), (2120, 2500),
+                (0, 200),
+                (220, 500),
+                (520, 900),
+                (920, 1200),
+                (1220, 1400),
+                (1420, 1800),
+                (1820, 1900),
+                (1920, 2100),
+                (2120, 2500),
                 (2520, 3000),
             ],
         )
@@ -220,9 +249,7 @@ class TranscriptNormalizationTests(unittest.TestCase):
                     ["We", "worked", "for16", "years."],
                     [word.text for word in transcript.segments[0].words],
                 )
-                self.assertEqual(
-                    "We worked for16 years.", transcript.segments[0].text
-                )
+                self.assertEqual("We worked for16 years.", transcript.segments[0].text)
 
     def test_whisperx_accepts_pyannote_speakers_or_no_diarization(self):
         diarized = normalize_transcript(
@@ -291,7 +318,9 @@ class TranscriptNormalizationTests(unittest.TestCase):
         )
 
         self.assertEqual(transcript.source_format, "moss-ctc-words")
-        self.assertEqual([segment.identifier for segment in transcript.segments], ["seg_1", "seg_2"])
+        self.assertEqual(
+            [segment.identifier for segment in transcript.segments], ["seg_1", "seg_2"]
+        )
         self.assertEqual([segment.speaker for segment in transcript.segments], ["S01", "S02"])
         self.assertEqual([word.start_ms for word in transcript.words], [1200, 1600, 2200])
 
@@ -325,15 +354,19 @@ class SparseTranscriptContractTests(unittest.TestCase):
         for header in (None, {}, {"backend": "qwen3", "language_detected": "ja"}):
             for words in (None, [], [{"text": "日本語です。", "start": 0.1, "end": 0.9}]):
                 with self.subTest(header=header, words=words):
-                    transcript = normalize_transcript({
-                        "crispasr": header,
-                        "transcription": [{"text": "日本語です。", "start": 0.1,
-                                           "end": 0.9, "words": words}],
-                    })
+                    transcript = normalize_transcript(
+                        {
+                            "crispasr": header,
+                            "transcription": [
+                                {"text": "日本語です。", "start": 0.1, "end": 0.9, "words": words}
+                            ],
+                        }
+                    )
                     self.assertEqual(1, len(transcript.segments))
                     segment = transcript.segments[0]
-                    self.assertEqual(("日本語です。", 100, 900),
-                                     (segment.text, segment.start_ms, segment.end_ms))
+                    self.assertEqual(
+                        ("日本語です。", 100, 900), (segment.text, segment.start_ms, segment.end_ms)
+                    )
                     self.assertEqual(1 if words else 0, len(segment.words))
                     self.assertEqual(header or {}, transcript.metadata["header"])
                     self.assertEqual("ja" if header else "", transcript.language)

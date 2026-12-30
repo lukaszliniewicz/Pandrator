@@ -9,8 +9,8 @@ from dataclasses import replace
 import pytest
 from sqlalchemy import delete, func, select
 
-from pandrator.web import models as m
 from pandrator.web.access.contracts import AccessDenied, ProjectNotFound
+from pandrator.web.accounts.auth import Principal
 from pandrator.web.accounts.auth_models import BrowserAuthSession, UserCredential
 from pandrator.web.accounts.execution_actor import (
     actor_from_principal,
@@ -20,13 +20,16 @@ from pandrator.web.accounts.execution_actor import (
 )
 from pandrator.web.accounts.models import User, Workspace, WorkspaceMembership
 from pandrator.web.accounts.resource_grant_models import ApiTokenWorkspaceGrant
-from pandrator.web.auth import Principal
-from pandrator.web.job_execution import JobLease, current_job_lease
-from pandrator.web.model_base import new_id
-from pandrator.web.project_export_bundles import ProjectExportBundleError
-from pandrator.web.project_operations import ProjectOperationError
+from pandrator.web.db import models as m
+from pandrator.web.db.job_execution import JobLease, current_job_lease
+from pandrator.web.db.model_base import new_id
+from pandrator.web.languages.project_export_bundles import ProjectExportBundleError
+from pandrator.web.languages.project_operations import ProjectOperationError
+from pandrator.web.languages.translation_projects import (
+    create_branches_in_session,
+    create_project_in_session,
+)
 from pandrator.web.projects.models import ProjectMembership
-from pandrator.web.translation_projects import create_branches_in_session, create_project_in_session
 from tests.test_project_export_bundles import (
     _claim_bundle_job,
     _complete_exports,

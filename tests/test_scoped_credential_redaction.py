@@ -8,7 +8,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from pandrator.web.credentials import SecretRedactor
+from pandrator.web.credentials.credentials import SecretRedactor
 
 
 def _redactor(
@@ -33,9 +33,7 @@ def test_current_secret_is_redacted_even_after_old_values_were_cached(
         assert redactor.redact(f"provider rejected {rotated_secret}") == (
             "provider rejected [REDACTED]"
         )
-        assert redactor.redact(f"old credential {previous_secret}") == (
-            "old credential [REDACTED]"
-        )
+        assert redactor.redact(f"old credential {previous_secret}") == ("old credential [REDACTED]")
 
     assert redactor.redact(rotated_secret) == rotated_secret
     assert cached_values.call_count == 4
@@ -63,9 +61,7 @@ def test_nested_scopes_restore_after_success_and_exception(
     with redactor.scoped_values((outer_secret,)):
         assert redactor.redact(outer_secret) == "[REDACTED]"
         with redactor.scoped_values((inner_secret,)):
-            assert redactor.redact(f"{outer_secret}|{inner_secret}") == (
-                "[REDACTED]|[REDACTED]"
-            )
+            assert redactor.redact(f"{outer_secret}|{inner_secret}") == ("[REDACTED]|[REDACTED]")
         assert redactor.redact(outer_secret) == "[REDACTED]"
         assert redactor.redact(inner_secret) == inner_secret
 
@@ -114,10 +110,11 @@ def test_scoped_values_redact_scalar_and_recursive_values(
             "count": 2,
         }
 
+
 def test_short_placeholder_keys_leave_words_alone_but_hide_sensitive_fields(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    from pandrator.web.credentials import SecretRedactor, redact_secret_text
+    from pandrator.web.credentials.credentials import SecretRedactor, redact_secret_text
 
     assert (
         redact_secret_text("The latest contest and sessions/ab/test.wav", ["test"])
@@ -132,8 +129,7 @@ def test_short_placeholder_keys_leave_words_alone_but_hide_sensitive_fields(
         )
         assert redact_secret_text(placeholder, [placeholder]) == placeholder
     assert (
-        redact_secret_text("Bearer sk-placeholder", ["sk-placeholder"])
-        == "Bearer sk-placeholder"
+        redact_secret_text("Bearer sk-placeholder", ["sk-placeholder"]) == "Bearer sk-placeholder"
     )
 
     redactor = object.__new__(SecretRedactor)
@@ -153,18 +149,14 @@ def test_short_placeholder_keys_leave_words_alone_but_hide_sensitive_fields(
 
 
 def test_short_secret_values_are_hidden_as_whole_words_only():
-    from pandrator.web.credentials import redact_secret_text
+    from pandrator.web.credentials.credentials import redact_secret_text
 
+    assert redact_secret_text("The latest contest", ["test"]) == "The latest contest"
     assert (
-        redact_secret_text("The latest contest", ["test"]) == "The latest contest"
+        redact_secret_text("key hunter2 was refused", ["hunter2"]) == "key [REDACTED] was refused"
     )
     assert (
-        redact_secret_text("key hunter2 was refused", ["hunter2"])
-        == "key [REDACTED] was refused"
-    )
-    assert (
-        redact_secret_text("wrong password: hunter2", ["hunter2"])
-        == "wrong password: [REDACTED]"
+        redact_secret_text("wrong password: hunter2", ["hunter2"]) == "wrong password: [REDACTED]"
     )
     assert (
         redact_secret_text(
@@ -189,9 +181,8 @@ def test_short_secret_values_are_hidden_as_whole_words_only():
     ],
 )
 def test_real_key_forms_are_still_redacted(secret: str):
-    from pandrator.web.credentials import redact_secret_text
+    from pandrator.web.credentials.credentials import redact_secret_text
 
     assert secret not in redact_secret_text(f"provider failed with {secret} inside", [secret])
     if secret.startswith(("sk-", "AIza", "gsk_", "xai-", "hf_")):
         assert secret not in redact_secret_text(f"provider failed with {secret} inside", [])
-

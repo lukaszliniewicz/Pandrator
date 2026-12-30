@@ -35,9 +35,7 @@ def _legacy_generated_maps() -> tuple[dict[str, list[str]], dict[str, str]]:
                 "Uncle_Fu",
                 "Vivian",
             ],
-            "magpie_tts_q8_0": magpie_voice_catalog(
-                include_legacy_emotions=True
-            ),
+            "magpie_tts_q8_0": magpie_voice_catalog(include_legacy_emotions=True),
             "pocket_tts_english_q8_0": ["alba"],
         },
         {
@@ -51,9 +49,7 @@ def _legacy_generated_maps() -> tuple[dict[str, list[str]], dict[str, str]]:
 class AudioCppVoiceCatalogueCompatTests(unittest.TestCase):
     def setUp(self) -> None:
         self.builtin = next(
-            service
-            for service in _default_service_configs()
-            if service["id"] == "audio_cpp"
+            service for service in _default_service_configs() if service["id"] == "audio_cpp"
         )
 
     def test_exact_historical_maps_regenerate_current_per_model_maps(self) -> None:
@@ -101,18 +97,14 @@ class AudioCppVoiceCatalogueCompatTests(unittest.TestCase):
 
         self.assertEqual([], catalogues["kokoro_82m_q8_0"])
         self.assertNotIn("kokoro_82m_q8_0", defaults)
-        self.assertEqual(
-            ["cached-user-voice"], catalogues["pocket_tts_english_bf16"]
-        )
+        self.assertEqual(["cached-user-voice"], catalogues["pocket_tts_english_bf16"])
         self.assertEqual("", defaults["pocket_tts_english_bf16"])
         self.assertIn("magpie_tts_q8_0", catalogues)
         self.assertEqual(raw_catalogues_before, raw_catalogues)
         self.assertEqual(raw_defaults_before, raw_defaults)
 
         catalogues["pocket_tts_english_bf16"].append("mutated-copy")
-        self.assertEqual(
-            ["cached-user-voice"], raw_catalogues["pocket_tts_english_bf16"]
-        )
+        self.assertEqual(["cached-user-voice"], raw_catalogues["pocket_tts_english_bf16"])
         self.assertNotIn("mutated-copy", AUDIO_CPP_MODEL_PRESETS["pocket_tts_english_bf16"])
 
     def test_stored_voice_catalogues_are_ignored_for_built_in_services(self) -> None:
@@ -145,9 +137,7 @@ class AudioCppVoiceCatalogueCompatTests(unittest.TestCase):
                 "service_configs": [
                     {
                         "id": "audio_cpp",
-                        "voice_catalogues": {
-                            "kokoro_82m_q8_0": ["service-config-voice"]
-                        },
+                        "voice_catalogues": {"kokoro_82m_q8_0": ["service-config-voice"]},
                         "default_voices": {"kokoro_82m_q8_0": ""},
                     }
                 ],
@@ -179,9 +169,5 @@ class AudioCppVoiceCatalogueCompatTests(unittest.TestCase):
             },
         )
 
-        self.assertEqual(
-            {"custom-model": ["custom-voice"]}, merged["voice_catalogues"]
-        )
-        self.assertEqual(
-            {"custom-model": "custom-voice"}, merged["default_voices"]
-        )
+        self.assertEqual({"custom-model": ["custom-voice"]}, merged["voice_catalogues"])
+        self.assertEqual({"custom-model": "custom-voice"}, merged["default_voices"])

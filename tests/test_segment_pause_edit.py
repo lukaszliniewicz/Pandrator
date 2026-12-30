@@ -21,12 +21,13 @@ from jsonschema.exceptions import ValidationError as JsonSchemaValidationError
 from pydantic import ValidationError
 from sqlalchemy import func, select
 
-from pandrator.web import models as m
-from pandrator.web import performance_entries, plan_blocks
-from pandrator.web.block_content import PAUSE_BEFORE_OVERRIDE_KEY
-from pandrator.web.performance_plans import adopted_plan_fits
-from pandrator.web.speech_plan_context import plan_signature
-from pandrator.web.speech_plan_workspace import review_speech_plan
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db import models as m
+from pandrator.web.db.block_content import PAUSE_BEFORE_OVERRIDE_KEY
+from pandrator.web.plans import performance_entries
+from pandrator.web.plans.performance_plans import adopted_plan_fits
+from pandrator.web.plans.speech_plan_context import plan_signature
+from pandrator.web.plans.speech_plan_workspace import review_speech_plan
 from pandrator_mcp.schemas.generation import (
     UpdateGenerationSegmentBatchItem,
     UpdateGenerationSegmentInput,
@@ -37,6 +38,7 @@ from pandrator_mcp.tools.generation import (
     update_generation_segments,
 )
 from tests.test_performance_plans import adopt, create, edit
+from tests.test_performance_plans import case as case  # noqa: F401
 from tests.test_playlist_pause_projection import (
     _assemble,
     _book,
@@ -44,8 +46,6 @@ from tests.test_playlist_pause_projection import (
     _current_assembly,
     _pauses,
 )
-
-pytest_plugins = ("tests.test_performance_plans",)
 
 PAUSE_MS = 2222
 # Block 0 is plain narration whose pause is the paragraph rule's 700 ms; the
@@ -143,7 +143,11 @@ def _batch(book: dict, changes_by_block: dict[str, dict[str, Any]]):
                 "session_id": book["session_id"],
                 "idempotency_key": f"pause-batch:{uuid.uuid4()}",
                 "updates": [
-                    {"id": block_id, "revision": _block(book, block_id).revision, "changes": changes}
+                    {
+                        "id": block_id,
+                        "revision": _block(book, block_id).revision,
+                        "changes": changes,
+                    }
                     for block_id, changes in changes_by_block.items()
                 ],
             }
@@ -317,7 +321,9 @@ def test_the_adopted_plan_entry_takes_the_new_hash_with_the_same_speaker_and_mar
     # The decision's known cost: the entry is re-stamped with the block's new
     # content hash, while what it says about the block is unchanged.
     assert new_unit != old_unit
-    changed = {key for key in old_unit.keys() | new_unit.keys() if old_unit.get(key) != new_unit.get(key)}
+    changed = {
+        key for key in old_unit.keys() | new_unit.keys() if old_unit.get(key) != new_unit.get(key)
+    }
     assert changed == {"source_hash"}, changed
     for key in ("speaker", "speech_xml", "spoken_text", "text"):
         assert new_unit.get(key) == old_unit.get(key)
@@ -351,8 +357,11 @@ def test_batch_tool_sets_and_clears_a_pause_in_place(book):
     FlaskApplication(book).update_generation_segments(
         book["session_id"],
         updates=[
-            {"id": block_id, "revision": _block(book, block_id).revision,
-             "changes": {"silence_after_ms": PAUSE_MS, "marked": True}},
+            {
+                "id": block_id,
+                "revision": _block(book, block_id).revision,
+                "changes": {"silence_after_ms": PAUSE_MS, "marked": True},
+            },
         ],
         idempotency_key=str(uuid.uuid4()),
     )
@@ -393,16 +402,22 @@ def test_api_null_clears_the_pause(book):
     application.update_generation_segments(
         book["session_id"],
         updates=[
-            {"id": block_id, "revision": _block(book, block_id).revision,
-             "changes": {"silence_after_ms": PAUSE_MS}},
+            {
+                "id": block_id,
+                "revision": _block(book, block_id).revision,
+                "changes": {"silence_after_ms": PAUSE_MS},
+            },
         ],
         idempotency_key=str(uuid.uuid4()),
     )
     application.update_generation_segments(
         book["session_id"],
         updates=[
-            {"id": block_id, "revision": _block(book, block_id).revision,
-             "changes": {"silence_after_ms": None}},
+            {
+                "id": block_id,
+                "revision": _block(book, block_id).revision,
+                "changes": {"silence_after_ms": None},
+            },
         ],
         idempotency_key=str(uuid.uuid4()),
     )
@@ -446,8 +461,9 @@ def test_a_segmentation_pause_cleared_gets_the_rules_pause_kind(book, paragraph_
     block_id = book["segment_ids"][EDITED]
     with book["services"]["database"].session() as session:
         row = plan_blocks.block_by_id(session, block_id)
-        plan = {key: value for key, value in (row.speech_plan_json or {}).items()
-                if key != "pause_kind"}
+        plan = {
+            key: value for key, value in (row.speech_plan_json or {}).items() if key != "pause_kind"
+        }
         row.speech_plan_json = {**plan, "silence_override_ms": 900}
         row.silence_after_ms = 900
         row.paragraph_break_after = paragraph_break
@@ -465,8 +481,9 @@ def test_a_subtitle_cue_cleared_keeps_its_segmentation_gap(book):
     block_id = book["segment_ids"][EDITED]
     with book["services"]["database"].session() as session:
         row = plan_blocks.block_by_id(session, block_id)
-        plan = {key: value for key, value in (row.speech_plan_json or {}).items()
-                if key != "pause_kind"}
+        plan = {
+            key: value for key, value in (row.speech_plan_json or {}).items() if key != "pause_kind"
+        }
         row.speech_plan_json = {**plan, "silence_override_ms": 900}
         row.silence_after_ms = 900
         row.node_kind = "subtitle_cue"
@@ -618,7 +635,7 @@ def test_mixed_batch_without_an_edit_copy_follows_both_blocks_in_one_plan_judgem
     assert all(before["fits"].values())
     moved: list[str] = []
     monkeypatch.setattr(
-        "pandrator.web.workspace.unplace_edited_words",
+        "pandrator.web.generation.generation_segment_edits.unplace_edited_words",
         lambda _session, _session_id, _revision_id, ids: moved.extend(ids),
     )
     outcome = _batch(
@@ -778,7 +795,7 @@ def test_a_shared_block_edit_leaves_an_older_revision_without_a_plan_alone(book)
 
 
 def test_the_api_refuses_a_pause_above_the_mcp_ceiling_and_leaves_a_stored_one_alone(book):
-    from pandrator.web.schemas import SEGMENT_PAUSE_MAX_MS
+    from pandrator.web.http.schemas import SEGMENT_PAUSE_MAX_MS
     from pandrator_mcp.schemas.generation import MAX_SEGMENT_PAUSE_MS
 
     assert SEGMENT_PAUSE_MAX_MS == MAX_SEGMENT_PAUSE_MS == 60_000
@@ -893,7 +910,9 @@ def test_mcp_tools_list_the_pause_inputs():
                     configuration_path=Path(directory) / "missing-targets.json",
                 )
             )
-            async with mcp.Client(build_server(runtime), mode="auto", raise_exceptions=True) as client:
+            async with mcp.Client(
+                build_server(runtime), mode="auto", raise_exceptions=True
+            ) as client:
                 return await client.list_tools()
 
     import asyncio
@@ -952,7 +971,9 @@ def test_tools_send_the_pause_and_its_clear():
         "idempotency_key": "pause:first",
     }
     update_generation_segment(runtime, UpdateGenerationSegmentInput(**base, silence_after_ms=0))
-    update_generation_segment(runtime, UpdateGenerationSegmentInput(**base, clear_silence_after=True))
+    update_generation_segment(
+        runtime, UpdateGenerationSegmentInput(**base, clear_silence_after=True)
+    )
     update_generation_segment(runtime, UpdateGenerationSegmentInput(**base, text="Only text."))
     update_generation_segments(
         runtime,

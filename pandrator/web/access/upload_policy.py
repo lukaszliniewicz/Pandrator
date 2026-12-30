@@ -7,8 +7,8 @@ from sqlalchemy.orm import Session
 
 from ..accounts.execution_actor import HostActor, UserActor, current_execution_actor
 from ..accounts.job_authorization import require_execution_actor_in_session
-from ..models import UploadSessionRecord
-from ..upload_identity import UploadOwnership, upload_creation_ownership
+from ..db.models import UploadSessionRecord
+from ..ownership.upload_identity import UploadOwnership, upload_creation_ownership
 from .artifact_visibility import resource_visibility_clause
 from .contracts import AccessDenied, ProjectAction
 from .current_session_policy import require_current_session_access
@@ -28,7 +28,10 @@ def _fresh(unit: Session, action: ProjectAction) -> UserActor | HostActor:
     with unit.no_autoflush:
         try:
             require_execution_actor_in_session(
-                unit, actor, required_scopes=ACTION_SCOPES[action], allow_host=True,
+                unit,
+                actor,
+                required_scopes=ACTION_SCOPES[action],
+                allow_host=True,
             )
         except PermissionError:
             raise AccessDenied() from None
@@ -53,7 +56,9 @@ def require_upload_creation_access(
             require_current_session_access(unit, session_id, ProjectAction.EDIT)
         else:
             workspace_id = require_source_library_workspace(
-                unit, ProjectAction.EDIT, workspace_id=workspace_id,
+                unit,
+                ProjectAction.EDIT,
+                workspace_id=workspace_id,
             )
     return upload_creation_ownership(unit, session_id=session_id, workspace_id=workspace_id)
 

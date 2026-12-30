@@ -12,9 +12,9 @@ from sqlalchemy import func, select
 
 from pandrator.web.access.contracts import AccessContext
 from pandrator.web.accounts.execution_actor import actor_from_principal, execution_actor_scope
-from pandrator.web.models import Artifact, Document, DocumentRevision
-from pandrator.web.public_link_http import cookie_name
+from pandrator.web.db.models import Artifact, Document, DocumentRevision
 from pandrator.web.public_links.models import ProjectLinkSubmission
+from pandrator.web.public_links.public_link_http import cookie_name
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_account_authentication_integration import current_browser_principal
 from tests.web_test_support import save_passage_review
@@ -28,9 +28,7 @@ def _srt() -> str:
 
 
 def _post(case, route, *, headers=None, **kwargs):
-    return case.client.post(
-        route, headers={"X-CSRF-Token": case.csrf, **(headers or {})}, **kwargs
-    )
+    return case.client.post(route, headers={"X-CSRF-Token": case.csrf, **(headers or {})}, **kwargs)
 
 
 def _current_translation(case):
@@ -110,7 +108,7 @@ def review_link(case):
     artifact = services.artifacts.register(
         translation_path, kind="srt", role="translation", session_id=target.id
     )
-    services.workflow_handlers._store_srt_document(target.id, artifact, "translation")
+    services.workflow_handlers.subtitles.store_srt_document(target.id, artifact, "translation")
     principal = current_browser_principal(case)
     owner_actor = actor_from_principal(principal)
     assert owner_actor is not None
@@ -175,7 +173,9 @@ def _preview(link, offset=0, limit=50):
     )
 
 
-def _submit(link, key, text="Poprawiona kwestia.", *, reviewer="Reviewer", client=None, headers=None):
+def _submit(
+    link, key, text="Poprawiona kwestia.", *, reviewer="Reviewer", client=None, headers=None
+):
     preview = _preview(link).get_json()
     body = {
         "expected_source_hash": preview["target_hash"],
@@ -524,9 +524,7 @@ def test_first_decision_and_replay_return_the_same_canonical_redacted_payload(re
     )
     assert reject_replay.status_code == 200, reject_replay.get_json()
     assert rejected.get_json() == reject_replay.get_json()
-    assert rejected.get_json()["rejection_note"] == (
-        "See api_key=[REDACTED] before translating."
-    )
+    assert rejected.get_json()["rejection_note"] == ("See api_key=[REDACTED] before translating.")
     with link.database.snapshot_session() as session:
         row = session.get(ProjectLinkSubmission, second_id)
         assert row is not None and row.rejection_note == note
@@ -538,9 +536,7 @@ def test_first_decision_and_replay_return_the_same_canonical_redacted_payload(re
     assert detail.get_json()["submission"]["rejection_note"] == note
 
 
-def test_accept_preparation_failure_recovers_completed_idempotent_replay(
-    review_link, monkeypatch
-):
+def test_accept_preparation_failure_recovers_completed_idempotent_replay(review_link, monkeypatch):
     link = review_link
     saved = _submit(link, str(uuid4()))
     submission_id = saved.get_json()["submission_id"]
@@ -571,9 +567,7 @@ def test_accept_preparation_failure_recovers_completed_idempotent_replay(
             raise RuntimeError("Subtitle revision changed from 1 to 2.")
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(
-        link.services.subtitle_review, "prepare_passage_review", completing_prepare
-    )
+    monkeypatch.setattr(link.services.subtitle_review, "prepare_passage_review", completing_prepare)
     recovered = _post(
         link,
         f"/api/v1/link-submissions/{submission_id}/accept",

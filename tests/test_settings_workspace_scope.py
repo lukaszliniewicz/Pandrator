@@ -18,12 +18,8 @@ from sqlalchemy import event, select
 from pandrator.runtime import DataPaths
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.accounts.models import Workspace
-from pandrator.web.database import Database, sqlite_url
-from pandrator.web.global_settings import (
-    GlobalSettingsService,
-    SettingPreconditionError,
-)
-from pandrator.web.models import (
+from pandrator.web.db.database import Database, sqlite_url
+from pandrator.web.db.models import (
     AppSetting,
     Project,
     SessionRecord,
@@ -31,9 +27,13 @@ from pandrator.web.models import (
     WorkspaceSetting,
     WorkspaceSettingHistory,
 )
-from pandrator.web.sessions import SessionService
-from pandrator.web.settings_identity import settings_workspace_id
-from pandrator.web.workspace_settings import WorkspaceSettingsService
+from pandrator.web.ownership.settings_identity import settings_workspace_id
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.settings.global_settings import (
+    GlobalSettingsService,
+    SettingPreconditionError,
+)
+from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -134,11 +134,11 @@ def test_service_credential_preparation_receives_the_validated_workspace(
 
     with (
         patch(
-            "pandrator.web.global_settings.prepare_tts_settings_for_storage",
+            "pandrator.web.settings.global_settings.prepare_tts_settings_for_storage",
             side_effect=prepare_tts,
         ),
         patch(
-            "pandrator.web.global_settings.prepare_stt_settings_for_storage",
+            "pandrator.web.settings.global_settings.prepare_stt_settings_for_storage",
             side_effect=prepare_stt,
         ),
     ):
@@ -274,7 +274,7 @@ def test_workspace_resolution_validates_session_root_once_for_all_sections(
     case = settings_case
     settings = WorkspaceSettingsService(case.database)
     with patch(
-        "pandrator.web.workspace_settings.settings_workspace_id",
+        "pandrator.web.settings.workspace_settings.settings_workspace_id",
         wraps=settings_workspace_id,
     ) as resolve_owner:
         settings.resolve(case.sessions["alpha"], sections=["text", "stt", "subtitles"])
@@ -287,7 +287,9 @@ def test_stale_cached_project_root_uses_current_workspace_defaults(
     case = settings_case
     # Retain the defensive reader check on a genuine pre-immutability schema.
     config = Config()
-    config.set_main_option("script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations"))
+    config.set_main_option(
+        "script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations")
+    )
     config.set_main_option("sqlalchemy.url", sqlite_url(case.database.path))
     command.downgrade(config, "0075_mandatory_ownership")
     alpha = case.workspaces["alpha"]
@@ -328,7 +330,7 @@ def test_post_write_root_failure_rolls_back_the_whole_caller_transaction(
             )
         )
         with patch(
-            "pandrator.web.workspace_settings._session_workspace_id",
+            "pandrator.web.settings.workspace_settings._session_workspace_id",
             side_effect=[workspace_id, ValueError("stale session root")],
         ):
             with pytest.raises(ValueError, match="stale session root"):

@@ -20,10 +20,10 @@ from sqlalchemy import func, select
 
 from pandrator.runtime import DataPaths, startup_status
 
-from . import block_content as _block_content  # noqa: F401  (keeps each block's content hash)
-from .artifacts import ArtifactService
-from .database import SCHEMA_HEAD, Database, revision_known, upgrade_database
-from .models import (
+from .artifacts.artifacts import ArtifactService
+from .db import block_content as _block_content  # noqa: F401  (keeps each block's content hash)
+from .db.database import SCHEMA_HEAD, Database, revision_known, upgrade_database
+from .db.models import (
     Artifact,
     AudioTake,
     Document,
@@ -38,7 +38,7 @@ from .models import (
     new_id,
 )
 from .projects.identity import create_session_project
-from .sound_project_revisions import activate_speech_revision
+from .sounds.sound_project_revisions import activate_speech_revision
 
 MIGRATION_VERSION = 1
 GENERATION_PROMOTION_VERSION = 1
@@ -103,7 +103,9 @@ def _legacy_settings(paths: DataPaths) -> dict[str, Any]:
     if paths.legacy_database.is_file():
         try:
             with closing(sqlite3.connect(paths.legacy_database)) as connection:
-                row = connection.execute("SELECT payload_json FROM app_settings_current WHERE singleton_id = 1").fetchone()
+                row = connection.execute(
+                    "SELECT payload_json FROM app_settings_current WHERE singleton_id = 1"
+                ).fetchone()
             if row:
                 payload = json.loads(row[0])
                 if isinstance(payload, dict):
@@ -122,14 +124,19 @@ def _legacy_session_rows(paths: DataPaths) -> list[dict[str, Any]]:
         try:
             with closing(sqlite3.connect(paths.legacy_database)) as connection:
                 connection.row_factory = sqlite3.Row
-                rows = [dict(row) for row in connection.execute("SELECT * FROM sessions WHERE trashed_at IS NULL")]
+                rows = [
+                    dict(row)
+                    for row in connection.execute("SELECT * FROM sessions WHERE trashed_at IS NULL")
+                ]
         except sqlite3.DatabaseError:
             rows = []
     known = {str(row.get("session_name")) for row in rows}
     if paths.legacy_outputs.is_dir():
         for child in paths.legacy_outputs.iterdir():
             if child.is_dir() and child.name != ".trash" and child.name not in known:
-                rows.append({"session_name": child.name, "session_path": str(child), "status": "idle"})
+                rows.append(
+                    {"session_name": child.name, "session_path": str(child), "status": "idle"}
+                )
     return rows
 
 
@@ -155,25 +162,21 @@ def _is_damage(error: sqlite3.DatabaseError) -> bool:
     return (code & 0xFF) in _CORRUPTION_CODES
 
 
-def _readable_sqlite_connection(
-    source: Path, *, timeout: float = 30
-) -> sqlite3.Connection:
+def _readable_sqlite_connection(source: Path, *, timeout: float = 30) -> sqlite3.Connection:
     """Open a database for reading, letting SQLite recover a hot journal."""
 
     uri = source.resolve().as_uri()
-    modes = (
-        ("rw", "ro")
-        if source.with_name(f"{source.name}-journal").is_file()
-        else ("ro",)
-    )
+    modes = ("rw", "ro") if source.with_name(f"{source.name}-journal").is_file() else ("ro",)
     for mode in modes:
         try:
             return sqlite3.connect(f"{uri}?mode={mode}", uri=True, timeout=timeout)
         except sqlite3.OperationalError as error:
             code = getattr(error, "sqlite_errorcode", None)
-            if mode == "rw" and isinstance(code, int) and (
-                code & 0xFF
-            ) in {sqlite3.SQLITE_READONLY, sqlite3.SQLITE_CANTOPEN}:
+            if (
+                mode == "rw"
+                and isinstance(code, int)
+                and (code & 0xFF) in {sqlite3.SQLITE_READONLY, sqlite3.SQLITE_CANTOPEN}
+            ):
                 continue
             raise
     raise AssertionError("unreachable")
@@ -190,9 +193,7 @@ def _copy_sqlite_database(source: Path, target: Path) -> None:
     file too.
     """
     try:
-        with closing(
-            _readable_sqlite_connection(source)
-        ) as source_connection:
+        with closing(_readable_sqlite_connection(source)) as source_connection:
             original = _sqlite_identity(source_connection)
             with closing(sqlite3.connect(target)) as target_connection:
                 source_connection.backup(target_connection)
@@ -216,12 +217,11 @@ def _copy_sqlite_database(source: Path, target: Path) -> None:
             shutil.copy2(source_wal, target_wal)
         if target.stat().st_size != source.stat().st_size or (
             source_wal.is_file()
-            and (
-                not target_wal.is_file()
-                or target_wal.stat().st_size != source_wal.stat().st_size
-            )
+            and (not target_wal.is_file() or target_wal.stat().st_size != source_wal.stat().st_size)
         ):
-            raise RuntimeError(f"The byte copy of {source.name} does not match its size.") from error
+            raise RuntimeError(
+                f"The byte copy of {source.name} does not match its size."
+            ) from error
 
 
 def _format_size(size: int) -> str:
@@ -285,9 +285,7 @@ def _pre_web_revision(folder: Path, database_name: str) -> str | None:
                 timeout=1,
             )
         ) as connection:
-            row = connection.execute(
-                "SELECT version_num FROM alembic_version LIMIT 1"
-            ).fetchone()
+            row = connection.execute("SELECT version_num FROM alembic_version LIMIT 1").fetchone()
     except (OSError, sqlite3.Error, ValueError):
         return None
     return str(row[0]) if row and row[0] else None
@@ -298,9 +296,7 @@ def _restorable_pre_web_backup(paths: DataPaths) -> Path | None:
         folders = [
             entry
             for entry in paths.backups.glob("pre-web-*")
-            if entry.is_dir()
-            and not entry.is_symlink()
-            and _PRE_WEB_STAMP.match(entry.name)
+            if entry.is_dir() and not entry.is_symlink() and _PRE_WEB_STAMP.match(entry.name)
         ]
     except OSError:
         return None
@@ -340,9 +336,7 @@ def _prune_pre_web_backups(paths: DataPaths, current: Path | None) -> None:
         candidates = [
             entry
             for entry in paths.backups.iterdir()
-            if entry.is_dir()
-            and not entry.is_symlink()
-            and _PRE_WEB_STAMP.match(entry.name)
+            if entry.is_dir() and not entry.is_symlink() and _PRE_WEB_STAMP.match(entry.name)
         ]
     except OSError:
         return
@@ -359,9 +353,7 @@ def create_metadata_backup(paths: DataPaths) -> Path | None:
     """Copy the data an upgrade may change, or nothing when there is none."""
     _remove_partial_backups(paths)
     databases = [
-        database
-        for database in (paths.legacy_database, paths.database)
-        if database.is_file()
+        database for database in (paths.legacy_database, paths.database) if database.is_file()
     ]
     candidates = [
         candidate
@@ -413,7 +405,9 @@ def _import_providers(database: Database, settings: dict[str, Any]) -> int:
             if not isinstance(raw, dict):
                 continue
             provider_key = str(raw.get("provider") or "custom")
-            provider_label = str(raw.get("name") or raw.get("label") or raw.get("id") or provider_key)
+            provider_label = str(
+                raw.get("name") or raw.get("label") or raw.get("id") or provider_key
+            )
             provider = Provider(
                 workspace_id=workspace_id,
                 kind="llm",
@@ -422,7 +416,9 @@ def _import_providers(database: Database, settings: dict[str, Any]) -> int:
                 enabled=bool(raw.get("enabled", True)),
                 base_url=str(raw.get("base_url") or raw.get("api_base") or "") or None,
                 secret_ref=str(raw.get("secret_ref") or "") or None,
-                options_json=_redact_mapping({key: value for key, value in raw.items() if key != "models"}),
+                options_json=_redact_mapping(
+                    {key: value for key, value in raw.items() if key != "models"}
+                ),
             )
             session.add(provider)
             session.flush()
@@ -438,7 +434,8 @@ def _import_providers(database: Database, settings: dict[str, Any]) -> int:
                         model_id=model_id,
                         is_default=default_model in {model_id, canonical},
                         default_temperature=model.get("default_temperature"),
-                        default_reasoning_effort=str(model.get("default_reasoning_effort") or "") or None,
+                        default_reasoning_effort=str(model.get("default_reasoning_effort") or "")
+                        or None,
                         input_cost_per_million=model.get("input_cost_per_million"),
                         cached_input_cost_per_million=model.get("cached_input_cost_per_million"),
                         output_cost_per_million=model.get("output_cost_per_million"),
@@ -473,7 +470,9 @@ def _import_sentences(database: Database, legacy_path: Path, record: SessionReco
         document = Document(session_id=record.id, stage="legacy_text")
         session.add(document)
         session.flush()
-        revision = DocumentRevision(document_id=document.id, revision_number=1, content_hash=digest, reviewed=True)
+        revision = DocumentRevision(
+            document_id=document.id, revision_number=1, content_hash=digest, reviewed=True
+        )
         session.add(revision)
         session.flush()
         for index, item in enumerate(normalized):
@@ -496,16 +495,36 @@ def _import_generation(database: Database, legacy_path: Path, record: SessionRec
     """Promote Qt sentence state and immutable WAV variants into web entities."""
     candidates = list(legacy_path.glob("*_sentences.json"))
     payload = _load_json(candidates[0]) if candidates else None
-    normalized = [item for item in payload if isinstance(item, dict) and _sentence_text(item)] if isinstance(payload, list) else []
+    normalized = (
+        [item for item in payload if isinstance(item, dict) and _sentence_text(item)]
+        if isinstance(payload, list)
+        else []
+    )
     if not normalized:
         return 0
-    digest = hashlib.sha256(json.dumps(normalized, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+    digest = hashlib.sha256(
+        json.dumps(normalized, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    ).hexdigest()
     with database.session() as session:
         if session.scalar(select(GenerationPlan.id).where(GenerationPlan.session_id == record.id)):
             return 0
-        document = session.scalar(select(Document).where(Document.session_id == record.id, Document.stage == "legacy_text"))
+        document = session.scalar(
+            select(Document).where(
+                Document.session_id == record.id, Document.stage == "legacy_text"
+            )
+        )
         source_revision_id = document.active_revision_id if document else None
-        source_segments = list(session.scalars(select(Segment).where(Segment.revision_id == source_revision_id).order_by(Segment.ordinal)).all()) if source_revision_id else []
+        source_segments = (
+            list(
+                session.scalars(
+                    select(Segment)
+                    .where(Segment.revision_id == source_revision_id)
+                    .order_by(Segment.ordinal)
+                ).all()
+            )
+            if source_revision_id
+            else []
+        )
         plan = GenerationPlan(session_id=record.id)
         session.add(plan)
         session.flush()
@@ -526,8 +545,12 @@ def _import_generation(database: Database, legacy_path: Path, record: SessionRec
                 plan_id=revision.plan_id,
                 plan_revision_id=revision.id,
                 ordinal=index,
-                source_segment_ids_json=[source_segments[index].id] if index < len(source_segments) else [],
-                node_kind="chapter_marker" if str(item.get("chapter") or "").lower() == "yes" else "paragraph",
+                source_segment_ids_json=[source_segments[index].id]
+                if index < len(source_segments)
+                else [],
+                node_kind="chapter_marker"
+                if str(item.get("chapter") or "").lower() == "yes"
+                else "paragraph",
                 paragraph_break_after=(
                     str(item.get("paragraph") or "").lower() == "yes"
                     or str(item.get("chapter") or "").lower() == "yes"
@@ -544,8 +567,20 @@ def _import_generation(database: Database, legacy_path: Path, record: SessionRec
             session.flush()
             by_number[number] = segment
 
-        artifacts = list(session.scalars(select(Artifact).where(Artifact.session_id == record.id, Artifact.relative_path.like("%.wav"))).all())
-        artifacts.sort(key=lambda item: ("audio_variants" in item.relative_path.lower() or "rvc" in item.relative_path.lower(), item.relative_path))
+        artifacts = list(
+            session.scalars(
+                select(Artifact).where(
+                    Artifact.session_id == record.id, Artifact.relative_path.like("%.wav")
+                )
+            ).all()
+        )
+        artifacts.sort(
+            key=lambda item: (
+                "audio_variants" in item.relative_path.lower()
+                or "rvc" in item.relative_path.lower(),
+                item.relative_path,
+            )
+        )
         active_by_segment: dict[str, AudioTake] = {}
         for artifact in artifacts:
             filename = Path(artifact.relative_path).name
@@ -555,7 +590,10 @@ def _import_generation(database: Database, legacy_path: Path, record: SessionRec
             segment = by_number.get(match.group("number"))
             if segment is None:
                 continue
-            is_rvc = "audio_variants" in artifact.relative_path.lower() or "rvc" in artifact.relative_path.lower()
+            is_rvc = (
+                "audio_variants" in artifact.relative_path.lower()
+                or "rvc" in artifact.relative_path.lower()
+            )
             parent = active_by_segment.get(segment.id) if is_rvc else None
             take = AudioTake(
                 generation_segment_id=segment.id,
@@ -623,12 +661,10 @@ def import_legacy_data(paths: DataPaths) -> dict[str, Any]:
             finally:
                 database.dispose()
             result["generation_promotion_version"] = GENERATION_PROMOTION_VERSION
-        if (
-            promoted
-            or promotion_changed
-            or result.get("web_schema") != SCHEMA_HEAD
-        ):
-            result["promoted_generation_segments"] = int(result.get("promoted_generation_segments") or 0) + promoted
+        if promoted or promotion_changed or result.get("web_schema") != SCHEMA_HEAD:
+            result["promoted_generation_segments"] = (
+                int(result.get("promoted_generation_segments") or 0) + promoted
+            )
             result["web_schema"] = SCHEMA_HEAD
             _atomic_json(paths.migration_marker, result)
         return result
@@ -654,7 +690,9 @@ def import_legacy_data(paths: DataPaths) -> dict[str, Any]:
             imported_artifacts = 0
             for row in _legacy_session_rows(paths):
                 name = str(row.get("session_name") or "Untitled Session")
-                legacy_path = Path(str(row.get("session_path") or paths.legacy_outputs / name)).resolve()
+                legacy_path = Path(
+                    str(row.get("session_path") or paths.legacy_outputs / name)
+                ).resolve()
                 config = _load_json(legacy_path / "session_config.json")
                 raw_state = config.get("state") if isinstance(config, dict) else None
                 state = raw_state if isinstance(raw_state, dict) else {}
@@ -664,9 +702,17 @@ def import_legacy_data(paths: DataPaths) -> dict[str, Any]:
                     name=name,
                     legacy_name=name,
                     legacy_path=str(legacy_path),
-                    workflow_kind=str(workflow.get("workflow_kind") or ("voiceover" if row.get("dubbing_mode") else "audiobook")),
-                    source_language=str(workflow.get("source_language") or state.get("original_language") or "auto"),
-                    target_language=str(workflow.get("target_language") or state.get("target_language") or "") or None,
+                    workflow_kind=str(
+                        workflow.get("workflow_kind")
+                        or ("voiceover" if row.get("dubbing_mode") else "audiobook")
+                    ),
+                    source_language=str(
+                        workflow.get("source_language") or state.get("original_language") or "auto"
+                    ),
+                    target_language=str(
+                        workflow.get("target_language") or state.get("target_language") or ""
+                    )
+                    or None,
                     workflow_preset=str(workflow.get("workflow_preset") or "custom"),
                     included_stages_json=list(workflow.get("included_stages") or []),
                     status=str(row.get("status") or "idle"),
@@ -678,7 +724,10 @@ def import_legacy_data(paths: DataPaths) -> dict[str, Any]:
                 if legacy_path.is_dir() and paths.root in legacy_path.parents:
                     imported_segments += _import_sentences(database, legacy_path, record)
                     for file_path in legacy_path.rglob("*"):
-                        if not file_path.is_file() or file_path.name in {"session_config.json", "metadata.json"}:
+                        if not file_path.is_file() or file_path.name in {
+                            "session_config.json",
+                            "metadata.json",
+                        }:
                             continue
                         try:
                             artifact_service.register(
@@ -695,7 +744,9 @@ def import_legacy_data(paths: DataPaths) -> dict[str, Any]:
                     _import_generation(database, legacy_path, record)
 
             with database.session() as session:
-                validated_sessions = session.scalar(select(func.count()).select_from(SessionRecord)) or 0
+                validated_sessions = (
+                    session.scalar(select(func.count()).select_from(SessionRecord)) or 0
+                )
         finally:
             database.dispose()
         if validated_sessions != imported_sessions:

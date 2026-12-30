@@ -13,9 +13,9 @@
     Repeat2,
     ChevronLeft,
     ChevronRight,
+    CodeXml,
     ExternalLink,
     Folders,
-    Github,
     Home,
     Languages,
     LibraryBig,
@@ -571,7 +571,7 @@
           target="_blank"
           rel="noreferrer"
           class="inline-flex items-center gap-1.5 font-semibold text-[var(--accent)]"
-          ><Github size={14} /> Source on GitHub</a
+          ><CodeXml size={14} /> Source on GitHub</a
         >
       </footer>
     </div>

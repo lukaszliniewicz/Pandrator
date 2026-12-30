@@ -9,27 +9,25 @@ import wave
 
 from sqlalchemy import select
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.artifact_selection import choose_artifact
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifact_selection import choose_artifact
+from pandrator.web.db.models import (
     Artifact,
     GenerationSegment,
     OutcomePlan,
     SessionRecord,
     SessionSetting,
 )
-from pandrator.web.outcome_plans import resolve_workflow_inputs
-from pandrator.web.speech_plan_workspace import selected_text, speech_plan_status
-from pandrator.web.workflow_inputs import get_workflow_inputs
-from pandrator.web.workflow_prerequisites import WorkflowPrerequisiteService
+from pandrator.web.jobs.workflow_inputs import get_workflow_inputs
+from pandrator.web.plans.speech_plan_workspace import selected_text, speech_plan_status
+from pandrator.web.settings.outcome_plans import resolve_workflow_inputs
+from pandrator.web.workflow.workflow_prerequisites import WorkflowPrerequisiteService
 
 
 class WorkflowInputDefaultsTests(unittest.TestCase):
     @staticmethod
-    def _record(
-        included_stages: list[str], workflow_kind: str = "voiceover"
-    ) -> SessionRecord:
+    def _record(included_stages: list[str], workflow_kind: str = "voiceover") -> SessionRecord:
         return SessionRecord(
             id=uuid.uuid4().hex,
             name="Workflow input defaults",
@@ -78,9 +76,7 @@ class WorkflowInputDefaultsTests(unittest.TestCase):
     def test_translation_consumer_cannot_select_translation(self) -> None:
         self.assertEqual(
             {"generation": "source", "translation": "source"},
-            resolve_workflow_inputs(
-                self._record([]), {"inputs": {"translation": "translation"}}
-            ),
+            resolve_workflow_inputs(self._record([]), {"inputs": {"translation": "translation"}}),
         )
 
     def test_media_edit_source_choice_is_canonicalized(self) -> None:
@@ -225,9 +221,7 @@ class WorkflowInputDefaultsIntegrationTests(unittest.TestCase):
 
         def subtitles(session_id: str, text: str):
             path = self.services.paths.uploads / f"{uuid.uuid4().hex}.srt"
-            path.write_text(
-                f"1\n00:00:00,000 --> 00:00:01,000\n{text}\n", encoding="utf-8"
-            )
+            path.write_text(f"1\n00:00:00,000 --> 00:00:01,000\n{text}\n", encoding="utf-8")
             return self.services.artifacts.register(
                 path,
                 kind="srt",
@@ -250,9 +244,7 @@ class WorkflowInputDefaultsIntegrationTests(unittest.TestCase):
         upload = self._wav_upload(project_id)
         library.attach(
             project_id,
-            library.ensure_for_artifact(
-                upload.id, display_name="source.wav", kind="wav"
-            ).id,
+            library.ensure_for_artifact(upload.id, display_name="source.wav", kind="wav").id,
         )
         with self.services.database.immediate_session() as session:
             choose_artifact(session, project_id, "transcribe", transcription.id)
@@ -281,9 +273,9 @@ class WorkflowInputDefaultsIntegrationTests(unittest.TestCase):
         stage_keys = [item["key"] for item in workflow["stages"]]
         self.assertIn("translate", stage_keys)
         self.assertLess(stage_keys.index("translate"), stage_keys.index("generate_audio"))
-        resolved = next(
-            item for item in workflow["stages"] if item["key"] == "generate_audio"
-        )["resolved_input"]
+        resolved = next(item for item in workflow["stages"] if item["key"] == "generate_audio")[
+            "resolved_input"
+        ]
         self.assertEqual(transcription.id, resolved["artifact_id"])
         self.assertEqual("stage", resolved["origin"])
         self.assertEqual("Transcription", resolved["label"])
@@ -296,9 +288,7 @@ class WorkflowInputDefaultsIntegrationTests(unittest.TestCase):
         ).id
         voiceover_snapshot = self.services.workflows.snapshot(voiceover_id)
         voiceover_stage = next(
-            item
-            for item in voiceover_snapshot["stages"]
-            if item["key"] == "generate_audio"
+            item for item in voiceover_snapshot["stages"] if item["key"] == "generate_audio"
         )
         self.assertIsNone(voiceover_stage["resolved_input"])
         self.assertIsNone(selected_text(self.services, voiceover_id))
@@ -333,33 +323,23 @@ class WorkflowInputDefaultsIntegrationTests(unittest.TestCase):
             session_id,
             source_revision_id=None,
             settings={},
-            segments=[
-                {"text": f"Placeholder block {index}."}
-                for index in range(len(cases))
-            ],
+            segments=[{"text": f"Placeholder block {index}."} for index in range(len(cases))],
         )
         with self.services.database.session() as session:
             rows = list(
                 session.scalars(
                     select(GenerationSegment)
-                    .where(
-                        GenerationSegment.plan_revision_id
-                        == plan["active_revision_id"]
-                    )
+                    .where(GenerationSegment.plan_revision_id == plan["active_revision_id"])
                     .order_by(GenerationSegment.ordinal)
                 )
             )
-            for row, (text, optimized_text, removed) in zip(
-                rows, cases, strict=True
-            ):
+            for row, (text, optimized_text, removed) in zip(rows, cases, strict=True):
                 row.text = text
                 row.optimized_text = optimized_text
                 row.removed = removed
             session.flush()
         expected = max(
-            len(optimized_text or text)
-            for text, optimized_text, removed in cases
-            if not removed
+            len(optimized_text or text) for text, optimized_text, removed in cases if not removed
         )
         self.assertGreater(expected, 220)
         self.assertEqual(expected, len(japanese))
@@ -387,9 +367,7 @@ class WorkflowInputDefaultsIntegrationTests(unittest.TestCase):
         with self.services.database.session() as session:
             row = session.scalars(
                 select(GenerationSegment)
-                .where(
-                    GenerationSegment.plan_revision_id == plan["active_revision_id"]
-                )
+                .where(GenerationSegment.plan_revision_id == plan["active_revision_id"])
                 .order_by(GenerationSegment.ordinal.desc())
             ).first()
             assert row is not None

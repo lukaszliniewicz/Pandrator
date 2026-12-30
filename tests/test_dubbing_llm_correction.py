@@ -120,9 +120,7 @@ class DubbingLLMCorrectionTests(unittest.TestCase):
             max_line_length=18,
         )
 
-        self.assertIn(
-            "visual wrapping, and line layout are handled by Pandrator", prompt
-        )
+        self.assertIn("visual wrapping, and line layout are handled by Pandrator", prompt)
         self.assertIn("Do not insert line breaks", prompt)
         self.assertNotIn("max 2 lines", prompt)
         self.assertNotIn('"char_count"', prompt)
@@ -149,9 +147,7 @@ class DubbingLLMCorrectionTests(unittest.TestCase):
         self.assertIn("preserving meaningful delivery", faithful)
         self.assertNotIn("Remove incidental fillers", faithful)
         self.assertIn("do not use this action", preservation_prompt)
-        self.assertNotIn(
-            "Deletion is an ordinary editorial action", preservation_prompt
-        )
+        self.assertNotIn("Deletion is an ordinary editorial action", preservation_prompt)
 
     def test_correction_prompt_marks_overlap_as_non_spoken_evidence(self):
         prompt = llm_correction.build_correction_prompt(
@@ -422,9 +418,7 @@ three
             srt_content,
             settings,
             completion_func=fake_completion,
-            progress_callback=lambda value, detail=None: progress_updates.append(
-                (value, detail)
-            ),
+            progress_callback=lambda value, detail=None: progress_updates.append((value, detail)),
         )
 
         self.assertEqual(prompt_batch_sizes, [2, 2, 1])
@@ -486,9 +480,7 @@ three
 
         self.assertEqual(2, result.response_count)
         self.assertAlmostEqual(0.03, result.cost)
-        self.assertIn(
-            "previous response was rejected", calls[1]["messages"][2]["content"]
-        )
+        self.assertIn("previous response was rejected", calls[1]["messages"][2]["content"])
         self.assertEqual("Hello.", srt_utils.parse_srt(result.srt_content)[0].text)
 
     def test_next_batch_context_contains_corrected_cues_not_prior_operations(self):
@@ -503,14 +495,10 @@ three
                 )
             return llm_handler.ChatCompletionResult(content='{"operations":[]}')
 
-        llm_correction.correct_srt_content(
-            SAMPLE_SRT, settings, completion_func=fake_completion
-        )
+        llm_correction.correct_srt_content(SAMPLE_SRT, settings, completion_func=fake_completion)
 
         self.assertGreater(len(prompts), 1)
-        context = (
-            prompts[1].split("Prior corrected cues", 1)[1].split("The subtitles:", 1)[0]
-        )
+        context = prompts[1].split("Prior corrected cues", 1)[1].split("The subtitles:", 1)[0]
         self.assertIn('[{"text": "Hello."}]', context)
         self.assertNotIn('"action"', context)
 
@@ -546,9 +534,7 @@ three
             checkpoints[key] = payload
             raise CheckpointSaved
 
-        with self.assertRaisesRegex(
-            RuntimeError, "persist the completed correction unit"
-        ):
+        with self.assertRaisesRegex(RuntimeError, "persist the completed correction unit"):
             llm_correction.correct_srt_content(
                 SAMPLE_SRT,
                 {**_settings(), "max_segments_per_batch": 1},
@@ -609,9 +595,7 @@ three
         for payload in checkpoints.values():
             payload["corrected_subtitles"][0]["starts_new_turn"] = "yes"
         with self.assertRaisesRegex(ValueError, "invalid turn marker"):
-            llm_correction.correct_srt_content(
-                SAMPLE_SRT, settings, completed_units=checkpoints
-            )
+            llm_correction.correct_srt_content(SAMPLE_SRT, settings, completed_units=checkpoints)
 
     def test_malformed_boundaries_are_refused_as_an_invalid_answer(self):
         block = [{"index": 1, "start": 0.0, "end": 2.0, "text": "One. Two."}]
@@ -701,9 +685,7 @@ same thought.
             for index in range(31, 71)
         ]
         operations = llm_correction.parse_correction_operations(
-            json.dumps(
-                {"operations": [{"action": "edit", "ids": [35], "texts": ["CORRECTED 35"]}]}
-            )
+            json.dumps({"operations": [{"action": "edit", "ids": [35], "texts": ["CORRECTED 35"]}]})
         )
         llm_correction.validate_correction_operations(block, operations)
         corrected = llm_correction.apply_correction_operations(block, operations)
@@ -736,9 +718,7 @@ same thought.
             )
 
         with self.assertRaisesRegex(ValueError, "token limit"):
-            llm_correction.correct_srt_content(
-                SAMPLE_SRT, _settings(), completion_func=complete
-            )
+            llm_correction.correct_srt_content(SAMPLE_SRT, _settings(), completion_func=complete)
         self.assertEqual(1, len(calls))
 
     def test_logical_passage_correction_rejects_split_and_invalid_merge(self):
@@ -771,7 +751,9 @@ def test_logical_correction_prompt_allows_only_atomic_outputs():
             logical_passages=True,
             dispatch_result=dispatch,
         )
-        assert ('"action":"edit|delete|merge|split"' if dispatch else '"action":"edit|delete|merge"') in prompt
+        assert (
+            '"action":"edit|delete|merge|split"' if dispatch else '"action":"edit|delete|merge"'
+        ) in prompt
         assert "exactly one complete corrected replacement text" in prompt
         assert ('   - "split":' in prompt) == dispatch
         assert "not display cues" in prompt
@@ -787,16 +769,40 @@ def test_logical_correction_checkpoint_key_includes_speaker():
 def test_source_split_anchors_refuse_unmatched_or_overlapping_words():
     from pandrator.logic.dubbing.correction_splits import anchored_split_windows, split_boundaries
 
-    passage = {"id": "p1", "text": "One two three", "start_ms": 0, "end_ms": 3000, "source_word_ids": ["a", "b", "c"]}
-    words = [{"id": key, "text": text, "start_ms": i * 1000, "end_ms": (i + 1) * 1000} for i, (key, text) in enumerate(zip(["a", "b", "c"], ["One", "two", "three"], strict=True))]
+    passage = {
+        "id": "p1",
+        "text": "One two three",
+        "start_ms": 0,
+        "end_ms": 3000,
+        "source_word_ids": ["a", "b", "c"],
+    }
+    words = [
+        {"id": key, "text": text, "start_ms": i * 1000, "end_ms": (i + 1) * 1000}
+        for i, (key, text) in enumerate(zip(["a", "b", "c"], ["One", "two", "three"], strict=True))
+    ]
     anchors = split_boundaries(passage, words, "r1")
     assert len(anchors) == 2
     pinned = {**passage, "split_boundaries": anchors}
-    assert anchored_split_windows(pinned, [a["id"] for a in anchors], 3) == [(0, 1000), (1000, 2000), (2000, 3000)]
+    assert anchored_split_windows(pinned, [a["id"] for a in anchors], 3) == [
+        (0, 1000),
+        (1000, 2000),
+        (2000, 3000),
+    ]
     assert not split_boundaries({**passage, "text": "Someone else entirely"}, words, "r1")
     assert anchors != split_boundaries(passage, words, "r2")
-    assert len(split_boundaries(passage, [{**w, "start_ms": 900} if w["id"] == "b" else w for w in words], "r1")) == 1
-    for ids in ([anchors[1]["id"], anchors[0]["id"]], [anchors[0]["id"], anchors[0]["id"]], ["invented"]):
+    assert (
+        len(
+            split_boundaries(
+                passage, [{**w, "start_ms": 900} if w["id"] == "b" else w for w in words], "r1"
+            )
+        )
+        == 1
+    )
+    for ids in (
+        [anchors[1]["id"], anchors[0]["id"]],
+        [anchors[0]["id"], anchors[0]["id"]],
+        ["invented"],
+    ):
         with pytest.raises(ValueError):
             anchored_split_windows(pinned, ids, len(ids) + 1)
 
@@ -820,7 +826,12 @@ def test_dubbing_usage_accepts_current_legacy_and_dictionary_contracts(module_na
         def model_dump(self):
             return payload
 
-    usage = {"dictionary": payload, "current": CurrentUsage(), "legacy": LegacyUsage(), "missing": None}[usage_kind]
+    usage = {
+        "dictionary": payload,
+        "current": CurrentUsage(),
+        "legacy": LegacyUsage(),
+        "missing": None,
+    }[usage_kind]
     totals = {}
     module._merge_completion_usage(totals, SimpleNamespace(usage=usage))
     assert totals["prompt_tokens"] == (0 if usage_kind == "missing" else 7)

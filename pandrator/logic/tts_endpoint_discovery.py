@@ -60,9 +60,7 @@ _COMMON_DISCOVERY_PATHS = tuple(
 
 def _origin_url(base_url: str) -> str:
     parsed = urlparse(base_url)
-    return urlunparse(
-        parsed._replace(path="", params="", query="", fragment="")
-    ).rstrip("/")
+    return urlunparse(parsed._replace(path="", params="", query="", fragment="")).rstrip("/")
 
 
 def _prefixed_path(prefix_path: str, path: str) -> str:
@@ -205,7 +203,9 @@ def _resolve_schema(schema: Any, openapi: dict[str, Any]) -> dict[str, Any]:
             properties.update(resolved.get("properties", {}))
             required.extend(resolved.get("required", []))
 
-    properties.update(schema.get("properties", {}) if isinstance(schema.get("properties"), dict) else {})
+    properties.update(
+        schema.get("properties", {}) if isinstance(schema.get("properties"), dict) else {}
+    )
     if properties:
         combined["properties"] = properties
     if required or isinstance(schema.get("required"), list):
@@ -467,9 +467,7 @@ def _discover_tts_endpoint_once(
     request_statuses: list[int] = []
     openapi: dict[str, Any] | None = None
     openapi_url = ""
-    openapi_candidates = [
-        (url, False) for url in _openapi_candidate_urls(base_url)
-    ]
+    openapi_candidates = [(url, False) for url in _openapi_candidate_urls(base_url)]
     if prefix_path:
         origin_candidate = _url_for_path(_origin_url(base_url), "/openapi.json")
         if all(url != origin_candidate for url, _ in openapi_candidates):
@@ -494,9 +492,7 @@ def _discover_tts_endpoint_once(
                 openapi_url = candidate_url
                 evidence.append(f"OpenAPI schema found at {candidate_url}.")
                 if from_origin:
-                    evidence.append(
-                        f"Only OpenAPI paths under {prefix_path} were used."
-                    )
+                    evidence.append(f"Only OpenAPI paths under {prefix_path} were used.")
                 break
 
     analysis = _analyze_openapi(openapi) if openapi else None
@@ -511,14 +507,9 @@ def _discover_tts_endpoint_once(
     else:
         all_probe_paths.extend(COMMON_SPEECH_PATHS)
 
-    probe_urls = [
-        _url_for_path(base_url, path)
-        for path in _dedupe(all_probe_paths)
-    ]
+    probe_urls = [_url_for_path(base_url, path) for path in _dedupe(all_probe_paths)]
     probe_results = _probe_urls(probe_urls, api_key)
-    request_statuses.extend(
-        int(result.get("status") or 0) for result in probe_results.values()
-    )
+    request_statuses.extend(int(result.get("status") or 0) for result in probe_results.values())
 
     models: list[str] = list(analysis.get("models", [])) if analysis else []
     voices: list[str] = list(analysis.get("voices", [])) if analysis else []
@@ -567,9 +558,8 @@ def _discover_tts_endpoint_once(
             result = probe_results.get(_url_for_path(base_url, path), {})
             status = int(result.get("status") or 0)
             content_type = str(result.get("content_type") or "")
-            route_evidence = (
-                status in {400, 405, 415, 422}
-                or (status == 200 and ("json" in content_type or "audio" in content_type))
+            route_evidence = status in {400, 405, 415, 422} or (
+                status == 200 and ("json" in content_type or "audio" in content_type)
             )
             if not route_evidence:
                 continue
@@ -613,10 +603,7 @@ def _discover_tts_endpoint_once(
                 f"Nothing answered at {normalized_base_url}. Check that the server is running "
                 "and the address is right."
             )
-        elif any(
-            int(result.get("status") or 0) in {401, 403}
-            for result in probe_results.values()
-        ):
+        elif any(int(result.get("status") or 0) in {401, 403} for result in probe_results.values()):
             message = "The server refused the request. It needs a key, or the key is wrong."
         else:
             message = "Could not identify a supported speech-generation route."
@@ -646,7 +633,9 @@ def _discover_tts_endpoint_once(
         score += 10
 
     confidence = "low" if route_assumed else _confidence(score)
-    provider = "gemini" if "generativelanguage.googleapis.com" in normalized_base_url.lower() else "openai"
+    provider = (
+        "gemini" if "generativelanguage.googleapis.com" in normalized_base_url.lower() else "openai"
+    )
     result = {
         "success": True,
         "confidence": confidence,
@@ -735,9 +724,7 @@ def discover_tts_endpoint(base_url: str, api_key: str = "") -> dict[str, Any]:
                 route_evidence,
                 route_warnings,
             )
-            found["evidence"].append(
-                f"Path {ambiguous_path} was taken as the speech route."
-            )
+            found["evidence"].append(f"Path {ambiguous_path} was taken as the speech route.")
             return found
 
         if _result_found_under_prefix(prefix_result, prefix_path):
@@ -755,9 +742,7 @@ def discover_tts_endpoint(base_url: str, api_key: str = "") -> dict[str, Any]:
                 and str(route_result.get("speech_path") or "").rstrip("/") == ambiguous_path
             ):
                 return route_result
-            prefix_result["evidence"].append(
-                f"Path {ambiguous_path} was taken as a path prefix."
-            )
+            prefix_result["evidence"].append(f"Path {ambiguous_path} was taken as a path prefix.")
             return prefix_result
         return try_route()
 

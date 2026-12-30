@@ -6,13 +6,11 @@ from unittest import mock
 from sqlalchemy import select
 
 from pandrator.runtime import DataPaths
-from pandrator.web.artifact_selection import STAGE_OUTPUT_ROLES
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database, upgrade_database
-from pandrator.web.export_inputs import resolve_export_inputs, select_media_export
-from pandrator.web.jobs import JobQueue
-from pandrator.web.media_edit import MediaEditService
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifact_selection import STAGE_OUTPUT_ROLES
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.artifacts.output_media_source import resolve_output_media_source
+from pandrator.web.db.database import Database, upgrade_database
+from pandrator.web.db.models import (
     Artifact,
     GenerationPlan,
     GenerationPlanRevision,
@@ -23,13 +21,19 @@ from pandrator.web.models import (
     SessionSource,
     SourceAsset,
 )
-from pandrator.web.outcome_plans import OutcomePlanService
-from pandrator.web.output_media_source import resolve_output_media_source
-from pandrator.web.sessions import SessionService
-from pandrator.web.workflow_handlers import WorkflowHandlers
-from pandrator.web.workflow_stages import MEDIA_EDIT_STAGES
-from pandrator.web.workflows import WorkflowService
-from pandrator.web.workspace import expected_output_assembly_snapshot, output_assembly_settings_hash
+from pandrator.web.exports.export_inputs import resolve_export_inputs, select_media_export
+from pandrator.web.exports.output_assembly import (
+    expected_output_assembly_snapshot,
+    output_assembly_settings_hash,
+)
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.media_edit.media_edit import MediaEditService
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.settings.outcome_plans import OutcomePlanService
+from pandrator.web.settings.workflow_stages import MEDIA_EDIT_STAGES
+from pandrator.web.workflow.workflow_continuation import _matches_active_media_edit
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
+from pandrator.web.workflow.workflows import WorkflowService
 
 
 class MediaEditWorkflowTests(unittest.TestCase):
@@ -378,7 +382,7 @@ class MediaEditWorkflowTests(unittest.TestCase):
         )
         for resolved in (pinned_preserve, legacy_mixed_without_run):
             inputs = resolve_export_inputs(
-                self.handlers._output_workflow_context(),
+                self.handlers.delivery.context(),
                 resolved.payload,
             )
             selection = select_media_export(inputs)
@@ -493,7 +497,7 @@ class MediaEditWorkflowTests(unittest.TestCase):
                         return_value=True,
                     ),
                     mock.patch(
-                        "pandrator.web.workflow_export.render_video_export",
+                        "pandrator.web.exports.workflow_export.render_video_export",
                         side_effect=render_stub,
                     ) as render,
                 ):
@@ -576,8 +580,7 @@ class MediaEditWorkflowTests(unittest.TestCase):
             self.record.id,
             self.plan["revision"],
             keep_ranges=[
-                dict(item, start_ms=item["start_ms"] + 100)
-                for item in self.plan["keep_ranges"]
+                dict(item, start_ms=item["start_ms"] + 100) for item in self.plan["keep_ranges"]
             ],
             instructions="A newer edit after queueing the audio export.",
         )
@@ -588,7 +591,7 @@ class MediaEditWorkflowTests(unittest.TestCase):
             mock.patch(
                 "pandrator.logic.dubbing.audio_sync.media_has_audio_stream"
             ) as media_has_audio_stream,
-            mock.patch("pandrator.web.workflow_export.render_video_export") as render,
+            mock.patch("pandrator.web.exports.workflow_export.render_video_export") as render,
         ):
             with self.assertRaisesRegex(ValueError, "media-edit revision changed"):
                 self.handlers.export_variant(
@@ -617,8 +620,7 @@ class MediaEditWorkflowTests(unittest.TestCase):
             self.record.id,
             self.plan["revision"],
             keep_ranges=[
-                dict(item, start_ms=item["start_ms"] + 100)
-                for item in self.plan["keep_ranges"]
+                dict(item, start_ms=item["start_ms"] + 100) for item in self.plan["keep_ranges"]
             ],
             instructions="A newer edit.",
         )
@@ -663,10 +665,17 @@ class MediaEditWorkflowTests(unittest.TestCase):
         self._convert_to_voiceover()
         metadata_cases = (
             self._edit_metadata(),
-            {"media_edit_revision_id": self.plan["revision_id"], "revision_id": "document",
-             "content_hash": self.plan["content_hash"]},
-            {"revision_id": "document", "plan_id": self.plan["plan_id"],
-             "revision": str(self.plan["revision"]), "content_hash": self.plan["content_hash"]},
+            {
+                "media_edit_revision_id": self.plan["revision_id"],
+                "revision_id": "document",
+                "content_hash": self.plan["content_hash"],
+            },
+            {
+                "revision_id": "document",
+                "plan_id": self.plan["plan_id"],
+                "revision": str(self.plan["revision"]),
+                "content_hash": self.plan["content_hash"],
+            },
         )
         for metadata in metadata_cases:
             with self.subTest(metadata=metadata):
@@ -680,10 +689,14 @@ class MediaEditWorkflowTests(unittest.TestCase):
                     self.assertIsNone(selected.source.attachment)
                     self.assertIsNone(selected.source.source_asset)
                 contract = self.workflow.resolve_stage(
-                    self.record.id, "export", {"export_mode": "media", "audio_mode": "preserve"},
+                    self.record.id,
+                    "export",
+                    {"export_mode": "media", "audio_mode": "preserve"},
                 ).payload["export_contract"]
                 self.assertEqual(selected.source.artifact.id, contract["source_artifact_id"])
-                self.assertEqual(selected.source.artifact.content_hash, contract["source_content_hash"])
+                self.assertEqual(
+                    selected.source.artifact.content_hash, contract["source_content_hash"]
+                )
                 self.assertEqual(selected.source.resolution, contract["source_resolution"])
 
     def test_output_media_source_without_edit_plan_matches_original_export(self):
@@ -696,7 +709,9 @@ class MediaEditWorkflowTests(unittest.TestCase):
             self.assertIsNone(selected.edit_revision_id)
             self.assertIsNone(selected.edit_content_hash)
         contract = self.workflow.resolve_stage(
-            self.record.id, "export", {"export_mode": "media", "audio_mode": "preserve"},
+            self.record.id,
+            "export",
+            {"export_mode": "media", "audio_mode": "preserve"},
         ).payload["export_contract"]
         self.assertEqual(selected.source.artifact.id, contract["source_artifact_id"])
         self.assertEqual(selected.source.resolution, contract["source_resolution"])
@@ -706,7 +721,9 @@ class MediaEditWorkflowTests(unittest.TestCase):
             unit.delete(unit.get_one(MediaEditPlan, self.plan["plan_id"]))
         with self.assertRaisesRegex(ValueError, "Render and review"):
             self.workflow.resolve_stage(
-                self.record.id, "export", {"export_mode": "media", "audio_mode": "preserve"},
+                self.record.id,
+                "export",
+                {"export_mode": "media", "audio_mode": "preserve"},
             )
 
     def test_output_media_source_requires_current_matching_active_render(self):
@@ -716,19 +733,36 @@ class MediaEditWorkflowTests(unittest.TestCase):
                 resolve_output_media_source(unit, self.record.id)
         edited = self._rendered_media()
         bad_cases = (
-            ({**self._edit_metadata(), "content_hash": "wrong"}, "current", self.plan["revision_id"]),
-            ({**self._edit_metadata(), "media_edit_revision_id": "obsolete"}, "current", self.plan["revision_id"]),
+            (
+                {**self._edit_metadata(), "content_hash": "wrong"},
+                "current",
+                self.plan["revision_id"],
+            ),
+            (
+                {**self._edit_metadata(), "media_edit_revision_id": "obsolete"},
+                "current",
+                self.plan["revision_id"],
+            ),
             (self._edit_metadata(), "stale", self.plan["revision_id"]),
             (self._edit_metadata(), "current", None),
-            ({"plan_id": self.plan["plan_id"], "revision": f"{self.plan['revision']}obsolete",
-              "content_hash": self.plan["content_hash"]}, "current", self.plan["revision_id"]),
+            (
+                {
+                    "plan_id": self.plan["plan_id"],
+                    "revision": f"{self.plan['revision']}obsolete",
+                    "content_hash": self.plan["content_hash"],
+                },
+                "current",
+                self.plan["revision_id"],
+            ),
         )
         for metadata, state, revision_id in bad_cases:
             with self.subTest(metadata=metadata, state=state, revision_id=revision_id):
                 with self.database.session() as unit:
                     row = unit.get_one(Artifact, edited.id)
                     row.metadata_json, row.state = metadata, state
-                    unit.get_one(MediaEditPlan, self.plan["plan_id"]).active_revision_id = revision_id
+                    unit.get_one(
+                        MediaEditPlan, self.plan["plan_id"]
+                    ).active_revision_id = revision_id
                 with self.database.snapshot_session() as unit:
                     with self.assertRaisesRegex(ValueError, "Render and review"):
                         resolve_output_media_source(unit, self.record.id)
@@ -754,8 +788,7 @@ class MediaEditWorkflowTests(unittest.TestCase):
             self.record.id,
             self.plan["revision"],
             keep_ranges=[
-                dict(item, start_ms=item["start_ms"] + 100)
-                for item in self.plan["keep_ranges"]
+                dict(item, start_ms=item["start_ms"] + 100) for item in self.plan["keep_ranges"]
             ],
             instructions="A newer edit.",
         )
@@ -798,7 +831,7 @@ class MediaEditWorkflowTests(unittest.TestCase):
             mock.patch(
                 "pandrator.logic.dubbing.audio_sync.media_has_audio_stream"
             ) as media_has_audio_stream,
-            mock.patch.object(self.handlers, "_resolve_input") as resolve_input,
+            mock.patch.object(self.handlers.files, "resolve_input") as resolve_input,
             mock.patch.object(self.handlers.artifacts, "register") as register,
         ):
             with self.assertRaisesRegex(ValueError, "selected media edit changed"):
@@ -815,8 +848,7 @@ class MediaEditWorkflowTests(unittest.TestCase):
             self.record.id,
             self.plan["revision"],
             keep_ranges=[
-                dict(item, start_ms=item["start_ms"] + 100)
-                for item in self.plan["keep_ranges"]
+                dict(item, start_ms=item["start_ms"] + 100) for item in self.plan["keep_ranges"]
             ],
             instructions="A newer edit.",
         )
@@ -844,7 +876,7 @@ class MediaEditWorkflowTests(unittest.TestCase):
             mock.patch(
                 "pandrator.logic.dubbing.audio_sync.media_has_audio_stream"
             ) as media_has_audio_stream,
-            mock.patch.object(self.handlers, "_resolve_input") as resolve_input,
+            mock.patch.object(self.handlers.files, "resolve_input") as resolve_input,
             mock.patch.object(self.handlers.artifacts, "register") as register,
         ):
             with self.assertRaisesRegex(ValueError, "media-edit revision changed"):
@@ -876,9 +908,7 @@ class MediaEditWorkflowTests(unittest.TestCase):
         with self.database.session() as session:
             self.assertEqual("current", session.get(Artifact, edited_media.id).state)
         selection = select_media_export(
-            resolve_export_inputs(
-                self.handlers._output_workflow_context(), queued.payload
-            )
+            resolve_export_inputs(self.handlers.delivery.context(), queued.payload)
         )
         self.assertEqual(edited_media.id, selection.upload_media.id)
 
@@ -987,9 +1017,7 @@ class MediaEditWorkflowTests(unittest.TestCase):
                 self.assertEqual(render.content_hash, contract["source_content_hash"])
                 self.assertEqual("derived_media_edit", contract["source_resolution"])
                 selection = select_media_export(
-                    resolve_export_inputs(
-                        self.handlers._output_workflow_context(), resolved.payload
-                    )
+                    resolve_export_inputs(self.handlers.delivery.context(), resolved.payload)
                 )
                 self.assertEqual(render.id, selection.upload_media.id)
                 self.assertIsNone(selection.upload_audio)
@@ -1115,9 +1143,9 @@ class MediaEditWorkflowTests(unittest.TestCase):
             self.record.id, "export", {**settings, "generation_run_id": run_id}
         ).payload["export_contract"]
         self.assertEqual(self.original.id, older_run["source_artifact_id"])
-        current_plan = self.workflow.resolve_stage(
-            self.record.id, "export", settings
-        ).payload["export_contract"]
+        current_plan = self.workflow.resolve_stage(self.record.id, "export", settings).payload[
+            "export_contract"
+        ]
         self.assertEqual(render.id, current_plan["source_artifact_id"])
 
     def test_voiceover_without_an_edit_plan_keeps_the_source_for_an_uncut_subtitle(
@@ -1276,7 +1304,8 @@ class MediaEditWorkflowTests(unittest.TestCase):
 
                 self.assertEqual(
                     expected,
-                    self.handlers._matches_active_media_edit_revision(
+                    _matches_active_media_edit(
+                        self.database,
                         self.record.id,
                         artifact,
                     ),

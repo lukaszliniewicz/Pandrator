@@ -21,9 +21,7 @@ _FFMPEG_PROGRAMS = frozenset({"ffmpeg", "ffprobe"})
 _SPEECH_SERVICE = re.compile(r"Speech generation failed \((?P<service>[^,/)]+)")
 # A service that answered with an error may quote somebody else's failed connection.
 _SPEECH_ANSWERED = re.compile(r"Speech generation failed \([^)]*\bHTTP \d{3}\b")
-_CONNECTION_POOL = re.compile(
-    r"HTTPS?ConnectionPool\(host='(?P<host>[^']+)', port=(?P<port>\d+)\)"
-)
+_CONNECTION_POOL = re.compile(r"HTTPS?ConnectionPool\(host='(?P<host>[^']+)', port=(?P<port>\d+)\)")
 _NO_ANSWER = re.compile(
     r"Failed to establish a new connection|Connection refused|actively refused"
     r"|NameResolutionError|Failed to resolve|getaddrinfo failed"
@@ -146,10 +144,7 @@ def explain_job_failure(error: BaseException) -> JobFailure | None:
             item.errno == errno.ENOSPC or getattr(item, "winerror", None) == 112
         ):
             return _DISK_FULL
-        if (
-            isinstance(item, FileNotFoundError)
-            and _program(item.filename) in _FFMPEG_PROGRAMS
-        ):
+        if isinstance(item, FileNotFoundError) and _program(item.filename) in _FFMPEG_PROGRAMS:
             return _FFMPEG_MISSING
         if isinstance(item, zipfile.BadZipFile):
             return _BROKEN_ARCHIVE

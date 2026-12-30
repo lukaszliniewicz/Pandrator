@@ -15,6 +15,12 @@ location / {
     proxy_http_version 1.1;
     proxy_set_header Connection "";
     proxy_buffering off;
+    # Not text/event-stream: live updates must not wait to be compressed.
+    gzip on;
+    gzip_proxied any;
+    gzip_vary on;
+    gzip_min_length 1400;
+    gzip_types application/json text/css text/javascript image/svg+xml;
     proxy_cache off;
     proxy_read_timeout 3600s;
     # Set an explicit upload budget appropriate for your recordings.

@@ -5,12 +5,36 @@ import unittest
 from sqlalchemy import select
 
 from pandrator.runtime import DataPaths
+from pandrator.web.accounts.auth import AuthService, BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import AuthService, BootstrapTokenStore
-from pandrator.web.database import Database
-from pandrator.web.models import Artifact, ArtifactEdge, Job, SessionStageSelection
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import Artifact, ArtifactEdge, Job, SessionStageSelection
 from pandrator.web.openapi import build_openapi_document
 from tests.web_test_support import prepare_web_test_data_root
+
+
+def _edges(session):
+    parents: dict[str, set[str]] = {}
+    children: dict[str, set[str]] = {}
+    for parent_id, child_id in session.execute(
+        select(ArtifactEdge.parent_artifact_id, ArtifactEdge.child_artifact_id)
+    ):
+        parents.setdefault(child_id, set()).add(parent_id)
+        children.setdefault(parent_id, set()).add(child_id)
+    return parents, children
+
+
+def _closure(seed: str, graph: dict[str, set[str]]) -> set[str]:
+    found: set[str] = set()
+    pending = [seed]
+    while pending:
+        current = pending.pop()
+        for related in graph.get(current, set()):
+            if related in found:
+                continue
+            found.add(related)
+            pending.append(related)
+    return found
 
 
 class WebArtifactSelectionTests(unittest.TestCase):
@@ -19,9 +43,13 @@ class WebArtifactSelectionTests(unittest.TestCase):
         prepare_web_test_data_root(self.temporary.name)
         bootstrap = BootstrapTokenStore()
         token = bootstrap.issue()
-        self.app = create_app(data_root=self.temporary.name, testing=True, bootstrap_tokens=bootstrap)
+        self.app = create_app(
+            data_root=self.temporary.name, testing=True, bootstrap_tokens=bootstrap
+        )
         self.client = self.app.test_client()
-        csrf = self.client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()["csrf_token"]
+        csrf = self.client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
+            "csrf_token"
+        ]
         self.headers = {"X-CSRF-Token": csrf}
         response = self.client.post(
             "/api/v1/sessions",
@@ -54,14 +82,20 @@ class WebArtifactSelectionTests(unittest.TestCase):
     def test_rerun_preserves_history_and_can_restore_the_old_lineage(self):
         source = self.artifact("source.mp4", "upload", "media")
         transcript_one = self.artifact("transcript-v1.srt", "transcription", "one", [source.id])
-        correction_one = self.artifact("correction-v1.srt", "correction", "one!", [transcript_one.id])
-        translation_one = self.artifact("translation-v1.srt", "translation", "uno", [correction_one.id])
+        correction_one = self.artifact(
+            "correction-v1.srt", "correction", "one!", [transcript_one.id]
+        )
+        translation_one = self.artifact(
+            "translation-v1.srt", "translation", "uno", [correction_one.id]
+        )
 
         impact = self.client.get(
             f"/api/v1/sessions/{self.session_id}/stages/transcribe/impact"
         ).get_json()
         self.assertEqual(transcript_one.id, impact["selected_artifact"]["id"])
-        self.assertEqual(["correct", "translate"], [item["stage_key"] for item in impact["dependent_selections"]])
+        self.assertEqual(
+            ["correct", "translate"], [item["stage_key"] for item in impact["dependent_selections"]]
+        )
         self.assertGreaterEqual(impact["descendant_total"], 2)
 
         transcript_two = self.artifact("transcript-v2.srt", "transcription", "two", [source.id])
@@ -102,7 +136,8 @@ class WebArtifactSelectionTests(unittest.TestCase):
 
     def _other_session(self, name):
         return self.client.post(
-            "/api/v1/sessions", json={"name": name, "workflow_kind": "voiceover"},
+            "/api/v1/sessions",
+            json={"name": name, "workflow_kind": "voiceover"},
             headers=self.headers,
         ).get_json()["id"]
 
@@ -116,17 +151,15 @@ class WebArtifactSelectionTests(unittest.TestCase):
     @staticmethod
     def _full_graph_walk(session, start, *, upward):
         """The walk over every edge in the database that the selection save used to make."""
-        from pandrator.web import artifact_selection
-
-        parents, children = artifact_selection._edges(session)
+        parents, children = _edges(session)
         graph = parents if upward else children
-        return graph, artifact_selection._closure(start, graph)
+        return graph, _closure(start, graph)
 
     def _choose(self, stage_key, artifact_id, *, full_graph=False, commit=False):
         from contextlib import nullcontext
         from unittest import mock
 
-        from pandrator.web import artifact_selection
+        from pandrator.web.artifacts import artifact_selection
 
         database = self.app.extensions["pandrator"]["database"]
         walk = (
@@ -136,7 +169,10 @@ class WebArtifactSelectionTests(unittest.TestCase):
         )
         with walk, database.session() as session:
             result = artifact_selection.choose_artifact(
-                session, self.session_id, stage_key, artifact_id,
+                session,
+                self.session_id,
+                stage_key,
+                artifact_id,
             )
             if not commit:
                 session.rollback()
@@ -145,13 +181,14 @@ class WebArtifactSelectionTests(unittest.TestCase):
     def test_selection_walk_reads_only_the_chosen_lineage_and_artifact_roles(self):
         from sqlalchemy import event
 
-
         other = self._other_session("Other lineage")
         other_source = self._artifact_in(other, "other.mp4", "upload", "media")
         other_ids = {other_source.id}
         parent = other_source
         for index, role in enumerate(("transcription", "correction", "translation")):
-            parent = self._artifact_in(other, f"other-{index}.srt", role, f"other {index}", [parent.id])
+            parent = self._artifact_in(
+                other, f"other-{index}.srt", role, f"other {index}", [parent.id]
+            )
             other_ids.add(parent.id)
         source = self.artifact("source.mp4", "upload", "media")
         transcript = self.artifact("transcript.srt", "transcription", "one", [source.id])
@@ -196,15 +233,23 @@ class WebArtifactSelectionTests(unittest.TestCase):
     def _foreign_hops_case(self, hops):
         """A(S) -> foreign hops -> C(S): a lineage that leaves the session and comes back."""
         source = self.artifact(f"hops-{hops}-source.mp4", "upload", "media")
-        transcript = self.artifact(f"hops-{hops}-transcript.srt", "transcription", "one", [source.id])
+        transcript = self.artifact(
+            f"hops-{hops}-transcript.srt", "transcription", "one", [source.id]
+        )
         parent = transcript
         for hop in range(hops):
             other = self._other_session(f"Foreign hop {hops}-{hop}")
             parent = self._artifact_in(
-                other, f"hops-{hops}-foreign-{hop}.srt", "correction", "foreign", [parent.id],
+                other,
+                f"hops-{hops}-foreign-{hop}.srt",
+                "correction",
+                "foreign",
+                [parent.id],
             )
         correction = self.artifact(f"hops-{hops}-correction.srt", "correction", "one!", [parent.id])
-        translation = self.artifact(f"hops-{hops}-translation.srt", "translation", "uno", [correction.id])
+        translation = self.artifact(
+            f"hops-{hops}-translation.srt", "translation", "uno", [correction.id]
+        )
         return transcript, correction, translation
 
     def test_selection_walk_restores_through_foreign_session_hops(self):
@@ -217,7 +262,11 @@ class WebArtifactSelectionTests(unittest.TestCase):
                 # The foreign artifacts restore nothing, but the walk goes on
                 # past them to the session's own transcript.
                 self.assertEqual(
-                    {"translate": translation.id, "correct": correction.id, "transcribe": transcript.id},
+                    {
+                        "translate": translation.id,
+                        "correct": correction.id,
+                        "transcribe": transcript.id,
+                    },
                     result["restored"],
                 )
 
@@ -232,19 +281,24 @@ class WebArtifactSelectionTests(unittest.TestCase):
         self.assertNotIn("translate", result["cleared"])
 
     def test_selection_walk_passes_through_a_session_less_ancestor(self):
-        from pandrator.web import artifact_selection
+        from pandrator.web.artifacts import artifact_selection
 
         source = self.artifact("through-source.mp4", "upload", "media")
         transcript = self.artifact("through-transcript.srt", "transcription", "one", [source.id])
         shared = self.artifact("through-shared.srt", "subtitle_import", "one", [transcript.id])
         correction = self.artifact("through-correction.srt", "correction", "one!", [shared.id])
-        translation = self.artifact("through-translation.srt", "translation", "uno", [correction.id])
+        translation = self.artifact(
+            "through-translation.srt", "translation", "uno", [correction.id]
+        )
         database = self.app.extensions["pandrator"]["database"]
         with database.session() as session:
             session.get(Artifact, shared.id).session_id = None
         with database.session() as session:
             result = artifact_selection.choose_artifact(
-                session, self.session_id, "translate", translation.id,
+                session,
+                self.session_id,
+                "translate",
+                translation.id,
             )
             session.rollback()
         # The walk continues past the session-less artifact, as the unscoped walk did.
@@ -270,10 +324,14 @@ class WebArtifactSelectionTests(unittest.TestCase):
         self.assertEqual(422, wrong_role.status_code, wrong_role.get_json())
         self.assertEqual("validation_error", wrong_role.get_json()["error"]["code"])
         with self.app.extensions["pandrator"]["database"].session() as session:
-            self.assertIsNone(session.scalar(select(SessionStageSelection).where(
-                SessionStageSelection.session_id == self.session_id,
-                SessionStageSelection.stage_key == "translate",
-            )))
+            self.assertIsNone(
+                session.scalar(
+                    select(SessionStageSelection).where(
+                        SessionStageSelection.session_id == self.session_id,
+                        SessionStageSelection.stage_key == "translate",
+                    )
+                )
+            )
 
     def test_clear_selection_keeps_history_but_unlocks_a_fresh_path(self):
         source = self.artifact("clear-source.mp4", "upload", "media")
@@ -403,12 +461,8 @@ class WebArtifactSelectionTests(unittest.TestCase):
             headers=self.headers,
         )
         self.assertEqual(201, attached.status_code, attached.get_json())
-        workflow = self.client.get(
-            f"/api/v1/sessions/{self.session_id}/workflow"
-        ).get_json()
-        transcribe = next(
-            stage for stage in workflow["stages"] if stage["key"] == "transcribe"
-        )
+        workflow = self.client.get(f"/api/v1/sessions/{self.session_id}/workflow").get_json()
+        transcribe = next(stage for stage in workflow["stages"] if stage["key"] == "transcribe")
         self.assertEqual(transcript_one.id, transcribe["selected_artifact_id"])
 
     def test_stage_history_is_paginated_without_losing_version_numbers(self):
@@ -427,12 +481,8 @@ class WebArtifactSelectionTests(unittest.TestCase):
             for index in range(65)
         ]
 
-        workflow = self.client.get(
-            f"/api/v1/sessions/{self.session_id}/workflow"
-        ).get_json()
-        transcribe = next(
-            item for item in workflow["stages"] if item["key"] == "transcribe"
-        )
+        workflow = self.client.get(f"/api/v1/sessions/{self.session_id}/workflow").get_json()
+        transcribe = next(item for item in workflow["stages"] if item["key"] == "transcribe")
         self.assertEqual(65, transcribe["artifact_history_total"])
         self.assertEqual(10, len(transcribe["artifacts"]))
         self.assertTrue(transcribe["artifact_history_has_more"])
@@ -473,7 +523,9 @@ class WebArtifactSelectionTests(unittest.TestCase):
             metadata={"original_filename": "library-source.srt"},
         )
         library = self.app.extensions["pandrator"]["source_library"]
-        asset = library.ensure_for_artifact(source.id, display_name="library-source.srt", kind="srt")
+        asset = library.ensure_for_artifact(
+            source.id, display_name="library-source.srt", kind="srt"
+        )
         attached = self.client.post(
             f"/api/v1/sessions/{self.session_id}/sources",
             json={"source_asset_id": asset.id, "role": "primary"},
@@ -487,11 +539,17 @@ class WebArtifactSelectionTests(unittest.TestCase):
     def test_switching_sources_clears_and_restores_their_compatible_path(self):
         first = self.artifact("first-source.mp4", "upload", "first")
         first_transcript = self.artifact("first-source.srt", "transcription", "one", [first.id])
-        first_translation = self.artifact("first-translation.srt", "translation", "uno", [first_transcript.id])
+        first_translation = self.artifact(
+            "first-translation.srt", "translation", "uno", [first_transcript.id]
+        )
         second = self.artifact("second-source.mp4", "upload", "second")
         library = self.app.extensions["pandrator"]["source_library"]
-        first_asset = library.ensure_for_artifact(first.id, display_name="first-source.mp4", kind="mp4")
-        second_asset = library.ensure_for_artifact(second.id, display_name="second-source.mp4", kind="mp4")
+        first_asset = library.ensure_for_artifact(
+            first.id, display_name="first-source.mp4", kind="mp4"
+        )
+        second_asset = library.ensure_for_artifact(
+            second.id, display_name="second-source.mp4", kind="mp4"
+        )
 
         library.attach(self.session_id, first_asset.id)
         workflow = self.client.get(f"/api/v1/sessions/{self.session_id}/workflow").get_json()

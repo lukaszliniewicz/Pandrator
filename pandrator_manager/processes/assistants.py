@@ -11,9 +11,7 @@ from .identity import normalized_executable
 
 
 def _serves_an_assistant(arguments: list[str]) -> bool:
-    return "mcp-stdio" in arguments or (
-        "pandrator_mcp" in arguments and "stdio" in arguments
-    )
+    return "mcp-stdio" in arguments or ("pandrator_mcp" in arguments and "stdio" in arguments)
 
 
 def assistant_connections(root: Path) -> list[psutil.Process]:

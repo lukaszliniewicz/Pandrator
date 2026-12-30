@@ -231,9 +231,7 @@ class ComponentStagingTasks(ComponentSourceTasks):
         offline = bool(task.inputs.get("offline")) or (
             isinstance(options, dict) and bool(options.get("offline"))
         )
-        declared_size = int(
-            raw_asset.get("size_bytes") or specification.size_bytes or 0
-        )
+        declared_size = int(raw_asset.get("size_bytes") or specification.size_bytes or 0)
 
         def download_progress(
             written: int,
@@ -392,13 +390,15 @@ class ComponentStagingTasks(ComponentSourceTasks):
                 # Its pinned legacy GGUF remains compatible with the native
                 # loader; preserve saved selections without replacing weights.
                 legacy = packages_by_id["kitten_tts2_q8_0"]
-                entries.append({
-                    "id": legacy.id,
-                    "display_name": legacy.label or legacy.id,
-                    "format": "gguf",
-                    "precision": legacy.precision,
-                    "default": False,
-                })
+                entries.append(
+                    {
+                        "id": legacy.id,
+                        "display_name": legacy.label or legacy.id,
+                        "format": "gguf",
+                        "precision": legacy.precision,
+                        "default": False,
+                    }
+                )
             changed = False
             for entry in entries:
                 if not isinstance(entry, dict) or entry.get("id") not in remaining:
@@ -419,13 +419,18 @@ class ComponentStagingTasks(ComponentSourceTasks):
                 )
                 # model_manager_v2 reads file layout from the package, not
                 # from its nested download connection settings.
-                entry.update({
-                    "files": list(package.download_files or tuple(
-                        f"{package.target_directory}/{path}" for path in package.files
-                    )),
-                    "strip_prefix": package.strip_prefix if package.download_files else package.target_directory,
-                    "target_directory": package.target_directory,
-                })
+                entry.update(
+                    {
+                        "files": list(
+                            package.download_files
+                            or tuple(f"{package.target_directory}/{path}" for path in package.files)
+                        ),
+                        "strip_prefix": package.strip_prefix
+                        if package.download_files
+                        else package.target_directory,
+                        "target_directory": package.target_directory,
+                    }
+                )
                 remaining.remove(package.id)
                 changed = True
             if changed:
@@ -498,16 +503,12 @@ class ComponentStagingTasks(ComponentSourceTasks):
         try:
             command = python_command(layout)
             cache_setting = execution.context.environment.get("HF_HUB_CACHE")
-            cache = Path(cache_setting) if cache_setting else (
-                layout.cache / "huggingface" / "hub"
-            )
+            cache = Path(cache_setting) if cache_setting else (layout.cache / "huggingface" / "hub")
             cache.mkdir(parents=True, exist_ok=True)
             baseline = _folder_bytes(cache)
             environment = {
                 **application_pixi_environment(layout),
-                "SSL_CERT_FILE": str(
-                    select_ca_bundle(execution.context.environment).path
-                ),
+                "SSL_CERT_FILE": str(select_ca_bundle(execution.context.environment).path),
                 "HF_HUB_DISABLE_TELEMETRY": "1",
             }
             lines = [
@@ -516,9 +517,7 @@ class ComponentStagingTasks(ComponentSourceTasks):
                 "for repo_id, filename, revision in (",
             ]
             for repository, filename, revision, _size in SENTENCE_MODEL_FILES:
-                lines.append(
-                    f"    ({repository!r}, {filename!r}, {revision!r}),"
-                )
+                lines.append(f"    ({repository!r}, {filename!r}, {revision!r}),")
             lines.extend(
                 [
                     "):",
@@ -606,9 +605,7 @@ class ComponentStagingTasks(ComponentSourceTasks):
             total = tracker.total if tracker is not None else 0
             if total != shown:
                 shown = total
-                message = (
-                    "Downloading Pandrator's Python packages, which happens once"
-                )
+                message = "Downloading Pandrator's Python packages, which happens once"
                 if total > 0:
                     message += f" ({total / 1e6:,.0f} MB written so far)"
                 execution.report_progress(reached, message)
@@ -689,9 +686,7 @@ class ComponentStagingTasks(ComponentSourceTasks):
                 loaded = json.loads(receipt_path.read_text(encoding="utf-8"))
             except (OSError, ValueError, TypeError):
                 loaded = None
-            if isinstance(loaded, dict) and isinstance(
-                loaded.get("effective_backend"), str
-            ):
+            if isinstance(loaded, dict) and isinstance(loaded.get("effective_backend"), str):
                 receipt = loaded
         if receipt is not None and self._markers_present(target, markers):
             effective = str(receipt.get("effective_backend") or effective)
@@ -699,21 +694,25 @@ class ComponentStagingTasks(ComponentSourceTasks):
                 f"audio-cpp-{task.inputs.get('version') or AUDIO_CPP_VERSION}-"
                 f"{effective}-{execution.operation.id}"
             )
-            if all(
-                package.marker_path(target / "models").is_file()
-                and all(
-                    path.is_file() and _sha256_file(path) == expected_sha256
-                    for path, expected_sha256 in zip(
-                        package.required_paths(target / "models"),
-                        package.sha256,
-                        strict=True,
+            if (
+                all(
+                    package.marker_path(target / "models").is_file()
+                    and all(
+                        path.is_file() and _sha256_file(path) == expected_sha256
+                        for path, expected_sha256 in zip(
+                            package.required_paths(target / "models"),
+                            package.sha256,
+                            strict=True,
+                        )
                     )
+                    for package in installed
                 )
-                for package in installed
-            ) and espeak_ready(target, execution.context.system) and (
-                not task.inputs.get("kokoro_japanese")
-                or kokoro_japanese_ready(
-                    target, packages, execution.context.system, execution.check_cancelled
+                and espeak_ready(target, execution.context.system)
+                and (
+                    not task.inputs.get("kokoro_japanese")
+                    or kokoro_japanese_ready(
+                        target, packages, execution.context.system, execution.check_cancelled
+                    )
                 )
             ):
                 return {
@@ -750,7 +749,10 @@ class ComponentStagingTasks(ComponentSourceTasks):
             for model in definition.models
         }
         for component in components:
-            labels[component.id] = (component.label or component.id, component_download_bytes(component.id))
+            labels[component.id] = (
+                component.label or component.id,
+                component_download_bytes(component.id),
+            )
         changes = task.inputs.get("model_changes")
         fetched = (
             {
@@ -772,22 +774,16 @@ class ComponentStagingTasks(ComponentSourceTasks):
         system = execution.context.system
         espeak_bytes = espeak_download_bytes(system)
         japanese_bytes = (
-            kokoro_japanese_download_bytes(system)
-            if task.inputs.get("kokoro_japanese")
-            else 0
+            kokoro_japanese_download_bytes(system) if task.inputs.get("kokoro_japanese") else 0
         )
-        total_bytes = (
-            sum(archive_sizes) + sum(expected.values()) + espeak_bytes + japanese_bytes
-        )
+        total_bytes = sum(archive_sizes) + sum(expected.values()) + espeak_bytes + japanese_bytes
         done_bytes = 0
 
         selected_assets: list[str] = []
         tools_archive: str | None = None
         for number, (raw_asset, filename, specification) in enumerate(specifications, 1):
             execution.check_cancelled()
-            cache_path = (
-                execution.context.layout.cache / "artifacts" / "audio_cpp" / filename
-            )
+            cache_path = execution.context.layout.cache / "artifacts" / "audio_cpp" / filename
             size = archive_sizes[number - 1]
 
             def archive_progress(
@@ -888,7 +884,7 @@ class ComponentStagingTasks(ComponentSourceTasks):
         reused_models: dict[str, str] = {}
         model_installer_environment = {
             **application_pixi_environment(execution.context.layout),
-            "SSL_CERT_FILE": str(select_ca_bundle(execution.context.environment).path)
+            "SSL_CERT_FILE": str(select_ca_bundle(execution.context.environment).path),
         }
         python_ready = False
         for index, package in enumerate(installed, 1):
@@ -903,8 +899,11 @@ class ComponentStagingTasks(ComponentSourceTasks):
                 (kept_slot(execution.context.layout, package.id), True),
             ):
                 reuse_mode = reuse_verified_package(
-                    source_slot, models_root, package,
-                    _sha256_file, execution.check_cancelled,
+                    source_slot,
+                    models_root,
+                    package,
+                    _sha256_file,
+                    execution.check_cancelled,
                     disposable=disposable,
                 )
                 if reuse_mode is not None:
@@ -912,7 +911,8 @@ class ComponentStagingTasks(ComponentSourceTasks):
             if reuse_mode is not None:
                 reused_models[package.id] = reuse_mode
                 self._merge_model_package_provenance(
-                    package.marker_path(models_root), package,
+                    package.marker_path(models_root),
+                    package,
                 )
                 done_bytes += expected[package.id]
                 continue
@@ -980,9 +980,7 @@ class ComponentStagingTasks(ComponentSourceTasks):
                 raise RuntimeError(
                     f"audio.cpp model manager did not install every required file "
                     f"for {package.id}: "
-                    + ", ".join(
-                        str(path.relative_to(models_root)) for path in missing_outputs
-                    )
+                    + ", ".join(str(path.relative_to(models_root)) for path in missing_outputs)
                 )
             done_bytes += expected[package.id]
             execution.report_progress(done_bytes / total_bytes, f"Checking {step}")
@@ -1098,14 +1096,8 @@ class ComponentStagingTasks(ComponentSourceTasks):
                 "server_settings": own_settings,
                 "models": [package.id for package in packages],
                 "components": [package.id for package in components],
-                "model_revisions": {
-                    package.id: package.revision
-                    for package in installed
-                },
-                "model_repositories": {
-                    package.id: package.repository
-                    for package in installed
-                },
+                "model_revisions": {package.id: package.revision for package in installed},
+                "model_repositories": {package.id: package.repository for package in installed},
                 # Retain the historical summary field for older readers;
                 # model_revisions is authoritative when packages have mixed pins.
                 "model_revision": AUDIO_CPP_MODEL_REVISION,

@@ -8,7 +8,6 @@ from typing import Annotated, Any, Literal, get_args
 
 from ..context import McpRuntime
 from ..native_enums import native_nullable_enum
-from ..native_text import NativeNullableString
 from ..results import ToolOutcome
 from ..schemas.pronunciations import (
     CreatePronunciationInput,
@@ -125,9 +124,7 @@ def register_pronunciation_tools(
             field_args = get_args(field_annotation)
             if type(None) in field_args:
                 non_nullable = tuple(item for item in field_args if item is not type(None))
-                if len(non_nullable) == 1 and non_nullable[0] is str:
-                    field_annotation = NativeNullableString
-                elif len(non_nullable) == 1:
+                if len(non_nullable) == 1 and non_nullable[0] is not str:
                     field_annotation = native_nullable_enum(field_annotation)
             annotation = (
                 field_annotation

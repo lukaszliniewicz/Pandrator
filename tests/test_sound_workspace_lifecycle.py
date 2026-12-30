@@ -18,21 +18,21 @@ from sqlalchemy import select
 
 from pandrator.logic import audio_cpp_sfx
 from pandrator.runtime import DataPaths
-from pandrator.web import audio_imports
-from pandrator.web import jobs as jobs_module
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.accounts.models import User, Workspace, WorkspaceMembership
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database, sqlite_url
-from pandrator.web.job_execution import current_job_lease
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import Artifact, Job, SoundItem, SoundVariant, utcnow
-from pandrator.web.sound_imports import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database, sqlite_url
+from pandrator.web.db.job_execution import current_job_lease
+from pandrator.web.db.models import Artifact, Job, SoundItem, SoundVariant, utcnow
+from pandrator.web.jobs import jobs as jobs_module
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.sounds.sound_imports import (
     cleanup_prepared_import,
     import_in_session,
     prepare_import,
 )
-from pandrator.web.sound_service import SoundService
+from pandrator.web.sounds.sound_service import SoundService
+from pandrator.web.voices import audio_imports
 from tests.legacy_schema_support import prepare_read_only_pinned_schema
 from tests.web_test_support import import_sound, prepare_web_test_data_root
 
@@ -40,7 +40,9 @@ from tests.web_test_support import import_sound, prepare_web_test_data_root
 def _use_pre_library_schema(database: Database) -> None:
     """Exercise stored-corruption defenses before the library constraints."""
     config = Config()
-    config.set_main_option("script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations"))
+    config.set_main_option(
+        "script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations")
+    )
     config.set_main_option("sqlalchemy.url", sqlite_url(database.path))
     command.downgrade(config, "0077_media_scope_consistency")
     prepare_read_only_pinned_schema(
@@ -689,7 +691,9 @@ def test_ready_replay_rejects_artifact_from_another_workspace(domain, monkeypatc
 
     # Keep current-schema generation coverage, then exercise the legacy replay fence.
     config = Config()
-    config.set_main_option("script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations"))
+    config.set_main_option(
+        "script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations")
+    )
     config.set_main_option("sqlalchemy.url", sqlite_url(domain.database.path))
     command.downgrade(config, "0076_project_graph_consistency")
     prepare_read_only_pinned_schema(

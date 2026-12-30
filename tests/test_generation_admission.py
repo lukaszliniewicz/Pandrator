@@ -10,18 +10,12 @@ from unittest.mock import patch
 
 from sqlalchemy import func, select
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.database import Database
-from pandrator.web.generation_admission import (
-    GenerationAdmissionStaleInputs,
-    run_generation_admission,
-)
-from pandrator.web.job_execution import current_job_lease
-from pandrator.web.job_identity import job_creation_ownership
-from pandrator.web.jobs import JobQueue, Worker
-from pandrator.web.models import (
+from pandrator.web.db.database import Database
+from pandrator.web.db.job_execution import current_job_lease
+from pandrator.web.db.models import (
     GenerationPlan,
     GenerationRun,
     Job,
@@ -29,7 +23,13 @@ from pandrator.web.models import (
     WorkspaceSetting,
     utcnow,
 )
-from pandrator.web.workspace import GenerationService
+from pandrator.web.generation.generation_admission import (
+    GenerationAdmissionStaleInputs,
+    run_generation_admission,
+)
+from pandrator.web.generation.generation_service import GenerationService
+from pandrator.web.jobs.jobs import JobQueue, Worker
+from pandrator.web.ownership.job_identity import job_creation_ownership
 
 
 class GenerationAdmissionTests(unittest.TestCase):
@@ -69,7 +69,9 @@ class GenerationAdmissionTests(unittest.TestCase):
 
     def count(self, kind: str) -> int:
         with self.database.session() as session:
-            return int(session.scalar(select(func.count()).select_from(Job).where(Job.kind == kind)) or 0)
+            return int(
+                session.scalar(select(func.count()).select_from(Job).where(Job.kind == kind)) or 0
+            )
 
     def historical_source(self):
         old_segment = self.services["generation"].list_segments(self.session_id)["items"][0]
@@ -102,11 +104,16 @@ class GenerationAdmissionTests(unittest.TestCase):
     def run_claimed(self, job, *, cancel_event=None, progress_hook=None):
         assert job.lease_owner is not None
         token = current_job_lease.set(
-            {"job_id": job.id, "owner_id": job.lease_owner, "lease_generation": job.lease_generation}
+            {
+                "job_id": job.id,
+                "owner_id": job.lease_owner,
+                "lease_generation": job.lease_generation,
+            }
         )
         try:
             return self.services["workflow_handlers"].run_generation_admission(
-                job.payload_json, progress_hook or (lambda _value, _detail: None),
+                job.payload_json,
+                progress_hook or (lambda _value, _detail: None),
                 cancel_event or threading.Event(),
             )
         finally:
@@ -154,7 +161,9 @@ class GenerationAdmissionTests(unittest.TestCase):
                     session.get(GenerationRun, run["id"]).status = "cancelled"
 
     def test_http_admits_without_preparing_and_replays_one_job(self):
-        with patch.object(GenerationService, "prepare_start", side_effect=AssertionError("HTTP prepared")):
+        with patch.object(
+            GenerationService, "prepare_start", side_effect=AssertionError("HTTP prepared")
+        ):
             first = self.admit()
             replay = self.admit()
         self.assertEqual(first.status_code, 202, first.get_json())
@@ -174,7 +183,9 @@ class GenerationAdmissionTests(unittest.TestCase):
         marker = self.run_claimed(first_claim)
         self.assertEqual(marker["stage"], "generating")
         self.assertEqual(self.count("generation.run"), 1)
-        exact = self.client.get(f"/api/v1/generation-runs/{marker['generation_run_id']}?view=compact")
+        exact = self.client.get(
+            f"/api/v1/generation-runs/{marker['generation_run_id']}?view=compact"
+        )
         self.assertEqual(exact.status_code, 200, exact.get_json())
         self.assertEqual(exact.get_json()["id"], marker["generation_run_id"])
         self.assertNotIn("settings_snapshot", exact.get_json())
@@ -188,16 +199,18 @@ class GenerationAdmissionTests(unittest.TestCase):
         self.assertEqual(full.status_code, 200, full.get_json())
         self.assertNotIn("DO_NOT_EXPOSE_ADMISSION_TEST", full.data.decode())
         self.assertEqual(
-            self.client.get(f"/api/v1/generation-runs/{marker['generation_run_id']}?view=unknown").status_code,
+            self.client.get(
+                f"/api/v1/generation-runs/{marker['generation_run_id']}?view=unknown"
+            ).status_code,
             422,
         )
-        self.assertEqual(
-            self.client.get("/api/v1/generation-runs/missing").status_code, 404
-        )
+        self.assertEqual(self.client.get("/api/v1/generation-runs/missing").status_code, 404)
         with self.database.session() as session:
             job = session.get(Job, admission_id)
             self.assertEqual(job.result_json, marker)
-            self.assertEqual(session.get(GenerationRun, marker["generation_run_id"]).job_id, marker["job_id"])
+            self.assertEqual(
+                session.get(GenerationRun, marker["generation_run_id"]).job_id, marker["job_id"]
+            )
             job.lease_expires_at = utcnow() - timedelta(seconds=1)
         reopened = Database(self.database.path)
         self.addCleanup(reopened.dispose)
@@ -208,13 +221,23 @@ class GenerationAdmissionTests(unittest.TestCase):
         self.assertEqual(second_claim.id, admission_id)
         assert second_claim.lease_owner is not None
         token = current_job_lease.set(
-            {"job_id": admission_id, "owner_id": second_claim.lease_owner, "lease_generation": second_claim.lease_generation}
+            {
+                "job_id": admission_id,
+                "owner_id": second_claim.lease_owner,
+                "lease_generation": second_claim.lease_generation,
+            }
         )
         try:
-            with patch.object(GenerationService, "prepare_start", side_effect=AssertionError("prepared twice")):
+            with patch.object(
+                GenerationService, "prepare_start", side_effect=AssertionError("prepared twice")
+            ):
                 replay = run_generation_admission(
-                    reopened, retry_queue, self.services["artifacts"],
-                    second_claim.payload_json, lambda _value, _detail: None, threading.Event(),
+                    reopened,
+                    retry_queue,
+                    self.services["artifacts"],
+                    second_claim.payload_json,
+                    lambda _value, _detail: None,
+                    threading.Event(),
                 )
         finally:
             current_job_lease.reset(token)
@@ -256,9 +279,7 @@ class GenerationAdmissionTests(unittest.TestCase):
             generation, "_run_payload", wraps=generation._run_payload
         ) as full_projection:
             with self.database.immediate_session() as session:
-                result = generation.start_in_session(
-                    session, self.session_id, prepared=prepared
-                )
+                result = generation.start_in_session(session, self.session_id, prepared=prepared)
         full_projection.assert_called_once()
         self.assertEqual(result["reused_run"], False)
         self.assertEqual(result["session_id"], self.session_id)
@@ -294,15 +315,20 @@ class GenerationAdmissionTests(unittest.TestCase):
                     job.lease_owner = None
                     job.lease_expires_at = None
                     if reason == "stale":
-                        self.assertEqual(job.result_json["code"], "generation_admission_stale_inputs")
+                        self.assertEqual(
+                            job.result_json["code"], "generation_admission_stale_inputs"
+                        )
 
     def test_preparation_exception_leaves_job_for_normal_retry(self):
         admission_id = self.admit().get_json()["job_id"]
         worker = Worker(
-            self.services["jobs"], "admission-failure-worker",
+            self.services["jobs"],
+            "admission-failure-worker",
             {"generation.admit": self.services["workflow_handlers"].run_generation_admission},
         )
-        with patch.object(GenerationService, "prepare_start", side_effect=RuntimeError("prepare failed")):
+        with patch.object(
+            GenerationService, "prepare_start", side_effect=RuntimeError("prepare failed")
+        ):
             self.assertTrue(worker.run_once())
         with self.database.session() as session:
             job = session.get(Job, admission_id)
@@ -351,7 +377,9 @@ class GenerationAdmissionTests(unittest.TestCase):
         admission_claim = self.claimed(admission_id)
         marker = self.run_claimed(admission_claim)
         self.services["jobs"].complete(
-            admission_id, admission_claim.lease_owner, marker,
+            admission_id,
+            admission_claim.lease_owner,
+            marker,
             lease_generation=admission_claim.lease_generation,
         )
         child_claim = self.services["jobs"].claim("generation-child-worker")
@@ -373,13 +401,16 @@ class GenerationAdmissionTests(unittest.TestCase):
         claim = self.claimed(admission_id)
         marker = self.run_claimed(claim)
         self.services["jobs"].complete(
-            admission_id, claim.lease_owner, marker,
+            admission_id,
+            claim.lease_owner,
+            marker,
             lease_generation=claim.lease_generation,
         )
         with self.database.immediate_session() as session:
             ownership = job_creation_ownership(session, session_id=self.session_id)
             unrelated = Job(
-                kind="generation.run", session_id=self.session_id,
+                kind="generation.run",
+                session_id=self.session_id,
                 workspace_id=ownership.workspace_id,
                 project_id=ownership.project_id,
                 payload_json={"generation_run_id": marker["generation_run_id"]},
@@ -396,10 +427,12 @@ class GenerationAdmissionTests(unittest.TestCase):
 
     def test_historical_settings_source_revision_can_be_admitted(self):
         _segment_id, source_id, active_id = self.historical_source()
-        response = self.admit(payload={
-            "settings_source_run_id": source_id,
-            "speech_plan_revision_id": self.revision_id,
-        })
+        response = self.admit(
+            payload={
+                "settings_source_run_id": source_id,
+                "speech_plan_revision_id": self.revision_id,
+            }
+        )
         self.assertEqual(response.status_code, 202, response.get_json())
         receipt = response.get_json()
         self.assertEqual(receipt["speech_plan_revision_id"], self.revision_id)
@@ -418,11 +451,13 @@ class GenerationAdmissionTests(unittest.TestCase):
 
     def test_historical_selected_segments_preserve_implicit_revision(self):
         segment_id, source_id, active_id = self.historical_source()
-        response = self.admit(payload={
-            "segment_ids": [segment_id],
-            "generation_run_id": source_id,
-            "operation": "regenerate",
-        })
+        response = self.admit(
+            payload={
+                "segment_ids": [segment_id],
+                "generation_run_id": source_id,
+                "operation": "regenerate",
+            }
+        )
         self.assertEqual(response.status_code, 202, response.get_json())
         receipt = response.get_json()
         self.assertEqual(receipt["speech_plan_revision_id"], self.revision_id)
@@ -447,13 +482,18 @@ class GenerationAdmissionTests(unittest.TestCase):
         )
         other_id = other_response.get_json()["id"]
         other_plan = self.services["generation"].create_plan(
-            other_id, source_revision_id=None, settings={},
+            other_id,
+            source_revision_id=None,
+            settings={},
             segments=[{"text": "Other sentence."}],
         )
-        rejected = self.admit(key="foreign-source-0001", payload={
-            "settings_source_run_id": source_id,
-            "speech_plan_revision_id": other_plan["active_revision_id"],
-        })
+        rejected = self.admit(
+            key="foreign-source-0001",
+            payload={
+                "settings_source_run_id": source_id,
+                "speech_plan_revision_id": other_plan["active_revision_id"],
+            },
+        )
         self.assertEqual(rejected.status_code, 409, rejected.get_json())
         self.assertEqual(self.count("generation.admit"), 0)
         with self.database.session() as session:
@@ -468,19 +508,27 @@ class GenerationAdmissionTests(unittest.TestCase):
             session.add(foreign_source)
             session.flush()
             foreign_source_id = foreign_source.id
-        foreign = self.admit(key="cross-session-source-0001", payload={
-            "settings_source_run_id": foreign_source_id,
-        })
+        foreign = self.admit(
+            key="cross-session-source-0001",
+            payload={
+                "settings_source_run_id": foreign_source_id,
+            },
+        )
         self.assertEqual(foreign.status_code, 409, foreign.get_json())
         self.assertEqual(self.count("generation.admit"), 0)
 
-        accepted = self.admit(key="valid-historical-0001", payload={
-            "settings_source_run_id": source_id,
-            "speech_plan_revision_id": self.revision_id,
-        })
+        accepted = self.admit(
+            key="valid-historical-0001",
+            payload={
+                "settings_source_run_id": source_id,
+                "speech_plan_revision_id": self.revision_id,
+            },
+        )
         self.assertEqual(accepted.status_code, 202, accepted.get_json())
         with self.database.immediate_session() as session:
-            plan = session.scalar(select(GenerationPlan).where(GenerationPlan.session_id == self.session_id))
+            plan = session.scalar(
+                select(GenerationPlan).where(GenerationPlan.session_id == self.session_id)
+            )
             plan.active_revision_id = self.revision_id
         claim = self.claimed(accepted.get_json()["job_id"])
         with self.assertRaises(GenerationAdmissionStaleInputs):
@@ -509,12 +557,14 @@ class GenerationAdmissionTests(unittest.TestCase):
             workspace_id = initial_personal_workspace(session).id
             setting = session.get(WorkspaceSetting, (workspace_id, "defaults.tts"))
             if setting is None:
-                session.add(WorkspaceSetting(
-                    workspace_id=workspace_id,
-                    key="defaults.tts",
-                    value_json={},
-                    revision=1,
-                ))
+                session.add(
+                    WorkspaceSetting(
+                        workspace_id=workspace_id,
+                        key="defaults.tts",
+                        value_json={},
+                        revision=1,
+                    )
+                )
             else:
                 setting.revision += 1
         claim = self.claimed(admission_id)
@@ -537,9 +587,11 @@ class GenerationAdmissionTests(unittest.TestCase):
             with self.database.immediate_session() as session:
                 setting = session.get(SessionSetting, (self.session_id, "tts"))
                 if setting is None:
-                    session.add(SessionSetting(
-                        session_id=self.session_id, section="tts", value_json={}, revision=1
-                    ))
+                    session.add(
+                        SessionSetting(
+                            session_id=self.session_id, section="tts", value_json={}, revision=1
+                        )
+                    )
                 else:
                     setting.revision += 1
             return prepared

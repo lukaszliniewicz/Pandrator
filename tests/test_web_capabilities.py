@@ -9,17 +9,23 @@ from typing import ClassVar
 from unittest import mock
 
 from pandrator.logic import graphics_card
-from pandrator.web import capabilities
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
+from pandrator.web.providers import capabilities
 from tests.web_test_support import prepare_web_test_data_root
 
 
 class GpuCapabilityTests(unittest.TestCase):
     def test_native_memory_values_and_malformed_values_keep_existing_fallback(self):
         for raw, expected in (
-            (0, 0), (8192, 8192), ("8192", 8192), (4.5, 4),
-            (None, 0), (-1, 0), ("bad", 0), (object(), 0),
+            (0, 0),
+            (8192, 8192),
+            ("8192", 8192),
+            (4.5, 4),
+            (None, 0),
+            (-1, 0),
+            ("bad", 0),
+            (object(), 0),
         ):
             with self.subTest(raw=raw):
                 self.assertEqual(
@@ -34,10 +40,15 @@ class GpuCapabilityTests(unittest.TestCase):
             device.mkdir(parents=True)
             (device / "vendor").write_text("0x1002\n", encoding="ascii")
             (device / "device").write_text("0x67df\n", encoding="ascii")
-            (device / "mem_info_vram_total").write_text(str(8 * 1024 * 1024 * 1024), encoding="ascii")
+            (device / "mem_info_vram_total").write_text(
+                str(8 * 1024 * 1024 * 1024), encoding="ascii"
+            )
 
-            with mock.patch.object(graphics_card.sys, "platform", "linux"), mock.patch.object(
-                graphics_card, "_linux_pci_name", return_value="AMD Radeon RX 480"
+            with (
+                mock.patch.object(graphics_card.sys, "platform", "linux"),
+                mock.patch.object(
+                    graphics_card, "_linux_pci_name", return_value="AMD Radeon RX 480"
+                ),
             ):
                 devices = graphics_card._probe_linux_drm(root)
 
@@ -62,13 +73,14 @@ class GpuCapabilityTests(unittest.TestCase):
             apis=["vulkan"],
         )
 
-        with mock.patch.object(graphics_card.sys, "platform", "linux"), mock.patch.object(
-            graphics_card, "_probe_nvidia_smi", return_value=[]
-        ), mock.patch.object(
-            graphics_card, "_probe_linux_drm", return_value=[drm]
-        ), mock.patch.object(graphics_card, "_probe_windows_video_controllers", return_value=[]), mock.patch.object(
-            graphics_card, "_probe_macos_displays", return_value=[]
-        ), mock.patch.object(graphics_card, "_probe_vulkan", return_value=[vulkan]):
+        with (
+            mock.patch.object(graphics_card.sys, "platform", "linux"),
+            mock.patch.object(graphics_card, "_probe_nvidia_smi", return_value=[]),
+            mock.patch.object(graphics_card, "_probe_linux_drm", return_value=[drm]),
+            mock.patch.object(graphics_card, "_probe_windows_video_controllers", return_value=[]),
+            mock.patch.object(graphics_card, "_probe_macos_displays", return_value=[]),
+            mock.patch.object(graphics_card, "_probe_vulkan", return_value=[vulkan]),
+        ):
             result = graphics_card.probe_gpu()
 
         self.assertTrue(result["available"])
@@ -95,8 +107,9 @@ GPU1:
     deviceName         = llvmpipe (LLVM 22.1.8, 256 bits)
 """
         completed = mock.Mock(stdout=summary)
-        with mock.patch.object(graphics_card.shutil, "which", return_value="vulkaninfo"), mock.patch.object(
-            graphics_card.subprocess, "run", return_value=completed
+        with (
+            mock.patch.object(graphics_card.shutil, "which", return_value="vulkaninfo"),
+            mock.patch.object(graphics_card.subprocess, "run", return_value=completed),
         ):
             devices = graphics_card._probe_vulkan()
 
@@ -108,35 +121,50 @@ GPU1:
         gpu = {"devices": [{"vendor": "AMD"}]}
         supported = {"libx264", "libx265", "h264_vaapi", "h264_nvenc", "h264_amf"}
         render_node = Path("/dev/dri/renderD128")
-        with mock.patch.object(capabilities, "ffmpeg_video_encoder_ids", return_value=supported), mock.patch.object(
-            capabilities.sys, "platform", "linux"
-        ), mock.patch.object(capabilities.Path, "glob", return_value=iter([render_node])):
+        with (
+            mock.patch.object(capabilities, "ffmpeg_video_encoder_ids", return_value=supported),
+            mock.patch.object(capabilities.sys, "platform", "linux"),
+            mock.patch.object(capabilities.Path, "glob", return_value=iter([render_node])),
+        ):
             profiles = capabilities.probe_burn_video_encoders("ffmpeg", gpu)
 
         self.assertEqual(["libx264", "libx265", "h264_vaapi"], [item["id"] for item in profiles])
 
     def test_burn_encoder_discovery_never_initializes_hardware(self):
         gpu = {"devices": [{"vendor": "AMD"}]}
-        completed = mock.Mock(stdout=" V..... libx264 Software H.264\n V..... h264_vaapi VA-API H.264\n V..... hevc_vaapi VA-API HEVC\n")
-        with mock.patch.object(capabilities.sys, "platform", "linux"), mock.patch.object(
-            capabilities.Path, "glob", return_value=iter([Path("/dev/dri/renderD128")])
-        ), mock.patch.object(capabilities.subprocess, "run", return_value=completed) as run:
+        completed = mock.Mock(
+            stdout=" V..... libx264 Software H.264\n V..... h264_vaapi VA-API H.264\n V..... hevc_vaapi VA-API HEVC\n"
+        )
+        with (
+            mock.patch.object(capabilities.sys, "platform", "linux"),
+            mock.patch.object(
+                capabilities.Path, "glob", return_value=iter([Path("/dev/dri/renderD128")])
+            ),
+            mock.patch.object(capabilities.subprocess, "run", return_value=completed) as run,
+        ):
             profiles = capabilities.probe_burn_video_encoders("ffmpeg", gpu)
 
         self.assertEqual(["libx264", "h264_vaapi", "hevc_vaapi"], [item["id"] for item in profiles])
         run.assert_called_once_with(
             ["ffmpeg", "-hide_banner", "-encoders"],
-            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=8, check=True,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=8,
+            check=True,
         )
 
     def test_windows_probe_does_not_fall_back_to_cim_queries(self):
-        with mock.patch.object(graphics_card.os, "name", "nt"), mock.patch.object(
-            graphics_card, "_probe_windows_display_devices", return_value=[]
-        ), mock.patch.object(
-            graphics_card, "_probe_windows_registry_display_devices", return_value=[]
-        ), mock.patch.object(
-            graphics_card.shutil, "which", return_value="powershell"
-        ), mock.patch.object(graphics_card.subprocess, "run") as run:
+        with (
+            mock.patch.object(graphics_card.os, "name", "nt"),
+            mock.patch.object(graphics_card, "_probe_windows_display_devices", return_value=[]),
+            mock.patch.object(
+                graphics_card, "_probe_windows_registry_display_devices", return_value=[]
+            ),
+            mock.patch.object(graphics_card.shutil, "which", return_value="powershell"),
+            mock.patch.object(graphics_card.subprocess, "run") as run,
+        ):
             devices = graphics_card._probe_windows_video_controllers()
 
         self.assertEqual([], devices)
@@ -184,9 +212,7 @@ class CapabilityCacheTests(unittest.TestCase):
                     return datetime(2026, 1, 1, 0, 0, self.second, tzinfo=tz)
 
             with (
-                mock.patch.object(
-                    capabilities, "probe_stable_capabilities", side_effect=probe
-                ),
+                mock.patch.object(capabilities, "probe_stable_capabilities", side_effect=probe),
                 mock.patch.object(capabilities, "datetime", Clock()),
             ):
                 snapshot, generated_at = service._probe_and_store()
@@ -214,9 +240,7 @@ class CapabilityCacheTests(unittest.TestCase):
                 barrier.wait(timeout=5)
                 return service.get(local_mode=True)
 
-            with mock.patch.object(
-                capabilities, "probe_stable_capabilities", side_effect=probe
-            ):
+            with mock.patch.object(capabilities, "probe_stable_capabilities", side_effect=probe):
                 with ThreadPoolExecutor(max_workers=4) as pool:
                     results = list(pool.map(read, range(4)))
 
@@ -263,9 +287,7 @@ class CapabilityCacheTests(unittest.TestCase):
                         "/api/v1/capabilities",
                         environ_overrides={"REMOTE_ADDR": "203.0.113.5"},
                     ).get_json()
-                    refreshed = client.get(
-                        "/api/v1/capabilities?refresh=true"
-                    ).get_json()
+                    refreshed = client.get("/api/v1/capabilities?refresh=true").get_json()
 
                 self.assertEqual(2, probe.call_count)
                 self.assertFalse(first["_meta"]["cache_hit"])
@@ -282,7 +304,7 @@ class CapabilityCacheTests(unittest.TestCase):
                 database.dispose()
 
     def test_capabilities_table_is_never_read_or_written_and_restarts_probe_afresh(self):
-        from pandrator.web.models import CapabilitySnapshot
+        from pandrator.web.db.models import CapabilitySnapshot
 
         with tempfile.TemporaryDirectory() as directory:
             prepare_web_test_data_root(directory)
@@ -297,9 +319,7 @@ class CapabilityCacheTests(unittest.TestCase):
             database = app.extensions["pandrator"]["database"]
             try:
                 with database.session() as session:
-                    session.add(
-                        CapabilitySnapshot(payload_json={"stale_marker": "old process"})
-                    )
+                    session.add(CapabilitySnapshot(payload_json={"stale_marker": "old process"}))
                 client = app.test_client()
                 client.post("/api/v1/auth/bootstrap", json={"token": token})
                 with mock.patch.object(
@@ -325,9 +345,7 @@ class CapabilityCacheTests(unittest.TestCase):
                     "probe_stable_capabilities",
                     return_value={"marker": "first"},
                 ) as first_probe:
-                    capabilities.CapabilityService(paths, ttl_seconds=60).get(
-                        local_mode=True
-                    )
+                    capabilities.CapabilityService(paths, ttl_seconds=60).get(local_mode=True)
                 with mock.patch.object(
                     capabilities,
                     "probe_stable_capabilities",
@@ -358,9 +376,10 @@ class CapabilityCacheTests(unittest.TestCase):
                 return {"marker": "new"}
 
             service = capabilities.CapabilityService(paths, ttl_seconds=60)
-            with mock.patch.object(
-                capabilities, "probe_stable_capabilities", side_effect=probe
-            ), mock.patch.object(capabilities, "monotonic", side_effect=lambda: clock[0]):
+            with (
+                mock.patch.object(capabilities, "probe_stable_capabilities", side_effect=probe),
+                mock.patch.object(capabilities, "monotonic", side_effect=lambda: clock[0]),
+            ):
                 first = service.get(local_mode=True)
                 self.assertEqual("old", first["marker"])
                 self.assertFalse(first["_meta"]["cache_hit"])
@@ -392,17 +411,39 @@ class SttRoutingCapabilityTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             paths = prepare_web_test_data_root(directory)
-            runtime = CrispASRRuntimeStatus(installed, "fake-crispasr" if installed else "", version, ("cpu",), "fixture")
+            runtime = CrispASRRuntimeStatus(
+                installed, "fake-crispasr" if installed else "", version, ("cpu",), "fixture"
+            )
             with (
                 mock.patch.object(capabilities, "probe_crispasr_runtime", return_value=runtime),
                 mock.patch.object(capabilities, "probe_gpu", return_value={"devices": []}),
                 mock.patch.object(capabilities, "probe_burn_video_encoders", return_value=[]),
-                mock.patch.object(capabilities.shutil, "which", return_value="fake-ffmpeg" if ffmpeg else None),
+                mock.patch.object(
+                    capabilities.shutil, "which", return_value="fake-ffmpeg" if ffmpeg else None
+                ),
                 mock.patch.object(capabilities, "_crispasr_model_cached", return_value=False),
-                mock.patch.object(capabilities, "crispasr_install_preferences", return_value={"configured": True, "engine": "parakeet", "quantization": "q4_k"}),
-                mock.patch.object(qwen_asr, "capabilities", return_value={"cached_assets": {}, "word_timing": "native_or_canary"}),
-                mock.patch.object(qwen_alignment, "capabilities", return_value={"id": "qwen3-forced-aligner", "available": False}),
-                mock.patch.object(audio_cpp_assets, "availability", return_value={"runtime": {"available": True, "executable": "fake", "reason": ""}}),
+                mock.patch.object(
+                    capabilities,
+                    "crispasr_install_preferences",
+                    return_value={"configured": True, "engine": "parakeet", "quantization": "q4_k"},
+                ),
+                mock.patch.object(
+                    qwen_asr,
+                    "capabilities",
+                    return_value={"cached_assets": {}, "word_timing": "native_or_canary"},
+                ),
+                mock.patch.object(
+                    qwen_alignment,
+                    "capabilities",
+                    return_value={"id": "qwen3-forced-aligner", "available": False},
+                ),
+                mock.patch.object(
+                    audio_cpp_assets,
+                    "availability",
+                    return_value={
+                        "runtime": {"available": True, "executable": "fake", "reason": ""}
+                    },
+                ),
             ):
                 return capabilities.probe_stable_capabilities(paths)["stt"]
 

@@ -11,10 +11,10 @@ import pytest
 from sqlalchemy import func, select
 from werkzeug.datastructures import FileStorage
 
-from pandrator.web import models as m
-from pandrator.web import voice_routes as routes
-from pandrator.web import workflow_voice
-from pandrator.web.jobs import Worker
+from pandrator.web.db import models as m
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.voices import voice_routes as routes
+from pandrator.web.voices import workflow_voice
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_evidence_access_routes import body, headers, team
 from tests.test_provider_workspace_access import scoped_token
@@ -32,9 +32,16 @@ def normalization(case, monkeypatch):
     preview_path = services.paths.artifacts / "voice-preview.wav"
     preview_path.write_bytes(silent_wav())
     preview = services.artifacts.register(
-        preview_path, kind="audio", role="tts_voice_preview", workspace_id=members.workspace_id,
-        metadata={"service_id": "audio_cpp", "model": "breeze_tts_2_q8_0",
-            "preview_text": "Reviewed reference", "language": "en"},
+        preview_path,
+        kind="audio",
+        role="tts_voice_preview",
+        workspace_id=members.workspace_id,
+        metadata={
+            "service_id": "audio_cpp",
+            "model": "breeze_tts_2_q8_0",
+            "preview_text": "Reviewed reference",
+            "language": "en",
+        },
     )
     calls = []
 
@@ -46,8 +53,17 @@ def normalization(case, monkeypatch):
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     monkeypatch.setattr(workflow_voice, "run_media_process", ffmpeg)
-    return SimpleNamespace(case=case, members=members, services=services, voice=voice,
-        sid=sid, aid=aid, original=original, preview=preview, calls=calls)
+    return SimpleNamespace(
+        case=case,
+        members=members,
+        services=services,
+        voice=voice,
+        sid=sid,
+        aid=aid,
+        original=original,
+        preview=preview,
+        calls=calls,
+    )
 
 
 def submit(f, kind, *, client=None, csrf=None, revision=1, key=None, query=None, extra=None):
@@ -59,17 +75,26 @@ def submit(f, kind, *, client=None, csrf=None, revision=1, key=None, query=None,
         request_headers["If-Match"] = f'"{revision}"'
         return client.post(
             root + (f"/{f.sid}/replace" if kind == "replace" else ""),
-            data={"file": (io.BytesIO(silent_wav()), "recording.wav"),
-                "expected_revision": str(revision), "noise_reduction": "none"},
-            headers=request_headers, query_string=query or {},
+            data={
+                "file": (io.BytesIO(silent_wav()), "recording.wav"),
+                "expected_revision": str(revision),
+                "noise_reduction": "none",
+            },
+            headers=request_headers,
+            query_string=query or {},
         )
-    requested = {"artifact_id": f.preview.id if kind == "preview" else f.aid,
-        "expected_voice_revision": revision, "transcript": "Reviewed reference", "language": "en"}
+    requested = {
+        "artifact_id": f.preview.id if kind == "preview" else f.aid,
+        "expected_voice_revision": revision,
+        "transcript": "Reviewed reference",
+        "language": "en",
+    }
     if kind == "artifact":
         requested["transcript_reviewed"] = True
     requested.update(extra or {})
-    return client.post(root + f"/from-{kind}", json=requested,
-        headers=request_headers, query_string=query or {})
+    return client.post(
+        root + f"/from-{kind}", json=requested, headers=request_headers, query_string=query or {}
+    )
 
 
 def count(case, model):
@@ -78,16 +103,19 @@ def count(case, model):
 
 
 def run(f):
-    assert Worker(f.services.jobs, "normalization-admission",
-        f.services.workflow_handlers.handlers()).run_once()
+    assert Worker(
+        f.services.jobs, "normalization-admission", f.services.workflow_handlers.handlers()
+    ).run_once()
 
 
 def test_member_four_routes_and_registered_upload_and_artifact_workers(normalization):
     f = normalization
     queued = []
     for kind, revision, query in (
-        ("upload", 1, {}), ("artifact", 2, {"workspace_id": f.members.workspace_id}),
-        ("preview", 3, {}), ("replace", 3, {"workspace_id": f.members.workspace_id}),
+        ("upload", 1, {}),
+        ("artifact", 2, {"workspace_id": f.members.workspace_id}),
+        ("preview", 3, {}),
+        ("replace", 3, {"workspace_id": f.members.workspace_id}),
     ):
         result = body(submit(f, kind, revision=revision, query=query), 202)
         queued.append(result["id"])
@@ -97,7 +125,10 @@ def test_member_four_routes_and_registered_upload_and_artifact_workers(normaliza
             with f.case.database.snapshot_session() as session:
                 job = session.get_one(m.Job, result["id"])
                 assert job.status == "succeeded", job.error_message
-                assert session.get_one(m.Artifact, job.result_json["artifact_id"]).workspace_id == f.members.workspace_id
+                assert (
+                    session.get_one(m.Artifact, job.result_json["artifact_id"]).workspace_id
+                    == f.members.workspace_id
+                )
                 if kind == "upload":
                     source = session.get_one(m.Artifact, job.payload_json["source_artifact_id"])
                     assert job.payload_json["source_artifact_sha256"] == source.content_hash
@@ -117,20 +148,32 @@ def test_denials_precede_private_files_save_probes_and_enqueue(normalization, mo
     f = normalization
     private = body(create(f.members.bob, f.members.bh, "Private"), 201)
     _sid, foreign_artifact, _path = sample(f.case, private)
-    root = body(f.members.owner.post("/api/v1/sessions", json={"name": "Scope-only",
-        "workflow_kind": "subtitles"}, headers=headers(f.members.oh, "normalization-project")), 201)
+    root = body(
+        f.members.owner.post(
+            "/api/v1/sessions",
+            json={"name": "Scope-only", "workflow_kind": "subtitles"},
+            headers=headers(f.members.oh, "normalization-project"),
+        ),
+        201,
+    )
     current_viewers = body(f.members.owner.get(f"/api/v1/projects/{root['project_id']}/viewers"))
-    body(f.members.owner.put(
-        f"/api/v1/projects/{root['project_id']}/viewers/{f.members.alice_id}",
-        json={"expected_revision": current_viewers["revision"]}, headers=f.members.oh,
-    ))
+    body(
+        f.members.owner.put(
+            f"/api/v1/projects/{root['project_id']}/viewers/{f.members.alice_id}",
+            json={"expected_revision": current_viewers["revision"]},
+            headers=f.members.oh,
+        )
+    )
     private_case = SimpleNamespace(**{**vars(f), "voice": private})
     credentials = []
     for scopes in ({"app.read"}, {"app.read", "app.write"}, {"app.read", "app.run"}):
-        _, bearer = scoped_token(f.case, f.members.alice_id, scopes, workspace=f.members.workspace_id)
+        _, bearer = scoped_token(
+            f.case, f.members.alice_id, scopes, workspace=f.members.workspace_id
+        )
         credentials.append((bearer, 403))
-    _, project_only = scoped_token(f.case, f.members.alice_id,
-        {"app.read", "app.write", "app.run"}, project=root["project_id"])
+    _, project_only = scoped_token(
+        f.case, f.members.alice_id, {"app.read", "app.write", "app.run"}, project=root["project_id"]
+    )
     credentials.append((project_only, 404))
 
     def forbidden(*_args, **_kwargs):
@@ -143,10 +186,16 @@ def test_denials_precede_private_files_save_probes_and_enqueue(normalization, mo
     for kind in ("preview", "artifact", "upload", "replace"):
         for bearer, status in credentials:
             assert submit(f, kind, csrf=bearer).status_code == status
-        assert submit(private_case, kind, client=f.members.owner, csrf=f.members.oh).status_code == 404
+        assert (
+            submit(private_case, kind, client=f.members.owner, csrf=f.members.oh).status_code == 404
+        )
         assert submit(f, kind, query={"workspace_id": private["workspace_id"]}).status_code == 404
-        for query in ({"session_id": "root"}, {"workspace_id": ""},
-            {"workspace_id": " spaced "}, {"workspace_id": "x" * 81}):
+        for query in (
+            {"session_id": "root"},
+            {"workspace_id": ""},
+            {"workspace_id": " spaced "},
+            {"workspace_id": "x" * 81},
+        ):
             assert submit(f, kind, query=query).status_code == 422
     assert submit(f, "artifact", extra={"artifact_id": foreign_artifact}).status_code == 404
     saved = f.voice
@@ -161,7 +210,8 @@ def test_denials_precede_private_files_save_probes_and_enqueue(normalization, mo
 
 @pytest.mark.parametrize("kind", ["preview", "artifact"])
 def test_json_receipts_replay_after_source_removal_with_current_user_authority(
-    normalization, kind,
+    normalization,
+    kind,
 ):
     f = normalization
     key = "normalization-retained-key"
@@ -178,20 +228,32 @@ def test_json_receipts_replay_after_source_removal_with_current_user_authority(
     response = submit(f, kind, key=key, extra=extra)
     assert body(response, 202) == first and response.headers["Idempotency-Replayed"] == "true"
     with f.case.database.immediate_session() as session:
-        session.delete(session.get_one(m.WorkspaceMembership, (f.members.workspace_id, f.members.alice_id)))
+        session.delete(
+            session.get_one(m.WorkspaceMembership, (f.members.workspace_id, f.members.alice_id))
+        )
     assert submit(f, kind, key=key).status_code == 404
     assert count(f.case, m.Job) == 2
     with f.case.database.snapshot_session() as session:
-        receipts = session.scalars(select(m.ApiIdempotency).where(m.ApiIdempotency.idempotency_key == key)).all()
+        receipts = session.scalars(
+            select(m.ApiIdempotency).where(m.ApiIdempotency.idempotency_key == key)
+        ).all()
         assert {r.principal_subject for r in receipts} == {
-            f"workspace:{f.members.workspace_id}:user:{uid}" for uid in (f.members.alice_id, f.members.bob_id)}
+            f"workspace:{f.members.workspace_id}:user:{uid}"
+            for uid in (f.members.alice_id, f.members.bob_id)
+        }
 
 
-@pytest.mark.parametrize("loss,kind,key", [
-    ("membership", "preview", "normalization-rights-drift"),
-    ("revision", "artifact", None), ("source", "artifact", "normalization-source-drift"),
-])
-def test_final_writer_fences_rights_cas_and_source_header(normalization, monkeypatch, loss, kind, key):
+@pytest.mark.parametrize(
+    "loss,kind,key",
+    [
+        ("membership", "preview", "normalization-rights-drift"),
+        ("revision", "artifact", None),
+        ("source", "artifact", "normalization-source-drift"),
+    ],
+)
+def test_final_writer_fences_rights_cas_and_source_header(
+    normalization, monkeypatch, loss, kind, key
+):
     f = normalization
     real_hash = routes.sha256_file
     altered = []
@@ -202,7 +264,11 @@ def test_final_writer_fences_rights_cas_and_source_header(normalization, monkeyp
             altered.append(True)
             with f.case.database.immediate_session() as session:
                 if loss == "membership":
-                    session.delete(session.get_one(m.WorkspaceMembership, (f.members.workspace_id, f.members.alice_id)))
+                    session.delete(
+                        session.get_one(
+                            m.WorkspaceMembership, (f.members.workspace_id, f.members.alice_id)
+                        )
+                    )
                 elif loss == "revision":
                     session.get_one(m.Voice, f.voice["id"]).revision += 1
                 else:
@@ -214,7 +280,9 @@ def test_final_writer_fences_rights_cas_and_source_header(normalization, monkeyp
     assert response.status_code == (404 if loss == "membership" else 409), response.get_json()
     assert count(f.case, m.Job) == 0
     with f.case.database.snapshot_session() as session:
-        assert not session.scalar(select(m.ApiIdempotency.id).where(m.ApiIdempotency.idempotency_key == key))
+        assert not session.scalar(
+            select(m.ApiIdempotency.id).where(m.ApiIdempotency.idempotency_key == key)
+        )
     assert f.original.exists()
 
 
@@ -229,17 +297,20 @@ def test_membership_loss_during_real_streaming_cleans_only_new_upload(normalizat
         real_save(incoming, destination, *args, **kwargs)
         temporary.append(Path(destination))
         with f.case.database.immediate_session() as session:
-            session.delete(session.get_one(m.WorkspaceMembership, (f.members.workspace_id, f.members.alice_id)))
+            session.delete(
+                session.get_one(m.WorkspaceMembership, (f.members.workspace_id, f.members.alice_id))
+            )
 
     monkeypatch.setattr(FileStorage, "save", save_then_leave)
     assert submit(f, "replace").status_code == 404
     assert len(temporary) == 1 and not temporary[0].exists()
     assert f.original.exists() and count(f.case, m.Job) == 0
-    assert count(f.case, m.Artifact) == prior_artifacts and count(f.case, m.VoiceSample) == prior_samples
+    assert (
+        count(f.case, m.Artifact) == prior_artifacts
+        and count(f.case, m.VoiceSample) == prior_samples
+    )
     with f.case.database.snapshot_session() as session:
         assert session.get_one(m.Voice, f.voice["id"]).revision == 1
-
-
 
 
 def test_ready_preview_reuse_adds_actual_workspace_without_new_job(normalization):
@@ -262,14 +333,22 @@ def test_legacy_receipt_without_workspace_replays_exactly_and_explicit_mismatch_
     request_headers = headers(csrf, "normalization-legacy-retry")
     first = body(case.client.post(route, json=requested, headers=request_headers), 202)
     with case.database.immediate_session() as session:
-        receipt = session.scalar(select(m.ApiIdempotency).where(m.ApiIdempotency.idempotency_key == "normalization-legacy-retry"))
+        receipt = session.scalar(
+            select(m.ApiIdempotency).where(
+                m.ApiIdempotency.idempotency_key == "normalization-legacy-retry"
+            )
+        )
         receipt.response_json = {k: v for k, v in first.items() if k != "workspace_id"}
         session.get_one(m.Artifact, artifact).state = "deleted"
     legacy = case.client.post(route, json=requested, headers=request_headers)
     assert body(legacy, 202) == {k: v for k, v in first.items() if k != "workspace_id"}
     assert legacy.headers["Idempotency-Replayed"] == "true"
     with case.database.immediate_session() as session:
-        receipt = session.scalar(select(m.ApiIdempotency).where(m.ApiIdempotency.idempotency_key == "normalization-legacy-retry"))
+        receipt = session.scalar(
+            select(m.ApiIdempotency).where(
+                m.ApiIdempotency.idempotency_key == "normalization-legacy-retry"
+            )
+        )
         receipt.response_json = {**receipt.response_json, "workspace_id": "another-workspace"}
     assert case.client.post(route, json=requested, headers=request_headers).status_code == 404
     assert count(case, m.Job) == 1 and services is not None

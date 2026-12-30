@@ -11,20 +11,20 @@ from uuid import UUID
 import pytest
 from sqlalchemy import event, func, select
 
-from pandrator.web import models as m
 from pandrator.web.access.contracts import AccessDenied
 from pandrator.web.accounts.execution_actor import actor_from_principal, execution_actor_scope
-from pandrator.web.export_inputs import resolve_export_inputs, select_generated_audio
-from pandrator.web.model_base import new_id
-from pandrator.web.projects import copy_publication, copy_snapshot
-from pandrator.web.projects.copy_contracts import ProjectCopyError, ProjectCopySnapshot
-from pandrator.web.projects.copy_outputs import (
+from pandrator.web.db import models as m
+from pandrator.web.db.model_base import new_id
+from pandrator.web.exports.export_inputs import resolve_export_inputs, select_generated_audio
+from pandrator.web.project_copy import copy_publication, copy_snapshot
+from pandrator.web.project_copy.copy_outputs import (
     COPIED_OUTPUT_KEY,
     SAVED_SPEECH_ROLE,
     freeze_saved_speech_output,
     validate_output_copy_graph,
 )
-from pandrator.web.sound_project_models import ProjectSoundPlan
+from pandrator.web.projects.copy_contracts import ProjectCopyError, ProjectCopySnapshot
+from pandrator.web.sounds.sound_project_models import ProjectSoundPlan
 from tests.test_account_authentication_integration import current_browser_principal
 from tests.test_cast_retention_integration import native_transport
 from tests.test_evidence_access_routes import body, headers
@@ -630,9 +630,9 @@ def test_registered_saved_output_lifecycle_recopy_and_current_assembly_selection
         pytest.fail("Saved output copy consulted the source voice library")
 
     for path in (
-        "pandrator.web.project_speech_reference_capture.capture_speech_input",
-        "pandrator.web.speech_inputs.capture_speech_input",
-        "pandrator.web.generation_audio_identity.voice_reference_index",
+        "pandrator.web.cast.project_speech_reference_capture.capture_speech_input",
+        "pandrator.web.cast.speech_inputs.capture_speech_input",
+        "pandrator.web.plans.generation_audio_identity.voice_reference_index",
     ):
         monkeypatch.setattr(path, no_library)
     snapshot, preview, result = public_copy(
@@ -741,7 +741,7 @@ def test_registered_saved_output_lifecycle_recopy_and_current_assembly_selection
     handlers = f.case.app.extensions["pandrator"]["workflow_handlers"]
     with execution_actor_scope(actor):
         inputs = resolve_export_inputs(
-            handlers._output_workflow_context(),
+            handlers.delivery.context(),
             {
                 "session_id": target,
                 "settings": {
@@ -789,7 +789,7 @@ def test_registered_saved_output_lifecycle_recopy_and_current_assembly_selection
             assert session.scalar(select(func.count()).select_from(model)) == count
     with execution_actor_scope(actor):
         fresh_inputs = resolve_export_inputs(
-            handlers._output_workflow_context(),
+            handlers.delivery.context(),
             {
                 "session_id": target,
                 "settings": {

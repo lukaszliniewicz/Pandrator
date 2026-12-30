@@ -9,16 +9,15 @@ from unittest.mock import patch
 from pydub import AudioSegment
 from sqlalchemy import select
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.execution_actor import (
     actor_from_storage,
     execution_actor_scope,
 )
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.job_execution import current_job_lease
-from pandrator.web.jobs import WORKER_LEASE_SECONDS, JobQueue
-from pandrator.web.model_base import utcnow
-from pandrator.web.models import (
+from pandrator.web.db.job_execution import current_job_lease
+from pandrator.web.db.model_base import utcnow
+from pandrator.web.db.models import (
     Artifact,
     AudioTake,
     GenerationPlanRevision,
@@ -28,7 +27,8 @@ from pandrator.web.models import (
     JobEvent,
     SessionRecord,
 )
-from pandrator.web.tts_providers import (
+from pandrator.web.jobs.jobs import WORKER_LEASE_SECONDS, JobQueue
+from pandrator.web.providers.tts_providers import (
     TtsBatchResult,
     TtsCapabilities,
     TtsProviderError,
@@ -101,9 +101,7 @@ class GenerationRegenerationTests(unittest.TestCase):
             headers=self.headers,
         )
         self.assertEqual(201, plan.status_code, plan.get_json())
-        segments = self.client.get(
-            f"/api/v1/sessions/{session_id}/generation-segments"
-        )
+        segments = self.client.get(f"/api/v1/sessions/{session_id}/generation-segments")
         return session_id, [item["id"] for item in segments.get_json()["items"]]
 
     def _start(self, session_id=None, **payload):
@@ -172,9 +170,7 @@ class GenerationRegenerationTests(unittest.TestCase):
         self.assertEqual(133, len(items[0]["timing_repair"]["versions"]))
 
         bounded_raw = self.client.get(route + "?include_repairs=true&limit=1")
-        self.assertEqual(
-            [final_id], [item["id"] for item in bounded_raw.get_json()["items"]]
-        )
+        self.assertEqual([final_id], [item["id"] for item in bounded_raw.get_json()["items"]])
 
     def test_history_rejects_invalid_query_parameters(self):
         route = f"/api/v1/sessions/{self.session_id}/generation-runs"
@@ -202,7 +198,7 @@ class GenerationRegenerationTests(unittest.TestCase):
         capabilities = TtsCapabilities(
             batch_synthesis=batch_size > 1,
             streaming_batch=batch_size > 1,
-                max_batch_size=max(1, batch_size),
+            max_batch_size=max(1, batch_size),
         )
         with (
             patch.object(
@@ -263,9 +259,7 @@ class GenerationRegenerationTests(unittest.TestCase):
             job.lease_expires_at = utcnow() + timedelta(minutes=5)
             record = session.get(JobActorRecord, job.id)
             self.assertIsNotNone(record, "The job must record its creating actor")
-            actor = actor_from_storage(
-                record.user_id, record.auth_revision, record.context_json
-            )
+            actor = actor_from_storage(record.user_id, record.auth_revision, record.context_json)
             self.assertIsNotNone(actor)
             job_id = job.id
         lease_token = current_job_lease.set(
@@ -299,9 +293,7 @@ class GenerationRegenerationTests(unittest.TestCase):
         with self.database.session() as session:
             record = session.get(JobActorRecord, job_id)
             self.assertIsNotNone(record, "The job must record its creating actor")
-            actor = actor_from_storage(
-                record.user_id, record.auth_revision, record.context_json
-            )
+            actor = actor_from_storage(record.user_id, record.auth_revision, record.context_json)
             self.assertIsNotNone(actor)
         with execution_actor_scope(actor):
             yield
@@ -338,9 +330,7 @@ class GenerationRegenerationTests(unittest.TestCase):
         self.assertCountEqual(["One", "Two"], calls)
         with self.database.session() as session:
             takes = list(
-                session.scalars(
-                    select(AudioTake).where(AudioTake.generation_run_id == root["id"])
-                )
+                session.scalars(select(AudioTake).where(AudioTake.generation_run_id == root["id"]))
             )
             self.assertEqual(2, len(takes))
             run = session.get(GenerationRun, root["id"])
@@ -352,9 +342,7 @@ class GenerationRegenerationTests(unittest.TestCase):
             calls.append(text)
             return AudioSegment.silent(duration=20)
 
-        with patch.object(
-            handlers.tts_providers, "synthesize", side_effect=resume_synthesis
-        ):
+        with patch.object(handlers.tts_providers, "synthesize", side_effect=resume_synthesis):
             result = self._run_job(
                 handlers, {"generation_run_id": root["id"], "operation": "resume"}
             )
@@ -366,9 +354,7 @@ class GenerationRegenerationTests(unittest.TestCase):
                 len(
                     list(
                         session.scalars(
-                            select(AudioTake).where(
-                                AudioTake.generation_run_id == root["id"]
-                            )
+                            select(AudioTake).where(AudioTake.generation_run_id == root["id"])
                         )
                     )
                 ),
@@ -380,9 +366,7 @@ class GenerationRegenerationTests(unittest.TestCase):
         )
         handlers = self.app.extensions["pandrator"]["workflow_handlers"]
         calls = []
-        error = TtsProviderError(
-            "openai", "synthesize", "Rate limit exhausted", retryable=True
-        )
+        error = TtsProviderError("openai", "synthesize", "Rate limit exhausted", retryable=True)
 
         def synthesize(text, _settings, **_options):
             calls.append(text)
@@ -397,13 +381,9 @@ class GenerationRegenerationTests(unittest.TestCase):
         self.assertCountEqual(["One", "Two"], calls)
         with self.database.session() as session:
             takes = list(
-                session.scalars(
-                    select(AudioTake).where(AudioTake.generation_run_id == root["id"])
-                )
+                session.scalars(select(AudioTake).where(AudioTake.generation_run_id == root["id"]))
             )
-            self.assertEqual(
-                [self.segment_ids[1]], [take.generation_segment_id for take in takes]
-            )
+            self.assertEqual([self.segment_ids[1]], [take.generation_segment_id for take in takes])
             self.assertEqual("failed", session.get(GenerationRun, root["id"]).status)
         calls.clear()
 
@@ -411,9 +391,7 @@ class GenerationRegenerationTests(unittest.TestCase):
             calls.append(text)
             return AudioSegment.silent(duration=20)
 
-        with patch.object(
-            handlers.tts_providers, "synthesize", side_effect=resume_synthesis
-        ):
+        with patch.object(handlers.tts_providers, "synthesize", side_effect=resume_synthesis):
             result = self._run_job(
                 handlers, {"generation_run_id": root["id"], "operation": "resume"}
             )
@@ -438,9 +416,7 @@ class GenerationRegenerationTests(unittest.TestCase):
             self.assertTrue(root_run.pause_requested)
             self.assertEqual("pausing", root_run.status)
             self.assertFalse(first_run.resume_source_on_completion)
-            self.assertNotIn(
-                "auto_resume_source_generation_run_id", first_job.payload_json
-            )
+            self.assertNotIn("auto_resume_source_generation_run_id", first_job.payload_json)
             self.assertTrue(second_run.resume_source_on_completion)
             self.assertEqual(
                 root["id"],
@@ -457,37 +433,26 @@ class GenerationRegenerationTests(unittest.TestCase):
             first_job.status = "succeeded"
             second_job.status = "succeeded"
 
-        listed = self.client.get(
-            f"/api/v1/sessions/{self.session_id}/generation-runs"
-        ).get_json()["items"]
-        self.assertEqual({root["id"]}, {
-            item["output_generation_run_id"] or item["id"]
-            for item in listed
-        })
-        self.assertTrue(
-            next(item for item in listed if item["id"] == root["id"])["label"].startswith(
-                "Run 1:"
-            )
+        listed = self.client.get(f"/api/v1/sessions/{self.session_id}/generation-runs").get_json()[
+            "items"
+        ]
+        self.assertEqual(
+            {root["id"]}, {item["output_generation_run_id"] or item["id"] for item in listed}
         )
         self.assertTrue(
-            next(item for item in listed if item["id"] == first["id"])["label"].startswith(
-                "Run 1:"
-            )
+            next(item for item in listed if item["id"] == root["id"])["label"].startswith("Run 1:")
+        )
+        self.assertTrue(
+            next(item for item in listed if item["id"] == first["id"])["label"].startswith("Run 1:")
         )
 
         handlers = self.app.extensions["pandrator"]["workflow_handlers"]
-        self.assertIsNone(
-            handlers._resume_generation_after_regeneration(first["id"], root["id"])
-        )
-        resumed_job_id = handlers._resume_generation_after_regeneration(
-            second["id"], root["id"]
-        )
+        self.assertIsNone(handlers._resume_generation_after_regeneration(first["id"], root["id"]))
+        resumed_job_id = handlers._resume_generation_after_regeneration(second["id"], root["id"])
         self.assertIsNotNone(resumed_job_id)
         with self.database.session() as session:
             self.assertEqual("queued", session.get(GenerationRun, root["id"]).status)
-            self.assertEqual(
-                resumed_job_id, session.get(GenerationRun, root["id"]).job_id
-            )
+            self.assertEqual(resumed_job_id, session.get(GenerationRun, root["id"]).job_id)
 
     def test_new_regeneration_pauses_root_again_after_previous_resume(self):
         root = self._start()
@@ -497,9 +462,7 @@ class GenerationRegenerationTests(unittest.TestCase):
             session.get(GenerationRun, first["id"]).status = "completed"
 
         handlers = self.app.extensions["pandrator"]["workflow_handlers"]
-        resumed_job_id = handlers._resume_generation_after_regeneration(
-            first["id"], root["id"]
-        )
+        resumed_job_id = handlers._resume_generation_after_regeneration(first["id"], root["id"])
         self.assertIsNotNone(resumed_job_id)
         second = self._start(operation="regenerate", segment_ids=[self.segment_ids[1]])
 
@@ -533,9 +496,7 @@ class GenerationRegenerationTests(unittest.TestCase):
             self.assertEqual(root["id"], second_run.source_generation_run_id)
             self.assertTrue(root_run.pause_requested)
             self.assertFalse(first_run.resume_source_on_completion)
-            self.assertNotIn(
-                "auto_resume_source_generation_run_id", first_job.payload_json
-            )
+            self.assertNotIn("auto_resume_source_generation_run_id", first_job.payload_json)
             self.assertTrue(second_run.resume_source_on_completion)
             self.assertEqual(
                 root["id"],
@@ -560,9 +521,7 @@ class GenerationRegenerationTests(unittest.TestCase):
             self.assertEqual(root["id"], second_run.source_generation_run_id)
 
         handlers = self.app.extensions["pandrator"]["workflow_handlers"]
-        self.assertIsNone(
-            handlers._resume_generation_after_regeneration(first["id"], root["id"])
-        )
+        self.assertIsNone(handlers._resume_generation_after_regeneration(first["id"], root["id"]))
         self.assertIsNotNone(
             handlers._resume_generation_after_regeneration(second["id"], root["id"])
         )
@@ -588,9 +547,7 @@ class GenerationRegenerationTests(unittest.TestCase):
             session.get(GenerationRun, nested["id"]).status = "failed"
             session.get(Job, nested["job_id"]).status = "failed"
 
-        flattened = self._start(
-            operation="regenerate", segment_ids=[self.segment_ids[0]]
-        )
+        flattened = self._start(operation="regenerate", segment_ids=[self.segment_ids[0]])
         self.assertEqual(root["id"], flattened["source_generation_run_id"])
 
     def test_explicit_pause_cancels_stale_terminal_baton(self):
@@ -611,9 +568,7 @@ class GenerationRegenerationTests(unittest.TestCase):
         )
         self.assertEqual(202, pause.status_code, pause.get_json())
 
-        replacement = self._start(
-            operation="regenerate", segment_ids=[self.segment_ids[0]]
-        )
+        replacement = self._start(operation="regenerate", segment_ids=[self.segment_ids[0]])
         with self.database.session() as session:
             replacement_run = session.get(GenerationRun, replacement["id"])
             self.assertEqual(root["id"], replacement_run.source_generation_run_id)
@@ -621,14 +576,10 @@ class GenerationRegenerationTests(unittest.TestCase):
             first_run = session.get(GenerationRun, first["id"])
             first_job = session.get(Job, first["job_id"])
             self.assertFalse(first_run.resume_source_on_completion)
-            self.assertNotIn(
-                "auto_resume_source_generation_run_id", first_job.payload_json
-            )
+            self.assertNotIn("auto_resume_source_generation_run_id", first_job.payload_json)
 
         handlers = self.app.extensions["pandrator"]["workflow_handlers"]
-        self.assertIsNone(
-            handlers._resume_generation_after_regeneration(first["id"], root["id"])
-        )
+        self.assertIsNone(handlers._resume_generation_after_regeneration(first["id"], root["id"]))
         with self.database.session() as session:
             self.assertEqual("paused", session.get(GenerationRun, root["id"]).status)
 
@@ -691,9 +642,7 @@ class GenerationRegenerationTests(unittest.TestCase):
             operation="regenerate",
             segment_ids=[segment_ids[0]],
             generation_run_id=root_b["id"],
-            selected_segment_override={
-                "tts": {"model": "child-model", "voice": "child-voice"}
-            },
+            selected_segment_override={"tts": {"model": "child-model", "voice": "child-voice"}},
         )
         with self.database.session() as session:
             root_b_run = session.get(GenerationRun, root_b["id"])
@@ -748,8 +697,7 @@ class GenerationRegenerationTests(unittest.TestCase):
             replacement = next(
                 take
                 for take in takes
-                if take.generation_segment_id == segment_ids[0]
-                and take.id != old_take.id
+                if take.generation_segment_id == segment_ids[0] and take.id != old_take.id
             )
             old_take = session.get(AudioTake, old_take.id)
             replacement_artifact = session.get(Artifact, replacement.artifact_id)
@@ -761,7 +709,9 @@ class GenerationRegenerationTests(unittest.TestCase):
             self.assertTrue(replacement.is_active)
             self.assertEqual(old_take.id, replacement.parent_take_id)
             self.assertEqual(root_b["id"], replacement.generation_run_id)
-            self.assertEqual(child["id"], replacement_artifact.metadata_json["generation_task_run_id"])
+            self.assertEqual(
+                child["id"], replacement_artifact.metadata_json["generation_task_run_id"]
+            )
             self.assertEqual(root_b["id"], replacement_artifact.metadata_json["generation_run_id"])
             self.assertEqual(
                 "child-model",
@@ -770,7 +720,12 @@ class GenerationRegenerationTests(unittest.TestCase):
             self.assertEqual(1, resume_result["skipped"])
             self.assertEqual(2, resume_result["generated"])
             self.assertEqual("completed", resume_result["status"])
-            self.assertEqual(1.0, self.app.extensions["pandrator"]["generation"]._run_payload(session, root_b_run)["progress"])
+            self.assertEqual(
+                1.0,
+                self.app.extensions["pandrator"]["generation"]._run_payload(session, root_b_run)[
+                    "progress"
+                ],
+            )
 
         self.assertEqual({"Two", "Three"}, set(calls))
         self.assertEqual(2, len(calls))
@@ -874,11 +829,14 @@ class GenerationRegenerationTests(unittest.TestCase):
             segment_ids=[self.segment_ids[0]],
             generation_run_id=root["id"],
         )
-        with patch.object(
-            handlers.tts_providers,
-            "synthesize",
-            side_effect=RuntimeError("replacement failed"),
-        ), self.assertRaises(RuntimeError):
+        with (
+            patch.object(
+                handlers.tts_providers,
+                "synthesize",
+                side_effect=RuntimeError("replacement failed"),
+            ),
+            self.assertRaises(RuntimeError),
+        ):
             self._run_job(
                 handlers,
                 {
@@ -923,9 +881,7 @@ class GenerationRegenerationTests(unittest.TestCase):
                 },
             )
         self.assertEqual("completed", result["status"])
-        latest = self.client.get(
-            f"/api/v1/generation-runs/{root['id']}"
-        ).get_json()
+        latest = self.client.get(f"/api/v1/generation-runs/{root['id']}").get_json()
         self.assertEqual(root["id"], latest["id"])
         self.assertEqual("completed", latest["status"])
         self.assertEqual(1.0, latest["progress"])
@@ -969,11 +925,7 @@ class GenerationRegenerationTests(unittest.TestCase):
             self.assertIsNone(session.get(GenerationRun, child["id"]))
             self.assertIsNone(session.get(Job, child["job_id"]))
             self.assertIsNone(
-                session.scalar(
-                    select(AudioTake).where(
-                        AudioTake.generation_run_id == root["id"]
-                    )
-                )
+                session.scalar(select(AudioTake).where(AudioTake.generation_run_id == root["id"]))
             )
             self.assertIsNotNone(session.get(GenerationRun, other["id"]))
 
@@ -1017,8 +969,7 @@ class GenerationRegenerationTests(unittest.TestCase):
                 "child_status": child_run.status,
                 "child_baton": child_run.resume_source_on_completion,
                 "child_marker": (
-                    "auto_resume_source_generation_run_id"
-                    in (child_job.payload_json or {})
+                    "auto_resume_source_generation_run_id" in (child_job.payload_json or {})
                 ),
                 "child_job_status": child_job.status,
                 "parent_job_operation": resume_payload.get("operation"),
@@ -1057,8 +1008,7 @@ class GenerationRegenerationTests(unittest.TestCase):
         self._mark_replacement_running(
             reaped_replacement,
             owner="reaped-replacement-worker",
-            expires_at=utcnow()
-            + timedelta(seconds=WORKER_LEASE_SECONDS - 40),
+            expires_at=utcnow() + timedelta(seconds=WORKER_LEASE_SECONDS - 40),
         )
         queue.reconcile()
         with self.database.session() as session:
@@ -1076,9 +1026,7 @@ class GenerationRegenerationTests(unittest.TestCase):
     def test_reaped_replacement_whose_parent_cannot_resume_is_released_later(self):
         """A refused release leaves the reaper's pass standing and is retried."""
         queue = JobQueue(self.database)
-        root, replacement = self._paused_root_with_replacement(
-            self.session_id, self.segment_ids
-        )
+        root, replacement = self._paused_root_with_replacement(self.session_id, self.segment_ids)
         self._mark_replacement_running(
             replacement,
             owner="reaped-replacement-worker",
@@ -1089,7 +1037,7 @@ class GenerationRegenerationTests(unittest.TestCase):
             # Enqueueing work for a trashed session is refused.
             session.get(SessionRecord, self.session_id).trashed_at = utcnow()
 
-        with self.assertLogs("pandrator.web.jobs", level="WARNING") as logs:
+        with self.assertLogs("pandrator.web.jobs.job_reconciliation", level="WARNING") as logs:
             queue.reconcile()
 
         self.assertIn(replacement["id"], "\n".join(logs.output))
@@ -1121,9 +1069,7 @@ class GenerationRegenerationTests(unittest.TestCase):
     def test_a_refused_release_is_retried_while_the_queue_serves(self):
         """No restart is needed: the reaper's pass tries it again when due."""
         queue = JobQueue(self.database)
-        root, replacement = self._paused_root_with_replacement(
-            self.session_id, self.segment_ids
-        )
+        root, replacement = self._paused_root_with_replacement(self.session_id, self.segment_ids)
         self._mark_replacement_running(
             replacement,
             owner="reaped-replacement-worker",
@@ -1132,8 +1078,8 @@ class GenerationRegenerationTests(unittest.TestCase):
         with self.database.immediate_session() as session:
             session.get(SessionRecord, self.session_id).trashed_at = utcnow()
         clock = [1_000.0]
-        with patch("pandrator.web.jobs.time.monotonic", lambda: clock[0]):
-            with self.assertLogs("pandrator.web.jobs", level="WARNING"):
+        with patch("pandrator.web.jobs.jobs.time.monotonic", lambda: clock[0]):
+            with self.assertLogs("pandrator.web.jobs.job_reconciliation", level="WARNING"):
                 queue.list()  # an ordinary read runs the reaper's pass
             with self.database.immediate_session() as session:
                 session.get(SessionRecord, self.session_id).trashed_at = None
@@ -1154,9 +1100,7 @@ class GenerationRegenerationTests(unittest.TestCase):
     def test_an_idle_workers_polls_retry_a_refused_release(self):
         """No read, no restart: the worker's own empty polls try it again."""
         queue = JobQueue(self.database)
-        root, replacement = self._paused_root_with_replacement(
-            self.session_id, self.segment_ids
-        )
+        root, replacement = self._paused_root_with_replacement(self.session_id, self.segment_ids)
         self._mark_replacement_running(
             replacement,
             owner="reaped-replacement-worker",
@@ -1165,8 +1109,8 @@ class GenerationRegenerationTests(unittest.TestCase):
         with self.database.immediate_session() as session:
             session.get(SessionRecord, self.session_id).trashed_at = utcnow()
         clock = [1_000.0]
-        with patch("pandrator.web.jobs.time.monotonic", lambda: clock[0]):
-            with self.assertLogs("pandrator.web.jobs", level="WARNING"):
+        with patch("pandrator.web.jobs.jobs.time.monotonic", lambda: clock[0]):
+            with self.assertLogs("pandrator.web.jobs.job_reconciliation", level="WARNING"):
                 queue.reconcile()
             with self.database.immediate_session() as session:
                 session.get(SessionRecord, self.session_id).trashed_at = None
@@ -1182,9 +1126,7 @@ class GenerationRegenerationTests(unittest.TestCase):
 
     def test_a_reaped_replacement_announces_its_pausing_parent_running_again(self):
         queue = JobQueue(self.database)
-        root, replacement = self._paused_root_with_replacement(
-            self.session_id, self.segment_ids
-        )
+        root, replacement = self._paused_root_with_replacement(self.session_id, self.segment_ids)
         self._mark_replacement_running(
             replacement,
             owner="reaped-replacement-worker",
@@ -1222,6 +1164,7 @@ class GenerationRegenerationTests(unittest.TestCase):
         self.assertEqual(1, len(announced))
         self.assertEqual("running", announced[0].payload_json["status"])
         self.assertEqual(root["id"], announced[0].payload_json["generation_run_id"])
+
 
 if __name__ == "__main__":
     unittest.main()
