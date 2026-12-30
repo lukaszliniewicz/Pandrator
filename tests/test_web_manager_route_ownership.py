@@ -22,7 +22,7 @@ class FalseyProxy(LocalManagerProxy):
 def test_registration_requires_a_caller_owned_bridge() -> None:
     app = Flask(__name__)
     options: dict[str, Any] = {
-        "require_auth": lambda function: function,
+        "require_scope": lambda *_, **__: lambda function: function,
         "error_response": lambda *args: args,
     }
     with patch.object(
@@ -47,7 +47,7 @@ def test_requests_keep_falsey_supplied_bridge_live(local_http: LocalHttp) -> Non
         ):
             manager_proxy.register_manager_routes(
                 app,
-                require_auth=lambda function: function,
+                require_scope=lambda *_, **__: lambda function: function,
                 error_response=lambda *args: args,
                 proxy=proxy,
             )

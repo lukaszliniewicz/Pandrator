@@ -17,7 +17,7 @@ from sqlalchemy import select
 
 from pandrator.runtime import DataPaths
 from pandrator.web import legacy_migration
-from pandrator.web.database import SCHEMA_HEAD, Database, upgrade_database
+from pandrator.web.database import MIGRATIONS, SCHEMA_HEAD, Database, upgrade_database
 from pandrator.web.models import SessionRecord
 from pandrator.web.projects.identity import create_session_project
 
@@ -25,9 +25,7 @@ from pandrator.web.projects.identity import create_session_project
 def previous_schema_revision() -> str:
     """Return the revision Alembic upgrades from to reach the current head."""
     config = Config()
-    config.set_main_option(
-        "script_location", str(Path(legacy_migration.__file__).parent / "migrations")
-    )
+    config.set_main_option("script_location", str(MIGRATIONS))
     revision = ScriptDirectory.from_config(config).get_revision(SCHEMA_HEAD)
     assert revision is not None
     assert isinstance(revision.down_revision, str)

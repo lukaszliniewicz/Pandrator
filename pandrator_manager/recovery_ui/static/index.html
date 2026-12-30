@@ -802,13 +802,13 @@
             </div>
 
             <details class="maintenance-block advanced-update">
-              <summary>Update from a file</summary>
+              <summary>Update the Manager from a file</summary>
               <p class="muted">
-                For a computer without a connection. The file must be signed by
-                the Pandrator project.
+                For a computer without a connection. The file is a signed
+                update for Pandrator Manager.
               </p>
               <label>
-                Release file (JSON)
+                Manager release file (JSON)
                 <input
                   id="release-manifest"
                   type="file"
@@ -818,10 +818,6 @@
               <label class="check-row">
                 <input id="release-offline" type="checkbox" />
                 Use only what has already been downloaded
-              </label>
-              <label class="check-row">
-                <input id="release-keep-stopped" type="checkbox" />
-                Leave Pandrator stopped afterwards
               </label>
               <button
                 id="review-release"

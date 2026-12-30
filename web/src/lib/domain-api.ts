@@ -60,6 +60,7 @@ import type {
   SourceAsset,
   SourceReferencesPage,
   ArtifactCandidatesPage,
+  ArtifactPage,
   StageArtifactPage,
   StageRerunImpact,
   StageSettingsMismatch,
@@ -1217,7 +1218,7 @@ export const artifactApi = {
     if (options.includeDeleted) query.set('include_deleted', 'true');
     if (options.outputOnly) query.set('output_only', 'true');
     if (options.role) query.set('role', options.role);
-    return typedApiJson<'/api/v1/artifacts', 'get', ItemPage<ArtifactRecord>>(
+    return typedApiJson<'/api/v1/artifacts', 'get', ArtifactPage>(
       '/api/v1/artifacts',
       'get',
       { query }

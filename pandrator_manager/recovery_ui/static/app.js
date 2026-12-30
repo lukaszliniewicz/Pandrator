@@ -2284,7 +2284,7 @@ function renderReleaseStatus() {
     .join(" · ");
   setText(
     byId("release-status"),
-    labels || "No signed release has been accepted in this workspace.",
+    labels || "No signed Manager release has been accepted in this workspace.",
   );
 }
 
@@ -3334,10 +3334,9 @@ async function reviewRelease() {
         manifest,
         expected_revision: snapshot.status.configuration_revision,
         offline: byId("release-offline").checked,
-        start_after_activation: !byId("release-keep-stopped").checked,
       }),
     });
-    showPlan(operationPlan, "Activate signed update");
+    showPlan(operationPlan, "Activate signed Manager update");
   } catch (error) {
     showProblem(problem, error.message);
   }
@@ -3363,7 +3362,6 @@ async function checkManagerUpdate() {
         manifest: update.manifest,
         expected_revision: snapshot.status.configuration_revision,
         offline: false,
-        start_after_activation: true,
       }),
     });
     showPlan(operationPlan, `Update Manager to ${update.version}`);

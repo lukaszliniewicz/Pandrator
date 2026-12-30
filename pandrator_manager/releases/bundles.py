@@ -128,27 +128,11 @@ def validate_release_bundle(
     )
 
 
-def _release_location(
+def active_manager_bundle(
     layout: WorkspaceLayout,
-    *,
-    product: str,
-) -> tuple[Path, Path]:
-    if product == "pandrator":
-        return layout.app_versions, layout.root / "app" / "current.json"
-    if product == "pandrator-manager":
-        return (
-            layout.manager_versions,
-            layout.root / "manager" / "current.json",
-        )
-    raise ValueError(f"Unsupported release product: {product}")
-
-
-def active_release_bundle(
-    layout: WorkspaceLayout,
-    *,
-    product: str = "pandrator",
 ) -> ValidatedReleaseBundle | None:
-    versions, pointer_path = _release_location(layout, product=product)
+    versions = layout.manager_versions
+    pointer_path = layout.root / "manager" / "current.json"
     try:
         pointer = json.loads(pointer_path.read_text(encoding="utf-8"))
         version = str(pointer["version"])
@@ -165,14 +149,8 @@ def active_release_bundle(
     try:
         return validate_release_bundle(
             active,
-            product=product,
+            product="pandrator-manager",
             version=version,
         )
     except ManagerError:
         return None
-
-
-def active_manager_bundle(
-    layout: WorkspaceLayout,
-) -> ValidatedReleaseBundle | None:
-    return active_release_bundle(layout, product="pandrator-manager")

@@ -87,20 +87,16 @@ def test_a_failed_migration_leaves_the_old_revision_and_the_old_release_starts(
             create_session_project(session, SessionRecord(name="Kept after the failed upgrade"))
     finally:
         database.dispose()
-    real_migrations = Path(database_module.__file__).with_name("migrations")
     with monkeypatch.context() as patch:
-        package_root = tmp_path / "fake-package" / "web"
-        migrations = package_root / "migrations"
-        shutil.copytree(real_migrations, migrations)
+        migrations = tmp_path / "migrations"
+        shutil.copytree(database_module.MIGRATIONS, migrations)
         (migrations / "versions" / "0101_first_step.py").write_text(
             _FIRST, encoding="utf-8"
         )
         (migrations / "versions" / "0102_failing_step.py").write_text(
             _SECOND, encoding="utf-8"
         )
-        fake_module = package_root / "database.py"
-        fake_module.write_text("", encoding="utf-8")
-        patch.setattr(database_module, "__file__", str(fake_module))
+        patch.setattr(database_module, "MIGRATIONS", migrations)
         patch.setattr(database_module, "SCHEMA_HEAD", "0102_failing_step")
         with pytest.raises(RuntimeError, match="the last step failed"):
             upgrade_database(paths.database)

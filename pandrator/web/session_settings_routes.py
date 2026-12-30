@@ -34,7 +34,7 @@ def register_session_settings_routes(
     workspace_settings = services.workspace_settings
     error_response = context.guards.error_response
     inline_credential_error = context.guards.inline_credential_error
-    require_auth = context.guards.require_auth
+    require_scope = context.guards.require_scope
     mutation_idempotency_key = idempotency.require_key
     idempotency_failure = idempotency.failure
     abandon_idempotency = idempotency.abandon
@@ -68,7 +68,7 @@ def register_session_settings_routes(
         return response
 
     @app.get("/api/v1/sessions/<session_id>/settings/<section>")
-    @require_auth
+    @require_scope("app.read")
     @require_session_action(context, ProjectAction.READ)
     def session_settings_get(session_id: str, section: str):
         try:
@@ -82,7 +82,7 @@ def register_session_settings_routes(
         return response
 
     @app.put("/api/v1/sessions/<session_id>/settings/<section>")
-    @require_auth
+    @require_scope("app.write")
     @require_session_action(context, ProjectAction.EDIT)
     def session_settings_put(session_id: str, section: str):
         payload = SessionSettingsUpdate.model_validate(request.get_json(silent=True) or {})
@@ -201,7 +201,7 @@ def register_session_settings_routes(
         return response
 
     @app.patch("/api/v1/sessions/<session_id>/settings/<section>")
-    @require_auth
+    @require_scope("app.write")
     @require_session_action(context, ProjectAction.EDIT)
     def session_settings_patch(session_id: str, section: str):
         payload = SessionSettingsUpdate.model_validate(request.get_json(silent=True) or {})
@@ -311,7 +311,7 @@ def register_session_settings_routes(
         return response
 
     @app.post("/api/v1/sessions/<session_id>/settings/resolve")
-    @require_auth
+    @require_scope("app.write")
     @require_session_action(context, ProjectAction.READ)
     def session_settings_resolve(session_id: str):
         body = request.get_json(silent=True) or {}

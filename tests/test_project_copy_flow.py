@@ -21,6 +21,7 @@ from pandrator.web.access.contracts import AccessContext
 from pandrator.web.accounts.actor_models import JobActorRecord
 from pandrator.web.accounts.execution_actor import actor_from_principal
 from pandrator.web.jobs import Worker
+from pandrator.web.knowledge import KnowledgeLedgerStore
 from pandrator.web.models import (
     Artifact,
     Document,
@@ -215,22 +216,13 @@ def test_private_multilingual_copy_survives_creator_departure(
         ],
         "conflicts": [{"source": "course", "retained": "Kurs", "rejected": "Lehrgang"}],
     }
-    glossary = _body(
-        owner.post(
-            f"/api/v1/sessions/{german_id}/knowledge/glossary",
-            json=glossary_scope,
-            headers=owner_csrf,
-        ),
-        201,
-    )
-    _body(
-        owner.patch(
-            f"/api/v1/knowledge/{glossary['id']}",
-            json={"payload": glossary_payload},
-            headers={**owner_csrf, "If-Match": f'"{glossary["revision"]}"'},
-        ),
-        200,
-    )
+    ledgers = KnowledgeLedgerStore(case.database)
+
+    def write_ledger(session_id: str, kind: str, scope: dict[str, str], payload: Any) -> str:
+        found = ledgers.get(session_id, kind, **scope)
+        return str(ledgers.replace(found["id"], found["revision"], payload)["id"])
+
+    glossary_id = write_ledger(german_id, "glossary", glossary_scope, glossary_payload)
     research_scope = {"source_language": "en", "target_language": ""}
     research_payload = {
         "evidence": [
@@ -242,22 +234,7 @@ def test_private_multilingual_copy_survives_creator_departure(
         "warnings": ["Confirm the official title"],
         "summary": "Course terminology for translators.",
     }
-    research = _body(
-        owner.post(
-            f"/api/v1/sessions/{source_id}/knowledge/research",
-            json=research_scope,
-            headers=owner_csrf,
-        ),
-        201,
-    )
-    _body(
-        owner.patch(
-            f"/api/v1/knowledge/{research['id']}",
-            json={"payload": research_payload},
-            headers={**owner_csrf, "If-Match": f'"{research["revision"]}"'},
-        ),
-        200,
-    )
+    research_id = write_ledger(source_id, "research", research_scope, research_payload)
 
     # Alice manages the destination; the copier is an ordinary workspace Member.
     team = _body(
@@ -286,20 +263,6 @@ def test_private_multilingual_copy_survives_creator_departure(
     )
     assert alice.get(f"/api/v1/sessions/{source_id}").status_code == 404
     assert alice.get(f"/api/v1/sessions/{german_id}").status_code == 404
-    assert (
-        alice.get(
-            f"/api/v1/sessions/{german_id}/knowledge/glossary", query_string=glossary_scope
-        ).status_code
-        == 404
-    )
-    assert (
-        alice.patch(
-            f"/api/v1/knowledge/{glossary['id']}",
-            json={"payload": glossary_payload},
-            headers={**alice_csrf, "If-Match": '"2"'},
-        ).status_code
-        == 404
-    )
 
     principal = current_browser_principal(replace(case, client=owner))
     actor = actor_from_principal(principal)
@@ -478,47 +441,18 @@ def test_private_multilingual_copy_survives_creator_departure(
         assert copied_evidence["source_revision_id"] != active_document.active_revision_id
         stored_evidence = db.get_one(SubtitleEvidence, copied_evidence["id"])
         assert stored_evidence.session_id == copied_german and stored_evidence.job_id is None
-    copied_glossary = _body(
-        alice.get(
-            f"/api/v1/sessions/{copied_german}/knowledge/glossary",
-            query_string=glossary_scope,
-        ),
-        200,
-    )
-    assert copied_glossary["id"] != glossary["id"] and copied_glossary["revision"] == 1
+    copied_glossary = ledgers.get(copied_german, "glossary", **glossary_scope)
+    assert copied_glossary["id"] != glossary_id and copied_glossary["revision"] == 1
     assert copied_glossary["payload"] == glossary_payload
-    copied_research = _body(
-        alice.get(
-            f"/api/v1/sessions/{copied.source_session_id}/knowledge/research",
-            query_string=research_scope,
-        ),
-        200,
-    )
-    assert (
-        copied_research["id"] != research["id"] and copied_research["payload"] == research_payload
-    )
+    copied_research = ledgers.get(copied.source_session_id, "research", **research_scope)
+    assert copied_research["id"] != research_id and copied_research["payload"] == research_payload
     changed_glossary = {
         **glossary_payload,
         "entries": [dict(item) for item in glossary_payload["entries"]],
     }
     changed_glossary["entries"][0]["target"] = "gemeinschaftlicher Kurs"
-    _body(
-        alice.patch(
-            f"/api/v1/knowledge/{copied_glossary['id']}",
-            json={"payload": changed_glossary},
-            headers={**alice_csrf, "If-Match": '"1"'},
-        ),
-        200,
-    )
-    assert (
-        _body(
-            owner.get(
-                f"/api/v1/sessions/{german_id}/knowledge/glossary", query_string=glossary_scope
-            ),
-            200,
-        )["payload"]
-        == glossary_payload
-    )
+    write_ledger(copied_german, "glossary", glossary_scope, changed_glossary)
+    assert ledgers.get(german_id, "glossary", **glossary_scope)["payload"] == glossary_payload
     copied_revision, copied_german_artifact = _active_transcription(case, copied_german)
     _assert_srt(
         alice,
@@ -557,21 +491,6 @@ def test_private_multilingual_copy_survives_creator_departure(
     assert owner.get(f"/api/v1/sessions/{copied_german}").status_code == 404
     assert owner.get(f"/api/v1/sessions/{german_id}").status_code == 200
     assert owner.get(f"/api/v1/project-copies/{queued['id']}").status_code == 404
-    assert (
-        owner.get(
-            f"/api/v1/sessions/{copied_german}/knowledge/glossary", query_string=glossary_scope
-        ).status_code
-        == 404
-    )
-    assert (
-        _body(
-            alice.get(
-                f"/api/v1/sessions/{copied_german}/knowledge/glossary", query_string=glossary_scope
-            ),
-            200,
-        )["payload"]
-        == changed_glossary
-    )
     assert owner.post(copy_url, json=copy_payload, headers=copy_headers).status_code == 404
     assert alice.get(f"/api/v1/sessions/{german_id}").status_code == 404
     assert owner.get(f"/api/v1/subtitle-evidence/{copied_evidence['id']}").status_code == 404

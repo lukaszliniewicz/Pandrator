@@ -17,7 +17,7 @@ from .generation_review import PROJECTABLE_SEGMENT_FIELDS
 from .generation_summary import GenerationSummary
 from .google_voice_design_schemas import GoogleVoiceDesignCreate
 from .identity import ApplicationIdentityDocument
-from .knowledge_openapi import KNOWLEDGE_SCHEMAS, knowledge_paths
+from .openapi_scopes import state_scopes
 from .performance_openapi import PERFORMANCE_SCHEMAS, performance_paths
 from .project_copy_openapi import PROJECT_COPY_SCHEMAS, project_copy_paths
 from .project_export_bundle_routes import PROJECT_EXPORT_BUNDLE_SCHEMAS, project_export_bundle_paths
@@ -66,7 +66,6 @@ def build_openapi_document() -> dict:
         **PROJECT_FOLDER_SCHEMAS,
         **PROJECT_SHARING_SCHEMAS,
         **PROJECT_COPY_SCHEMAS,
-        **KNOWLEDGE_SCHEMAS,
         **PROJECT_OPERATION_SCHEMAS,
         **PROJECT_EXPORT_BUNDLE_SCHEMAS,
         **COMPARISON_EXPORT_SCHEMAS,
@@ -1104,7 +1103,7 @@ def build_openapi_document() -> dict:
                     "operationId": "listArtifacts",
                     "parameters": [
                         {"name": "view", "in": "query", "schema": {"type": "string", "enum": ["full", "compact", "summary"], "default": "full"}, "description": "Compact pages add project and passage labels. Summary preserves hashes and subtitle diagnostics while omitting artifact bodies and paths."},
-                        {"name": "role", "in": "query", "schema": {"type": "string"}, "description": "Exact role filter applied before limit and offset."},
+                        {"name": "role", "in": "query", "schema": {"type": "string"}, "description": "Exact role filter applied before limit and offset. Without it, the full and summary views leave out the single recordings of passages (role generation_take)."},
                         {"name": "kind", "in": "query", "schema": {"type": "string"}, "description": "Exact kind filter applied before limit and offset."},
                         {"name": "media_type", "in": "query", "schema": {"type": "string", "enum": ["audio", "text"]}},
                         {"name": "session_id", "in": "query", "schema": {"type": "string"}},
@@ -1112,7 +1111,7 @@ def build_openapi_document() -> dict:
                         {"name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 500}},
                         {"name": "offset", "in": "query", "schema": {"type": "integer", "minimum": 0, "default": 0}},
                     ],
-                    "responses": {"200": {"description": "Artifacts"}},
+                    "responses": {"200": {"description": "Artifacts. With session_id, total counts the listed files and single_recordings those left out."}},
                 }
             },
             "/api/v1/sessions/{sessionId}/outputs/{artifactId}": {
@@ -4340,7 +4339,6 @@ def build_openapi_document() -> dict:
     paths.update(account_paths())
     paths.update(workspace_paths())
     paths.update(project_copy_paths())
-    paths.update(knowledge_paths())
     for plan_path, method in (
         ("/api/v1/sessions/{sessionId}/workflow-plans", "post"),
         ("/api/v1/workflow-plans/{planId}/execute", "post"),
@@ -4678,4 +4676,5 @@ def build_openapi_document() -> dict:
                         "schema": schema,
                     }
                 )
+    state_scopes(paths)
     return document

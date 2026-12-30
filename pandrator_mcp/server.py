@@ -16,7 +16,6 @@ from .argument_validation import create_argument_validation_extension
 from .context import McpRuntime
 from .errors import FailureCode, NextAction, PandratorMcpError, ToolFailure
 from .native_enums import NativeNullableEnum
-from .native_text import NativeNullableString
 from .registrations.dispatch import (
     register_dispatch_batch_tools,
     register_dispatch_lifecycle_tools,
@@ -573,8 +572,8 @@ def build_server(runtime: McpRuntime):
         annotations=read_only,
     )
     def recommendations_tool(
-        session_id: NativeNullableString = None,
-        goal: NativeNullableString = None,
+        session_id: str | None = None,
+        goal: str | None = None,
     ) -> dict[str, Any]:
         """Recommend inspect-first steps without changing Pandrator."""
 
@@ -638,9 +637,9 @@ def build_server(runtime: McpRuntime):
         annotations=read_only,
     )
     def local_sources_browse_tool(
-        root_name: Annotated[NativeNullableString, Field(max_length=80)] = None,
+        root_name: Annotated[str | None, Field(max_length=80)] = None,
         directory: Annotated[str, Field(max_length=1024)] = "",
-        query: Annotated[NativeNullableString, Field(max_length=160)] = None,
+        query: Annotated[str | None, Field(max_length=160)] = None,
         recursive: bool = False,
         sort: Literal["modified_desc", "name_asc"] = "modified_desc",
         limit: Annotated[int, Field(ge=1, le=200)] = 50,
@@ -720,7 +719,7 @@ def build_server(runtime: McpRuntime):
     )
 
     @server.tool(name="pandrator_get_subtitle_evidence_routes", title="Inspect available audio evidence engines", annotations=read_only)
-    def subtitle_evidence_routes_tool(language: Annotated[NativeNullableString, Field(min_length=2, max_length=40)] = None, include_languages: bool = False, session_id: Annotated[NativeNullableString, Field(min_length=1, max_length=80)] = None) -> dict[str, Any]:
+    def subtitle_evidence_routes_tool(language: Annotated[str | None, Field(min_length=2, max_length=40)] = None, include_languages: bool = False, session_id: Annotated[str | None, Field(min_length=1, max_length=80)] = None) -> dict[str, Any]:
         """Inspect evidence engines; pass session_id for project workspace readiness and authorized audio models.
 
         Without session_id, collaboration mode returns static engine descriptions.
@@ -756,10 +755,10 @@ def build_server(runtime: McpRuntime):
     def preview_subtitles_tool(
         session_id: str,
         stage: NativeNullableEnum[SubtitleStage] = None,
-        artifact_id: NativeNullableString = None,
+        artifact_id: str | None = None,
         offset: Annotated[int, Field(ge=0)] = 0,
         limit: Annotated[int, Field(ge=1, le=100)] = 20,
-        query: NativeNullableString = None,
+        query: str | None = None,
         around_ordinal: Annotated[int | None, Field(ge=1)] = None,
         context: Annotated[int, Field(ge=0, le=20)] = 3,
         start_ordinal: Annotated[int | None, Field(ge=1)] = None,
@@ -886,9 +885,9 @@ def build_server(runtime: McpRuntime):
         stage: SubtitleStage,
         expected_revision: Annotated[int, Field(ge=0)],
         idempotency_key: IdempotencyKey,
-        srt_content: NativeNullableString = None,
-        filename: NativeNullableString = None,
-        translation_of_artifact_id: NativeNullableString = None,
+        srt_content: str | None = None,
+        filename: str | None = None,
+        translation_of_artifact_id: str | None = None,
     ) -> dict[str, Any]:
         """Import reviewed SRT or WebVTT subtitles from text or a file.
 
@@ -951,7 +950,7 @@ def build_server(runtime: McpRuntime):
         workflow_kind: NativeNullableEnum[
             Literal["audiobook", "subtitles", "voiceover", "media_edit"]
         ] = None,
-        query: Annotated[NativeNullableString, Field(max_length=100)] = None,
+        query: Annotated[str | None, Field(max_length=100)] = None,
         limit: Annotated[int, Field(ge=1, le=300)] = 100,
     ) -> dict[str, Any]:
         """Discover only definitions matching at least one supplied filter."""
@@ -975,11 +974,11 @@ def build_server(runtime: McpRuntime):
     )
     def sources_tool(
         state: Literal["current", "trashed"] = "current",
-        query: Annotated[NativeNullableString, Field(max_length=160)] = None,
-        kind: Annotated[NativeNullableString, Field(max_length=80)] = None,
-        mime_type: Annotated[NativeNullableString, Field(max_length=160)] = None,
+        query: Annotated[str | None, Field(max_length=160)] = None,
+        kind: Annotated[str | None, Field(max_length=80)] = None,
+        mime_type: Annotated[str | None, Field(max_length=160)] = None,
         limit: Annotated[int, Field(ge=1, le=100)] = 50,
-        workspace_id: Annotated[NativeNullableString, Field(min_length=1, max_length=80)] = None,
+        workspace_id: Annotated[str | None, Field(min_length=1, max_length=80)] = None,
     ) -> dict[str, Any]:
         """List sources in a workspace, defaulting to your personal workspace."""
 
@@ -1008,7 +1007,7 @@ def build_server(runtime: McpRuntime):
         idempotency_key: IdempotencyKey,
         filename: Annotated[str, Field(min_length=1, max_length=255)] = "inline.txt",
         role: Literal["primary", "reference", "transcript", "media"] = "primary",
-        workspace_id: Annotated[NativeNullableString, Field(
+        workspace_id: Annotated[str | None, Field(
             min_length=1, max_length=80,
             description="Source library workspace, matching the target project. Omit for a personal project.",
         )] = None,
@@ -1041,7 +1040,7 @@ def build_server(runtime: McpRuntime):
         expected_session_revision: Annotated[int, Field(ge=1)],
         idempotency_key: IdempotencyKey,
         role: Literal["primary", "reference", "transcript", "media"] = "primary",
-        workspace_id: Annotated[NativeNullableString, Field(
+        workspace_id: Annotated[str | None, Field(
             min_length=1, max_length=80,
             description="Source library workspace, matching the target project. Omit for a personal project.",
         )] = None,
@@ -1149,12 +1148,12 @@ def build_server(runtime: McpRuntime):
         action: Literal["accepted", "edited", "deleted", "uncertain", "dismissed"],
         idempotency_key: IdempotencyKey,
         candidate_id: Annotated[
-            NativeNullableString,
+            str | None,
             Field(min_length=1, max_length=120),
         ] = None,
-        text: Annotated[NativeNullableString, Field(max_length=16_000)] = None,
+        text: Annotated[str | None, Field(max_length=16_000)] = None,
         note: Annotated[str, Field(max_length=4_000)] = "",
-        expected_revision: Annotated[NativeNullableString, Field(pattern=r"^[0-9a-f]{64}$")] = None,
+        expected_revision: Annotated[str | None, Field(pattern=r"^[0-9a-f]{64}$")] = None,
     ) -> dict[str, Any]:
         """Record an evidence decision. Use the latest record revision when collaboration is enabled."""
 
@@ -1312,7 +1311,7 @@ def build_server(runtime: McpRuntime):
             Literal["correction", "translation", "speech_optimization"], ...
         ] = (),
         final_stage: Literal["generate_audio", "export"] = "export",
-        generation_run_id: Annotated[NativeNullableString, Field(min_length=1, max_length=80)] = None,
+        generation_run_id: Annotated[str | None, Field(min_length=1, max_length=80)] = None,
         audio_version_side: Literal["before", "after"] = "after",
         overrides: dict[str, Any] | None = None,
         export_mode: Literal["media", "audio", "subtitles", "text", "video_book"] = "media",
@@ -1334,7 +1333,7 @@ def build_server(runtime: McpRuntime):
         max_parallel_batches: Annotated[int, Field(ge=1, le=8)] = 1,
         context_capsule: DelegationContextCapsuleInput | None = None,
         materialize: bool = False,
-        filename: Annotated[NativeNullableString, Field(max_length=255)] = None,
+        filename: Annotated[str | None, Field(max_length=255)] = None,
         wait_seconds: Annotated[int, Field(ge=0, le=3_600, description=WAIT_DESCRIPTION)] = 0,
         expires_in_minutes: Annotated[int, Field(ge=1, le=60)] = 30,
         packet_format: Literal["standard", "compact"] = "compact",
@@ -1363,7 +1362,7 @@ def build_server(runtime: McpRuntime):
     )
     def export_variant_plan_tool(
         session_id: str,
-        generation_run_id: Annotated[NativeNullableString, Field(max_length=80)] = None,
+        generation_run_id: Annotated[str | None, Field(max_length=80)] = None,
         current_recordings: Annotated[
             bool,
             Field(
@@ -1445,14 +1444,16 @@ def build_server(runtime: McpRuntime):
         annotations=read_only,
     )
     def artifacts_tool(
-        session_id: NativeNullableString = None,
-        kind: NativeNullableString = None,
-        role: NativeNullableString = None,
+        session_id: str | None = None,
+        kind: str | None = None,
+        role: str | None = None,
         limit: Annotated[int, Field(ge=1, le=100)] = 50,
         offset: Annotated[int, Field(ge=0, le=MAX_ARTIFACT_LIST_OFFSET)] = 0,
     ) -> dict[str, Any]:
         """List bounded artifact metadata without paths or content.
 
+        The single recordings of passages are left out: ask for them with
+        ``role="generation_take"``.
         Newest first. For the next page pass the returned ``next_offset``
         (null on the last page). Each page reads the list as it stands, so an
         artifact made or removed between pages shifts the rest by one: one
@@ -1479,7 +1480,7 @@ def build_server(runtime: McpRuntime):
     )
     def artifact_download_tool(
         artifact_id: Annotated[str, Field(min_length=1, max_length=80)],
-        filename: Annotated[NativeNullableString, Field(max_length=255)] = None,
+        filename: Annotated[str | None, Field(max_length=255)] = None,
         wait_seconds: Annotated[int, Field(ge=0, le=50)] = 25,
     ) -> dict[str, Any]:
         """Download the finished file to the approved output root: an audiobook, dub or video, subtitles, audio or another immutable artifact without exposing server paths.
@@ -1521,12 +1522,12 @@ def build_server(runtime: McpRuntime):
         annotations=read_only,
     )
     def tts_catalog_tool(
-        service_id: Annotated[NativeNullableString, Field(max_length=160)] = None,
-        workspace_id: Annotated[NativeNullableString, Field(min_length=1, max_length=80)] = None,
-        session_id: Annotated[NativeNullableString, Field(min_length=1, max_length=80)] = None,
+        service_id: Annotated[str | None, Field(max_length=160)] = None,
+        workspace_id: Annotated[str | None, Field(min_length=1, max_length=80)] = None,
+        session_id: Annotated[str | None, Field(min_length=1, max_length=80)] = None,
         include_compatibility: bool = False,
-        model: Annotated[NativeNullableString, Field(max_length=300)] = None,
-        query: Annotated[NativeNullableString, Field(max_length=160)] = None,
+        model: Annotated[str | None, Field(max_length=300)] = None,
+        query: Annotated[str | None, Field(max_length=160)] = None,
         available_only: bool = False,
         detail: Literal["summary", "full"] = "summary",
         include_managed_voices: bool = True,
@@ -1559,8 +1560,8 @@ def build_server(runtime: McpRuntime):
         annotations=execute_action,
     )
     def tts_catalog_refresh_tool(
-        workspace_id: Annotated[NativeNullableString, Field(min_length=1, max_length=80)] = None,
-        service_id: Annotated[NativeNullableString, Field(min_length=1, max_length=160)] = None,
+        workspace_id: Annotated[str | None, Field(min_length=1, max_length=80)] = None,
+        service_id: Annotated[str | None, Field(min_length=1, max_length=160)] = None,
         response_mode: Literal["standard", "structured"] = "standard",
     ) -> dict[str, Any]:
         """Probe configured TTS connections for health and catalogues in a workspace."""
@@ -1624,14 +1625,14 @@ def build_server(runtime: McpRuntime):
         service_id: Annotated[str, Field(min_length=1, max_length=160)],
         expected_revision: Annotated[int, Field(ge=0)],
         idempotency_key: IdempotencyKey,
-        model: Annotated[NativeNullableString, Field(max_length=300)] = None,
-        voice: Annotated[NativeNullableString, Field(max_length=300)] = None,
+        model: Annotated[str | None, Field(max_length=300)] = None,
+        voice: Annotated[str | None, Field(max_length=300)] = None,
         language: Annotated[
-            NativeNullableString,
+            str | None,
             Field(min_length=2, max_length=40),
         ] = None,
         style_instructions: Annotated[
-            NativeNullableString,
+            str | None,
             Field(max_length=12_000),
         ] = None,
         tts_context_mode: NativeNullableEnum[Literal["off", "before", "both"]] = None,
@@ -1670,8 +1671,8 @@ def build_server(runtime: McpRuntime):
         annotations=read_only,
     )
     def voices_tool(
-        workspace_id: Annotated[NativeNullableString, Field(min_length=1, max_length=80)] = None,
-        session_id: Annotated[NativeNullableString, Field(min_length=1, max_length=80)] = None,
+        workspace_id: Annotated[str | None, Field(min_length=1, max_length=80)] = None,
+        session_id: Annotated[str | None, Field(min_length=1, max_length=80)] = None,
         query: Annotated[str, Field(max_length=300)] = "",
         language: Annotated[str, Field(max_length=40)] = "",
         accent: Annotated[str, Field(max_length=80)] = "",
@@ -1691,7 +1692,7 @@ def build_server(runtime: McpRuntime):
         reviewed_only: bool = False,
         sort: Literal["relevance", "name", "recently_added", "recently_updated"] = "relevance",
         limit: Annotated[int, Field(ge=1, le=200)] = 30,
-        cursor: Annotated[NativeNullableString, Field(max_length=1024)] = None,
+        cursor: Annotated[str | None, Field(max_length=1024)] = None,
         view: Literal["full", "compact"] = "compact",
         fields: Annotated[list[VoiceCatalogField] | None, Field(min_length=1, max_length=20)] = None,
         response_mode: Literal["standard", "structured"] = "standard",
@@ -1755,7 +1756,7 @@ def build_server(runtime: McpRuntime):
         annotations=read_only,
     )
     def work_list_tool(
-        session_id: NativeNullableString = None,
+        session_id: str | None = None,
         kinds: tuple[str, ...] = (),
         states: tuple[str, ...] = (),
         limit: Annotated[int, Field(ge=1, le=100)] = 50,

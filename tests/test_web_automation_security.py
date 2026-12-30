@@ -1257,11 +1257,11 @@ class AutomationSecurityTests(unittest.TestCase):
         )
         self.assertEqual({"200", "409", "422", "428"}, set(boundary["responses"]))
         self.assertIn(
-            {"nativeOAuth": ["app.run"]},
+            {"nativeOAuth": ["app.run", "app.read"]},
             paths["/api/v1/sessions/{sessionId}/workflow-plans"]["post"]["security"],
         )
         self.assertIn(
-            {"nativeOAuth": ["app.run"]},
+            {"nativeOAuth": ["app.run", "app.read"]},
             paths["/api/v1/workflow-plans/{planId}/execute"]["post"]["security"],
         )
 

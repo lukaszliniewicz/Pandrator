@@ -65,12 +65,12 @@ def register_sound_routes(app: DomainBlueprints, context: RouteContext) -> None:
         return mutation(operation, receipt_body, action, authorize=authorize)
 
     @app.get("/api/v1/sounds/catalogue")
-    @guards.require_auth
+    @guards.require_scope("app.read")
     def get_sound_catalogue():
         return jsonify(sound.catalogue())
 
     @app.get("/api/v1/sounds")
-    @guards.require_auth
+    @guards.require_scope("app.read")
     def list_sounds():
         try:
             archived = request.args.get("archived", "false")
@@ -90,7 +90,7 @@ def register_sound_routes(app: DomainBlueprints, context: RouteContext) -> None:
             return failure(error)
 
     @app.get("/api/v1/sounds/candidates")
-    @guards.require_auth
+    @guards.require_scope("app.read")
     def list_sound_candidates():
         try:
             return jsonify(
@@ -103,7 +103,7 @@ def register_sound_routes(app: DomainBlueprints, context: RouteContext) -> None:
             return failure(error)
 
     @app.get("/api/v1/sounds/candidates/<candidate_id>")
-    @guards.require_auth
+    @guards.require_scope("app.read")
     def get_sound_candidate(candidate_id: str):
         try:
             return jsonify(sound.get_candidate(candidate_id, workspace_id=library_scope()))
@@ -111,7 +111,7 @@ def register_sound_routes(app: DomainBlueprints, context: RouteContext) -> None:
             return failure(error)
 
     @app.get("/api/v1/sounds/<item_id>")
-    @guards.require_auth
+    @guards.require_scope("app.read")
     def get_sound(item_id: str):
         try:
             return jsonify(
@@ -126,7 +126,7 @@ def register_sound_routes(app: DomainBlueprints, context: RouteContext) -> None:
             return failure(error)
 
     @app.post("/api/v1/sounds/generate")
-    @guards.require_auth
+    @guards.require_scope("app.run")
     def generate_sound():
         try:
             requested = library_scope()
@@ -173,7 +173,7 @@ def register_sound_routes(app: DomainBlueprints, context: RouteContext) -> None:
             return failure(error)
 
     @app.post("/api/v1/sounds/save")
-    @guards.require_auth
+    @guards.require_scope("app.write")
     def save_sound():
         try:
             requested, workspace_id = library_write_scope()
@@ -189,7 +189,7 @@ def register_sound_routes(app: DomainBlueprints, context: RouteContext) -> None:
             return failure(error)
 
     @app.patch("/api/v1/sounds/<item_id>")
-    @guards.require_auth
+    @guards.require_scope("app.write")
     def update_sound(item_id: str):
         try:
             requested, workspace_id = library_write_scope(item_id=item_id)
@@ -208,7 +208,7 @@ def register_sound_routes(app: DomainBlueprints, context: RouteContext) -> None:
             return failure(error)
 
     @app.delete("/api/v1/sounds/candidates/<candidate_id>")
-    @guards.require_auth
+    @guards.require_scope("app.write")
     def discard_sound(candidate_id: str):
         try:
             requested, workspace_id = library_write_scope(candidate_id=candidate_id)

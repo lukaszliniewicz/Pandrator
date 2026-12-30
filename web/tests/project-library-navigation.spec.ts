@@ -333,6 +333,68 @@ test('source filters use formats and lazily expose project references', async ({
   await expect(page.locator('article').last()).toContainText('730 B');
 });
 
+test("a project's files load in pages, say what is left out and survive a failure", async ({
+  page
+}) => {
+  await signIn(page);
+  const csrf = (await (await page.request.get('/api/v1/auth/status')).json())
+    .csrf_token;
+  const name = `Many files ${crypto.randomUUID()}`;
+  const created = await page.request.post('/api/v1/sessions', {
+    headers: { 'X-CSRF-Token': csrf },
+    data: { name, workflow_kind: 'audiobook' }
+  });
+  const { id } = await created.json();
+  let answer: 'fail' | 'files' = 'fail';
+  let release = () => {};
+  await page.route('**/api/v1/artifacts?**', async (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    const offset = Number(params.get('offset') ?? 0);
+    if (answer === 'fail') {
+      await new Promise<void>((resolve) => (release = resolve));
+      return route.fulfill({
+        status: 503,
+        json: { error: { code: 'busy', message: 'The library is busy.' } }
+      });
+    }
+    return route.fulfill({
+      json: {
+        total: 60,
+        single_recordings: 5000,
+        items: Array.from({ length: offset ? 10 : 50 }, (_, index) => ({
+          id: `file-${offset + index}`,
+          session_id: id,
+          kind: 'text',
+          role: 'source',
+          relative_path: `source-${offset + index}.txt`,
+          state: 'current'
+        }))
+      }
+    });
+  });
+  await page.goto('/sessions');
+  const expand = page.getByRole('button', {
+    name: `Expand artifacts for ${name}`
+  });
+  await expand.click();
+  await expect(
+    page.getByText('Loading the files of this project…')
+  ).toBeVisible();
+  await expect(page.getByText('No registered artifacts.')).toBeHidden();
+  await expect.poll(() => release.toString()).not.toBe('() => {}');
+  release();
+  await expect(page.getByRole('alert')).toContainText('The library is busy.');
+  answer = 'files';
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.getByText('source-49.txt')).toBeVisible();
+  await expect(
+    page.getByText('5,000 recordings of single passages are')
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Load more (50 of 60)' }).click();
+  await expect(page.getByText('source-59.txt')).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Load more/ })).toBeHidden();
+});
+
 test('RVC browses compact outputs by default and gives takes readable passage labels', async ({
   page
 }) => {

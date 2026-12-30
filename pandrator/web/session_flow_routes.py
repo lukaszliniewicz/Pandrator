@@ -168,7 +168,7 @@ def session_flow_paths():
 
 def register_session_flow_routes(app: DomainBlueprints, context: RouteContext) -> None:
     services = context.services
-    require_auth = context.guards.require_auth
+    require_scope = context.guards.require_scope
     error_response = context.guards.error_response
     principal = context.guards.principal
 
@@ -237,7 +237,7 @@ def register_session_flow_routes(app: DomainBlueprints, context: RouteContext) -
             return failure(error)
 
     @app.get("/api/v1/sessions/<session_id>/sources/status")
-    @require_auth
+    @require_scope("app.read")
     def session_source_status(session_id):
         try:
             with services.database.session() as session:
@@ -246,7 +246,7 @@ def register_session_flow_routes(app: DomainBlueprints, context: RouteContext) -
             return failure(error)
 
     @app.post("/api/v1/sessions/<session_id>/sources/change-preview")
-    @require_auth
+    @require_scope("app.write")
     @require_session_action(context, ProjectAction.EDIT)
     def session_source_change_preview(session_id):
         payload = SourceChangePreviewRequest.model_validate(request.get_json(silent=True) or {})
@@ -257,7 +257,7 @@ def register_session_flow_routes(app: DomainBlueprints, context: RouteContext) -
             return failure(error)
 
     @app.post("/api/v1/sessions/<session_id>/sources/change")
-    @require_auth
+    @require_scope("app.write")
     @require_session_action(context, ProjectAction.EDIT)
     def session_source_change(session_id):
         payload = SourceChangeRequest.model_validate(
@@ -274,7 +274,7 @@ def register_session_flow_routes(app: DomainBlueprints, context: RouteContext) -
         return response
 
     @app.post("/api/v1/sessions/<session_id>/sources/start-new-session")
-    @require_auth
+    @require_scope("app.write")
     @require_session_action(context, ProjectAction.EDIT)
     def session_source_start_new(session_id):
         payload = SourceChangeRequest.model_validate(
@@ -290,7 +290,7 @@ def register_session_flow_routes(app: DomainBlueprints, context: RouteContext) -
         )
 
     @app.post("/api/v1/sessions/<session_id>/sources/confirm-timing")
-    @require_auth
+    @require_scope("app.write")
     @require_session_action(context, ProjectAction.EDIT)
     def session_recording_timing_confirm(session_id):
         payload = RecordingTimingRequest.model_validate(
@@ -304,7 +304,7 @@ def register_session_flow_routes(app: DomainBlueprints, context: RouteContext) -
         )
 
     @app.get("/api/v1/sessions/<session_id>/generation-plan/status")
-    @require_auth
+    @require_scope("app.read")
     @require_session_action(context, ProjectAction.READ)
     def speech_plan_workspace_status(session_id):
         try:
@@ -321,7 +321,7 @@ def register_session_flow_routes(app: DomainBlueprints, context: RouteContext) -
             return failure(error)
 
     @app.post("/api/v1/sessions/<session_id>/generation-plan/prepare")
-    @require_auth
+    @require_scope("app.write")
     @require_session_action(context, ProjectAction.EDIT)
     def speech_plan_prepare(session_id):
         payload = SpeechPlanPrepareRequest.model_validate(
@@ -387,7 +387,7 @@ def register_session_flow_routes(app: DomainBlueprints, context: RouteContext) -
         )
 
     @app.post("/api/v1/sessions/<session_id>/generation-plan/select")
-    @require_auth
+    @require_scope("app.write")
     @require_session_action(context, ProjectAction.EDIT)
     def speech_plan_select(session_id):
         payload = SpeechPlanSelectRequest.model_validate(
@@ -401,7 +401,7 @@ def register_session_flow_routes(app: DomainBlueprints, context: RouteContext) -
         )
 
     @app.post("/api/v1/sessions/<session_id>/generation-plan/review")
-    @require_auth
+    @require_scope("app.write")
     @require_session_action(context, ProjectAction.EDIT)
     def speech_plan_review(session_id):
         payload = SpeechPlanReviewRequest.model_validate(

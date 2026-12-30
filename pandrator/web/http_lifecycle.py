@@ -209,6 +209,10 @@ def _request_log_context() -> tuple[str, str, str, str]:
     )
 
 
+# Where a route keeps the scopes it asks for: one list, or one scope for each method.
+ROUTE_SCOPES = "required_route_scopes"
+
+
 class ApiGuards:
     """Request guards shared by domain Blueprints."""
 
@@ -500,93 +504,19 @@ class ApiGuards:
     def authenticated(self) -> bool:
         return self.principal() is not None
 
-    @staticmethod
-    def required_scope() -> str:
-        method = request.method.upper()
-        path = request.path
-        endpoint = _endpoint_name()
-        if path.startswith("/api/v1/admin/"):
-            return "app.admin"
-        if path.startswith("/api/v1/manager/"):
-            if method in {"GET", "HEAD"} or path.endswith("/plans"):
-                return "manager.read"
-            if "/runtime/" in path:
-                return "manager.runtime"
-            return "manager.mutate"
-        if path.startswith(("/api/v1/auth/tokens", "/api/v1/auth/automation-clients")):
-            return "app.credentials.read" if method in {"GET", "HEAD"} else "app.credentials.write"
-        if path.startswith("/api/v1/audit/"):
-            return "app.admin"
-        if path.startswith("/api/v1/credentials"):
-            return (
-                "app.credentials.read"
-                if method in {"GET", "HEAD"}
-                else "app.credentials.write"
-            )
-        if path.startswith("/api/v1/providers") and method not in {
-            "GET",
-            "HEAD",
-        }:
-            return "app.credentials.write"
-        if method in {"GET", "HEAD", "OPTIONS"}:
-            return "app.read"
-        if (
-            method == "POST"
-            and path.endswith("/workflow-plans")
-        ):
-            # Capturing execution inputs requires the same resource RUN
-            # authority as the explicit planning route.
-            return "app.run"
-        if (
-            method == "POST"
-            and "/workflow-plans/" in path
-            and path.endswith("/execute")
-        ):
-            return "app.run"
-        if (
-            path.endswith("/cancel")
-            or endpoint in {"job_cancel", "work_cancel"}
-        ):
-            return "app.cancel"
-        if endpoint == "job_video_tail_decision":
-            return "app.run"
-        if method == "POST" and endpoint in {
-            "artifact_audio_preview", "artifact_video_preview", "artifact_waveform",
-            "output_mix_preview",
-            "create_comparison_export",
-        }:
-            return "app.run"
-        if method == "POST" and endpoint == "agent_run_accept":
-            return "app.write"
-        if path == "/api/v1/sounds/generate" or path.endswith(("/sound-plan/render", "/sound-plan/resolve")):
-            return "app.run"
-        if path == "/api/v1/jobs":
-            return "app.admin"
-        run_markers = (
-            "/run",
-            "/generation-runs",
-            "/generation-admissions",
-            "/agent-runs",
-            "/preview",
-            "/transcribe",
-            "/rvc/convert",
-            "/sources/url",
-            "/pdf/apply",
-            "/bundle",
-            "/session-bundles/import",
-            "/models/refresh",
-            "/providers/",
-        )
-        if any(marker in path for marker in run_markers):
-            return "app.run"
-        return "app.write"
+    def require_scope(self, *required_scopes: str, **by_method: str):
+        """Let only those into a route whose sign-in was given these scopes.
 
-    def require_scope(self, *required_scopes: str):
-        required = frozenset(required_scopes)
+        A route of several methods names one for each: ``GET="app.read", POST="app.run"``.
+        """
+        if bool(required_scopes) == bool(by_method):
+            raise TypeError("Name the scopes of a route once: for all its methods or for each.")
 
         def decorator(function: ViewFunction) -> ViewFunction:
             @wraps(function)
             def wrapped(*args, **kwargs):
+                method = "GET" if request.method == "HEAD" else request.method
+                required = frozenset(required_scopes or (by_method[method],))
                 principal = self.principal()
                 if principal is None:
                     return self.error_response(
@@ -615,44 +545,16 @@ class ApiGuards:
                     return denied
                 return function(*args, **kwargs)
 
+            setattr(wrapped, ROUTE_SCOPES, by_method or required_scopes)
             return wrapped  # type: ignore[return-value]
 
         return decorator
-
-    def require_auth(self, function: ViewFunction) -> ViewFunction:
-        @wraps(function)
-        def wrapped(*args, **kwargs):
-            principal = self.principal()
-            if principal is None:
-                return self.error_response(
-                    "authentication_required",
-                    "Authentication is required.",
-                    401,
-                )
-            scope = self.required_scope()
-            if not principal.has_scope(scope):
-                return self.error_response(
-                    "scope_denied",
-                    "The authenticated principal lacks the required scope.",
-                    403,
-                    {"required_scopes": [scope]},
-                )
-            if scope == "app.admin" or self.administrative_request():
-                denied = self.administrator_error(scope)
-                if denied is not None:
-                    return denied
-            denied = self._resource_access(principal, kwargs, {scope})
-            if denied is not None:
-                return denied
-            return function(*args, **kwargs)
-
-        return wrapped  # type: ignore[return-value]
 
     def _resource_access(
         self, principal: Principal, arguments: dict, scopes: Collection[str]
     ):
         """Refuse a stranger or a viewer before the handler reads the request."""
-        denied = self._private_job_access(principal, arguments)
+        denied = self._private_job_access(arguments, scopes)
         if denied is not None:
             return denied
         rule = request.url_rule.rule if request.url_rule is not None else ""
@@ -670,7 +572,7 @@ class ApiGuards:
             )
         return None
 
-    def _private_job_access(self, principal: Principal, arguments: dict):
+    def _private_job_access(self, arguments: dict, scopes: Collection[str]):
         """Generic job/work routes must not bypass temporary-job ownership."""
         identifier = arguments.get("job_id")
         if not identifier:
@@ -683,11 +585,11 @@ class ApiGuards:
         )
         from .models import Job
 
-        scope = self.required_scope()
-        action = {
-            "app.run": PrivateWorkAction.RUN,
-            "app.cancel": PrivateWorkAction.CANCEL,
-        }.get(scope, PrivateWorkAction.READ)
+        action = PrivateWorkAction.READ
+        if "app.run" in scopes:
+            action = PrivateWorkAction.RUN
+        elif "app.cancel" in scopes:
+            action = PrivateWorkAction.CANCEL
         with self.services.database.snapshot_session() as db_session:
             allowed = private_job_visibility_clause(db_session, self.access_context(), action)
             visible = db_session.scalar(

@@ -106,7 +106,7 @@ def register_voice_routes(app: DomainBlueprints, context: RouteContext) -> None:
     services = context.services
     database, paths = services.database, services.paths
     artifacts, jobs = services.artifacts, services.jobs
-    require_auth = context.guards.require_auth
+    require_scope = context.guards.require_scope
     error_response = context.guards.error_response
     idempotency = MutationIdempotency(context)
     mutation_idempotency_key = idempotency.require_key
@@ -129,7 +129,7 @@ def register_voice_routes(app: DomainBlueprints, context: RouteContext) -> None:
         return wrapped
 
     @app.get("/api/v1/voices")
-    @require_auth
+    @require_scope("app.read")
     def voice_list():
         workspace_id = request.args.get("workspace_id")
         session_id = request.args.get("session_id")
@@ -205,7 +205,7 @@ def register_voice_routes(app: DomainBlueprints, context: RouteContext) -> None:
 
 
     @app.post("/api/v1/voices")
-    @require_auth
+    @require_scope("app.write")
     @voice_record_scope
     def voice_create(*, workspace_id=None):
         payload = VoiceCreate.model_validate(request.get_json(silent=True) or {})
@@ -268,7 +268,7 @@ def register_voice_routes(app: DomainBlueprints, context: RouteContext) -> None:
 
 
     @app.patch("/api/v1/voices/<voice_id>")
-    @require_auth
+    @require_scope("app.write")
     @voice_record_scope
     def voice_update(voice_id: str, *, workspace_id=None):
         raw_etag = request.headers.get("If-Match", "").strip('W/" ')
@@ -356,7 +356,7 @@ def register_voice_routes(app: DomainBlueprints, context: RouteContext) -> None:
 
 
     @app.delete("/api/v1/voices/<voice_id>")
-    @require_auth
+    @require_scope("app.write")
     @voice_record_scope
     def voice_delete(voice_id: str, *, workspace_id=None):
         raw_etag = request.headers.get("If-Match", "").strip('W/" ')
@@ -421,7 +421,7 @@ def register_voice_routes(app: DomainBlueprints, context: RouteContext) -> None:
 
 
     @app.get("/api/v1/voices/<voice_id>/samples")
-    @require_auth
+    @require_scope("app.read")
     @voice_record_scope
     def voice_sample_list(voice_id: str, *, workspace_id=None):
         with database.snapshot_session() as db_session:
@@ -511,7 +511,7 @@ def register_voice_routes(app: DomainBlueprints, context: RouteContext) -> None:
 
 
     @app.post("/api/v1/voices/<voice_id>/samples/from-preview")
-    @require_auth
+    @require_scope("app.write")
     @voice_record_scope
     def voice_sample_from_preview(voice_id: str, *, workspace_id=None):
         payload = VoiceDesignedSamplePreparationRequest.model_validate(
@@ -734,7 +734,7 @@ def register_voice_routes(app: DomainBlueprints, context: RouteContext) -> None:
 
 
     @app.post("/api/v1/voices/<voice_id>/samples/from-artifact")
-    @require_auth
+    @require_scope("app.write")
     @voice_record_scope
     def voice_sample_from_artifact(voice_id: str, *, workspace_id=None):
         payload = VoiceReferenceImportRequest.model_validate(
@@ -937,7 +937,7 @@ def register_voice_routes(app: DomainBlueprints, context: RouteContext) -> None:
 
 
     @app.post("/api/v1/voices/<voice_id>/samples")
-    @require_auth
+    @require_scope("app.write")
     @voice_record_scope
     def voice_sample_upload(voice_id: str, *, workspace_id=None):
         access = context.guards.access_context()
@@ -992,7 +992,7 @@ def register_voice_routes(app: DomainBlueprints, context: RouteContext) -> None:
 
 
     @app.post("/api/v1/voices/<voice_id>/samples/<sample_id>/replace")
-    @require_auth
+    @require_scope("app.write")
     @voice_record_scope
     def voice_sample_replace(voice_id: str, sample_id: str, *, workspace_id=None):
         access = context.guards.access_context()
@@ -1051,7 +1051,7 @@ def register_voice_routes(app: DomainBlueprints, context: RouteContext) -> None:
 
 
     @app.delete("/api/v1/voices/<voice_id>/samples/<sample_id>")
-    @require_auth
+    @require_scope("app.write")
     @voice_record_scope
     def voice_sample_delete(voice_id: str, sample_id: str, *, workspace_id=None):
         raw_etag = request.headers.get("If-Match", "").strip('W/" ')
@@ -1125,7 +1125,7 @@ def register_voice_routes(app: DomainBlueprints, context: RouteContext) -> None:
         return service, captured
 
     @app.post("/api/v1/voices/<voice_id>/providers/<service_id>")
-    @require_auth
+    @require_scope("app.run")
     @voice_record_scope
     def voice_publish_to_provider(voice_id: str, service_id: str, *, workspace_id=None):
         """Upload an exact managed reference using its workspace connection."""
@@ -1224,7 +1224,7 @@ def register_voice_routes(app: DomainBlueprints, context: RouteContext) -> None:
         return jsonify(result), 202
 
     @app.delete("/api/v1/voices/<voice_id>/providers/<service_id>")
-    @require_auth
+    @require_scope("app.run")
     @voice_record_scope
     def voice_remove_from_provider(voice_id: str, service_id: str, *, workspace_id=None):
         """Remove a managed provider copy under current workspace authority."""
@@ -1291,7 +1291,7 @@ def register_voice_routes(app: DomainBlueprints, context: RouteContext) -> None:
 
 
     @app.post("/api/v1/voices/<voice_id>/samples/<sample_id>/transcribe")
-    @require_auth
+    @require_scope("app.run")
     @voice_record_scope
     def voice_sample_transcribe(voice_id: str, sample_id: str, *, workspace_id=None):
         raw_settings = request.get_json(silent=True)
@@ -1403,7 +1403,7 @@ def register_voice_routes(app: DomainBlueprints, context: RouteContext) -> None:
         return jsonify(result), 202
 
     @app.patch("/api/v1/voices/<voice_id>/samples/<sample_id>/transcript")
-    @require_auth
+    @require_scope("app.write")
     @voice_record_scope
     def voice_sample_transcript(voice_id: str, sample_id: str, *, workspace_id=None):
         payload = VoiceTranscriptReview.model_validate(request.get_json(silent=True) or {})

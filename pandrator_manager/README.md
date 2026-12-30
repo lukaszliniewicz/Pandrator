@@ -30,7 +30,7 @@ guide covers Manager commands and operational details.
 - User data is separate from replaceable runtimes and is preserved by default.
 - The optional tray is only a client. Closing it does not stop the Manager,
   Pandrator, or a running service.
-- Product updates are checked against project-signed manifests and artifact
+- Manager updates are checked against project-signed manifests and artifact
   hashes.
 
 The Windows executable is not Authenticode-signed and may produce an
@@ -330,7 +330,7 @@ The first command only inspects the older installation. Import keeps unknown
 files in place, can be repeated safely, and refuses to proceed if the inspected
 source changes before confirmation. Use `--json` for automation.
 
-Inspect accepted release slots or review a signed release:
+Inspect accepted Manager release slots or review a signed Manager release:
 
 ```bash
 pandrator-manager --workspace /path/to/parent releases
@@ -343,7 +343,8 @@ pandrator-manager --workspace /path/to/parent release-update \
 These commands verify the embedded trust policy, platform/architecture,
 artifact length and SHA-256, release sequence, compatible manager version,
 and signing-key rotation. Callers cannot replace the project's trusted key
-with an arbitrary one.
+with an arbitrary one. A release manifest for another product is refused;
+Pandrator itself is updated as a component.
 
 Uninstall first emits a reviewable plan:
 

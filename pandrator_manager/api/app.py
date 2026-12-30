@@ -1288,7 +1288,6 @@ def create_api(
             payload.manifest,
             expected_revision=payload.expected_revision,
             offline=payload.offline,
-            start_after_activation=payload.start_after_activation,
         )
         return jsonify(plan.model_dump(mode="json")), 201
 

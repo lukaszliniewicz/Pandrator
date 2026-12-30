@@ -36,6 +36,7 @@ from .model_base import new_ordered_id
 logger = logging.getLogger(__name__)
 
 SCHEMA_HEAD = "0100_job_quick"
+MIGRATIONS = Path(__file__).with_name("migrations")
 _WriteResult = TypeVar("_WriteResult")
 # How long a connection waits for SQLite's single write lock before the write fails.
 WRITE_WAIT_MS = 30_000
@@ -739,8 +740,7 @@ def revision_known(revision: str) -> bool:
     """Whether this release's migration tree knows a stored revision."""
 
     config = Config()
-    migrations = Path(__file__).with_name("migrations")
-    config.set_main_option("script_location", str(migrations).replace("%", "%%"))
+    config.set_main_option("script_location", str(MIGRATIONS).replace("%", "%%"))
     try:
         found = ScriptDirectory.from_config(config).get_revisions(revision)
     except CommandError:
@@ -761,9 +761,8 @@ def upgrade_database(path: Path) -> None:
             current = str(row[0]) if row else None
         except sqlite3.DatabaseError:
             pass
-    migrations = Path(__file__).with_name("migrations")
     config = Config()
-    config.set_main_option("script_location", str(migrations).replace("%", "%%"))
+    config.set_main_option("script_location", str(MIGRATIONS).replace("%", "%%"))
     # Alembic uses ConfigParser interpolation, but database paths may contain %.
     config.set_main_option("sqlalchemy.url", sqlite_url(path).replace("%", "%%"))
     steps = _pending_upgrade_steps(config, current)

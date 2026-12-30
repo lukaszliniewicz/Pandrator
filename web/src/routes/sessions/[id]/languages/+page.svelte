@@ -162,9 +162,10 @@
     return `/sessions/${sessionId}/text${params.size ? `?${params}` : ''}`;
   }
 
-  async function load(id = sessionId) {
+  /** `quietly`: something changed elsewhere, and the page is in use. */
+  async function load(id = sessionId, quietly = false) {
     const current = ++request;
-    loading = true;
+    if (!quietly) loading = true;
     try {
       const result = await translationProjectApi.forSession(id);
       const catalog = !result.project
@@ -192,7 +193,7 @@
               ['correction', 'transcription'].includes(item.stage) &&
               item.state === 'current'
           ) ?? [];
-        error = '';
+        if (!quietly) error = '';
       }
     } catch (caught) {
       if (current === request) error = errorMessage(caught);
@@ -391,12 +392,13 @@
       ]);
       if (
         !busy &&
+        !batch.progressOnly &&
         (batch.everything || batch.session_ids.some((id) => related.has(id))) &&
         batch.resources.some((resource) =>
           ['sessions', 'workflow', 'jobs', 'output'].includes(resource)
         )
       )
-        void load();
+        void load(sessionId, true);
     })
   );
 </script>

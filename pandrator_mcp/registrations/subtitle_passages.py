@@ -8,7 +8,6 @@ from typing import Annotated, Any
 from pydantic import Field
 
 from ..context import McpRuntime
-from ..native_text import NativeNullableString
 from ..schemas.common import IdempotencyKey
 from ..schemas.subtitle_passages import (
     PatchSubtitlePassagesInput,
@@ -28,7 +27,7 @@ def register_subtitle_passage_tools(
         session_id: str, artifact_id: str,
         offset: Annotated[int, Field(ge=0)] = 0,
         limit: Annotated[int, Field(ge=1, le=100)] = 20,
-        query: NativeNullableString = None,
+        query: str | None = None,
     ) -> dict[str, Any]:
         """Read logical passage IDs, turns and edit guards for one exact artifact. Display cue ordinals are separate."""
         return call(preview_subtitle_passages, runtime, PreviewSubtitlePassagesInput,

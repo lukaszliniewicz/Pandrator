@@ -57,10 +57,9 @@ class UnexpectedKeyErrorLoggingTests(unittest.TestCase):
         from pandrator.web.access.private_transcription_policy import PrivateTranscriptionNotFound
         from pandrator.web.access.session_policy import SessionNotFound
         from pandrator.web.evidence_access import SubtitleEvidenceNotFound
-        from pandrator.web.knowledge_access import KnowledgeLedgerNotFound
 
         for kind in (
-            ArtifactNotFound, FolderNotFound, JobNotFound, KnowledgeLedgerNotFound,
+            ArtifactNotFound, FolderNotFound, JobNotFound,
             PrivateTranscriptionNotFound, ProjectNotFound, SessionNotFound,
             SubtitleEvidenceNotFound, WorkspaceNotFound,
         ):

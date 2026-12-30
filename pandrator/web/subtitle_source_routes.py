@@ -12,7 +12,7 @@ from .subtitle_sources import (
 from .workflow_stages import resource_keys
 
 
-def register_subtitle_source_routes(app, services, require_auth, require_scope, error_response):
+def register_subtitle_source_routes(app, services, require_scope, error_response):
     @app.post("/api/v1/sessions/<session_id>/sources/align-subtitles")
     @require_scope("app.read", "app.write", "app.run")
     def session_align_subtitle_source(session_id: str):

@@ -9,7 +9,6 @@ from pydantic import Field
 
 from ..context import McpRuntime
 from ..native_enums import NativeNullableEnum
-from ..native_text import NativeNullableString
 from ..schemas.common import IdempotencyKey
 from ..schemas.transcription import (
     CancelTranscriptionInput,
@@ -49,7 +48,7 @@ def register_transcription_tools(
         idempotency_key: IdempotencyKey,
         format: Literal["txt", "srt", "json"] = "txt",
         language: Annotated[
-            NativeNullableString,
+            str | None,
             Field(
                 min_length=1,
                 max_length=40,
@@ -57,11 +56,11 @@ def register_transcription_tools(
             ),
         ] = None,
         engine: Annotated[
-            NativeNullableString,
+            str | None,
             Field(max_length=80, pattern=r"^[A-Za-z0-9_-]+$"),
         ] = None,
         model_quantization: Annotated[
-            NativeNullableString,
+            str | None,
             Field(max_length=40, pattern=r"^[A-Za-z0-9_.-]+$"),
         ] = None,
         compute_backend: NativeNullableEnum[

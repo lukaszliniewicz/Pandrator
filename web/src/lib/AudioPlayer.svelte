@@ -103,6 +103,8 @@
 </script>
 
 <div class:compact class:failed class="audio-player" aria-label={label}>
+  <!-- Pages set autoplay only for what a person has just asked to hear. -->
+  <!-- svelte-ignore a11y_autoplay -->
   <audio
     bind:this={audio}
     src={projectLinkUrl(src)}

@@ -1,4 +1,4 @@
-"""Immutable plans for signed application and manager releases."""
+"""Immutable plans for signed manager releases."""
 
 from __future__ import annotations
 
@@ -13,11 +13,6 @@ from ..components import ComponentRegistry
 from ..context import ManagerContext
 from ..errors import ManagerError, RevisionConflict
 from ..launcher_runtime import native_manager_installation
-from ..legacy_data import (
-    LegacyDataInventory,
-    legacy_data_inventory,
-    legacy_item_copied,
-)
 from ..models import (
     ConfirmationRequirement,
     OperationKind,
@@ -53,8 +48,6 @@ class ReleasePlanner:
         release: VerifiedRelease,
         *,
         offline: bool,
-        start_after_activation: bool,
-        legacy_inventory: LegacyDataInventory | None = None,
     ) -> tuple[TaskSpec, ...]:
         manifest = release.manifest.payload
         artifact = release.artifact
@@ -100,60 +93,6 @@ class ReleasePlanner:
                 "artifact": artifact.model_dump(mode="json"),
             },
         )
-        if manifest.product == "pandrator":
-            stop = TaskSpec(
-                id="release:stop-application",
-                kind="stop_application_release",
-                label="Stop Pandrator for atomic activation",
-                dependencies=(stage.id,),
-                resource_locks=("release:pandrator", "service:pandrator"),
-                inputs={},
-            )
-            previous = stop.id
-            reconcile: TaskSpec | None = None
-            if legacy_inventory is not None and legacy_inventory.items:
-                reconcile = TaskSpec(
-                    id="release:legacy-data",
-                    kind="reconcile_legacy_data",
-                    label="Reconcile legacy Pandrator data",
-                    dependencies=(stop.id,),
-                    resource_locks=(
-                        "release:pandrator",
-                        "database:pandrator",
-                        "data:pandrator",
-                    ),
-                    estimated_disk_bytes=sum(
-                        item.size_bytes
-                        for item in legacy_inventory.items
-                        if not legacy_item_copied(
-                            self.context.layout,
-                            item,
-                            compare_contents=False,
-                        )
-                    ),
-                    inputs={"inventory": legacy_inventory.as_dict()},
-                )
-                previous = reconcile.id
-            activate = TaskSpec(
-                id="release:activate",
-                kind="activate_application_release",
-                label=f"Activate and health-check Pandrator {manifest.version}",
-                dependencies=(previous,),
-                resource_locks=(
-                    "release:pandrator",
-                    "service:pandrator",
-                    "database:pandrator",
-                ),
-                inputs={
-                    **common,
-                    "start_after_activation": bool(start_after_activation),
-                },
-            )
-            return (
-                (verify, download, stage, stop, reconcile, activate)
-                if reconcile is not None
-                else (verify, download, stage, stop, activate)
-            )
         handoff = TaskSpec(
             id="release:manager-handoff",
             kind="prepare_manager_handoff",
@@ -171,22 +110,19 @@ class ReleasePlanner:
         expected_revision: int,
         actual_revision: int,
         offline: bool = False,
-        start_after_activation: bool = True,
     ) -> OperationPlan:
         if expected_revision != actual_revision:
             raise RevisionConflict(expected_revision, actual_revision)
         release = self.authority.verify(document)
         payload = release.manifest.payload
-        legacy_inventory = (
-            legacy_data_inventory(self.context.layout)
-            if payload.product == "pandrator" and not release.exact_replay
-            else None
-        )
-        if (
-            payload.product == "pandrator-manager"
-            and not release.exact_replay
-            and not self._manager_is_native()
-        ):
+        if payload.product != "pandrator-manager":
+            raise ManagerError(
+                "unsupported_release_product",
+                "This release is not one of the Manager. Update Pandrator on the Maintenance page.",
+                {"product": payload.product, "version": payload.version},
+                409,
+            )
+        if not release.exact_replay and not self._manager_is_native():
             raise ManagerError(
                 "external_manager_update_required",
                 "This manager is controlled by a Python tool installer and "
@@ -222,8 +158,6 @@ class ReleasePlanner:
             else self._tasks(
                 release,
                 offline=offline,
-                start_after_activation=start_after_activation,
-                legacy_inventory=legacy_inventory,
             )
         )
         checks: list[PreflightCheck] = [
@@ -297,11 +231,6 @@ class ReleasePlanner:
         confirmation_message = (
             f"Activate {payload.product} {payload.version}; the Manager will "
             "restart and Pandrator keeps running."
-            if payload.product == "pandrator-manager"
-            else (
-                f"Activate {payload.product} {payload.version}; the application "
-                "will restart and its database may migrate."
-            )
         )
         confirmations = (
             (
@@ -329,14 +258,10 @@ class ReleasePlanner:
                 "manifest_digest": release.manifest.digest,
                 "artifact": release.artifact.model_dump(mode="json"),
                 "exact_replay": release.exact_replay,
-                "database_snapshot": payload.product == "pandrator",
-                "service_restart": payload.product == "pandrator",
-                "legacy_data": (
-                    legacy_inventory.as_dict()
-                    if legacy_inventory is not None
-                    and legacy_inventory.items
-                    else None
-                ),
+                # Kept for clients one version older that still read them.
+                "database_snapshot": False,
+                "service_restart": False,
+                "legacy_data": None,
             }
         }
         digest_payload = {

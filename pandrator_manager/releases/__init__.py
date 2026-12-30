@@ -9,7 +9,6 @@ from .bundles import (
     BUNDLE_METADATA_NAME,
     ValidatedReleaseBundle,
     active_manager_bundle,
-    active_release_bundle,
     release_cache_path,
     validate_release_bundle,
 )
@@ -23,7 +22,7 @@ from .models import (
     TrustedReleaseKey,
 )
 from .planning import ReleasePlanner
-from .slots import ReleaseActivationError, ReleaseSlotManager
+from .slots import ReleaseActivationError
 from .trust import (
     EMBEDDED_RELEASE_KEYS,
     ReleaseTrustNotProvisioned,
@@ -45,7 +44,6 @@ __all__ = [
     "ReleasePayload",
     "ReleaseSignature",
     "ReleasePlanner",
-    "ReleaseSlotManager",
     "ReleaseTrustNotProvisioned",
     "TrustStore",
     "TrustedReleaseKey",
@@ -53,7 +51,6 @@ __all__ = [
     "VerifiedRelease",
     "ValidatedReleaseBundle",
     "active_manager_bundle",
-    "active_release_bundle",
     "release_cache_path",
     "VerifiedReleaseManifest",
     "canonical_json",

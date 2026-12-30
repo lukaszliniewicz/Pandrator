@@ -1339,10 +1339,8 @@
                       </div>
                     </div>
                     {#if measuredDurationSummary(artifact)}
-                      <p
-                        class="muted mt-3 text-xs"
-                        aria-label="Measured media durations"
-                      >
+                      <p class="muted mt-3 text-xs">
+                        <span class="sr-only">Measured media durations:</span>
                         {measuredDurationSummary(artifact)}
                       </p>
                     {/if}

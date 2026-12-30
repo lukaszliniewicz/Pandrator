@@ -279,6 +279,7 @@
     invalidationBus.subscribe((change) => {
       if (
         active &&
+        !change.progressOnly &&
         (invalidates(change, 'generation', session.id) ||
           invalidates(change, 'workflow', session.id))
       )

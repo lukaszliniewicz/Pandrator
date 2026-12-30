@@ -655,6 +655,12 @@ export type ArtifactCandidate = {
   speaker?: string | null;
 };
 
+/** With a project asked for, how many files it has beside its single recordings. */
+export type ArtifactPage = ItemPage<ArtifactRecord> & {
+  total?: number;
+  single_recordings?: number;
+};
+
 export type ArtifactCandidatesPage = {
   items: ArtifactCandidate[];
   total: number;

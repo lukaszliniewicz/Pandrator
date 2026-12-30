@@ -16,10 +16,10 @@ from pathlib import Path
 from typing import Any
 
 from ..context import WorkspaceLayout
+from ..control_files import atomic_json as _atomic_json
 from ..control_files import is_link_or_junction
 from ..errors import ManagerError
 from ..models import TaskSpec
-from ..releases.slots import _atomic_json
 from ..state import ManagerStore
 from ..uninstall import _file_sha256, prepare_uninstall_handoff, rollback_prepared_uninstall
 from .contracts import OperationTaskContext

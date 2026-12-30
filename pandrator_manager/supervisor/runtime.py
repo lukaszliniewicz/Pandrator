@@ -1363,59 +1363,6 @@ class ProcessSupervisor:
             visit(service_id)
         return tuple(result)
 
-    def service_process_status(self, service_id: str) -> str:
-        """Whether a service runs, will be started again, or has ended.
-
-        Returns ``"running"``, ``"restarting"``, ``"ended"`` or ``"unknown"``.
-        A process registered in the runtime is checked directly, so a process
-        that ended before the monitor noticed still reports ``"restarting"``
-        while its restart policy allows another try and ``"ended"`` once the
-        circuit breaker is open.
-        """
-        with self._lock:
-            runtime = self._runtime.get(service_id)
-            if runtime is not None:
-                try:
-                    process = psutil.Process(runtime.identity.pid)
-                    alive = process.is_running() and abs(
-                        process.create_time() - runtime.identity.create_time
-                    ) <= 0.01
-                except psutil.NoSuchProcess:
-                    alive = False
-                except (psutil.AccessDenied, OSError):
-                    return "running"
-                if alive:
-                    return "running"
-                if runtime.restart_count < runtime.spec.restart.maximum_restarts:
-                    return "restarting"
-                return "ended"
-            if service_id in self._pending:
-                return "restarting"
-            stored = next(
-                (service for service in self.store.list_services() if service.id == service_id),
-                None,
-            )
-            if stored is None:
-                return "unknown"
-            if stored.process is not None:
-                try:
-                    process = psutil.Process(stored.process.pid)
-                    alive = process.is_running() and abs(
-                        process.create_time() - stored.process.create_time
-                    ) <= 0.01
-                except psutil.NoSuchProcess:
-                    alive = False
-                except (psutil.AccessDenied, OSError):
-                    return "running"
-                if alive:
-                    return "running"
-                return "ended"
-            if not stored.desired_running:
-                return "ended"
-            if stored.health is not None and stored.health.state == HealthState.FAILED:
-                return "ended"
-            return "restarting"
-
     def snapshot(self, *, wait_seconds: float = -1) -> list[ManagedService]:
         """The state of every service, asked now.
 

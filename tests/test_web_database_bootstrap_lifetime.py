@@ -28,9 +28,7 @@ def _engine_with_creator(path: Path, creator: Callable[[], sqlite3.Connection]):
 
 def test_startup_schema_head_matches_packaged_migrations() -> None:
     config = Config()
-    config.set_main_option(
-        "script_location", str(Path(database.__file__).with_name("migrations"))
-    )
+    config.set_main_option("script_location", str(database.MIGRATIONS))
     assert database.SCHEMA_HEAD == ScriptDirectory.from_config(config).get_current_head()
 
 
@@ -257,11 +255,9 @@ def test_migrations_accept_installation_paths_containing_percent(tmp_path: Path)
     # Alembic's ConfigParser also interpolates percent signs in script_location.
     # Avoid copying the real migration tree by capturing configuration just
     # before upgrade; this works on Windows where symlinks may be unavailable.
-    install_dir = tmp_path / "Pandrator%Install"
+    migrations = tmp_path / "Pandrator%Install" / "migrations"
     data_dir = tmp_path / "Data%Root"
-    install_dir.mkdir()
     data_dir.mkdir()
-    fake_module = install_dir / "database.py"
     database_path = data_dir / "pandrator.sqlite3"
     observed: dict[str, str] = {}
 
@@ -269,10 +265,10 @@ def test_migrations_accept_installation_paths_containing_percent(tmp_path: Path)
         observed["script_location"] = config.get_main_option("script_location") or ""
         observed["sqlalchemy.url"] = config.get_main_option("sqlalchemy.url") or ""
 
-    with mock.patch.object(database, "__file__", str(fake_module)), mock.patch.object(
+    with mock.patch.object(database, "MIGRATIONS", migrations), mock.patch.object(
         database.command, "upgrade", side_effect=inspect_config
     ):
         database.upgrade_database(database_path)
 
-    assert observed["script_location"] == str(install_dir / "migrations")
+    assert observed["script_location"] == str(migrations)
     assert observed["sqlalchemy.url"] == database.sqlite_url(database_path)
