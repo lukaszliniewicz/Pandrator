@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-from copy import deepcopy
 from typing import Any
 
 from sqlalchemy import func, select
@@ -29,6 +28,7 @@ from pandrator.logic.dubbing.srt_utils import compose_srt
 
 from ..accounts.execution_actor import current_execution_actor
 from ..artifacts.document_roles import document_stage_for_artifact_role
+from ..db.json_values import copy_json
 from ..db.models import (
     Artifact,
     ArtifactEdge,
@@ -201,7 +201,7 @@ def stored_passages(artifact: Artifact) -> list[dict[str, Any]] | None:
         or not _valid_rows(packet.get("items"))
     ):
         return None
-    return deepcopy(packet["items"])
+    return copy_json(packet["items"])
 
 
 def passage_review_metadata(rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -504,7 +504,7 @@ def attach_passages(
             if source_passage_settings_revision is None
             else int(source_passage_settings_revision)
         ),
-        "items": deepcopy(rows),
+        "items": copy_json(rows),
     }
     artifact.metadata_json = metadata
 
@@ -598,7 +598,7 @@ def materialize_speech_source(
             end_ms=row["end_ms"],
             text=row["text"],
             speaker=str(row.get("speaker") or "") or None,
-            metadata_json={"logical_passage": deepcopy(row)},
+            metadata_json={"logical_passage": copy_json(row)},
         )
         session.add(item)
         session.flush()
@@ -754,7 +754,7 @@ def passage_status(
             else SOURCE_PASSAGE_POLICY_VERSION
         ),
         "source_passage_settings": (
-            deepcopy((packet or {}).get("source_passage_settings"))
+            copy_json((packet or {}).get("source_passage_settings"))
             if pinned
             else snapshot["effective"]
         ),
@@ -807,7 +807,7 @@ def preview_source_passages(
         "settings_hash": settings_hash,
         "settings_revision": snapshot["revision"],
         "passage_count": len(rows),
-        "items": deepcopy(rows[:PREVIEW_ITEM_LIMIT]),
+        "items": copy_json(rows[:PREVIEW_ITEM_LIMIT]),
         "truncated": len(rows) > PREVIEW_ITEM_LIMIT,
         "pinned": stored_passages(artifact) is not None,
         "warnings": (
@@ -974,7 +974,7 @@ def rebuild_source_passages_branch(
     # Original identities are preserved explicitly in branch_ancestry.
     remapped_rows = []
     for row in rows:
-        rebuilt = deepcopy(row)
+        rebuilt = copy_json(row)
         rebuilt["source_cue_ids"] = [
             old_to_new_segment.get(value, value) for value in row.get("source_cue_ids", [])
         ]

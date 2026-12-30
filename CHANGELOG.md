@@ -8,10 +8,6 @@ What changed for people who use Pandrator. Every release has its own notes, with
 ### Long books and films
 
 - **While a recording runs,** pages read again only what has changed. The overview, the languages page and the speech directions no longer load everything about once a second, and the directions can be read during a recording.
-- **Searching a long book** and opening the Generate dialog are much faster. Splitting and merging send only what changed.
-- **Changing the voice** of many passages at once, and undoing it, takes a fraction of the time: 40 passages in one second instead of nine.
-- **Preparing speech** for a long project, planning a workflow and cleaning a book with an assistant no longer keep others from saving.
-- **The list of recording runs** stays complete after many small corrections.
 - **Deleting a project** for good no longer holds up everybody else. In a library of 85,000 files the question before it took 50 seconds and takes 2, and others could not save for up to 39 seconds and wait 2 at most.
 - **Subtitles of long films** are saved in about half the time after a correction, and changes to many captions at once take much less work.
 - **Branching a film project** and replacing a source read the files first, so others can save meanwhile.
@@ -19,17 +15,11 @@ What changed for people who use Pandrator. Every release has its own notes, with
 - **Older recording runs** are read when you ask for them, and what a run was made with when you choose it.
 - **The buttons of a passage** stay where they are when its sounds arrive.
 - **The files of a project** load in parts, with sources and exports first. Thousands of single recordings no longer hide them.
-- **Lists and previews** keep answering while Pandrator is writing.
 - **Voices and speech models** are listed and searched with far less work, and a list that changes while you page through it starts again with a note.
-
-### Voices
-
-- **Recording a voice in the browser:** a microphone that cannot be used says why beside its button. In Firefox, pressing the button right after the page had opened could do nothing.
 
 ### From another computer
 
 - **Pages and answers are compressed** for everybody who reaches Pandrator over a network or a tunnel, and a project opens with half as many files. A project's overview needs a third of the data.
-- **The audit log** records what people did and what was refused, no longer every page they looked at. With 10,000 entries it now reaches back much further.
 
 ### Costs
 
@@ -43,13 +33,6 @@ What changed for people who use Pandrator. Every release has its own notes, with
 ### For developers
 
 - The server's modules lie in folders by subject, all Python code has one format, and this file replaces the separate release files. `CONTRIBUTING.md` says where things are.
-
-## [0.22.4](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.22.4)
-
-- **Whisper** no longer repeats a sentence again and again in a long recording. It hears pieces of at most 28 seconds, cut at the pauses. In half an hour of lectures, 2.5 of 100 words were wrong instead of 15.
-- **Parakeet** is cut at pauses of 1.5 seconds, hears at most two minutes at once and finds the ends of sentences better.
-- **Minimum silence, Maximum speech and Forced chunk size** decide where a recording is cut for both. Before, some of them had no effect.
-- These pieces need **Voice activity detection**, which is on unless you switched it off.
 
 ## [0.22.3](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.22.3)
 

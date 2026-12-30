@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy import literal, select
+from sqlalchemy.orm import Session, defer
 
 from ..artifacts.source_resolution import (
     PrimarySourceResolution,
@@ -26,11 +26,10 @@ def _media_identity(artifact: Artifact) -> tuple[str, str] | None:
     return revision_id, content_hash
 
 
-def _is_media_artifact(artifact: Artifact) -> bool:
+def _is_media_artifact(artifact: Artifact, original_filename: str | None) -> bool:
     if artifact.role == "media_edit_media":
         return True
-    metadata = artifact.metadata_json if isinstance(artifact.metadata_json, dict) else {}
-    name = str(metadata.get("original_filename") or artifact.relative_path or "")
+    name = str(original_filename or artifact.relative_path or "")
     return classify_source(
         name=name,
         kind=str(artifact.kind or ""),
@@ -45,21 +44,25 @@ def artifact_accessible_in_session(
 ) -> bool:
     if artifact.state == "deleted":
         return False
-    if artifact.session_id == session_id:
-        return True
-    return (
-        session.scalar(
-            select(SessionSource.id)
-            .join(SourceAsset, SourceAsset.id == SessionSource.source_asset_id)
+    return artifact.session_id == session_id or bool(
+        _attached_files(session, session_id, [artifact.id])
+    )
+
+
+def _attached_files(session: Session, session_id: str, artifact_ids: list[str]) -> set[str]:
+    """Which of these files the project uses as a current source."""
+    return {
+        str(artifact_id)
+        for artifact_id in session.scalars(
+            select(SourceAsset.artifact_id)
+            .join(SessionSource, SessionSource.source_asset_id == SourceAsset.id)
             .where(
                 SessionSource.session_id == session_id,
                 SessionSource.is_current.is_(True),
-                SourceAsset.artifact_id == artifact.id,
+                SourceAsset.artifact_id.in_(artifact_ids),
             )
-            .limit(1)
         )
-        is not None
-    )
+    }
 
 
 def _lineage_artifacts(
@@ -69,34 +72,59 @@ def _lineage_artifacts(
 ) -> tuple[list[Artifact], list[Artifact]]:
     """Walk accessible subtitle provenance and collect explicit media."""
 
+    # A version's metadata holds the whole text of the film. The pointers are read
+    # inside the database, so that a file of twenty versions does not load twenty.
+    named_source = Artifact.metadata_json["source_artifact_id"].as_string()
+    named_media = Artifact.metadata_json["source_media_artifact_id"].as_string()
+    original_filename = Artifact.metadata_json["original_filename"].as_string()
+    ancestry = select(literal(source.id).label("id")).cte("ancestry", recursive=True)
+    ancestry = ancestry.union(
+        select(ArtifactEdge.parent_artifact_id).join(
+            ancestry, ArtifactEdge.child_artifact_id == ancestry.c.id
+        ),
+        *(
+            select(named).join(ancestry, Artifact.id == ancestry.c.id).where(named.is_not(None))
+            for named in (named_source, named_media)
+        ),
+    )
+    loaded: dict[str, Artifact] = {}
+    named_by: dict[str, set[str]] = {}
+    filenames: dict[str, str | None] = {}
+    for artifact, named, media, filename in session.execute(
+        select(Artifact, named_source, named_media, original_filename)
+        .join(ancestry, Artifact.id == ancestry.c.id)
+        .options(defer(Artifact.metadata_json))
+    ):
+        loaded[artifact.id] = artifact
+        filenames[artifact.id] = filename
+        # Correction and translation artifacts persist these pointers even
+        # when an older database did not retain the corresponding edge.
+        named_by[artifact.id] = {
+            str(value).strip() for value in (named, media) if str(value or "").strip()
+        }
+    for child_id, parent_id in session.execute(
+        select(ArtifactEdge.child_artifact_id, ArtifactEdge.parent_artifact_id).where(
+            ArtifactEdge.child_artifact_id.in_(loaded)
+        )
+    ):
+        named_by[child_id].add(parent_id)
+    of_others = [item.id for item in loaded.values() if item.session_id != session_id]
+    attached = _attached_files(session, session_id, of_others)
+
     artifacts_by_id = {source.id: source}
     pending = [source.id]
     explicit_media: dict[str, Artifact] = {}
     while pending:
         child_id = pending.pop()
-        child = artifacts_by_id[child_id]
-        metadata = child.metadata_json if isinstance(child.metadata_json, dict) else {}
-        related_ids = set(
-            session.scalars(
-                select(ArtifactEdge.parent_artifact_id).where(
-                    ArtifactEdge.child_artifact_id == child.id
-                )
-            ).all()
-        )
-        # Correction and translation artifacts persist this pointer even
-        # when an older database did not retain the corresponding edge.
-        metadata_source_id = str(metadata.get("source_artifact_id") or "").strip()
-        if metadata_source_id:
-            related_ids.add(metadata_source_id)
-        metadata_media_id = str(metadata.get("source_media_artifact_id") or "").strip()
-        if metadata_media_id:
-            related_ids.add(metadata_media_id)
-
-        for related_id in related_ids:
+        for related_id in named_by.get(child_id, ()):
             if related_id in artifacts_by_id:
                 continue
-            related = session.get(Artifact, related_id)
-            if related is None or not artifact_accessible_in_session(session, session_id, related):
+            related = loaded.get(related_id)
+            if (
+                related is None
+                or related.state == "deleted"
+                or (related.session_id != session_id and related.id not in attached)
+            ):
                 if related is None:
                     problem = "does not exist"
                 elif related.state == "deleted":
@@ -104,14 +132,14 @@ def _lineage_artifacts(
                 else:
                     problem = "is neither owned by nor attached to this session"
                 raise ValueError(
-                    f"Subtitle provenance is unavailable: artifact {child.id} "
+                    f"Subtitle provenance is unavailable: artifact {child_id} "
                     f"declares parent {related_id}, which {problem}. Use a "
                     "subtitle artifact produced in this session (for example "
                     "its latest correction or media-edit subtitles) instead."
                 )
             artifacts_by_id[related.id] = related
             pending.append(related.id)
-            if _is_media_artifact(related):
+            if _is_media_artifact(related, filenames[related.id]):
                 explicit_media[related.id] = related
 
     ancestors = list(artifacts_by_id.values())

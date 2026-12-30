@@ -11,8 +11,8 @@ from pandrator.logic.speech_markup import parse_speech_markup
 from pandrator.web.cast.generation_controls import get_generation_controls
 from pandrator.web.db.models import SpeechOptimizationDispatchBatch
 from pandrator.web.dispatch.dispatch import DispatchError
+from pandrator.web.dispatch.dispatch_schemas import SpeechOptimizationDispatchItem
 from pandrator.web.dispatch.speech_optimization_dispatch import SpeechOptimizationDispatchRunService
-from pandrator.web.http.schemas import SpeechOptimizationDispatchItem
 from pandrator_mcp.schemas.speech_optimization_dispatch import (
     ClaimSpeechOptimizationDispatchBatchInput,
     SpeechOptimizationDispatchItemInput,

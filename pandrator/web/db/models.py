@@ -1267,6 +1267,7 @@ performance_plan_entries_table = Table(
         "block_id",
         ForeignKey("generation_segments.id", ondelete="CASCADE"),
         primary_key=True,
+        index=True,
     ),
     Column(
         "entry_id",
@@ -1382,6 +1383,7 @@ generation_run_takes_table = Table(
         "block_id",
         ForeignKey("generation_segments.id", ondelete="CASCADE"),
         primary_key=True,
+        index=True,
     ),
     Column(
         "take_id",
@@ -1562,7 +1564,9 @@ class OutputAssembly(Base):
     job_id: Mapped[str | None] = mapped_column(
         ForeignKey("jobs.id", ondelete="SET NULL"), index=True
     )
-    artifact_id: Mapped[str | None] = mapped_column(ForeignKey("artifacts.id", ondelete="SET NULL"))
+    artifact_id: Mapped[str | None] = mapped_column(
+        ForeignKey("artifacts.id", ondelete="SET NULL"), index=True
+    )
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="queued")
     settings_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     settings_hash: Mapped[str | None] = mapped_column(String(128))
@@ -1651,10 +1655,10 @@ class AgentRun(Base):
         ForeignKey("sessions.id", ondelete="CASCADE"), nullable=False, index=True
     )
     source_artifact_id: Mapped[str | None] = mapped_column(
-        ForeignKey("artifacts.id", ondelete="SET NULL")
+        ForeignKey("artifacts.id", ondelete="SET NULL"), index=True
     )
     result_artifact_id: Mapped[str | None] = mapped_column(
-        ForeignKey("artifacts.id", ondelete="SET NULL")
+        ForeignKey("artifacts.id", ondelete="SET NULL"), index=True
     )
     job_id: Mapped[str | None] = mapped_column(ForeignKey("jobs.id", ondelete="SET NULL"))
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="ready", index=True)

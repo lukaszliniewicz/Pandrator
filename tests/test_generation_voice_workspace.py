@@ -364,10 +364,10 @@ def test_a_guest_reads_the_same_of_every_qwen_voice_that_is_not_there(case, monk
 
 @execution_actor_scope(HostActor("pandrator-cli"))
 def test_preview_forwards_owner_and_publishes_owned_artifact(case, monkeypatch):
-    import pandrator.web.workflow.workflow_handlers as module
+    from pandrator.web.generation import voice_previews
 
     monkeypatch.setattr(
-        module, "hydrate_tts_settings", lambda _db, _paths, settings, **_kwargs: settings
+        voice_previews, "hydrate_tts_settings", lambda _db, _paths, settings, **_kwargs: settings
     )
     prepare = Mock(side_effect=lambda settings, **_kwargs: settings)
     ensure = Mock()

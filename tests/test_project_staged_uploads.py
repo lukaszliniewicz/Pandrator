@@ -405,12 +405,13 @@ def test_fresh_history_and_staged_flag_downgrade_guard(case):
     from alembic.operations import Operations
     from sqlalchemy import inspect, text
 
+    from pandrator.web.db.database import SCHEMA_HEAD
     from tests.test_public_link_foundation import migration
 
     with case.database.engine.connect() as connection:
         assert (
             connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-            == "0100_job_quick"
+            == SCHEMA_HEAD
         )
         column = next(
             item

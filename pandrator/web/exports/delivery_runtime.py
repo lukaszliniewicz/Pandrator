@@ -238,6 +238,38 @@ class DeliveryRuntime:
             publication_guard=self.publication_guard,
         )
 
+    def publish_batch(self, files: list[tuple[Path, dict[str, Any]]]) -> list[Artifact]:
+        from .delivery_publication import DeliveryFileSpec, publish_delivery_batch
+
+        specs: list[DeliveryFileSpec] = []
+        for rendered, kwargs in files:
+            if kwargs.get("session_id") != self.proof.session_id:
+                raise AccessDenied()
+            requested = kwargs.pop("requested_destination", None) or rendered
+            destination = self.destination(requested)
+            specs.append(
+                DeliveryFileSpec(
+                    rendered,
+                    destination,
+                    session_id=kwargs["session_id"],
+                    role=kwargs.get("role", "export"),
+                    kind=kwargs.get("kind", "export"),
+                    parent_ids=kwargs.get("parent_ids"),
+                    settings=kwargs.get("settings"),
+                    metadata=kwargs.get("metadata"),
+                )
+            )
+        return publish_delivery_batch(
+            self.base.database,
+            self.base.paths,
+            self.base.artifacts,
+            specs,
+            before_io=self.before_io,
+            authorization_guard=lambda session: self.prove(session, publication=True),
+            cancel_event=self.cancel_event,
+            publication_guard=self.publication_guard,
+        )
+
     def session_dir(self, session_id: str) -> Path:
         if session_id != self.proof.session_id:
             raise AccessDenied()
@@ -304,6 +336,7 @@ class DeliveryRuntime:
             _session_dir=self.session_dir,
             _operation_dir=self.operation_dir,
             _publish_output=self.publish,
+            _publish_outputs=self.publish_batch,
             _output_destination=self.destination,
         )
 

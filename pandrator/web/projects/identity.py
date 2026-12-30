@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.orm import Session
 
 from ..accounts.identity import active_workspace, initial_personal_workspace
 from ..accounts.models import Workspace
 from ..db.model_base import utcnow
-from ..db.models import Job, ResearchCacheEntry, SessionRecord, TranslationProject, UsageEvent
+from ..db.models import (
+    Job,
+    ResearchCacheEntry,
+    SessionRecord,
+    TranslationProject,
+    UploadSessionRecord,
+    UsageEvent,
+)
 from .models import Project
 
 
@@ -152,6 +159,27 @@ def sync_project_name(session: Session, source_session_id: str) -> None:
         project.name = next_name
         project.revision += 1
         project.updated_at = utcnow()
+
+
+def project_waits_for_upload(session: Session, record: SessionRecord) -> bool:
+    """Whether this is the project's last session and an upload is still coming in.
+
+    An upload that names no session belongs to the project itself, which can only
+    go when the upload is finished, cancelled or expired.
+    """
+    others = select(SessionRecord.id).where(
+        SessionRecord.project_id == record.project_id, SessionRecord.id != record.id
+    )
+    if session.scalar(others.limit(1)) is not None:
+        return False
+    uploads = select(UploadSessionRecord.id).where(
+        UploadSessionRecord.project_id == record.project_id,
+        or_(
+            UploadSessionRecord.session_id.is_(None),
+            UploadSessionRecord.session_id != record.id,
+        ),
+    )
+    return session.scalar(uploads.limit(1)) is not None
 
 
 def delete_empty_project(session: Session, project_id: str | None) -> None:

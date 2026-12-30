@@ -1,6 +1,9 @@
+import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
+from unittest import mock
 
 from sqlalchemy import select
 
@@ -19,6 +22,7 @@ from pandrator.web.db.models import (
     SessionSource,
 )
 from pandrator.web.ownership.job_identity import job_creation_ownership
+from pandrator.web.sessions import fork_file_preparation, session_forks
 from tests.web_test_support import prepare_web_test_data_root
 
 SRT = "1\n00:00:00,000 --> 00:00:01,000\n{}\n"
@@ -407,6 +411,68 @@ class WebSessionForkTests(unittest.TestCase):
             copied = session.get(Artifact, response.get_json()["checkpoint_artifact_id"])
             copied_revision = session.get(DocumentRevision, copied.metadata_json["revision_id"])
             self.assertIsNone(copied_revision.attribution_json)
+
+    def _branch(self):
+        return self.client.post(
+            f"/api/v1/sessions/{self.record['id']}/forks",
+            json={"checkpoint_artifact_id": self.translation.id},
+            headers=self.headers,
+        )
+
+    def _folders(self) -> set[str]:
+        return {path.name for path in self.paths.sessions.iterdir()}
+
+    def test_others_can_save_while_the_files_of_a_branch_are_read(self):
+        read = []
+        real = fork_file_preparation.sha256_file
+
+        def read_while_another_saves(path):
+            read.append(Path(path).name)
+            with closing(sqlite3.connect(self.paths.database, timeout=0)) as other:
+                other.execute("BEGIN IMMEDIATE")
+                other.execute("ROLLBACK")
+            return real(path)
+
+        with (
+            mock.patch.object(fork_file_preparation, "sha256_file", read_while_another_saves),
+            mock.patch.object(session_forks, "sha256_file", side_effect=AssertionError),
+        ):
+            answer = self._branch()
+
+        self.assertEqual(201, answer.status_code, answer.get_json())
+        self.assertEqual(3, len(read))
+        # The branch goes on using the film itself, so nobody reads it again.
+        self.assertNotIn("source.mp4", read)
+
+    def test_a_text_that_changes_while_its_files_are_read_is_not_branched(self):
+        before = self._folders()
+        materialize = fork_file_preparation._PreparedForkFiles.materialize
+
+        def change_after(prepared):
+            materialize(prepared)
+            with self.database.session() as session:
+                session.get(Artifact, self.correction.id).state = "stale"
+
+        with mock.patch.object(
+            fork_file_preparation._PreparedForkFiles, "materialize", change_after
+        ):
+            answer = self._branch()
+
+        self.assertEqual(409, answer.status_code, answer.get_json())
+        self.assertEqual(before, self._folders())
+        with self.database.session() as session:
+            self.assertEqual(1, len(session.scalars(select(SessionRecord)).all()))
+
+    def test_a_missing_file_is_named_and_leaves_nothing_behind(self):
+        before = self._folders()
+        self.paths.managed_path(self.correction.relative_path).unlink()
+
+        answer = self._branch()
+
+        self.assertEqual(409, answer.status_code, answer.get_json())
+        self.assertEqual("checkpoint_missing", answer.get_json()["error"]["code"])
+        self.assertIn("correction file is missing", answer.get_json()["error"]["message"])
+        self.assertEqual(before, self._folders())
 
 
 if __name__ == "__main__":

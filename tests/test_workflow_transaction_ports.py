@@ -30,7 +30,9 @@ from pandrator.web.jobs.agentic_runs import (
     operation_settings_snapshot,
     stable_payload_hash,
 )
+from pandrator.web.jobs.usage_records import UsageRecords
 from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.subtitles.subtitle_records import SubtitleRecords
 from pandrator.web.subtitles.workflow_srt_documents import store_srt_document_in_session
 from pandrator.web.voices.pronunciations import PronunciationLibrary
 from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
@@ -57,11 +59,13 @@ def ports(tmp_path: Path):
 
     source = add_artifact("source.srt", PARENT_CUES)
     output = add_artifact("output.srt", CUES)
-    # Only the two called Handler methods need these direct data/service ports.
+    # Only the called parts of the handlers, with their direct data and service ports.
     handlers = object.__new__(WorkflowHandlers)
     handlers.database = database
     handlers.paths = paths
     handlers.artifacts = artifacts
+    handlers.subtitles = SubtitleRecords(database, artifacts)
+    handlers.usage = UsageRecords(database)
     yield SimpleNamespace(
         database=database,
         record=record,

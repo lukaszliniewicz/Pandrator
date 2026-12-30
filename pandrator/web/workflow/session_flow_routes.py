@@ -33,6 +33,7 @@ from ..sources.source_management import (
     change_source_in_session,
     cleanup_reset_files,
     confirm_recording_timing,
+    prepare_source_change,
     preview_source_change,
     source_status,
     start_new_source_session_in_session,
@@ -263,11 +264,20 @@ def register_session_flow_routes(app: DomainBlueprints, context: RouteContext) -
         payload = SourceChangeRequest.model_validate(
             request.get_json(silent=True) or {}
         ).model_dump()
+        prepared_source = prepare_source_change(
+            services,
+            session_id,
+            "changeSessionSource",
+            payload.get("new_source_asset_id"),
+            payload.get("role", "primary"),
+        )
         response = mutate(
             session_id,
             "changeSessionSource",
             payload,
-            lambda session: change_source_in_session(services, session, session_id, **payload),
+            lambda session: change_source_in_session(
+                services, session, session_id, **payload, prepared_source=prepared_source
+            ),
         )
         if getattr(response, "status_code", 500) == 200:
             cleanup_reset_files(services, session_id)
@@ -280,12 +290,19 @@ def register_session_flow_routes(app: DomainBlueprints, context: RouteContext) -
         payload = SourceChangeRequest.model_validate(
             request.get_json(silent=True) or {}
         ).model_dump()
+        prepared_source = prepare_source_change(
+            services,
+            session_id,
+            "startNewSourceSession",
+            payload.get("new_source_asset_id"),
+            payload.get("role", "primary"),
+        )
         return mutate(
             session_id,
             "startNewSourceSession",
             payload,
             lambda session: start_new_source_session_in_session(
-                services, session, session_id, **payload
+                services, session, session_id, **payload, prepared_source=prepared_source
             ),
         )
 

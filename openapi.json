@@ -20719,6 +20719,15 @@
               "minimum": 0,
               "type": "integer"
             }
+          },
+          {
+            "description": "Deleted files too.",
+            "in": "query",
+            "name": "include_deleted",
+            "schema": {
+              "default": false,
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -21304,6 +21313,25 @@
     "/api/v1/audit/events": {
       "get": {
         "operationId": "listAuditEvents",
+        "parameters": [
+          {
+            "description": "Only what this person or program did.",
+            "in": "query",
+            "name": "principal_subject",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Bounded content-free audit events"
@@ -21427,6 +21455,89 @@
       "get": {
         "description": "Account consent with explicit workspace resources, exact redirect matching and mandatory S256 PKCE.",
         "operationId": "authorizeAutomationClient",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "response_type",
+            "required": true,
+            "schema": {
+              "enum": [
+                "code"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "client_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The name shown to the person who is asked.",
+            "in": "query",
+            "name": "client_name",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "redirect_uri",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The scopes asked for, with spaces between them.",
+            "in": "query",
+            "name": "scope",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Given back unchanged with the answer.",
+            "in": "query",
+            "name": "state",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "code_challenge",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "code_challenge_method",
+            "required": true,
+            "schema": {
+              "enum": [
+                "S256"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expires_in_days",
+            "schema": {
+              "default": 30,
+              "maximum": 90,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Consent page"
@@ -21797,6 +21908,16 @@
     "/api/v1/capabilities": {
       "get": {
         "operationId": "getCapabilities",
+        "parameters": [
+          {
+            "description": "Look again instead of using the last answer.",
+            "in": "query",
+            "name": "refresh",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Runtime capabilities"
@@ -22479,6 +22600,17 @@
     "/api/v1/events": {
       "get": {
         "operationId": "streamEvents",
+        "parameters": [
+          {
+            "description": "Only events later than this one.",
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "SSE job events"
@@ -22554,6 +22686,15 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "description": "With the passages still missing.",
+            "in": "query",
+            "name": "include_coverage",
+            "schema": {
+              "default": true,
+              "type": "boolean"
             }
           }
         ],
@@ -22837,6 +22978,18 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "audio_version_side",
+            "schema": {
+              "default": "after",
+              "enum": [
+                "before",
+                "after"
+              ],
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -23084,6 +23237,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The current revision of the passage.",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -23145,6 +23307,15 @@
           {
             "in": "path",
             "name": "takeId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The current revision of the passage.",
+            "in": "header",
+            "name": "If-Match",
             "required": true,
             "schema": {
               "type": "string"
@@ -23398,6 +23569,15 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 1000,
+              "minimum": 1,
+              "type": "integer"
             }
           }
         ],
@@ -23797,6 +23977,25 @@
     "/api/v1/manager/logs": {
       "get": {
         "operationId": "getManagerLogs",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "service_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "How much of the end of the log.",
+            "in": "query",
+            "name": "bytes",
+            "schema": {
+              "default": 65536,
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Bounded managed-service log tail"
@@ -24217,6 +24416,19 @@
     "/api/v1/manager/updates": {
       "get": {
         "operationId": "getManagerUpdates",
+        "parameters": [
+          {
+            "description": "Ask GitHub again instead of using the last answer.",
+            "in": "query",
+            "name": "refresh",
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Whether something newer is available"
@@ -25954,6 +26166,62 @@
     "/api/v1/pronunciations": {
       "get": {
         "operationId": "listPronunciations",
+        "parameters": [
+          {
+            "description": "The workspace to work in; without it, the person's own.",
+            "in": "query",
+            "name": "workspace_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Also the entries of this project.",
+            "in": "query",
+            "name": "session_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Words to look for.",
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "language",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "scope",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 500,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Reviewable pronunciation library"
@@ -26022,6 +26290,23 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The workspace to work in; without it, the person's own.",
+            "in": "query",
+            "name": "workspace_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The current revision of the pronunciation.",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -26052,6 +26337,15 @@
           {
             "in": "path",
             "name": "entryId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The current revision of the pronunciation.",
+            "in": "header",
+            "name": "If-Match",
             "required": true,
             "schema": {
               "type": "string"
@@ -26288,6 +26582,15 @@
           {
             "in": "path",
             "name": "providerId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The current revision of the provider.",
+            "in": "header",
+            "name": "If-Match",
             "required": true,
             "schema": {
               "type": "string"
@@ -26590,6 +26893,15 @@
           {
             "in": "path",
             "name": "modelId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The current revision of the model.",
+            "in": "header",
+            "name": "If-Match",
             "required": true,
             "schema": {
               "type": "string"
@@ -29055,6 +29367,23 @@
               "default": false,
               "type": "boolean"
             }
+          },
+          {
+            "description": "Words of the title to look for.",
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "deprecated": true,
+            "description": "The earlier name of q.",
+            "in": "query",
+            "name": "query",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -29285,6 +29614,13 @@
             "in": "path",
             "name": "sessionId",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
             "schema": {
               "type": "string"
             }
@@ -29817,6 +30153,15 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "minimum": 1,
+              "type": "integer"
             }
           }
         ],
@@ -31797,6 +32142,21 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Passages whose recording was checked with this result.",
+            "in": "query",
+            "name": "verification",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -32068,6 +32428,15 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "minimum": 1,
+              "type": "integer"
             }
           }
         ],
@@ -32534,6 +32903,15 @@
           {
             "in": "path",
             "name": "sessionId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The current revision of the outcome plan.",
+            "in": "header",
+            "name": "If-Match",
             "required": true,
             "schema": {
               "type": "string"
@@ -35232,6 +35610,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "minimum": 1,
+              "type": "integer"
+            }
           }
         ],
         "responses": {
@@ -36313,6 +36700,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The current revision of the attachment.",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -36348,6 +36744,15 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "minimum": 1,
+              "type": "integer"
             }
           }
         ],
@@ -38608,6 +39013,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The current revision of the setting.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -40052,6 +40466,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The current revision of the source.",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -40082,6 +40505,15 @@
           {
             "in": "path",
             "name": "sourceAssetId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The current revision of the source.",
+            "in": "header",
+            "name": "If-Match",
             "required": true,
             "schema": {
               "type": "string"
@@ -40183,6 +40615,15 @@
           {
             "in": "path",
             "name": "sourceAssetId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The current revision of the source.",
+            "in": "header",
+            "name": "If-Match",
             "required": true,
             "schema": {
               "type": "string"
@@ -40888,6 +41329,13 @@
             "schema": {
               "maxLength": 200,
               "minLength": 8,
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "format",
+            "schema": {
               "type": "string"
             }
           }
@@ -45042,6 +45490,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The current revision of the voice.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -45082,6 +45539,25 @@
     "/api/v1/work": {
       "get": {
         "operationId": "listWork",
+        "parameters": [
+          {
+            "description": "Only the work of this project.",
+            "in": "query",
+            "name": "session_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Payload-free durable work projections"
@@ -45211,6 +45687,24 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "description": "Only events later than this one.",
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 200,
+              "minimum": 1,
+              "type": "integer"
             }
           }
         ],

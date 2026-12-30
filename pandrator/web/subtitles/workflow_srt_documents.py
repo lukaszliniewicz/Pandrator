@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+from bisect import bisect_left
 from dataclasses import replace
+from itertools import accumulate
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -12,6 +14,7 @@ from sqlalchemy.orm import Session
 from pandrator.logic.dubbing.srt_utils import split_speaker_label
 
 from ..db.models import Artifact, Document, DocumentRevision, Segment, SegmentLineage
+from ..db.temporal_overlap import overlap_indexes
 from .logical_passages import attach_passages, passage_review_metadata
 
 
@@ -23,23 +26,39 @@ def _structured_speaker(segment: Any) -> str:
     return str(legacy_speaker or "").strip()
 
 
-def _dominant_speaker(start_ms: int, end_ms: int, candidates: list[Any]) -> str:
-    weighted: dict[str, tuple[str, int, int]] = {}
-    for order, candidate in enumerate(candidates):
-        speaker = _structured_speaker(candidate)
-        candidate_start = getattr(candidate, "start_ms", None)
-        candidate_end = getattr(candidate, "end_ms", None)
-        if not speaker or candidate_start is None or candidate_end is None:
-            continue
-        overlap = min(end_ms, int(candidate_end)) - max(start_ms, int(candidate_start))
-        if overlap <= 0:
-            continue
-        key = speaker.casefold()
-        raw, total, first_order = weighted.get(key, (speaker, 0, order))
-        weighted[key] = (raw, total + overlap, first_order)
-    if not weighted:
-        return ""
-    return max(weighted.values(), key=lambda value: (value[1], -value[2]))[0]
+class SpeakerTimes:
+    """Who speaks when, for finding the main speaker of many captions."""
+
+    def __init__(self, candidates: list[Any]) -> None:
+        entries: list[tuple[int, int, int, str]] = []
+        for order, candidate in enumerate(candidates):
+            speaker = _structured_speaker(candidate)
+            start_ms = getattr(candidate, "start_ms", None)
+            end_ms = getattr(candidate, "end_ms", None)
+            if speaker and start_ms is not None and end_ms is not None:
+                entries.append((int(start_ms), int(end_ms), order, speaker))
+        self.entries = sorted(entries, key=lambda item: item[0])
+        self.starts = [start for start, _end, _order, _speaker in self.entries]
+        # The latest end up to here only rises, so it can be searched like the starts.
+        self.latest_ends = list(accumulate((entry[1] for entry in self.entries), max))
+
+    def dominant(self, start_ms: int, end_ms: int) -> str:
+        """Whoever speaks longest in this time, the first of them if two are equal."""
+        right = bisect_left(self.starts, end_ms)
+        left = bisect_left(self.latest_ends, start_ms + 1, 0, right)
+        spoken: dict[str, tuple[str, int, int]] = {}
+        for start, end, order, speaker in sorted(
+            self.entries[left:right], key=lambda entry: entry[2]
+        ):
+            overlap = min(end_ms, end) - max(start_ms, start)
+            if overlap <= 0:
+                continue
+            key = speaker.casefold()
+            name, total, first = spoken.get(key, (speaker, 0, order))
+            spoken[key] = (name, total + overlap, first)
+        if not spoken:
+            return ""
+        return max(spoken.values(), key=lambda value: (value[1], -value[2]))[0]
 
 
 def _hash_segments(segments) -> str:
@@ -73,18 +92,13 @@ def store_srt_document_in_session(
     parent_artifact: Artifact | None = None,
 ) -> tuple[str, str]:
     speaker_candidates: list[Any] = parents or parent_file_segments
+    speaker_times = SpeakerTimes(speaker_candidates)
     resolved_segments = []
     speaker_sources: list[str] = []
     for item in segments:
         reviewed_speaker = str((speaker_overrides or {}).get(item.index) or "").strip()
         inherited_speaker = str(
-            item.speaker
-            or _dominant_speaker(
-                item.start_ms,
-                item.end_ms,
-                speaker_candidates,
-            )
-            or ""
+            item.speaker or speaker_times.dominant(item.start_ms, item.end_ms) or ""
         ).strip()
         resolved_segments.append(
             replace(
@@ -117,6 +131,14 @@ def store_srt_document_in_session(
                 speech_metadata[ordinal] = {
                     "speech_xml": remap_markup(cue_markup, str(ordinal + 1), item.text, characters)
                 }
+    passage_indexes = (
+        overlap_indexes(
+            [(row["start_ms"], row["end_ms"]) for row in logical_passages],
+            [(int(item.start_ms), int(item.end_ms)) for item in resolved_segments],
+        )
+        if logical_passages is not None
+        else []
+    )
     for ordinal, item in enumerate(resolved_segments):
         child = Segment(
             revision_id=revision.id,
@@ -130,11 +152,7 @@ def store_srt_document_in_session(
                 **speech_metadata.get(ordinal, {}),
                 **(
                     passage_review_metadata(
-                        [
-                            row
-                            for row in logical_passages
-                            if min(item.end_ms, row["end_ms"]) > max(item.start_ms, row["start_ms"])
-                        ]
+                        [logical_passages[index] for index in passage_indexes[ordinal]]
                     )
                     if logical_passages is not None
                     else {}
@@ -146,20 +164,20 @@ def store_srt_document_in_session(
     session.flush()
     document.active_revision_id = revision.id
 
-    for child in child_records:
-        overlaps = [
-            parent
-            for parent in parents
-            if child.start_ms is not None
-            and child.end_ms is not None
-            and parent.start_ms is not None
-            and parent.end_ms is not None
-            and min(child.end_ms, parent.end_ms) > max(child.start_ms, parent.start_ms)
-        ]
-        for sequence, parent in enumerate(overlaps):
+    def _bounds(record: Any) -> tuple[int, int]:
+        if record.start_ms is None or record.end_ms is None:
+            return (0, 0)
+        return (int(record.start_ms), int(record.end_ms))
+
+    lineage_indexes = overlap_indexes(
+        [_bounds(parent) for parent in parents],
+        [_bounds(child) for child in child_records],
+    )
+    for child, parent_indexes in zip(child_records, lineage_indexes, strict=True):
+        for sequence, index in enumerate(parent_indexes):
             session.add(
                 SegmentLineage(
-                    parent_segment_id=parent.id,
+                    parent_segment_id=parents[index].id,
                     child_segment_id=child.id,
                     relation="temporal_overlap",
                     sequence=sequence,

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable
 
@@ -52,6 +52,7 @@ class PreparedSoundMix:
     pins: dict[str, Any]
     request_fingerprint: str
     payload: dict[str, Any]
+    sizes: dict[str, int | None] = field(default_factory=dict)
     cache_artifact_id: str | None = None
     cache_artifact_hash: str | None = None
 
@@ -72,8 +73,9 @@ def prepare_sound_mix(
     before_io: Callable[[], None] | None = None,
     authorization_guard: Callable[[Session], None] | None = None,
     authorize_input: Callable[[Session, str], None] | None = None,
+    verify_hashes: bool = True,
 ) -> PreparedSoundMix:
-    """Freeze all database pins, then inspect and hash inputs without writes."""
+    """Freeze all database pins, then inspect inputs without writes."""
 
     with database.snapshot_session() as session:
         snapshot = _load_snapshot(
@@ -186,7 +188,20 @@ def prepare_sound_mix(
         request_fingerprint="",
         payload={},
     )
-    verify_prepared_files(prepared, before_io=before_io)
+    variants = snapshot.get("variants") or {}
+    take_data = snapshot.get("take_data") or {}
+    sizes: dict[str, int | None] = {"base": base.get("size_bytes")}
+    if prepared.timeline_path is not None:
+        sizes["timeline"] = timeline.get("size_bytes") if timeline else None
+    for cue in cues:
+        variant = variants.get(str(cue["variant_id"])) or {}
+        sizes[f"cue:{cue['cue_id']}"] = (variant.get("artifact") or {}).get("size_bytes")
+    for take_id in prepared.source_take_ids:
+        if prepared.source_paths.get(f"take:{take_id}") is not None:
+            take = take_data.get(take_id) or {}
+            sizes[f"take:{take_id}"] = (take.get("artifact") or {}).get("size_bytes")
+    prepared = replace(prepared, sizes=sizes)
+    verify_prepared_files(prepared, before_io=before_io, verify_hashes=verify_hashes)
     fingerprint_inputs = {
         "renderer_version": SOUND_MIX_RENDERER_VERSION,
         "pins": pins,
@@ -234,15 +249,7 @@ def prepare_sound_mix(
     return prepared
 
 
-def verify_prepared_files(
-    prepared: PreparedSoundMix,
-    *,
-    before_io: Callable[[], None] | None = None,
-) -> None:
-    """Recheck all file pins outside a database writer transaction."""
-
-    if not prepared.has_cues:
-        return
+def _prepared_inputs(prepared: PreparedSoundMix) -> dict[str, tuple[Path, str | None]]:
     inputs: dict[str, tuple[Path, str | None]] = {
         "base": (prepared.base_path, prepared.base_content_hash),
     }
@@ -265,11 +272,36 @@ def verify_prepared_files(
         path = prepared.source_paths.get(f"take:{take_id}")
         if path is not None:
             inputs[f"take:{take_id}"] = (path, take_hashes.get(take_id))
-    for label, (path, expected_hash) in inputs.items():
+    return inputs
+
+
+def verify_prepared_files(
+    prepared: PreparedSoundMix,
+    *,
+    before_io: Callable[[], None] | None = None,
+    verify_hashes: bool = True,
+) -> None:
+    """Recheck all file pins outside a database writer transaction."""
+
+    if not prepared.has_cues:
+        return
+    for label, (path, expected_hash) in _prepared_inputs(prepared).items():
         if before_io is not None:
             before_io()
-        if not expected_hash or not path.is_file() or sha256_file(path) != expected_hash:
+        if not expected_hash or not path.is_file():
             raise ValueError(f"Sound-mix input content hash changed: {label}.")
+        if verify_hashes:
+            if sha256_file(path) != expected_hash:
+                raise ValueError(f"Sound-mix input content hash changed: {label}.")
+        else:
+            expected_size = prepared.sizes.get(label)
+            if expected_size is not None:
+                try:
+                    size = path.stat().st_size
+                except OSError:
+                    size = None
+                if size != expected_size:
+                    raise ValueError(f"Sound-mix input content hash changed: {label}.")
 
 
 __all__ = [

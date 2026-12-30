@@ -26,8 +26,8 @@ from ..http.schemas import (
     SourceUrlRequest,
 )
 from ..settings.settings_policy import RevisionConflict as WorkspaceRevisionConflict
-from ..subtitles.subtitle_sources import SubtitleValidationError
 from .source_document_reads import list_session_documents
+from .source_errors import SubtitleValidationError
 from .source_urls import parse_source_url
 
 

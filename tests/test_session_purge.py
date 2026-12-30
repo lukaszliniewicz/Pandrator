@@ -12,10 +12,12 @@ import threading
 from contextlib import contextmanager
 from copy import deepcopy
 from datetime import timedelta
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import event, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm.attributes import flag_modified
 
 from pandrator.runtime import DataPaths
@@ -25,6 +27,7 @@ from pandrator.web.artifacts.artifacts import ArtifactService
 from pandrator.web.artifacts.upload_activity import UploadBusy, upload_activity
 from pandrator.web.artifacts.uploads import ChunkUploadService
 from pandrator.web.db.database import Database, upgrade_database
+from pandrator.web.db.model_base import Base
 from pandrator.web.db.models import (
     ApiIdempotency,
     Artifact,
@@ -65,6 +68,9 @@ from pandrator.web.languages.project_operations import (
 )
 from pandrator.web.ownership.job_identity import job_creation_ownership
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
+from pandrator.web.projects.models import Project
+from pandrator.web.projects.speech_reference_models import ProjectSpeechReference
+from pandrator.web.sessions import session_purge as purge_module
 from pandrator.web.sessions.session_purge import PurgeBlocked, SessionPurgeService
 from pandrator.web.sessions.sessions import RevisionConflict, SessionService
 from pandrator.web.settings.settings_policy import stable_hash
@@ -2834,3 +2840,184 @@ def test_a_run_of_another_project_keeps_its_source(harness):
     with database.session() as session:
         assert session.get(SourceCleaningDispatchRun, "assistant-run") is not None
         assert session.get(Artifact, "assistant-source") is not None
+
+
+@pytest.fixture
+def looked_up(monkeypatch):
+    """Every path the disk is asked about one by one."""
+    asked = []
+    real = Path.lstat
+
+    def lstat(path):
+        asked.append(path.as_posix())
+        return real(path)
+
+    monkeypatch.setattr(Path, "lstat", lstat)
+    return asked
+
+
+def test_a_deletion_does_not_look_up_the_files_of_other_projects(harness, looked_up):
+    _database, _paths, _sessions, purge = harness
+    record, folder = _session(harness)
+    other, other_folder = _session(harness, "other")
+    for number in range(20):
+        file = folder / f"own-{number}.txt"
+        file.write_text("own")
+        _artifact(harness, record, file, f"own-{number}")
+        other_file = other_folder / f"other-{number}.txt"
+        other_file.write_text("other")
+        _artifact(harness, other, other_file, f"other-{number}")
+    _trashed(harness, record)
+    looked_up.clear()
+
+    preview = purge.preview(record.id)
+
+    assert preview["can_purge"] and preview["owned_file_count"] == 20
+    assert not [path for path in looked_up if other_folder.name in path]
+    # The folder is checked for a link once, not again for each file in it.
+    assert looked_up.count(folder.as_posix()) < 5
+    assert purge.purge(record.id, preview["revision"], preview["impact_token"]) == {
+        "state": "complete"
+    }
+    assert not folder.exists() and len(list(other_folder.iterdir())) == 20
+
+
+def test_a_file_of_another_project_counts_however_its_path_is_spelt(harness):
+    """Windows opens the same file for both spellings, so it would be lost."""
+    _database, paths, _sessions, purge = harness
+    record, folder = _session(harness)
+    other, _ = _session(harness, "other")
+    file = folder / "Take.wav"
+    file.write_text("retain")
+    spelt = paths.sessions / folder.name.upper() / "take.wav"
+    _artifact(harness, other, spelt, "other-spelling")
+    _trashed(harness, record)
+
+    preview = purge.preview(record.id)
+
+    assert "external_file_owner:other-spelling" in preview["blockers"]
+    assert file.exists()
+
+
+def test_a_row_that_cannot_go_leaves_every_file(harness, monkeypatch):
+    _database, _paths, _sessions, purge = harness
+    record, folder = _session(harness)
+    file = folder / "owned.txt"
+    file.write_text("abc")
+    _artifact(harness, record, file, "owned")
+    _trashed(harness, record)
+    preview = purge.preview(record.id)
+    finish = purge._finish_locked
+
+    def finish_with_a_new_reference(session_id):
+        with monkeypatch.context() as patcher:
+
+            def refused(*_args):
+                raise IntegrityError("DELETE FROM sessions", {}, Exception("still referenced"))
+
+            patcher.setattr(purge, "_delete_session_rows", refused)
+            return finish(session_id)
+
+    with monkeypatch.context() as patcher:
+        patcher.setattr(purge, "_finish_locked", finish_with_a_new_reference)
+        result = purge.purge(record.id, preview["revision"], preview["impact_token"])
+
+    assert result["state"] == "failed"
+    assert file.read_text() == "abc"
+    assert purge.sweep()["complete"] == 1
+    assert not file.exists()
+
+
+def test_a_project_with_a_copied_voice_can_be_deleted(harness):
+    database, _paths, _sessions, purge = harness
+    record, folder = _session(harness)
+    file = folder / "voice.wav"
+    file.write_text("voice")
+    _artifact(harness, record, file, "voice")
+    with database.session() as session:
+        session.add(
+            ProjectSpeechReference(
+                session_id=record.id,
+                slot_key="narrator",
+                selector_json={},
+                selector_hash="0" * 64,
+                binding_json={},
+                input_artifact_id="voice",
+                input_content_hash="1" * 64,
+            )
+        )
+    _trashed(harness, record)
+
+    preview = purge.preview(record.id)
+
+    assert preview["blockers"] == []
+    assert purge.purge(record.id, preview["revision"], preview["impact_token"]) == {
+        "state": "complete"
+    }
+    assert not file.exists()
+
+
+def test_every_reference_that_refuses_is_removed_first_or_asked_for():
+    """Nothing tries the deletion beforehand, so a new reference needs a place here."""
+    gone_first = {model.__tablename__ for model in purge_module._NAMES_ITS_SOURCE}
+    gone_first |= {"translation_project_branches", "media_edit_plan_revisions"}
+    inside = {
+        table.name
+        for table, _key in purge_module.refusing_references()
+        if purge_module._with_project(table)[2] is not None
+    }
+    assert inside <= gone_first
+    of_the_project_row = {
+        table.name
+        for table in Base.metadata.tables.values()
+        for key in table.foreign_keys
+        if key.column.table is Project.__table__ and key.ondelete not in {"CASCADE", "SET NULL"}
+    }
+    assert of_the_project_row == {
+        "sessions",
+        "translation_projects",
+        "jobs",
+        "upload_sessions",
+        "usage_events",
+    }
+
+
+def test_recordings_go_in_parts_and_what_others_use_stays(harness, monkeypatch):
+    database, _paths, _sessions, purge = harness
+    record, folder = _session(harness)
+    other, _folder = _session(harness, "other")
+    files = [folder / f"take-{number}.wav" for number in range(5)]
+    for number, file in enumerate(files):
+        file.write_text("sound")
+        _artifact(harness, record, file, f"take-{number}")
+    _artifact(harness, other, folder / "TAKE-3.wav", "of-another-project")
+    with database.session() as session:
+        for number in range(5):
+            session.get(Artifact, f"take-{number}").role = "generation_take"
+        session.get(SessionRecord, record.id).status = "purging"
+    monkeypatch.setattr(purge_module, "_RECORDINGS_AT_ONCE", 2)
+    monkeypatch.setattr(purge_module, "_TURN_FOR_OTHERS", 0)
+
+    purge._delete_recordings(record.id)
+
+    assert [file.name for file in files if file.exists()] == ["take-3.wav"]
+    with database.session() as session:
+        left = session.scalars(select(Artifact.id).where(Artifact.session_id == record.id)).all()
+        assert left == ["take-3"]
+
+
+def test_a_project_that_was_restored_loses_nothing(harness):
+    _database, _paths, _sessions, purge = harness
+    record, folder = _session(harness)
+    file = folder / "take.wav"
+    file.write_text("sound")
+    _artifact(harness, record, file, "take")
+    with harness[0].session() as session:
+        session.get(Artifact, "take").role = "generation_take"
+
+    purge._delete_passages(record.id)
+    purge._delete_recordings(record.id)
+
+    assert file.exists()
+    with harness[0].session() as session:
+        assert session.get(Artifact, "take") is not None

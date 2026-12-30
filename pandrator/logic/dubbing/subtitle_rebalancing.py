@@ -8,6 +8,7 @@ time, so a successful rebalance cannot cascade through an entire transcript.
 from __future__ import annotations
 
 import unicodedata
+from bisect import bisect_left
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from math import ceil
@@ -160,30 +161,81 @@ class _Range:
     text: str
 
 
-def _source_words_for_window(
-    timing_words: list[dict[str, Any]] | None,
-    window_start: int,
-    window_end: int,
-    speaker: str,
-) -> list[_SourceWord]:
-    if not timing_words:
-        return []
-    output: list[_SourceWord] = []
-    for item in timing_words:
-        if item.get("speaker") != speaker:
-            continue
-        try:
-            start_ms, end_ms = int(item["start_ms"]), int(item["end_ms"])
-        except (KeyError, TypeError, ValueError):
-            continue
-        if end_ms <= start_ms or end_ms <= window_start or start_ms >= window_end:
-            continue
-        text = _clean_text(item.get("text"))
-        if not text:
-            continue
-        output.append(_SourceWord(text, start_ms, end_ms))
-    output.sort(key=lambda word: (word.start_ms, word.end_ms, word.text))
-    return output
+class _SourceWordIndex:
+    """Speaker-sorted timing words with a prefix maximum end for window queries."""
+
+    def __init__(self, timing_words: list[dict[str, Any]] | None) -> None:
+        by_speaker: dict[Any, list[_SourceWord]] = {}
+        for item in timing_words or ():
+            try:
+                start_ms, end_ms = int(item["start_ms"]), int(item["end_ms"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if end_ms <= start_ms:
+                continue
+            text = _clean_text(item.get("text"))
+            if not text:
+                continue
+            by_speaker.setdefault(item.get("speaker"), []).append(
+                _SourceWord(text, start_ms, end_ms)
+            )
+        self.words: dict[Any, list[_SourceWord]] = {}
+        self.starts: dict[Any, list[int]] = {}
+        self.max_ends: dict[Any, list[int]] = {}
+        for speaker, words in by_speaker.items():
+            words.sort(key=lambda word: (word.start_ms, word.end_ms, word.text))
+            self.words[speaker] = words
+            self.starts[speaker] = [word.start_ms for word in words]
+            highest = 0
+            ends = []
+            for word in words:
+                highest = max(highest, word.end_ms)
+                ends.append(highest)
+            self.max_ends[speaker] = ends
+
+    def for_window(self, window_start: int, window_end: int, speaker: str) -> list[_SourceWord]:
+        words = self.words.get(speaker)
+        if not words:
+            return []
+        right = bisect_left(self.starts[speaker], window_end)
+        if not right:
+            return []
+        left = bisect_left(self.max_ends[speaker], window_start + 1, 0, right)
+        return [word for word in words[left:right] if word.end_ms > window_start]
+
+
+class _IntervalIndex:
+    """Sorted display-cue intervals with a prefix maximum end for overlap queries."""
+
+    def __init__(self, intervals: list[tuple[int, int]]) -> None:
+        ordered = sorted(enumerate(intervals), key=lambda pair: (pair[1][0], pair[1][1], pair[0]))
+        self.intervals = intervals
+        self.indexes = [index for index, _bounds in ordered]
+        self.starts = [bounds[0] for _index, bounds in ordered]
+        highest = 0
+        ends = []
+        for _index, (_start, end) in ordered:
+            highest = max(highest, end)
+            ends.append(highest)
+        self.max_ends = ends
+
+    def overlapping_outside(
+        self, window: list[tuple[int, int]], start_index: int, end_index: int
+    ) -> bool:
+        min_start = min(start for start, _end in window)
+        max_end = max(end for _start, end in window)
+        right = bisect_left(self.starts, max_end)
+        if not right:
+            return False
+        left = bisect_left(self.max_ends, min_start + 1, 0, right)
+        for position in range(left, right):
+            index = self.indexes[position]
+            if start_index <= index < end_index:
+                continue
+            outside = self.intervals[index]
+            if any(_overlap(interval, outside) for interval in window):
+                return True
+        return False
 
 
 def _source_silences(
@@ -556,6 +608,8 @@ def rebalance_display_cues(
     output: list[dict[str, Any]] = []
     cursor = 0
     all_intervals = [_interval(item) for item in values]
+    interval_index = _IntervalIndex(all_intervals)
+    word_index = _SourceWordIndex(timing_words)
     while cursor < len(values):
         best: tuple[int, int, int, list[_Range], list[str], list[dict[str, Any]]] | None = None
         for count in (2, 3):
@@ -569,21 +623,15 @@ def rebalance_display_cues(
             window_end = max(end for _start, end in intervals)
             if window_end - window_start > 3 * max(1, int(config.max_duration_ms)):
                 continue
-            if any(
-                _overlap(interval, outside)
-                for interval in intervals
-                for outside_index, outside in enumerate(all_intervals)
-                if outside_index < cursor or outside_index >= cursor + count
-            ):
+            if interval_index.overlapping_outside(intervals, cursor, cursor + count):
                 continue
             if not any(
                 _has_eligible_boundary(window[index], window[index + 1])
                 for index in range(count - 1)
             ):
                 continue
-            source_words = _source_words_for_window(
-                timing_words, window_start, window_end, str(window[0].get("speaker"))
-            )
+            speaker = str(window[0].get("speaker"))
+            source_words = word_index.for_window(window_start, window_end, speaker)
             matched_times = (
                 _matched_token_times(
                     [token for item in window for token in _clean_text(item.get("text")).split()],

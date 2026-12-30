@@ -121,7 +121,7 @@ class SoundtrackExportTests(unittest.TestCase):
 
     def master(self, settings=None, event=None):
         return ensure_soundtrack_master(
-            self.handlers,
+            self.handlers.delivery.context(),
             session_id=self.sid,
             source=self.source,
             speech=self.speech,
@@ -164,7 +164,7 @@ class SoundtrackExportTests(unittest.TestCase):
         for audio_mode, expected in (("dubbed", current.id), ("source", earlier.id)):
             with self.subTest(audio_mode=audio_mode):
                 master = ensure_soundtrack_master(
-                    self.handlers,
+                    self.handlers.delivery.context(),
                     session_id=self.sid,
                     source=self.source,
                     speech=self.speech,
@@ -200,7 +200,7 @@ class SoundtrackExportTests(unittest.TestCase):
         for audio_mode in ("dubbed", "mixed"):
             with self.subTest(audio_mode=audio_mode):
                 master = ensure_soundtrack_master(
-                    self.handlers,
+                    self.handlers.delivery.context(),
                     session_id=self.sid,
                     source=self.source,
                     speech=self.speech,
@@ -550,7 +550,7 @@ class SoundtrackExportTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "exceeds the recording"):
             ensure_soundtrack_master(
-                self.handlers,
+                self.handlers.delivery.context(),
                 session_id=self.sid,
                 source=self.source,
                 speech=speech,
@@ -562,7 +562,7 @@ class SoundtrackExportTests(unittest.TestCase):
     def test_flac_export_preserves_master_duration_and_has_no_video(self):
         master = self.master()
         result = export_soundtrack_file(
-            self.handlers,
+            self.handlers.delivery.context(),
             session_id=self.sid,
             master=master,
             destination=self.services.paths.uploads / "final.flac",
@@ -582,7 +582,7 @@ class SoundtrackExportTests(unittest.TestCase):
             speech.metadata_json = {**(speech.metadata_json or {}), "speech_language": "pl"}
         master.metadata_json = {**master.metadata_json, "language": "en"}
         result = export_soundtrack_file(
-            self.handlers,
+            self.handlers.delivery.context(),
             session_id=self.sid,
             master=master,
             destination=self.services.paths.uploads / "spoken.flac",
@@ -640,7 +640,7 @@ class SoundtrackExportTests(unittest.TestCase):
         for speech in (None, self.speech):
             with self.subTest(speech=speech.id if speech else None):
                 master = ensure_soundtrack_master(
-                    self.handlers,
+                    self.handlers.delivery.context(),
                     session_id=self.sid,
                     source=self.source,
                     speech=speech,
@@ -687,7 +687,7 @@ class SoundtrackExportTests(unittest.TestCase):
             )
             with self.subTest(audio_mode=mode):
                 master = ensure_soundtrack_master(
-                    self.handlers,
+                    self.handlers.delivery.context(),
                     session_id=self.sid,
                     source=self.source,
                     speech=self.speech if mode == "mixed" else None,
@@ -735,7 +735,7 @@ class SoundtrackExportTests(unittest.TestCase):
             late_path, kind="mkv", role="upload", session_id=self.sid
         )
         master = ensure_soundtrack_master(
-            self.handlers,
+            self.handlers.delivery.context(),
             session_id=self.sid,
             source=late_source,
             speech=None,

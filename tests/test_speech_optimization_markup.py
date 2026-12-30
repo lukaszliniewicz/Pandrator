@@ -14,12 +14,12 @@ from pandrator.web.cast.generation_controls import (
 )
 from pandrator.web.db.models import SpeechOptimizationDispatchBatch, utcnow
 from pandrator.web.dispatch.dispatch import DispatchError
-from pandrator.web.dispatch.speech_optimization_dispatch import (
-    SpeechOptimizationDispatchRunService,
-)
-from pandrator.web.http.schemas import (
+from pandrator.web.dispatch.dispatch_schemas import (
     SpeechOptimizationDispatchBatchSubmitRequest,
     SpeechOptimizationDispatchRunCreateRequest,
+)
+from pandrator.web.dispatch.speech_optimization_dispatch import (
+    SpeechOptimizationDispatchRunService,
 )
 from pandrator_mcp.schemas.speech_optimization_dispatch import (
     CreateSpeechOptimizationDispatchRunInput,

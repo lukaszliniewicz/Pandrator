@@ -467,7 +467,7 @@ def test_raw_filesystem_permission_error_keeps_existing_storage_mapping(monkeypa
     assert caught.value.blockers == ["unsafe_upload_activity:filesystem"]
 
 
-def test_preview_writer_denial_precedes_preflight_catch(monkeypatch):
+def test_a_preview_whose_right_ended_meanwhile_is_refused(monkeypatch):
     service, _database, unit = _mock_service()
     unit.get.side_effect = [SimpleNamespace(revision=1), None]
     monkeypatch.setattr(
@@ -475,15 +475,13 @@ def test_preview_writer_denial_precedes_preflight_catch(monkeypatch):
         "_inspect",
         Mock(return_value={"can_purge": True, "_retained": set(), "blockers": []}),
     )
-    preflight = Mock()
-    monkeypatch.setattr(service, "_preflight_delete", preflight)
     monkeypatch.setattr(
         service_module, "require_purge_inspection_access", Mock(side_effect=[None, AccessDenied()])
     )
     with execution_actor_scope(_synthetic_actor()), pytest.raises(AccessDenied):
         service._preview("target", [])
-    preflight.assert_not_called()
-    assert unit.get.call_count == 2
+    # The project is read once, before the inspection, and not after the refusal.
+    assert unit.get.call_count == 1
 
 
 def test_none_outer_paths_add_no_snapshot_and_committed_cleanup_stays_structural(monkeypatch):
@@ -495,7 +493,7 @@ def test_none_outer_paths_add_no_snapshot_and_committed_cleanup_stays_structural
         service.preview("target")
         service.purge("target", 1, "token")
     database.snapshot_session.assert_not_called()
-    unit.get.return_value = SimpleNamespace(state="complete")
+    unit.get.return_value = SimpleNamespace(state="complete", status="purged")
     forbidden = Mock(side_effect=AssertionError("Committed cleanup has no new actor gates"))
     monkeypatch.setattr(service_module, "require_purge_deletion_access", forbidden)
     monkeypatch.setattr(service_module, "require_purge_inspection_access", forbidden)

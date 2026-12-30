@@ -655,9 +655,9 @@ def test_actorless_model_upload_denies_before_workspace_queries_or_effects(monke
 def test_http_missing_resource_classes_are_opaque_and_unexpected_errors_still_raise(
     design, monkeypatch
 ):
-    from pandrator.web import api_routes
     from pandrator.web.access.contracts import ProjectNotFound
     from pandrator.web.access.session_policy import SessionNotFound
+    from pandrator.web.voices import rvc_routes
 
     monkeypatch.setattr(rvc_handler, "is_rvc_available", forbidden)
     monkeypatch.setattr(rvc_handler, "get_rvc_models", forbidden)
@@ -666,7 +666,7 @@ def test_http_missing_resource_classes_are_opaque_and_unexpected_errors_still_ra
         def missing(*_a, _error_type=error_type, **_k):
             raise _error_type()
 
-        monkeypatch.setattr(api_routes, "require_local_tool_workspace", missing)
+        monkeypatch.setattr(rvc_routes, "require_local_tool_workspace", missing)
         response = design.users.owner.get("/api/v1/rvc/models")
         assert response.status_code == 404
         assert response.get_json()["error"]["message"] == "Resource not found."
@@ -674,7 +674,7 @@ def test_http_missing_resource_classes_are_opaque_and_unexpected_errors_still_ra
     def unexpected(*_a, **_k):
         raise ValueError("Unexpected local-tool error")
 
-    monkeypatch.setattr(api_routes, "require_local_tool_workspace", unexpected)
+    monkeypatch.setattr(rvc_routes, "require_local_tool_workspace", unexpected)
     with pytest.raises(ValueError, match="Unexpected local-tool error"):
         design.users.owner.get("/api/v1/rvc/models")
 

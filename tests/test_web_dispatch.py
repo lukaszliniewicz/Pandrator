@@ -31,7 +31,7 @@ from pandrator.web.dispatch.dispatch import (
     DispatchRunService,
     _finalize_dispatch_values,
 )
-from pandrator.web.http.schemas import (
+from pandrator.web.dispatch.dispatch_schemas import (
     DispatchBatchClaimResponse,
     DispatchBatchSubmitResponse,
 )

@@ -292,12 +292,17 @@ def test_mix_and_resolution_http_admission_scopes_revisions_and_replays(case, mo
     prepare_mix = mix_service.prepare
     prepared_mixes = []
 
-    def capture_mix(session_id, base_id, *, timeline_artifact_id=None, expected_revision=None):
+    def capture_mix(
+        session_id, base_id, *, timeline_artifact_id=None, expected_revision=None, verify_hashes
+    ):
+        # The request looks at the files; the job hashes them.
+        assert verify_hashes is False
         prepared = prepare_mix(
             session_id,
             base_id,
             timeline_artifact_id=timeline_artifact_id,
             expected_revision=expected_revision,
+            verify_hashes=verify_hashes,
         )
         prepared_mixes.append(prepared)
         return prepared

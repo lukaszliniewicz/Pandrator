@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import threading
 from collections.abc import Callable
@@ -67,6 +68,13 @@ def generate_audio_preview(
             else context.paths.artifacts / "audio-previews"
         )
         destination_dir.mkdir(parents=True, exist_ok=True)
+        metadata = source.metadata_json or {}
+        duration_seconds = 0.0
+        for key, divisor in (("duration_seconds", 1.0), ("duration_ms", 1000.0)):
+            value = metadata.get(key)
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
+                duration_seconds = value / divisor
+                break
     except AccessDenied:
         raise
     except (KeyError, OSError, ValueError):
@@ -115,14 +123,31 @@ def generate_audio_preview(
             "libmp3lame",
             "-b:a",
             "64k",
+            "-progress",
+            "pipe:1",
+            "-nostats",
             str(temporary),
             *timeline_video_null_output(source_path),
         ]
+
+        def report(record: dict[str, str]) -> None:
+            try:
+                elapsed = float(record.get("out_time_us", 0)) / 1_000_000
+            except (TypeError, ValueError):
+                return
+            if elapsed <= 0:
+                return
+            if duration_seconds > 0:
+                fraction = 0.1 + 0.85 * min(1.0, elapsed / duration_seconds)
+            else:
+                fraction = 0.1 + 0.85 * (1 - math.exp(-elapsed / 300))
+            progress(fraction, "Transcoding source audio preview")
+
         with temporary.open("xb"):
             temporary_created = True
         progress(0.1, "Transcoding source audio preview")
         try:
-            run_media_process(command, cancel_event=cancel_event)
+            run_media_process(command, cancel_event=cancel_event, progress_callback=report)
         except MediaProcessCancelled:
             return {}
         except MediaProcessError:

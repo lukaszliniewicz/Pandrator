@@ -32,7 +32,12 @@ from .sound_mix_plan import (
     remap_audio_metadata,
     shortened_cues,
 )
-from .sound_mix_render import fit_wav_frames, normalize_mix_audio, render_sound_mix
+from .sound_mix_render import (
+    _matching_pcm_base,
+    fit_wav_frames,
+    normalize_mix_audio,
+    render_sound_mix,
+)
 from .sound_mix_snapshot import (
     SOUND_MIX_RENDERER_VERSION,
     PreparedSoundMix,
@@ -176,29 +181,38 @@ def render_prepared(
             before_io()
         with tempfile.TemporaryDirectory(prefix="sound-mix-", dir=staging_root) as temp_name:
             temp_dir = Path(temp_name)
-            normalized_base = temp_dir / "base.wav"
             progress(0.02, "Normalizing base audio")
-            normalized_base_frames = normalize_mix_audio(
+            if _matching_pcm_base(
                 prepared.base_path,
-                normalized_base,
                 rate=prepared.rate,
                 channels=prepared.channels,
-                cancel_event=cancel_event,
-                before_io=before_io,
-            )
-            padding = abs(normalized_base_frames - prepared.base_frames)
-            if (
-                0 < padding <= MAX_CODEC_PADDING_FRAMES
-                and prepared.base_path.suffix.lower() in LOSSY_BASE_SUFFIXES
+                frames=prepared.base_frames,
             ):
-                if before_io is not None:
-                    before_io()
-                fit_wav_frames(normalized_base, prepared.base_frames)
+                normalized_base = prepared.base_path
                 normalized_base_frames = prepared.base_frames
-            if normalized_base_frames != prepared.base_frames:
-                raise ValueError(
-                    "Audio timing mismatch: normalized base frame count differs from the frozen timeline."
+            else:
+                normalized_base = temp_dir / "base.wav"
+                normalized_base_frames = normalize_mix_audio(
+                    prepared.base_path,
+                    normalized_base,
+                    rate=prepared.rate,
+                    channels=prepared.channels,
+                    cancel_event=cancel_event,
+                    before_io=before_io,
                 )
+                padding = abs(normalized_base_frames - prepared.base_frames)
+                if (
+                    0 < padding <= MAX_CODEC_PADDING_FRAMES
+                    and prepared.base_path.suffix.lower() in LOSSY_BASE_SUFFIXES
+                ):
+                    if before_io is not None:
+                        before_io()
+                    fit_wav_frames(normalized_base, prepared.base_frames)
+                    normalized_base_frames = prepared.base_frames
+                if normalized_base_frames != prepared.base_frames:
+                    raise ValueError(
+                        "Audio timing mismatch: normalized base frame count differs from the frozen timeline."
+                    )
             normalized_clips: dict[str, Path] = {}
             clip_frames: dict[str, int] = {}
             for index, cue in enumerate(prepared.cues):

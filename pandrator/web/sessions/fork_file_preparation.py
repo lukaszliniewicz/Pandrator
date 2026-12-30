@@ -81,6 +81,19 @@ def _row(value: Any) -> dict[str, Any]:
     }
 
 
+def _rows_of(
+    db: Session, model: type[Segment] | type[TimedWord], revision_id: str
+) -> list[dict[str, Any]]:
+    """A revision's captions or words as plain rows.
+
+    A film has thousands of captions and tens of thousands of words, and they are
+    read again under the write lock.
+    """
+    table = model.__table__
+    query = select(table).where(table.c.revision_id == revision_id).order_by(table.c.id)
+    return [dict(row) for row in db.execute(query).mappings()]
+
+
 def _signature(path: Path) -> tuple[int, int, int, int]:
     # No ctime: branches hard-link their source files, and adding or removing
     # any name of a shared inode changes its ctime, including concurrent
@@ -117,6 +130,7 @@ class _PreparedForkFiles:
     checkpoint_ids: set[str]
     revision_records: dict[str, Any]
     fallback_artifacts: dict[str, Artifact]
+    carry_media_assets: bool = True
     source_signatures: dict[str, tuple[int, int, int, int]] = field(default_factory=dict)
     targets: list[_TargetFiles] = field(default_factory=list)
     next_target: int = 0
@@ -131,6 +145,7 @@ class _PreparedForkFiles:
         target_count: int,
         *,
         project_id: str | None = None,
+        carry_media_assets: bool = True,
     ) -> _PreparedForkFiles:
         """Collect only database data; never inspect or open source files here."""
         source = db.get(SessionRecord, source_session_id)
@@ -143,7 +158,7 @@ class _PreparedForkFiles:
             db,
             source,
             checkpoint,
-            carry_media_assets=True,
+            carry_media_assets=carry_media_assets,
         )
         rows: dict[str, Any] = {"source": _row(source)}
         if project_id:
@@ -198,19 +213,11 @@ class _PreparedForkFiles:
             revisions.add(revision_id)
             rows[f"revision:{revision_id}"] = _row(original)
             rows[f"document:{document.id}"] = _row(document)
-            segments = list(db.scalars(select(Segment).where(Segment.revision_id == revision_id)))
-            rows[f"segments:{revision_id}"] = sorted((_row(item) for item in segments), key=str)
+            segments = _rows_of(db, Segment, revision_id)
+            rows[f"segments:{revision_id}"] = segments
             for segment in segments:
-                add_evidence(segment.metadata_json)
-            rows[f"words:{revision_id}"] = sorted(
-                (
-                    _row(item)
-                    for item in db.scalars(
-                        select(TimedWord).where(TimedWord.revision_id == revision_id)
-                    )
-                ),
-                key=str,
-            )
+                add_evidence(segment["metadata_json"])
+            rows[f"words:{revision_id}"] = _rows_of(db, TimedWord, revision_id)
 
         def artifact(artifact_id: str) -> None:
             if artifact_id in visiting:
@@ -259,8 +266,13 @@ class _PreparedForkFiles:
                 artifact(parent_id)
             visiting.remove(artifact_id)
 
-        for shared_id in shared_ids:
-            artifact(shared_id)
+        # A branch goes on using the sources themselves. Only one that something
+        # copied depends on is read and compared; a film alone can have gigabytes.
+        for shared_id in sorted(shared_ids):
+            original = db.get(Artifact, shared_id)
+            if original is None or original.state == "deleted":
+                raise ValueError(f"Referenced fork artifact is unavailable: {shared_id}")
+            rows[f"shared:{shared_id}"] = _row(original)
         for item in checkpoints:
             artifact(item.id)
             # Cache the database-backed path; defer legacy SRT parsing until the
@@ -342,6 +354,7 @@ class _PreparedForkFiles:
             selected_ids,
             revision_records,
             fallback_artifacts,
+            carry_media_assets,
         )
 
     def materialize(self) -> None:
@@ -350,6 +363,8 @@ class _PreparedForkFiles:
             hashes: dict[str, str] = {}
             for artifact_id, row in self.artifacts.items():
                 path = self.service.paths.managed_path(row["relative_path"])
+                if not path.is_file():
+                    raise FileNotFoundError(f"The {row['role']} file is missing: {path}")
                 before = _signature(path)
                 digest = sha256_file(path)
                 if (row["content_hash"] and digest != row["content_hash"]) or before != _signature(
@@ -438,6 +453,7 @@ class _PreparedForkFiles:
                 self.checkpoint_artifact_id,
                 self.target_count,
                 project_id=self.project_id,
+                carry_media_assets=self.carry_media_assets,
             )
         except (KeyError, ValueError, OSError) as error:
             raise RevisionConflict("The branch source changed during file preparation.") from error

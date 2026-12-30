@@ -56,6 +56,7 @@ def register_sound_job_routes(app: DomainBlueprints, context: RouteContext) -> N
                     body["base_artifact_id"],
                     timeline_artifact_id=body.get("timeline_artifact_id"),
                     expected_revision=body["expected_revision"],
+                    verify_hashes=False,
                 )
                 return mutations.mutate(
                     operation,

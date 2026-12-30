@@ -18,6 +18,7 @@ from pandrator.runtime import DataPaths
 from ..artifacts.artifact_lineage import artifact_ancestor_ids
 from ..artifacts.artifacts import ArtifactService, link_or_copy, sha256_file
 from ..db.database import Database
+from ..db.json_values import copy_json
 from ..db.models import (
     Artifact,
     ArtifactEdge,
@@ -50,15 +51,6 @@ if TYPE_CHECKING:
 
 CHECKPOINT_STAGES = ("transcription", "correction", "translation")
 CHECKPOINT_RANK = {stage: index for index, stage in enumerate(CHECKPOINT_STAGES)}
-
-
-def _copy_json(value: Any) -> Any:
-    """Copy the value of a JSON column.
-
-    A subtitle's metadata holds its whole text in passages, and each language copies
-    it more than once; ``deepcopy`` took several times as long.
-    """
-    return json.loads(json.dumps(value))
 
 
 def _copy_timed_words(
@@ -242,7 +234,7 @@ class SessionForkService:
                             "end_ms": item.end_ms,
                             "text": item.text,
                             "speaker": item.speaker,
-                            "metadata_json": _copy_json(item.metadata_json or {}),
+                            "metadata_json": copy_json(item.metadata_json or {}),
                         }
                         for item in segments
                     ],
@@ -274,6 +266,35 @@ class SessionForkService:
             ],
             None,
         )
+
+    @staticmethod
+    def require_checkpoint(
+        session: Session,
+        source_session_id: str,
+        checkpoint_artifact_id: str,
+        *,
+        expected_revision: int | None = None,
+        allow_source_checkpoint: bool = False,
+    ) -> tuple[SessionRecord, Artifact]:
+        """The project and the text it is to be branched from, if that can be done."""
+        source = session.get(SessionRecord, source_session_id)
+        checkpoint = session.get(Artifact, checkpoint_artifact_id)
+        if source is None or source.trashed_at is not None:
+            raise KeyError(source_session_id)
+        if checkpoint is None or checkpoint.session_id != source_session_id:
+            raise KeyError(checkpoint_artifact_id)
+        allowed_roles = {"correction", "translation"}
+        if allow_source_checkpoint:
+            allowed_roles.add("transcription")
+        if checkpoint.role not in allowed_roles:
+            raise ValueError("A session can be forked only after correction or translation.")
+        if checkpoint.state == "deleted":
+            raise ValueError("The selected checkpoint is no longer available.")
+        if expected_revision is not None and source.revision != expected_revision:
+            raise RevisionConflict(
+                f"Session revision conflict: expected {expected_revision}, current is {source.revision}."
+            )
+        return source, checkpoint
 
     @staticmethod
     def validate_media_checkpoint(
@@ -376,23 +397,13 @@ class SessionForkService:
             "advanced",
         ):
             raise ValueError("Interface mode must be 'simple' or 'advanced'.")
-        source = session.get(SessionRecord, source_session_id)
-        checkpoint = session.get(Artifact, checkpoint_artifact_id)
-        if source is None or source.trashed_at is not None:
-            raise KeyError(source_session_id)
-        if checkpoint is None or checkpoint.session_id != source_session_id:
-            raise KeyError(checkpoint_artifact_id)
-        allowed_roles = {"correction", "translation"}
-        if allow_source_checkpoint:
-            allowed_roles.add("transcription")
-        if checkpoint.role not in allowed_roles:
-            raise ValueError("A session can be forked only after correction or translation.")
-        if checkpoint.state == "deleted":
-            raise ValueError("The selected checkpoint is no longer available.")
-        if expected_revision is not None and source.revision != expected_revision:
-            raise RevisionConflict(
-                f"Session revision conflict: expected {expected_revision}, current is {source.revision}."
-            )
+        source, checkpoint = self.require_checkpoint(
+            session,
+            source_session_id,
+            checkpoint_artifact_id,
+            expected_revision=expected_revision,
+            allow_source_checkpoint=allow_source_checkpoint,
+        )
 
         source_ownership = resolve_artifact_ownership(session, session_id=source_session_id)
 
@@ -457,7 +468,7 @@ class SessionForkService:
                 copied_setting = SessionSetting(
                     session_id=record.id,
                     section=setting.section,
-                    value_json=_copy_json(setting.value_json or {}),
+                    value_json=copy_json(setting.value_json or {}),
                 )
                 session.add(copied_setting)
                 if copied_setting.section == "translation":
@@ -472,7 +483,7 @@ class SessionForkService:
                 session.add(
                     OutcomePlan(
                         session_id=record.id,
-                        value_json=_copy_json(outcome.value_json or {}),
+                        value_json=copy_json(outcome.value_json or {}),
                     )
                 )
 
@@ -562,7 +573,7 @@ class SessionForkService:
                         and original_document.session_id == source_session_id
                         and original_document.stage == artifact.role
                     ):
-                        revision.attribution_json = _copy_json(original_revision.attribution_json)
+                        revision.attribution_json = copy_json(original_revision.attribution_json)
                 new_segments: list[Segment] = []
                 for item in segments:
                     segment = Segment(
@@ -573,7 +584,7 @@ class SessionForkService:
                         end_ms=item["end_ms"],
                         text=str(item["text"]),
                         speaker=item["speaker"],
-                        metadata_json=_copy_json(item["metadata_json"]),
+                        metadata_json=copy_json(item["metadata_json"]),
                     )
                     session.add(segment)
                     new_segments.append(segment)
@@ -598,7 +609,7 @@ class SessionForkService:
                     )
                     destination.parent.mkdir(parents=True, exist_ok=True)
                     link_or_copy(source_path, destination)
-                metadata = _copy_json(artifact.metadata_json or {})
+                metadata = copy_json(artifact.metadata_json or {})
                 metadata.update(
                     {
                         "document_id": document.id,
@@ -613,7 +624,7 @@ class SessionForkService:
                     metadata["source_artifact_id"] = previous_artifact_id
                 passage_rows = stored_passages(artifact)
                 if passage_rows is not None:
-                    packet = _copy_json((artifact.metadata_json or {})["logical_passages"])
+                    packet = copy_json((artifact.metadata_json or {})["logical_passages"])
                     packet["display_revision_id"] = revision.id
                     packet["copied_from_artifact_id"] = artifact.id
                     packet.pop("speech_source_revision_id", None)
@@ -686,7 +697,7 @@ class SessionForkService:
                     content_hash=original.content_hash,
                     reviewed=original.reviewed,
                     settings_hash=original.settings_hash,
-                    attribution_json=_copy_json(original.attribution_json),
+                    attribution_json=copy_json(original.attribution_json),
                     created_at=original.created_at,
                 )
                 session.add(revision)
@@ -706,7 +717,7 @@ class SessionForkService:
                         end_ms=segment.end_ms,
                         text=segment.text,
                         speaker=segment.speaker,
-                        metadata_json=_copy_json(segment.metadata_json or {}),
+                        metadata_json=copy_json(segment.metadata_json or {}),
                     )
                     session.add(clone)
                     old_to_new_segments[segment.id] = clone.id
@@ -782,7 +793,7 @@ class SessionForkService:
                     )
                     destination.parent.mkdir(parents=True, exist_ok=True)
                     link_or_copy(original_path, destination)
-                metadata = _copy_json(original.metadata_json or {})
+                metadata = copy_json(original.metadata_json or {})
                 old_revision_id = str(metadata.get("revision_id") or "")
                 if old_revision_id:
                     linked_revision = session.get(DocumentRevision, old_revision_id)
@@ -888,10 +899,10 @@ class SessionForkService:
                     ),
                     duration_ms=active_edit.duration_ms,
                     instructions=active_edit.instructions,
-                    keep_ranges_json=_copy_json(active_edit.keep_ranges_json or []),
-                    cues_json=_copy_json(active_edit.cues_json or []),
-                    evidence_json=_copy_json(active_edit.evidence_json or {}),
-                    operation_json=_copy_json(active_edit.operation_json or {}),
+                    keep_ranges_json=copy_json(active_edit.keep_ranges_json or []),
+                    cues_json=copy_json(active_edit.cues_json or []),
+                    evidence_json=copy_json(active_edit.evidence_json or {}),
+                    operation_json=copy_json(active_edit.operation_json or {}),
                     reviewed=active_edit.reviewed,
                     content_hash="pending",
                     created_at=active_edit.created_at,
@@ -914,17 +925,22 @@ class SessionForkService:
                         metadata["revision_id"] = copied_revision.id
                     clone.metadata_json = metadata
 
-            def referenced_evidence() -> set[str]:
+            read_revisions: set[str] = set()
+            read_artifacts: set[str] = set()
+
+            def newly_referenced_evidence() -> set[str]:
+                """What the captions and files copied since the last call refer to."""
                 result: set[str] = set()
-                for old_revision_id in list(old_to_new_revisions):
-                    for segment in session.scalars(
-                        select(Segment).where(Segment.revision_id == old_revision_id)
-                    ).all():
+                for old_revision_id in old_to_new_revisions.keys() - read_revisions:
+                    read_revisions.add(old_revision_id)
+                    for metadata in session.scalars(
+                        select(Segment.metadata_json).where(Segment.revision_id == old_revision_id)
+                    ):
                         result.update(
-                            str(value)
-                            for value in (segment.metadata_json or {}).get("evidence_ids") or []
+                            str(value) for value in (metadata or {}).get("evidence_ids") or []
                         )
-                for original_id in list(old_to_new_artifact_ids):
+                for original_id in old_to_new_artifact_ids.keys() - read_artifacts:
+                    read_artifacts.add(original_id)
                     original = session.get(Artifact, original_id)
                     if original is None or original_id in shared_ids:
                         continue
@@ -938,8 +954,12 @@ class SessionForkService:
                 return result
 
             evidence_id_map: dict[str, str] = {}
-            while pending_evidence := referenced_evidence() - evidence_id_map.keys():
-                evidence_id = sorted(pending_evidence)[0]
+            pending_evidence: set[str] = set()
+            while (
+                pending_evidence := (pending_evidence | newly_referenced_evidence())
+                - evidence_id_map.keys()
+            ):
+                evidence_id = min(pending_evidence)
                 evidence = session.get(SubtitleEvidence, evidence_id)
                 if evidence is None or evidence.session_id != source_session_id:
                     raise ValueError(f"Referenced subtitle evidence is unavailable: {evidence_id}")
@@ -964,7 +984,7 @@ class SessionForkService:
                 clip_id = (
                     copy_artifact(evidence.clip_artifact_id) if evidence.clip_artifact_id else None
                 )
-                candidates = _copy_json(evidence.candidates_json or [])
+                candidates = copy_json(evidence.candidates_json or [])
                 for candidate in candidates:
                     if not isinstance(candidate, dict):
                         continue
@@ -983,14 +1003,14 @@ class SessionForkService:
                     clip_start_ms=evidence.clip_start_ms,
                     clip_end_ms=evidence.clip_end_ms,
                     reason=evidence.reason,
-                    routes_json=_copy_json(evidence.routes_json or []),
-                    audio_model_ids_json=_copy_json(evidence.audio_model_ids_json or []),
+                    routes_json=copy_json(evidence.routes_json or []),
+                    audio_model_ids_json=copy_json(evidence.audio_model_ids_json or []),
                     status=evidence.status,
                     job_id=None,
                     clip_artifact_id=clip_id,
                     candidates_json=candidates,
                     resolution_json={
-                        **_copy_json(evidence.resolution_json or {}),
+                        **copy_json(evidence.resolution_json or {}),
                         "forked_from_evidence_id": evidence.id,
                     },
                     error_message=evidence.error_message,
@@ -1014,7 +1034,7 @@ class SessionForkService:
                 ).all():
                     if not {"evidence_ids", *cue_keys}.intersection(segment.metadata_json or {}):
                         continue
-                    metadata = _copy_json(segment.metadata_json)
+                    metadata = copy_json(segment.metadata_json)
                     remap_evidence_ids(metadata)
                     for key in cue_keys:
                         if key in metadata:
@@ -1029,7 +1049,7 @@ class SessionForkService:
                 cloned = session.get(Artifact, new_id_value)
                 if cloned is None:
                     raise ValueError("The copied fork artifact is unavailable.")
-                metadata = _copy_json(cloned.metadata_json or {})
+                metadata = copy_json(cloned.metadata_json or {})
                 for key in (
                     "source_artifact_id",
                     "source_media_artifact_id",
@@ -1055,7 +1075,7 @@ class SessionForkService:
                     ]
                 packet = metadata.get("logical_passages")
                 if isinstance(packet, dict):
-                    packet = _copy_json(packet)
+                    packet = copy_json(packet)
                     for key in ("display_revision_id", "source_revision_id"):
                         if packet.get(key) in old_to_new_revisions:
                             packet[key] = old_to_new_revisions[packet[key]]

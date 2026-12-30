@@ -10,6 +10,7 @@ from .cast.generation_control_openapi import (
     GENERATION_CONTROL_SCHEMAS,
     generation_control_paths,
 )
+from .dispatch.dispatch_schemas import DISPATCH_SCHEMA_MODELS
 from .exports.comparison_export_openapi import COMPARISON_EXPORT_SCHEMAS, comparison_export_paths
 from .exports.export_audio_openapi import export_audio_paths
 from .generation.audiobook_openapi import AUDIOBOOK_SCHEMAS, VOICE_SETUP_SCHEMAS, audiobook_paths
@@ -25,6 +26,7 @@ from .languages.project_export_bundle_routes import (
 )
 from .languages.project_operation_routes import PROJECT_OPERATION_SCHEMAS, project_operation_paths
 from .languages.translation_project_routes import PROJECT_SCHEMAS, translation_project_paths
+from .openapi_parameters import state_parameters
 from .openapi_scopes import state_scopes
 from .plans.performance_openapi import PERFORMANCE_SCHEMAS, performance_paths
 from .plans.speech_selection_openapi import SPEECH_SELECTION_SCHEMAS, speech_selection_paths
@@ -66,6 +68,7 @@ def build_openapi_document() -> dict:
         **ACCOUNT_SCHEMAS,
         **WORKSPACE_SCHEMAS,
         **SCHEMA_MODELS,
+        **DISPATCH_SCHEMA_MODELS,
         **WORKFLOW_IMPROVEMENT_SCHEMAS,
         **FLOW_SCHEMAS,
         **PROJECT_SCHEMAS,
@@ -5072,5 +5075,6 @@ def build_openapi_document() -> dict:
                         "schema": schema,
                     }
                 )
+    state_parameters(paths)
     state_scopes(paths)
     return document

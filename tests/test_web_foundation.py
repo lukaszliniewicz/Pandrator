@@ -1397,7 +1397,7 @@ class WebApiTests(unittest.TestCase):
 
     def test_event_stream_that_has_had_its_time_asks_to_come_back_at_once(self):
         self.authenticate()
-        with mock.patch("pandrator.web.api_routes.time") as clock:
+        with mock.patch("pandrator.web.sessions.event_routes.time") as clock:
             clock.monotonic.side_effect = [0.0, 1.0, 26.0]
             response = self.client.get("/api/v1/events", buffered=False)
             chunks = [chunk.decode() for chunk in response.response]

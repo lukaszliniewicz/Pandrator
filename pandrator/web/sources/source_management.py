@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import Counter
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
@@ -308,21 +309,97 @@ def preview_source_change(
     return _impact(session, session_id, role, new_source_asset_id)
 
 
-def _validate_source(services, session, source_asset_id: str | None, role: str):
+def _stat_witness(path) -> tuple[int, int] | None:
+    try:
+        info = path.stat()
+    except OSError:
+        return None
+    return (info.st_size, info.st_mtime_ns)
+
+
+@dataclass(frozen=True)
+class PreparedSourceChange:
+    """Heavy source inspection done before the write transaction."""
+
+    asset_id: str
+    witness: tuple[int, int]
+
+
+def prepare_source_change(
+    services,
+    session_id: str,
+    operation_id: str,
+    source_asset_id: str | None,
+    role: str,
+) -> PreparedSourceChange | None:
+    """Hash and probe a replacement source outside the database writer lock.
+
+    A refused preparation returns None so the action inside the write transaction
+    performs the authoritative access check, error response and idempotency replay.
+    """
+
     if source_asset_id is None:
         return None
-    asset = session.get(m.SourceAsset, source_asset_id)
+    try:
+        with services.database.session() as session:
+            require_source_change_access(session, session_id, source_asset_id=source_asset_id)
+            if operation_id == "startNewSourceSession":
+                require_source_session_creation_access(session, session_id)
+            asset = session.get(m.SourceAsset, source_asset_id)
+            artifact = (
+                session.get(m.Artifact, asset.artifact_id) if asset and asset.artifact_id else None
+            )
+            if (
+                asset is None
+                or asset.state != "current"
+                or artifact is None
+                or artifact.state == "deleted"
+            ):
+                return None
+            path = services.paths.managed_path(artifact.relative_path)
+            before = _stat_witness(path)
+            values = (
+                asset.id,
+                asset.display_name,
+                asset.kind,
+                asset.mime_type or "",
+                artifact.content_hash,
+            )
+        if before is None:
+            return None
+        _inspect_source_file(services, path, values[1], values[2], values[3], values[4], role)
+        after = _stat_witness(path)
+        if after is None or before != after:
+            return None
+        return PreparedSourceChange(values[0], after)
+    except Exception:
+        return None
+
+
+def _validate_prepared_source(services, session, role: str, prepared: PreparedSourceChange):
+    asset = session.get(m.SourceAsset, prepared.asset_id)
     artifact = session.get(m.Artifact, asset.artifact_id) if asset and asset.artifact_id else None
     if asset is None or asset.state != "current" or artifact is None or artifact.state == "deleted":
         raise ValueError("Choose an available managed source before replacing the current input.")
     path = services.paths.managed_path(artifact.relative_path)
-    if not path.is_file() or sha256_file(path) != artifact.content_hash:
+    if not path.is_file() or _stat_witness(path) != prepared.witness:
         raise ValueError(
             "The replacement source is missing or its bytes changed. Upload it again before resetting."
         )
     profile = classify_source(
         name=asset.display_name, kind=asset.kind, mime_type=asset.mime_type or ""
     )
+    if role == "media" and profile not in {"audio", "video"}:
+        raise ValueError("The associated recording must be an audio or video file.")
+    return asset
+
+
+def _inspect_source_file(services, path, display_name, kind, mime_type, content_hash, role):
+    if not path.is_file() or sha256_file(path) != content_hash:
+        raise ValueError(
+            "The replacement source is missing or its bytes changed. Upload it again before resetting."
+        )
+    profile = classify_source(name=display_name, kind=kind, mime_type=mime_type)
     if role == "media" and profile not in {"audio", "video"}:
         raise ValueError("The associated recording must be an audio or video file.")
     if profile in {"audio", "video"}:
@@ -338,7 +415,7 @@ def _validate_source(services, session, source_asset_id: str | None, role: str):
             ) from error
         if not inspected["has_audio"] and not inspected["has_video"]:
             raise ValueError("The replacement contains no usable audio or video stream.")
-    elif asset.kind.lower().lstrip(".") == "pdf":
+    elif kind.lower().lstrip(".") == "pdf":
         import pymupdf as fitz
 
         try:
@@ -349,7 +426,7 @@ def _validate_source(services, session, source_asset_id: str | None, role: str):
             raise ValueError(
                 "The replacement PDF cannot be opened. The current session was not reset."
             ) from error
-    elif asset.kind.lower().lstrip(".") == "epub":
+    elif kind.lower().lstrip(".") == "epub":
         import zipfile
 
         try:
@@ -363,7 +440,26 @@ def _validate_source(services, session, source_asset_id: str | None, role: str):
     if profile == "subtitles":
         if path.stat().st_size > 32 * 1024 * 1024:
             raise ValueError("Subtitle sources must be 32 MiB or smaller.")
-        parse_subtitle_source(read_caption_text(path), asset.kind.lower().lstrip("."))
+        parse_subtitle_source(read_caption_text(path), kind.lower().lstrip("."))
+
+
+def _validate_source(services, session, source_asset_id: str | None, role: str):
+    if source_asset_id is None:
+        return None
+    asset = session.get(m.SourceAsset, source_asset_id)
+    artifact = session.get(m.Artifact, asset.artifact_id) if asset and asset.artifact_id else None
+    if asset is None or asset.state != "current" or artifact is None or artifact.state == "deleted":
+        raise ValueError("Choose an available managed source before replacing the current input.")
+    path = services.paths.managed_path(artifact.relative_path)
+    _inspect_source_file(
+        services,
+        path,
+        asset.display_name,
+        asset.kind,
+        asset.mime_type or "",
+        artifact.content_hash,
+        role,
+    )
     return asset
 
 
@@ -448,6 +544,7 @@ def change_source_in_session(
     new_source_asset_id: str | None,
     expected_revision: int,
     impact_token: str,
+    prepared_source: PreparedSourceChange | None = None,
 ) -> dict[str, Any]:
     require_source_change_access(session, session_id, source_asset_id=new_source_asset_id)
     status = _source_status(session, session_id)
@@ -457,7 +554,11 @@ def change_source_in_session(
     if impact["impact_token"] != impact_token:
         raise RevisionConflict("The affected work changed. Review the source-change warning again.")
     assert_session_idle(session, session_id)
-    asset = _validate_source(services, session, new_source_asset_id, role)
+    asset = (
+        _validate_prepared_source(services, session, role, prepared_source)
+        if prepared_source is not None
+        else _validate_source(services, session, new_source_asset_id, role)
+    )
     current = status[role]
     if current and asset and current["content_hash"] == asset.content_hash:
         return {**status, "unchanged": True}
@@ -517,6 +618,7 @@ def start_new_source_session_in_session(
     new_source_asset_id: str | None,
     expected_revision: int,
     impact_token: str,
+    prepared_source: PreparedSourceChange | None = None,
 ) -> dict[str, Any]:
     """Start a clean session with the same configuration; never alter old work."""
     require_source_change_access(session, session_id, source_asset_id=new_source_asset_id)
@@ -535,7 +637,11 @@ def start_new_source_session_in_session(
         raise RevisionConflict(
             "The source selection changed. Review the source-change dialog again."
         )
-    asset = _validate_source(services, session, new_source_asset_id, role)
+    asset = (
+        _validate_prepared_source(services, session, role, prepared_source)
+        if prepared_source is not None
+        else _validate_source(services, session, new_source_asset_id, role)
+    )
     workspace_id = session_project(session, session_id).workspace_id
     assert selected_workspace_id is None or selected_workspace_id == workspace_id
     created = services.sessions.create(

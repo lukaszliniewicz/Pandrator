@@ -52,15 +52,8 @@ const cue = (name: string, more: object = {}) => ({
   ...more
 });
 
-/** A row grows when its sounds arrive: a press on it before that can miss. */
-async function openPicker(page: Page) {
-  await expect(
-    page.getByRole('button', { name: 'Rain' }).first()
-  ).toBeVisible();
-  await page
-    .getByRole('button', { name: 'Add sound effect to segment 1' })
-    .click();
-}
+const openPicker = (page: Page) =>
+  page.getByRole('button', { name: 'Add sound effect to segment 1' }).click();
 
 async function project(page: Page) {
   await page.goto('/');
@@ -198,6 +191,38 @@ const panel = (page: Page) =>
   page.getByRole('dialog', { name: 'Project sounds & music' });
 const open = (page: Page) =>
   page.getByRole('button', { name: 'Project sounds and music' }).click();
+
+test('the sounds of a passage move none of its buttons when they arrive', async ({
+  page
+}) => {
+  const { id } = await project(page);
+  let arrive = () => {};
+  const held = new Promise<void>((resolve) => (arrive = resolve));
+  await page.route(`**/api/v1/sessions/${id}/sound-plan?*`, async (route) => {
+    await held;
+    return route.fallback();
+  });
+  await page.goto(`/sessions/${id}/generation`);
+  const row = page.locator('tr[data-segment-id="passage-0"]');
+  const button = page.getByRole('button', {
+    name: 'Add sound effect to segment 1'
+  });
+  await expect(button).toBeVisible();
+  const [before, height] = [
+    await button.boundingBox(),
+    await row.boundingBox()
+  ];
+
+  arrive();
+  const rain = row.getByRole('button', { name: 'Rain' });
+  await expect(rain).toBeVisible();
+  expect(await button.boundingBox()).toEqual(before);
+  expect((await row.boundingBox())?.height).toBe(height?.height);
+
+  await rain.click();
+  await expect(row.getByRole('button', { name: 'Edit cue' })).toBeVisible();
+  expect(await button.boundingBox()).toEqual(before);
+});
 
 test('a mix is followed to its end, also after the page was opened again, and says why it failed', async ({
   page

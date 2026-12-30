@@ -24,13 +24,13 @@ from pandrator.web.db.models import (
     SourceCleaningDispatchRun,
 )
 from pandrator.web.dispatch.dispatch import DispatchError
+from pandrator.web.dispatch.dispatch_schemas import (
+    SourceCleaningDispatchBatchClaimResponse,
+    SourceCleaningDispatchBatchSubmitResponse,
+)
 from pandrator.web.dispatch.source_cleaning_dispatch import (
     _applicable_operation,
     _build_phase_packets,
-)
-from pandrator.web.http.schemas import (
-    SourceCleaningDispatchBatchClaimResponse,
-    SourceCleaningDispatchBatchSubmitResponse,
 )
 from pandrator.web.sources.source_left_out import insert_passages
 from tests.left_out_assertions import (

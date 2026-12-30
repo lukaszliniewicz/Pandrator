@@ -38,6 +38,7 @@ from pandrator_mcp.tools.generation import (
     update_generation_segments,
 )
 from tests.test_performance_plans import adopt, create, edit
+from tests.test_performance_plans import case as case  # noqa: F401
 from tests.test_playlist_pause_projection import (
     _assemble,
     _book,
@@ -45,8 +46,6 @@ from tests.test_playlist_pause_projection import (
     _current_assembly,
     _pauses,
 )
-
-pytest_plugins = ("tests.test_performance_plans",)
 
 PAUSE_MS = 2222
 # Block 0 is plain narration whose pause is the paragraph rule's 700 ms; the
