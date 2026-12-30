@@ -26,6 +26,7 @@ import pandrator.logic.dubbing.qwen_alignment as qwen_alignment
 from ..cancellable_process import ProcessCancelled, run_cancellable
 from ..model_acquisition import require_model_acquisition
 from .languages import normalize_language_code
+from .recording_pieces import PieceRule, Span, detected_speech, plan_pieces, write_pieces
 from .stt_languages import (
     PARAKEET_V3_LANGUAGE_CODES,
     alias_stt_language,
@@ -312,6 +313,11 @@ def _native_diarization_may_acquire(command: list[str]) -> bool:
 def _require_native_acquisition_if_needed(command: list[str]) -> None:
     """Guard native CrispASR cache/download paths at the process boundary."""
 
+    if _has_option(command, "--vad-export-raw"):
+        # Nothing but the speech detector is loaded.
+        if not _local_model_file(_last_option_value(command, "--vad-model")):
+            require_model_acquisition()
+        return
     needs_acquisition = _has_option(command, "--hf-repo", "--auto-download")
     align_only = _has_option(command, "--align-only")
     lid_backend = str(_last_option_value(command, "--lid-backend") or "").strip().lower()
@@ -352,7 +358,8 @@ def _require_native_acquisition_if_needed(command: list[str]) -> None:
             and not _local_model_file(vad_model)
         ):
             needs_acquisition = True
-        if not _has_option(command, "--chunk-seconds", "-ck") and vad_model is None:
+        cut_here = _has_option(command, "--chunk-seconds", "-ck", "--vad-import")
+        if not cut_here and vad_model is None:
             needs_acquisition = True
 
         if _native_diarization_may_acquire(command):
@@ -604,6 +611,39 @@ def _prefetch_windows_model(
     )
 
 
+# The engines that do not cut a recording as they are asked, with the pause to cut at and the
+# longest piece that gave the fewest wrong words. Whisper hears 30 seconds at a time: a piece
+# that fits needs nothing of the one before. Longer pieces for Parakeet only take memory.
+PIECE_RULES = {
+    STT_ENGINE_WHISPER: PieceRule(pause_seconds=1.5, longest_seconds=28.0),
+    STT_ENGINE_PARAKEET: PieceRule(pause_seconds=1.5, longest_seconds=120.0),
+}
+_DEFAULT_PAUSE_MS = 800
+# Fine enough that a long piece can be cut at a short pause.
+_DETECTED_PAUSE_MS = 300
+
+
+def piece_rule(settings: dict[str, Any], engine: str) -> PieceRule | None:
+    """How Pandrator cuts the recording, or None where the engine does it."""
+    measured = PIECE_RULES.get(engine)
+    if measured is None or not _vad_enabled(settings, engine):
+        return None
+    pause_ms = int(_setting(settings, "crispasr_vad_min_silence_ms", _DEFAULT_PAUSE_MS))
+    limits = [
+        float(_setting(settings, name, 0))
+        for name in ("stt_chunk_seconds", "crispasr_vad_max_speech_seconds")
+    ]
+    return PieceRule(
+        # Only a pause that somebody chose replaces the measured one.
+        pause_seconds=measured.pause_seconds
+        if pause_ms == _DEFAULT_PAUSE_MS
+        else max(_DETECTED_PAUSE_MS, pause_ms) / 1000,
+        longest_seconds=max(
+            5.0, min([measured.longest_seconds, *(limit for limit in limits if limit > 0)])
+        ),
+    )
+
+
 def _vad_enabled(settings: dict[str, Any], engine: str) -> bool:
     return (
         bool(_setting(settings, "moss_vad_enabled", False))
@@ -764,6 +804,7 @@ def build_command(
     vad_model_path: str | os.PathLike[str] | None = None,
     aligner_model_path: str | os.PathLike[str] | None = None,
     require_word_timestamps: bool = True,
+    pieces_path: str | os.PathLike[str] | None = None,
 ) -> list[str]:
     engine = normalize_engine(settings.get("stt_engine") or settings.get("stt_backend"))
     requested_language = alias_stt_language(
@@ -820,8 +861,9 @@ def build_command(
         )
     )
     _append_runtime_options(command, settings)
-    vad_enabled = _vad_enabled(settings, engine)
-    if vad_enabled:
+    if pieces_path is not None:
+        command.extend(("--vad-import", str(pieces_path)))
+    elif _vad_enabled(settings, engine):
         command.append("--vad")
         if vad_model_path is not None:
             command.extend(("--vad-model", str(vad_model_path)))
@@ -853,7 +895,9 @@ def build_command(
         # VAD off, Crisp seeks the lowest-energy 100 ms in the final five
         # seconds rather than cutting blindly at this limit.
         chunk_seconds = max(30.0, min(120.0, float(_setting(settings, "moss_max_chunk_seconds", 120.0))))
-    command.extend(("--chunk-seconds", f"{chunk_seconds:g}"))
+    if pieces_path is None:
+        # With pieces of ours the option would only send Parakeet through windows of 30 seconds.
+        command.extend(("--chunk-seconds", f"{chunk_seconds:g}"))
     # MOSS supplies native speaker turns but no token stream to Crisp's
     # cross-chunk overlap stitcher. Re-decoding overlap therefore duplicated
     # speech with conflicting speaker IDs. Keep MOSS overlap independently
@@ -866,7 +910,7 @@ def build_command(
             0.0 if engine == STT_ENGINE_MOSS else 3.0,
         )
     )
-    if chunk_seconds > 0 and chunk_overlap >= 0:
+    if pieces_path is None and chunk_seconds > 0 and chunk_overlap >= 0:
         command.extend(("--chunk-overlap", f"{chunk_overlap:g}"))
     hotwords = str(settings.get("stt_hotwords") or "").strip()
     if hotwords and engine not in {STT_ENGINE_WHISPER, STT_ENGINE_MOSS}:
@@ -1278,6 +1322,12 @@ def build_vad_export_command(
     return command
 
 
+def _written_export(output_path: str | os.PathLike[str]) -> Path:
+    """The file of an export: some CrispASR builds append ``.json`` to the path they are given."""
+    asked, appended = Path(output_path), Path(f"{output_path}.json")
+    return appended if appended.is_file() and not asked.is_file() else asked
+
+
 def run_vad_export(
     audio_path: str | os.PathLike[str],
     output_path: str | os.PathLike[str],
@@ -1318,17 +1368,43 @@ def run_vad_export(
         raise CrispASRError(f"CrispASR VAD export failed: {str(stderr or error).strip()}") from error
     if before_io is not None:
         before_io()
-    generated = Path(output_path)
-    if not generated.is_file():
-        # Some CrispASR builds append ``.json`` to the requested export path.
-        candidate = Path(f"{output_path}.json")
-        if candidate.is_file():
-            generated = candidate
+    generated = _written_export(output_path)
     if not generated.is_file():
         raise CrispASRError("CrispASR did not produce a VAD export.")
     if cancel_event is not None and cancel_event.is_set():
         raise ProcessCancelled("VAD export was canceled.")
     return generated
+
+
+def detect_speech(
+    audio_path: str | os.PathLike[str],
+    settings: dict[str, Any],
+    *,
+    folder: Path,
+    executable: str = "",
+    run_func: Callable[..., Any] = subprocess.run,
+    cancel_event: threading.Event | None = None,
+    vad_model_path: str | os.PathLike[str] | None = None,
+    before_io: Callable[[], None] | None = None,
+) -> list[Span]:
+    """The stretches of speech in a recording, with every short pause between them."""
+    with tempfile.TemporaryDirectory(prefix="pandrator-speech-", dir=str(folder)) as temporary:
+        exported = Path(temporary) / "speech.json"
+        completed = _run_tool(
+            build_vad_export_command(
+                audio_path,
+                exported,
+                {**settings, "crispasr_vad_min_silence_ms": _DETECTED_PAUSE_MS},
+                executable=executable,
+                vad_model_path=vad_model_path,
+            ),
+            run_func=run_func,
+            cancel_event=cancel_event,
+            before_io=before_io,
+        )
+        log = getattr(completed, "stderr", b"") or b""
+        text = log.decode("utf-8", "replace") if isinstance(log, bytes) else str(log)
+        return detected_speech(text, _written_export(exported))
 
 
 def run_ctc_alignment(
@@ -1639,6 +1715,33 @@ def transcribe(
             logger.warning("Could not prefetch the CrispASR CTC aligner: %s", error)
     if before_io is not None:
         before_io()
+    rule = piece_rule(settings, engine)
+    pieces_path: Path | None = None
+    if rule is not None:
+        try:
+            speech = detect_speech(
+                audio_path,
+                settings,
+                folder=session_path,
+                executable=executable,
+                run_func=run_func,
+                cancel_event=cancel_event,
+                vad_model_path=prefetched_vad_model,
+                **hook_options,
+            )
+        except (OSError, subprocess.CalledProcessError) as error:
+            # The engine reports what is missing in its own words below.
+            logger.warning("Could not look for the pauses of the recording: %s", error)
+            speech = []
+        if speech:
+            pieces = plan_pieces(speech, rule, Path(audio_path))
+            pieces_path = Path(f"{temporary_base}_pieces.json")
+            write_pieces(pieces_path, pieces, rule)
+            logger.info(
+                "Transcribing %d pieces, the longest %.0f s",
+                len(pieces),
+                max(end - start for start, end in pieces),
+            )
     command = build_command(
         audio_path,
         temporary_base,
@@ -1648,6 +1751,7 @@ def transcribe(
         vad_model_path=prefetched_vad_model,
         aligner_model_path=aligner_model_path,
         require_word_timestamps=require_word_timestamps,
+        pieces_path=pieces_path,
     )
     try:
         completed = _run_tool(
@@ -1662,6 +1766,9 @@ def transcribe(
             stderr = stderr.decode("utf-8", errors="replace")
         detail = str(stderr or error).strip()
         raise CrispASRError(f"CrispASR transcription failed: {detail}") from error
+    finally:
+        if pieces_path is not None:
+            pieces_path.unlink(missing_ok=True)
 
     # CrispASR appends output extensions to ``-of``.  ``Path.with_suffix()``
     # cannot model that contract because source stems may legitimately contain

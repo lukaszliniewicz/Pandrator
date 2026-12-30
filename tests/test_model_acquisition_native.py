@@ -103,6 +103,31 @@ def test_implicit_vad_denies_when_chunk_choice_and_vad_model_are_absent(
         _run(command, _fail_if_run)
 
 
+def test_looking_for_pauses_needs_the_detector_and_no_other_model(tmp_path: Path) -> None:
+    def pauses(vad: Path | None) -> Any:
+        return crispasr.detect_speech(
+            tmp_path / "audio.wav",
+            {},
+            folder=tmp_path,
+            executable="crispasr",
+            run_func=lambda *_args, **_kwargs: SimpleNamespace(
+                stderr=b"VAD segment 0: start = 0.10, end = 2.00"
+            ),
+            vad_model_path=vad,
+        )
+
+    assert pauses(_model_file(tmp_path / "vad.bin")) == [(0.1, 2.0)]
+    with pytest.raises(ModelAcquisitionDenied):
+        pauses(tmp_path / "missing.bin")
+
+
+def test_pieces_cut_beforehand_need_no_detector(tmp_path: Path) -> None:
+    command = _local_command(tmp_path)
+    at = command.index("--vad")
+    command[at:] = ["--vad-import", str(tmp_path / "pieces.json")]
+    assert _run(command, lambda *_args, **_kwargs: "ran") == "ran"
+
+
 def test_foxnose_diarization_command_denies_without_acquisition_authority(
     tmp_path: Path,
 ) -> None:

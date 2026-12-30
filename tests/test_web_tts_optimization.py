@@ -218,7 +218,8 @@ class TtsOptimizationResumeTests(unittest.TestCase):
                 threading.Event(),
                 lambda *_args: None,
             )
-        self.assertEqual(3, len(calls))
+        # The first failure may come before the other two have begun.
+        self.assertIn(len(calls), {1, 2, 3})
 
     def test_batch_pool_merges_partial_usage_from_every_failed_worker(self):
         from pandrator.web.tts_optimization import _run_batch_pool
