@@ -655,11 +655,15 @@ def _names_provider(provider_config: Mapping[str, Any]) -> str:
     """
     provider = str(provider_config.get("provider") or "openai")
     api_base = str(provider_config.get("api_base") or "")
+    try:
+        host = urlsplit(api_base).hostname or ""
+    except ValueError:  # An address that is none; its own requests say so.
+        host = ""
     if (
         provider_config.get("is_custom")
         and _normalize_provider_key(provider) == "openai"
         and api_base
-        and (urlsplit(api_base).hostname or "") != "api.openai.com"
+        and host != "api.openai.com"
     ):
         return ""
     return provider

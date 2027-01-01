@@ -14,6 +14,7 @@ from ..errors import NextAction
 from ..next_steps import (
     A_KEY_FOR_EACH_WORKER,
     IF_THE_MANIFEST_IS_KNOWN,
+    after_claim,
     finish_run,
     submit_batch,
     what_is_next,
@@ -761,7 +762,7 @@ def claim_dispatch_batch(
         idempotency_key=arguments.idempotency_key,
     )
     if not isinstance(result.get("batch"), dict):
-        return _receipt(arguments.run_id, result, sequence=arguments.idempotency_key)
+        return _receipt(arguments.run_id, result, sequence=after_claim(arguments.idempotency_key))
     projected = _claim(result)
     if arguments.packet_format == "compact":
         projected = _compact_claim(

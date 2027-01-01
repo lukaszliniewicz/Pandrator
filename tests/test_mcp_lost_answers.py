@@ -149,7 +149,7 @@ def test_a_service_that_starts_slowly_is_still_starting(way: str, no_pauses: lis
         manager = ApplicationProxyManagerGateway(application)
     outcome = start(manager)
     assert isinstance(outcome, ToolOutcome)
-    assert outcome.result["state"] == "in_progress"
+    assert outcome.result["state"] == "unconfirmed"
     assert [action.tool for action in outcome.next_actions] == ["pandrator_manager_status"]
     # Only the Manager knows the key, so Pandrator is not asked about it.
     assert [call[0] for call in session.calls] == ["POST"]

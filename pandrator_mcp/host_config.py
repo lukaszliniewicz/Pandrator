@@ -154,16 +154,20 @@ def _stdio_command(
             selected_target,
             "--config",
             str(path),
-            *(("--toolsets", toolsets) if toolsets != "all" else ()),
+            *(("--toolsets", toolsets) if toolsets else ()),
         ],
     )
 
 
 def _toolsets(program: HostProgram, chosen: str | None) -> str:
-    """The sets to write down: those that were asked for, or what suits the program."""
+    """The sets to write down: those that were asked for, or what suits the program.
+
+    Empty where nothing needs to be said. "all" that was asked for is written down, since
+    the program may hand on a PANDRATOR_MCP_TOOLSETS of its own.
+    """
 
     if chosen is None:
-        return "work" if program.reads_every_tool else "all"
+        return "work" if program.reads_every_tool else ""
     parse_toolsets(chosen)
     return chosen
 
@@ -209,8 +213,13 @@ def _stdio_entry(
     command: str,
     arguments: list[str],
     environment: dict[str, str] | None = None,
+    *,
+    nested: bool = False,
 ) -> str:
-    """The entry that starts a program over standard input, in the host's own format."""
+    """The entry that starts a program over standard input, in the host's own format.
+
+    ``nested``: that of OpenCode 2, which reads the servers one level deeper than OpenCode 1.
+    """
 
     if program.id == "codex":
         quoted_name = json.dumps(name, ensure_ascii=False)
@@ -232,7 +241,7 @@ def _stdio_entry(
             server["environment"] = environment
         payload: dict[str, object] = {
             "$schema": "https://opencode.ai/config.json",
-            "mcp": {name: server},
+            "mcp": {"servers": {name: server}} if nested else {name: server},
         }
     else:
         server = {"command": command, "args": arguments}
@@ -370,11 +379,13 @@ def render_bridge(
     )
     if host == "vscode":
         after += ' The command "MCP: Open User Configuration" opens the file.'
+    elif host == "opencode":
+        after += " The entry needs OpenCode 2 or newer."
     return BridgeConfig(
         host,
         name,
         "file",
-        _stdio_entry(program, name, command, arguments, environment),
+        _stdio_entry(program, name, command, arguments, environment, nested=True),
         personal_file(host, system),
         after,
     )
@@ -408,7 +419,7 @@ def render_http_host_config(
         or parsed.fragment
     ):
         raise ValueError("Managed MCP host configuration requires the loopback HTTP /mcp endpoint.")
-    chosen = _toolsets(program, toolsets)
+    chosen = _toolsets(program, toolsets) or "all"
     if chosen not in {"all", "work"}:
         raise ValueError("The managed service offers all tools, or those of 'work'.")
     if chosen == "work":

@@ -60,7 +60,7 @@ def test_every_route_states_its_scopes(asked):
 
 
 def test_the_description_names_what_each_route_asks_for(asked):
-    missing = {}
+    missing, browser_only = {}, {}
     for path, operations in build_openapi_document()["paths"].items():
         for method, operation in operations.items():
             route = f"{method.upper()} {re.sub(r'{[^}]*}', '{}', path)}"
@@ -69,10 +69,15 @@ def test_the_description_names_what_each_route_asks_for(asked):
             # A guest's own sign-in carries the scopes of its link.
             if not scopes or any("projectLinkSession" in entry for entry in security):
                 continue
+            # Only the browser where a person signed in: no assistant's sign-in to name.
+            if security == [{"cookieAuth": []}]:
+                browser_only[route] = operation["x-required-scopes"]
+                continue
             stated = {scope for entry in security for scope in entry.get("nativeOAuth", ())}
             if not scopes <= stated:
                 missing[route] = sorted(scopes - stated)
     assert not missing, "Name these in the entries, or in pandrator/web/openapi_scopes.py"
+    assert browser_only == {"POST /api/v1/auth/password": ["app.write"]}
 
 
 def test_a_route_names_its_scopes_once():

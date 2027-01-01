@@ -116,6 +116,14 @@ def _workspace_statement(
     )
 
 
+def readable_workspace_ids(session: Session, context: AccessContext) -> set[str]:
+    """The workspaces whose folders and lists this account sees; none for a project link."""
+    if context.actor.principal_kind == "project_link":
+        return set()
+    with session.no_autoflush:
+        return {row.id for row in session.execute(_workspace_statement(context))}
+
+
 def _workspace_access(row: Any, context: AccessContext) -> WorkspaceAccess:
     allowed = frozenset(
         action

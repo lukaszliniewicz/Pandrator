@@ -240,6 +240,16 @@ def test_a_large_import_goes_on_after_the_answer(upload):
     assert application.sent == [0, 1]
 
 
+def test_an_import_says_from_the_start_how_it_stands(upload, monkeypatch):
+    application, send = upload
+    monkeypatch.setattr(e2e, "_send_local_source", lambda *_: application.release.wait(120) and {})
+    assert send().result == {
+        "schema_version": "1",
+        "relative_path": "film.mp4",
+        "state": "reading",
+    }
+
+
 def test_an_interrupted_import_sends_only_what_is_missing(upload):
     application, send = upload
     application.release.set()

@@ -21,6 +21,21 @@ class RiskClass(StrEnum):
     MANAGER_MUTATE = "manager_mutate"
 
 
+_RUN_KINDS = ("", "SourceCleaning", "SpeechOptimization", "MediaEdit")
+_RUNS_LISTED, _RUN_READ, _RUN_ENDED = (
+    tuple(f"{verb}{kind}{noun}" for kind in _RUN_KINDS)
+    for verb, noun in (
+        ("list", "DispatchRuns"),
+        ("get", "DispatchRun"),
+        ("terminate", "DispatchRun"),
+    )
+)
+_BATCH_CLAIMED, _BATCH_KEPT, _BATCH_GIVEN_BACK = (
+    (*(f"{verb}{kind}DispatchBatch" for kind in _RUN_KINDS), f"{verb}PerformanceBatch")
+    for verb in ("claim", "renew", "release")
+)
+
+
 @dataclass(frozen=True, slots=True)
 class ActionSpec:
     name: str
@@ -35,6 +50,14 @@ class ActionSpec:
     requires_idempotency: bool = False
     requires_confirmation: bool = False
     additional_required_scopes: tuple[str, ...] = ()
+    #: Of a tool with several kinds of work, each of which has an address of its own.
+    operation_ids_by_kind: tuple[str, ...] = ()
+
+    @property
+    def operation_ids(self) -> tuple[str, ...]:
+        """Everything in Pandrator's interface that this tool may call."""
+        own = (self.downstream_operation_id,) if self.downstream_operation_id else ()
+        return own + self.operation_ids_by_kind
 
     @property
     def required_scopes(self) -> tuple[str, ...]:
@@ -1700,6 +1723,7 @@ ACTION_CATALOG = ActionCatalog(
             None,
             None,
             True,
+            operation_ids_by_kind=_RUNS_LISTED,
         ),
         ActionSpec(
             "pandrator_get_dispatch_run",
@@ -1711,6 +1735,7 @@ ACTION_CATALOG = ActionCatalog(
             None,
             None,
             True,
+            operation_ids_by_kind=_RUN_READ,
         ),
         ActionSpec(
             "pandrator_claim_dispatch_batch",
@@ -1723,6 +1748,7 @@ ACTION_CATALOG = ActionCatalog(
             None,
             True,
             requires_idempotency=True,
+            operation_ids_by_kind=_BATCH_CLAIMED,
         ),
         ActionSpec(
             "pandrator_update_dispatch_lease",
@@ -1735,6 +1761,7 @@ ACTION_CATALOG = ActionCatalog(
             None,
             True,
             requires_idempotency=True,
+            operation_ids_by_kind=_BATCH_KEPT + _BATCH_GIVEN_BACK,
         ),
         ActionSpec(
             "pandrator_terminate_dispatch_run",
@@ -1747,6 +1774,7 @@ ACTION_CATALOG = ActionCatalog(
             None,
             True,
             requires_idempotency=True,
+            operation_ids_by_kind=_RUN_ENDED,
         ),
         ActionSpec(
             "pandrator_create_dispatch_run",

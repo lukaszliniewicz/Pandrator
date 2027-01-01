@@ -163,6 +163,28 @@ def test_a_missing_model_is_downloaded_for_an_administrator_only(tmp_path):
     assert refused["code"] == "model_needs_administrator"
 
 
+def test_moss_alone_is_enough_where_the_speaker_model_may_not_be_fetched(monkeypatch):
+    from pandrator.logic.dubbing import transcription_readiness
+
+    def files(_settings, **_):
+        return {
+            "engine": "moss",
+            "assets": [
+                {"kind": "asr", "id": "moss", "status": "cached"},
+                {"kind": "diarization", "id": "nemotron_diarization", "status": "will_download"},
+            ],
+        }
+
+    monkeypatch.setattr(transcription_readiness, "diagnose_transcription_readiness", files)
+    settings = {"stt_engine": "moss", "stt_language": "en", "moss_vad_enabled": True}
+    administrator = assess_transcription(settings, engines("moss"), [], word_times=False)
+    assert (administrator["state"], administrator["download"]) == ("ready", True)
+    other = assess_transcription(
+        settings, engines("moss"), [], word_times=False, may_download=False
+    )
+    assert (other["state"], other["download"]) == ("ready", False)
+
+
 def test_only_what_can_start_is_offered_instead(tmp_path):
     settings = {"stt_engine": "parakeet", "crispasr_cache_dir": str(tmp_path)}
     both = engines("parakeet", "whisper")

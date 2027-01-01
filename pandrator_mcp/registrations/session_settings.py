@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 
 from pydantic import Field
 
@@ -13,6 +13,7 @@ from ..schemas import (
     PatchSessionSettingsInput,
 )
 from ..schemas.common import IdempotencyKey
+from ..schemas.sessions import SettingSection
 from ..tools import (
     get_session_settings,
     patch_session_settings,
@@ -33,18 +34,7 @@ def register_session_settings_read_tools(
     )
     def session_settings_get_tool(
         session_id: str,
-        section: Literal[
-            "text",
-            "stt",
-            "subtitles",
-            "correction",
-            "translation",
-            "tts",
-            "audio",
-            "rvc",
-            "source_cleaning",
-            "output",
-        ],
+        section: SettingSection,
     ) -> dict[str, Any]:
         """Inspect one settings section, its effective values, where each key came
         from, and its revision."""
@@ -73,18 +63,7 @@ def register_session_settings_write_tools(
     )
     def session_settings_patch_tool(
         session_id: str,
-        section: Literal[
-            "text",
-            "stt",
-            "subtitles",
-            "correction",
-            "translation",
-            "tts",
-            "audio",
-            "rvc",
-            "source_cleaning",
-            "output",
-        ],
+        section: SettingSection,
         expected_revision: Annotated[int, Field(ge=0)],
         value: dict[str, Any],
         idempotency_key: IdempotencyKey,

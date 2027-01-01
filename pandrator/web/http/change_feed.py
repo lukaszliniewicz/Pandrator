@@ -23,12 +23,15 @@ KEPT_CHANGES = 2_000
 @dataclass(frozen=True, slots=True)
 class Change:
     number: int
-    #: None when it belongs to no project: only the account that made it hears of it.
+    #: None when it belongs to no project, or to one that is gone.
     session_id: str | None
     user_id: str
     entities: tuple[str, ...]
     #: The browser tab that asked for it, which knows already.
     sender: str | None
+    #: Without a project, those of this workspace hear of it as well as the account that
+    #: made it. Folders are the same for all of them.
+    workspace_id: str | None = None
 
 
 class ChangeFeed:
@@ -38,6 +41,13 @@ class ChangeFeed:
         self._lock = threading.Lock()
         self._changes: deque[Change] = deque(maxlen=kept)
         self._latest = 0
+
+    @staticmethod
+    def note_workspace(workspace_id: str | None) -> None:
+        """This request's change belongs to a workspace, not to one of its projects."""
+        if has_request_context():
+            g.changed_session_id = None
+            g.changed_workspace_id = workspace_id
 
     @property
     def latest(self) -> int:
@@ -51,10 +61,13 @@ class ChangeFeed:
         user_id: str,
         entities: Collection[str],
         sender: str | None = None,
+        workspace_id: str | None = None,
     ) -> None:
         with self._lock:
             self._latest += 1
-            self._changes.append(Change(self._latest, session_id, user_id, tuple(entities), sender))
+            self._changes.append(
+                Change(self._latest, session_id, user_id, tuple(entities), sender, workspace_id)
+            )
 
     def after(self, number: int) -> list[Change] | None:
         """The changes later than this one, or None when some of them are gone."""

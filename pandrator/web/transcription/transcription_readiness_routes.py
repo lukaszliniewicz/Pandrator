@@ -334,7 +334,7 @@ def register_transcription_readiness_routes(app: DomainBlueprints, context: Rout
         # anyone else instead of promising a download that will be refused.
         may_download = may_acquire_models(database, context.guards.access_context().actor)
         if has_pending_download(report) and not may_download:
-            report = withhold_downloads(report)
+            report = withhold_downloads(report, selected)
         with database.snapshot_session() as db_session:
             workspace_id = settings_workspace_id(db_session, session_id=session_id)
             try:

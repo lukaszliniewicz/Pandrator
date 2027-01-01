@@ -361,7 +361,8 @@
       pending ||
       request !== loadRequest ||
       id !== sessionId ||
-      result.revision === revision
+      // Saved here in the meantime: the answer is from before that.
+      result.revision <= revision
     )
       return;
     adopt(result);

@@ -616,6 +616,13 @@ class GatewayModelNameTests(unittest.TestCase):
             "models": list(models),
         }
 
+    def test_an_address_that_is_none_does_not_hold_up_the_others(self):
+        broken = {**self.gateway("http://[::1/v1"), "id": "broken"}
+        details = llm_handler._resolve_model_request_details(
+            "custom:mine/qwen3-14b", {"provider_configs": [broken, self.gateway()]}
+        )
+        self.assertEqual("openai/qwen3-14b", details["model"])
+
     def test_the_server_gets_the_whole_name(self):
         for name in self.NAMES:
             with self.subTest(name):

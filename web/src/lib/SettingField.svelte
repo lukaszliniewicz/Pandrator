@@ -12,6 +12,7 @@
   import OwnerChoice from './OwnerChoice.svelte';
   import { ownerChooses } from './owner-choices';
   import ParameterLabel from './ParameterLabel.svelte';
+  import { namedValues, withNamedValue } from './named-values';
 
   type SettingValue = unknown;
 
@@ -43,40 +44,30 @@
   const numberMeta = $derived(numberPresentation(keyName));
   // These can go back to the model's own choice, so empty is an answer.
   const undecided = $derived(modelDecides(section, keyName));
-  const objectEntries = $derived(
-    Object.entries(
-      value && typeof value === 'object' && !Array.isArray(value) ? value : {}
-    )
-  );
+  const objectEntries = $derived(Object.entries(namedValues(value)));
 
-  function objectValue(): Record<string, unknown> {
-    return value && typeof value === 'object' && !Array.isArray(value)
-      ? (value as Record<string, unknown>)
-      : {};
-  }
   function cast(raw: string) {
     if (typeof value === 'number') return Number(raw);
     return raw;
   }
 
   function setObject(key: string, next: string) {
-    const current = { ...objectValue() };
+    const current = namedValues(value);
     const prior = current[key];
     current[key] = typeof prior === 'number' ? Number(next) : next;
     onchange(current);
   }
 
   function removeObject(key: string) {
-    const current = { ...objectValue() };
+    const current = namedValues(value);
     delete current[key];
     onchange(current);
   }
 
   function addObject() {
     const key = newKey.trim();
-    if (!key || Object.prototype.hasOwnProperty.call(objectValue(), key))
-      return;
-    onchange({ ...objectValue(), [key]: 0 });
+    if (!key || Object.hasOwn(namedValues(value), key)) return;
+    onchange(withNamedValue(value, key));
     newKey = '';
   }
 </script>

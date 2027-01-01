@@ -9,7 +9,7 @@ import os
 import threading
 import time
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Container
 from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
@@ -378,10 +378,18 @@ def partial_download(destination: Path, artifact_id: str) -> Path:
     return destination.with_name(f".pandrator-{kept}.part")
 
 
-def remove_abandoned_downloads(folder: Path) -> None:
+def _path_key(path: Path) -> str:
+    """One form for names that a file system may take for the same file."""
+
+    return unicodedata.normalize("NFC", os.path.normcase(str(path))).casefold()
+
+
+def remove_abandoned_downloads(folder: Path, in_use: Container[str] = ()) -> None:
     """What was begun a week ago and never finished: nobody sees it, and it can be large."""
 
     for partial in folder.glob(".pandrator-*.part"):
+        if _path_key(folder.resolve() / partial.name) in in_use:
+            continue
         with suppress(OSError):
             if time.time() - partial.lstat().st_mtime > 7 * 24 * 3600:
                 partial.unlink()
@@ -1066,7 +1074,7 @@ class ApplicationClient(
         # names that differ in case or Unicode form alone.
         parent = destination.parent.resolve()
         keys = {
-            unicodedata.normalize("NFC", os.path.normcase(str(parent / name))).casefold()
+            _path_key(parent / name)
             for name in (destination.name, partial_download(destination, artifact_id).name)
         }
         with self._download_paths_guard:
@@ -1161,7 +1169,8 @@ class ApplicationClient(
                 expected_hash=expected_hash,
             )
         if not offset:
-            remove_abandoned_downloads(destination.parent)
+            with self._download_paths_guard:
+                remove_abandoned_downloads(destination.parent, self._download_paths)
         target, sign_in = self._connect()
         headers = {**self._headers(target, sign_in), "Accept": "application/octet-stream"}
         if offset:

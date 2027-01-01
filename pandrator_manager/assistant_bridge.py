@@ -51,6 +51,16 @@ def stdio_entry(layout: WorkspaceLayout) -> tuple[str, list[str]]:
     )
 
 
+def launcher_missing(layout: WorkspaceLayout) -> bool:
+    """Whether what ``stdio_entry`` names cannot be started.
+
+    A packaged Manager is no Python: without its launcher nothing takes the arguments.
+    """
+
+    started = stable_launcher_path(layout) if getattr(sys, "frozen", False) else sys.executable
+    return not Path(started).is_file()
+
+
 def stdio_unavailable(layout: WorkspaceLayout, python: Path) -> str | None:
     """Why the bridge would not start now; ``python`` is the application's."""
 

@@ -743,11 +743,14 @@ class WorkflowExecutionPlanService:
         session_id: str,
         resolved: ResolvedWorkflowStage,
         target_stage: str,
+        context: AccessContext,
     ) -> dict[str, Any]:
         """Add an informational local-file summary without gating the plan."""
 
         from pandrator.logic.dubbing.transcription_readiness import (
             diagnose_transcription_readiness,
+            has_pending_download,
+            withhold_downloads,
         )
 
         from ..settings.settings_policy import adapt_runtime_settings
@@ -770,7 +773,10 @@ class WorkflowExecutionPlanService:
                 settings.update(stage_settings["transcribe"])
             if target_stage == "transcribe" and isinstance(payload.get("settings"), dict):
                 settings.update(payload["settings"])
-            return diagnose_transcription_readiness(settings)
+            report = diagnose_transcription_readiness(settings)
+            if has_pending_download(report) and not self._may_download_models(context):
+                return withhold_downloads(report, settings)
+            return report
         except Exception:
             # This field is a hint only. A filesystem or selection diagnostic
             # must never block creation or execution of an otherwise valid plan.
@@ -2457,18 +2463,15 @@ class WorkflowExecutionPlanService:
         }
         if any(step.get("stage") == "transcribe" and _step_will_run(step) for step in steps):
             from pandrator.logic.dubbing.transcription_readiness import (
-                has_pending_download,
                 transcription_readiness_warnings,
-                withhold_downloads,
             )
 
             readiness = self._transcription_readiness(
                 session_id=session_id,
                 resolved=resolved,
                 target_stage=target_stage,
+                context=context,
             )
-            if has_pending_download(readiness) and not self._may_download_models(context):
-                readiness = withhold_downloads(readiness)
             public_plan["transcription_readiness"] = readiness
             warnings.extend(transcription_readiness_warnings(readiness))
         unfinished: dict[str, Any] = {}

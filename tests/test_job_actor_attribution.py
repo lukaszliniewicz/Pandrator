@@ -400,8 +400,12 @@ def test_the_rest_of_a_paused_run_stays_the_work_of_who_began_it(
                 session.get_one(UserCredential, began.user_id).auth_revision += 1
         releaser = HOST_ACTOR if released_by == "the worker's own program" else None
         with execution_actor_scope(releaser), database.immediate_session() as session:
-            release_interrupted_run(session, queue, session.get_one(GenerationRun, child_id))
+            child = session.get_one(GenerationRun, child_id)
+            child.status = "canceled"
+            release_interrupted_run(session, queue, child)
         with database.session() as session:
+            # What the release belongs to stands, whether or not the run goes on.
+            assert session.get_one(GenerationRun, child_id).status == "canceled"
             parent = session.get_one(GenerationRun, parent_id)
             assert parent.pause_requested is (parent.status == "paused")
             return parent.status, run_actor(session, parent)

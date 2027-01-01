@@ -11,6 +11,7 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
@@ -21,7 +22,9 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 
+from pandrator_mcp.clients import application as application_client
 from pandrator_mcp.clients.application import ApplicationClient
+from pandrator_mcp.clients.connections import Connections
 from pandrator_mcp.clients.manager_gateway import FallbackManagerGateway
 from pandrator_mcp.clients.manager_recovery import (
     RecoveryManagerGateway,
@@ -535,6 +538,32 @@ class ApplicationClientTests(unittest.TestCase):
             self.assertTrue(refused.exception.retryable)
             self.assertFalse(abandoned.exists())
             self.assertTrue(recent.exists())
+
+    def test_a_new_address_does_not_cut_off_a_request_that_is_about_to_go(self):
+        def target(address):
+            endpoint = SimpleNamespace(
+                origin="https://pandrator.test", addresses=(address,), proxy_origin=None
+            )
+            return SimpleNamespace(application=endpoint)
+
+        connections = Connections(None, requests.Session)
+        waiting = connections.for_stream(target("192.0.2.1"), None)
+        before = waiting.get_adapter("https://pandrator.test/")
+        with patch.object(PinnedAddressAdapter, "close") as closed:
+            after = connections.for_stream(target("192.0.2.2"), None)
+        self.assertIsNot(before, after.get_adapter("https://pandrator.test/"))
+        closed.assert_not_called()
+
+    def test_an_old_part_that_another_download_goes_on_with_stays(self):
+        with tempfile.TemporaryDirectory() as folder:
+            part = Path(folder) / ".pandrator-Old.part"
+            part.write_bytes(b"abc")
+            os.utime(part, (1, 1))
+            in_use = {application_client._path_key(part.resolve())}
+            application_client.remove_abandoned_downloads(Path(folder), in_use)
+            self.assertTrue(part.exists())
+            application_client.remove_abandoned_downloads(Path(folder))
+            self.assertFalse(part.exists())
 
     def test_a_download_does_not_hold_up_another_request(self):
         origin = "http://127.0.0.1:8097"
@@ -2818,7 +2847,7 @@ class RecoveryManagerGatewayTests(unittest.TestCase):
         self.assertEqual(recovery_calls, recovery.calls)
 
         # A refusal without a code of its own is an answer too; a broken server is not.
-        for status, tried in ((400, 0), (500, 1)):
+        for status, tried in ((400, 0), (500, 1), (200, 1)):
             with self.subTest(status=status):
                 primary.outcome = PandratorMcpError(
                     "downstream_unavailable", "Refused.", details={"status": status}

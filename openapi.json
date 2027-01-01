@@ -23134,14 +23134,6 @@
         "security": [
           {
             "cookieAuth": []
-          },
-          {
-            "bearerToken": []
-          },
-          {
-            "nativeOAuth": [
-              "app.write"
-            ]
           }
         ],
         "x-required-scopes": [

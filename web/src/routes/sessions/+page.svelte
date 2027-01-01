@@ -77,8 +77,10 @@
     project: string;
     missing: CheckedFile[];
     changed: CheckedFile[];
+    unchecked: CheckedFile[];
   } | null>(null);
   let error = $state('');
+  let listError = '';
   let preview = $state<ArtifactRecord | null>(null);
   let wizard = $state(false);
   let deleteTarget = $state<SessionRecord | null>(null);
@@ -175,12 +177,16 @@
       ]);
       if (current === request) {
         items = sessions.items;
+        // The list is there after all; what went wrong with an action stays.
+        if (error === listError) error = '';
+        listError = '';
         if (!quietly) void loadSizes();
         retentionEnabled = policy.days !== null;
       }
     } catch (caught) {
       // The list that is shown stays; the next change asks again.
-      if (current === request && !quietly) error = errorMessage(caught);
+      if (current === request && !quietly)
+        error = listError = errorMessage(caught);
     } finally {
       if (current === request) loading = false;
     }
@@ -261,7 +267,10 @@
       checked = {
         project: item.name,
         missing: reports.filter((report) => report.status === 'missing'),
-        changed: reports.filter((report) => report.status !== 'missing')
+        changed: reports.filter((report) => report.status === 'changed'),
+        unchecked: reports.filter(
+          (report) => !['missing', 'changed'].includes(report.status)
+        )
       };
       if (expanded === item.id) await loadFiles(item.id);
     } catch (caught) {
@@ -353,7 +362,7 @@
       class="mt-5 rounded-xl border border-[var(--line)] p-3 text-sm"
       role="status"
     >
-      {#if checked.missing.length || checked.changed.length}
+      {#if checked.missing.length || checked.changed.length || checked.unchecked.length}
         {@render checkedFiles(
           checked.missing,
           `gone from the data folder of “${checked.project}”. What Pandrator made can be made again; a source has to be imported again or taken from a backup.`
@@ -362,8 +371,13 @@
           checked.changed,
           `not as last saved in “${checked.project}”. Another program may have written to its folder.`
         )}
+        {@render checkedFiles(
+          checked.unchecked,
+          `recorded at a place outside the data folder, so nothing could be checked in “${checked.project}”.`
+        )}
       {:else}
-        All files of “{checked.project}” are there and as they were saved.
+        All files of “{checked.project}” are there, each with the size it was
+        saved with.
       {/if}
     </div>{/if}
   <div class="mt-7 grid min-w-0 gap-5 lg:grid-cols-[15rem_minmax(0,1fr)]">

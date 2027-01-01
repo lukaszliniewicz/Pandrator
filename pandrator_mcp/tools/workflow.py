@@ -558,7 +558,8 @@ def _plan_passive_work(
 
     safe_overrides = _with_export_options(arguments)
     if arguments.target_stage == "export":
-        merged_output = safe_overrides.get("output") or {}
+        merged_output = safe_overrides.get("output")
+        merged_output = merged_output if isinstance(merged_output, dict) else {}
         # The application flattens an export's sections in the order output,
         # audio, subtitles, then applies the flat override keys, and the typed
         # arguments sit in the output section, so later layers decide here too.

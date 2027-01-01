@@ -501,7 +501,10 @@ def voice_catalog(
     if not arguments.ready_only or payload.get("total") != 0:
         return result
     # A service that was not asked just now counts as unknown, however well it works.
-    without = arguments.model_dump(mode="json", exclude_defaults=True, exclude={"ready_only"})
+    # A cursor belongs to the filters it came from.
+    without = arguments.model_dump(
+        mode="json", exclude_defaults=True, exclude={"ready_only", "cursor"}
+    )
     return ToolOutcome(
         result=result,
         warnings=[

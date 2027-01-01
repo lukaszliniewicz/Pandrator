@@ -15,7 +15,12 @@ from pandrator_manager.auth import (
     RecoverySessionManager,
     derive_browser_session_keys,
 )
-from pandrator_manager.models import OperationRecord, OperationState
+from pandrator_manager.models import (
+    DesiredComponentState,
+    OperationKind,
+    OperationRecord,
+    OperationState,
+)
 from pandrator_manager.network import AccessMode, EndpointExposure
 from pandrator_manager.supervisor import ProcessSupervisor
 
@@ -292,14 +297,28 @@ class ManagerAutomationApiTests(unittest.TestCase):
             )
 
         refused = [as_assistant("/v1/uninstall/plans", {"purge_data": True})]
+
+        def submission_of(plan):
+            return {
+                "plan_id": plan.id,
+                "plan_digest": plan.digest,
+                "accepted_confirmations": [item.key for item in plan.confirmations],
+            }
+
         # Nor what the owner has planned, or tried before.
         plan = self.application.uninstall_plan(purge_data=False)
-        submission = {
-            "plan_id": plan.id,
-            "plan_digest": plan.digest,
-            "accepted_confirmations": [item.key for item in plan.confirmations],
-        }
+        submission = submission_of(plan)
         refused.append(as_assistant("/v1/operations", submission))
+        # To remove the program itself is the same by another name.
+        gone = plan.model_copy(
+            update={
+                "id": str(uuid.uuid4()),
+                "kind": OperationKind.REMOVE,
+                "desired": {"pandrator": DesiredComponentState(present=False)},
+            }
+        )
+        self.application.store.save_plan(gone)
+        refused.append(as_assistant("/v1/operations", submission_of(gone)))
         self.assertEqual([], self.application.store.list_operations())
         now = datetime.now(UTC)
         operation, _created = self.application.store.begin_operation(

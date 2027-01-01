@@ -32,7 +32,7 @@ from .._version import __version__
 from ..application import ManagerApplication
 from ..application_runtime import ApplicationRuntime
 from ..application_work import WAIT_SECONDS, concerns_pandrator
-from ..assistant_bridge import stdio_entry, stdio_unavailable
+from ..assistant_bridge import launcher_missing, stdio_entry, stdio_unavailable
 from ..auth import (
     ManagerAutomationRateLimiter,
     ManagerAutomationService,
@@ -254,10 +254,12 @@ def create_api(
         return None
 
     def refuse_uninstalling_by_clients(plan: OperationPlan) -> None:
-        """Whoever planned it, only a person starts an uninstallation."""
+        """Whoever planned it, only a person starts an uninstallation, by whatever name."""
 
         principal = getattr(g, "manager_automation_principal", None)
-        if principal is not None and plan.kind is OperationKind.UNINSTALL:
+        program = plan.desired.get("pandrator")
+        goes = plan.kind is OperationKind.UNINSTALL or (program is not None and not program.present)
+        if principal is not None and goes:
             raise ManagerError(
                 "automation_route_denied",
                 "Pandrator is uninstalled by a person, in the Manager.",
@@ -846,7 +848,7 @@ def create_api(
         layout = application.context.layout
         command, arguments = stdio_entry(layout)
         reason = stdio_unavailable(layout, runtime_python(layout))
-        if not Path(command).is_file():
+        if launcher_missing(layout):
             reason = "The Manager's launcher is missing; repair the installation."
         return jsonify(
             server_name="pandrator",

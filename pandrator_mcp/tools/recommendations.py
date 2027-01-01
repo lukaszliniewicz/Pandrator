@@ -488,7 +488,9 @@ def recommend_next_steps(
     next_step: dict[str, Any] | None = None
     if stage and stage != "import" and (not multilingual or in_translation_project):
         if stage == "export":
-            action = plan_project_export(session_id, {**workflow, "workflow_kind": kind})
+            action = plan_project_export(
+                session_id, {**workflow, "workflow_kind": kind}, application
+            )
         else:
             action = plan_stage(session_id, stage)
         planned = action.model_dump(mode="json", exclude={"needs_your_users_consent"})

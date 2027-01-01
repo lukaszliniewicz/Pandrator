@@ -19,7 +19,8 @@ digests, and the record of who did what.
 
 - **An address chosen by a model.** No tool takes the address of Pandrator, a proxy or a certificate
   path. One tool takes an address: `pandrator_import_source_url` has Pandrator's computer fetch a
-  recording. It needs an Administrator, and the network of that computer is refused. The address
+  recording. It needs an Administrator, and an address in the network of that computer is refused;
+  where a page on the internet sends the download on to is not checked again. The address
   itself can carry information out, if hidden text in a source talks an assistant into it: ask the
   person before you use it, and show the address.
 - **Changed DNS.** Names are resolved before every request, and all answers must lie in the allowed

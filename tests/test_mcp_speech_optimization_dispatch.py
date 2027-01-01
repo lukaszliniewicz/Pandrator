@@ -131,6 +131,27 @@ class SpeechOptimizationDispatchHandlerTests(unittest.TestCase):
         self.application = _Application()
         self.runtime = SimpleNamespace(require_application=lambda: self.application)
 
+    def test_an_old_claim_key_does_not_ask_for_the_same_work_again(self):
+        claim = self.application.claim_speech_optimization_dispatch_batch
+
+        def asked_for(run_status):
+            self.application.claim_speech_optimization_dispatch_batch = lambda *args, **options: {
+                **claim(*args, **options),
+                "batch_status": "completed",
+                "run_status": run_status,
+            }
+            answer = claim_speech_optimization_dispatch_batch(
+                self.runtime,
+                ClaimSpeechOptimizationDispatchBatchInput(
+                    run_id="run-1", idempotency_key="an-old-key"
+                ),
+            )
+            return [action.tool for action in answer.next_actions]
+
+        for status in ("running", "finalizing"):
+            self.assertEqual(["pandrator_claim_dispatch_batch"], asked_for(status))
+        self.assertEqual(["pandrator_get_dispatch_run"], asked_for("completed"))
+
     def test_inputs_are_strict_and_transport_bounds_are_not_model_budgets(self):
         with self.assertRaises(ValidationError):
             GetSpeechOptimizationDispatchRunInput(run_id="run", extra="rejected")

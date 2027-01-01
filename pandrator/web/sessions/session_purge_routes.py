@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 from flask import jsonify, request
+from sqlalchemy import select
 
 from ..access.contracts import ProjectAction
 from ..access.purge_policy import require_purge_policy_administration
-from ..http.change_feed import note_changed_session
+from ..db.models import SessionRecord
 from ..http.domain_blueprints import DomainBlueprints
 from ..http.http_session_access import require_session_action
 from ..http.route_context import RouteContext
+from ..projects.models import Project
 from ..settings.settings_policy import RevisionConflict as SourceChanged
 from .session_purge import PurgeBlocked, SessionPurgeService
 from .sessions import RevisionConflict
@@ -76,6 +78,12 @@ def register_session_purge_routes(app: DomainBlueprints, context: RouteContext) 
                 "Another project uses one of these sources now; refresh the preview.",
                 409,
             )
+        with context.services.database.snapshot_session() as db_session:
+            workspace_id = db_session.scalar(
+                select(Project.workspace_id)
+                .join(SessionRecord, SessionRecord.project_id == Project.id)
+                .where(SessionRecord.id == session_id)
+            )
         try:
             result = service.purge(session_id, revision, token)
         except KeyError:
@@ -86,8 +94,8 @@ def register_session_purge_routes(app: DomainBlueprints, context: RouteContext) 
             return error_response("session_busy", str(error), 409, {"blockers": error.blockers})
         except ValueError as error:
             return error_response("unsafe_storage", str(error), 409)
-        # Nobody may read a project that is gone, so its owner hears of it without one.
-        note_changed_session(None)
+        # Nobody may read a project that is gone, so its workspace hears of it without one.
+        context.services.changes.note_workspace(workspace_id)
         if result["state"] == "complete" and chosen:
             result = {**result, "kept_sources": _delete_sources(sources, chosen)}
         return jsonify(result)

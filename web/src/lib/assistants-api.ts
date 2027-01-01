@@ -44,5 +44,7 @@ const NAMES: Record<string, string> = {
 };
 
 /** Programs announce themselves with technical names; an unknown one stays as it is. */
-export const assistantName = (name: string) =>
-  NAMES[name.trim().toLowerCase()] ?? name;
+export function assistantName(name: string) {
+  const known = name.trim().toLowerCase();
+  return Object.hasOwn(NAMES, known) ? NAMES[known] : name;
+}

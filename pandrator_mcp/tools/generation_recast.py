@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import secrets
 from typing import Any
 from urllib.parse import quote
 
@@ -109,7 +110,9 @@ def preview_recast(runtime: McpRuntime, arguments: PreviewRecastInput) -> ToolOu
                 arguments={
                     **arguments.model_dump(mode="json", exclude_defaults=True),
                     "expected_selection_hash": chosen,
-                    "idempotency_key": f"recast:{chosen[:64]}",
+                    # A preview of its own for each attempt: after a cancelled one the
+                    # same blocks are chosen, and its key would only give its answer back.
+                    "idempotency_key": f"recast:{chosen[:64]}:{secrets.token_hex(4)}",
                 },
                 reason="Voice these blocks again. This makes speech, which costs money with a "
                 "paid provider.",

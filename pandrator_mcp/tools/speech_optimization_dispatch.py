@@ -8,7 +8,14 @@ from typing import Any
 from ..compact_packets import compact_manifest_packet
 from ..context import McpRuntime
 from ..errors import NextAction
-from ..next_steps import A_KEY_FOR_EACH_WORKER, IF_THE_MANIFEST_IS_KNOWN, finish_run, submit_batch
+from ..next_steps import (
+    A_KEY_FOR_EACH_WORKER,
+    IF_THE_MANIFEST_IS_KNOWN,
+    after_an_old_claim,
+    after_claim,
+    finish_run,
+    submit_batch,
+)
 from ..results import ToolOutcome
 from ..schemas import (
     ClaimSpeechOptimizationDispatchBatchInput,
@@ -347,7 +354,7 @@ def claim_speech_optimization_dispatch_batch(
         idempotency_key=arguments.idempotency_key,
     )
     if not isinstance(payload.get("batch"), dict):
-        return _receipt(payload, sequence=arguments.idempotency_key)
+        return _receipt(payload, sequence=after_claim(arguments.idempotency_key))
     projected = _claim(payload)
     task = projected.get("task")
     batch = projected.get("batch")
@@ -366,6 +373,13 @@ def claim_speech_optimization_dispatch_batch(
         )
         projected["task"] = _fields(task, ("kind", "output_role"))
         projected.pop("character_dictionary", None)
+    if payload.get("batch_status") == "completed":
+        following = after_an_old_claim(
+            payload,
+            lambda sequence: _claim_action(arguments.run_id, sequence),
+            _get_action(arguments.run_id),
+        )
+        return ToolOutcome(result=projected, next_actions=[following])
     return ToolOutcome(
         result=projected,
         next_actions=submit_batch(

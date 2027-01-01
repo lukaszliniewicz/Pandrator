@@ -12,7 +12,7 @@ from difflib import get_close_matches
 from typing import Any
 
 from .parameter_definitions import PARAMETER_DEFINITIONS
-from .settings_policy import RUNTIME_SETTING_ALIASES
+from .settings_policy import RUNTIME_SETTING_ALIASES, normalize_subtitle_selection
 
 #: Sections with a stricter check of their own.
 _CHECKED_ELSEWHERE = frozenset({"stt", "source_passages"})
@@ -26,6 +26,8 @@ _UNDESCRIBED = frozenset(
         "web_research_source_chars",
     }
 )
+#: Kept as text, and understood as a list or an object too (``normalize_glossary``).
+_TEXT_OR_ENTRIES = frozenset({"glossary"})
 _TYPES: dict[str, tuple[type | tuple[type, ...], str]] = {
     "boolean": (bool, "true or false"),
     "integer": ((int, float), "a number"),
@@ -74,6 +76,10 @@ def unlisted_settings(section: str, value: object) -> list[dict[str, str | None]
 
 def _check(section: str, name: str, item: Any, definition: Mapping[str, Any]) -> None:
     place = f"The {section} setting {name}"
+    if name in _TEXT_OR_ENTRIES and isinstance(item, (Mapping, list)):
+        return
+    if name == "subtitle_selection":
+        item = normalize_subtitle_selection(item)
     if definition["default"] is not None:
         wanted, in_words = _TYPES[str(definition["value_type"])]
         if not isinstance(item, wanted) or (isinstance(item, bool) and wanted is not bool):

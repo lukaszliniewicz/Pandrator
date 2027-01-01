@@ -126,9 +126,10 @@ def test_every_change_that_makes_sense_is_taken(library, client):  # noqa: F811
         answer = client.patch(address, json=change, headers=_if(revision))
         assert answer.status_code == 200, answer.get_json()
         saved = answer.get_json()
-        assert {key: saved[key] for key in change if key in saved} == {
-            key: value for key, value in change.items() if key in saved
-        }
+        # Lists and options carry the name of their column in the answer.
+        column = {"options": "options_json", "included_stages": "included_stages_json"}
+        named = {column.get(key, key): value for key, value in change.items()}
+        assert {key: saved.get(key, "missing") for key in named} == named
 
 
 def test_checking_the_files_names_those_that_are_gone(library, client):  # noqa: F811
@@ -162,6 +163,34 @@ def server(monkeypatch):
 
 def _run(*words):
     assert cli.main(["--server", "http://synthetic.invalid", "--token", "x", *words]) == 0
+
+
+def test_a_token_that_may_only_start_work_still_starts_it(server, monkeypatch, capsys):
+    ask = cli._remote_api
+
+    def refuse_to_read(args, method, *rest, **options):
+        if method == "GET":
+            raise cli._Refused("This needs app.read.")
+        return ask(args, method, *rest, **options)
+
+    monkeypatch.setattr(cli, "_remote_api", refuse_to_read)
+    _run("workflow", "run", "S", "generate_audio", "--settings", "{}")
+    ((method, path, sent),) = server
+    assert (method, path) == ("POST", "/sessions/S/stages/generate_audio/run")
+    # Nothing that was paid for is made again only because nobody could look.
+    assert {"correct", "translate", "prepare_text"} < set(sent["reuse_stages"])
+    assert not {"generate_audio", "export"} & set(sent["reuse_stages"])
+    assert "may not read" in capsys.readouterr().err
+
+    server.clear()
+    _run("workflow", "run", "S", "generate_audio", "--rerun-changed-prerequisites")
+    assert server == [("POST", "/sessions/S/stages/generate_audio/run", {})]
+
+
+def test_settings_that_are_no_object_are_named_without_a_trace(server, capsys):
+    words = ["workflow", "run", "S", "translate", "--settings", "[1]"]
+    assert cli.main(["--server", "http://synthetic.invalid", "--token", "x", *words]) == 2
+    assert "JSON object" in capsys.readouterr().err and server == []
 
 
 def test_a_remote_run_keeps_a_paid_translation_like_a_local_one(server, capsys):

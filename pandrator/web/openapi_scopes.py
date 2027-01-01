@@ -80,6 +80,10 @@ _SCOPES: dict[str, tuple[tuple[str, str], ...]] = {
 }
 
 
+#: What only a person does, in the browser where they signed in.
+_BROWSER_ONLY = (("post", "/api/v1/auth/password"),)
+
+
 def _signed_in(operation: dict[str, Any]) -> dict[str, Any] | None:
     """The entry of ``security`` that names the scopes of an assistant's sign-in."""
     return next((item for item in operation.get("security") or () if "nativeOAuth" in item), None)
@@ -93,9 +97,12 @@ def state_scopes(paths: dict[str, Any]) -> None:
                 "x-required-scopes": [scope],
                 "security": [{"cookieAuth": []}, {"bearerToken": []}, {"nativeOAuth": [scope]}],
             }
+    for method, path in _BROWSER_ONLY:
+        paths[path][method]["security"] = [{"cookieAuth": []}]
+    browser_only = [paths[path][method] for method, path in _BROWSER_ONLY]
     for operations in paths.values():
         for operation in operations.values():
-            if not isinstance(operation, dict):
+            if not isinstance(operation, dict) or operation in browser_only:
                 continue
             named, entry = operation.get("x-required-scopes"), _signed_in(operation)
             security = operation.get("security", [{"cookieAuth": []}, {"bearerToken": []}])

@@ -316,6 +316,28 @@ test('signing out in one tab ends the sharing for that account only', async (t) 
   assert.equal(open().length, 1, 'only the stream of the guest is left');
 });
 
+test('the leading tab hears that another one signed out', async (t) => {
+  const { tab, open } = browser(t);
+  const leaving = await tab();
+  const leader = await tab();
+  await leaving.end();
+  assert.equal(leader.told.at(-1), 'ended');
+  assert.equal(open().length, 0);
+});
+
+test('a change is no job event, whatever number the event before it had', async (t) => {
+  const { tab, open } = browser(t);
+  const follower = await tab('12.srv.0');
+  const leader = await tab('10.srv.0');
+  // Number 12 was an event of a kind that the page does not know.
+  const stream = open()[0];
+  stream.onopen();
+  stream.send('data.changed', { session_id: 'a' }, '12.srv.0');
+  stream.send('stream.cursor', {}, '12.srv.1');
+  assert.deepEqual(leader.heard, ['a']);
+  assert.deepEqual(follower.heard, ['a']);
+});
+
 test('without locks every tab has a stream of its own', async (t) => {
   const { tab, open } = browser(t, { shared: false });
   const tabs = [await tab(), await tab('10.srv.0', { hidden: true })];

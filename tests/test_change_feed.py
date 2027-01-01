@@ -7,6 +7,7 @@ import re
 from uuid import uuid4
 
 import pytest
+from flask import g
 
 from pandrator.web.http.change_feed import ChangeFeed, StreamCursor
 from pandrator.web.http.changed_data import CHANGED_DATA
@@ -278,8 +279,8 @@ def test_a_change_reaches_those_who_may_read_the_project(world: World) -> None:
     assert all(page.listen() == [] for page in pages.values())
 
 
-def test_a_change_outside_the_projects_is_told_to_its_account_only(world: World) -> None:
-    pages = {who: Page(world, who) for who in ("owner", "member", "guest")}
+def test_a_folder_is_told_to_everybody_in_its_workspace(world: World) -> None:
+    pages = {who: Page(world, who) for who in ("owner", "member", "viewer", "guest", "stranger")}
     made = world.people["owner"].call(
         "POST",
         f"{PREFIX}/project-folders?workspace_id={world.ids['workspace_id']}",
@@ -288,8 +289,58 @@ def test_a_change_outside_the_projects_is_told_to_its_account_only(world: World)
     assert made.status_code == 201, made.get_json()
     told = {who: page.listen() for who, page in pages.items()}
     # A guest acts for the owner of the link, but does not hear about the owner's work.
-    assert told["member"] == told["guest"] == []
-    assert told["owner"] == [{"session_id": None, "changed_entities": ["sessions"], "from": None}]
+    assert told["viewer"] == told["guest"] == told["stranger"] == []
+    change = {"session_id": None, "changed_entities": ["sessions"], "from": None}
+    assert told["owner"] == told["member"] == [change]
+
+
+def test_the_workspace_of_one_request_is_not_taken_for_that_of_the_next(world: World) -> None:
+    owner = world.people["owner"]
+    # One context around both, as a request that makes another one has it.
+    with owner.client.application.app_context():
+        for body, address in (
+            (
+                {"name": f"Folder {uuid4()}"},
+                f"{PREFIX}/project-folders?workspace_id={world.ids['workspace_id']}",
+            ),
+            ({"name": f"Voice {uuid4()}", "language": "en"}, f"{PREFIX}/voices"),
+        ):
+            made = owner.call("POST", address, body=body)
+            assert made.status_code in {200, 201}, made.get_json()
+            assert not g.get("changed_workspace_id")
+
+
+def test_a_deleted_project_goes_from_the_lists_of_the_others(world: World) -> None:
+    owner = world.people["owner"]
+    made = owner.call(
+        "POST",
+        f"{PREFIX}/sessions",
+        body={"name": f"Gone {uuid4()}", "workspace_id": world.ids["workspace_id"]},
+    ).get_json()
+    address = f"{PREFIX}/sessions/{made['id']}"
+    trashed = owner.client.delete(
+        address,
+        headers={
+            **owner.headers,
+            "If-Match": f'"{made["revision"]}"',
+            "Idempotency-Key": f"feed-{uuid4()}",
+        },
+    )
+    assert trashed.status_code < 300, trashed.get_json()
+    preview = owner.client.get(f"{address}/purge-preview", headers=owner.headers).get_json()
+    pages = {who: Page(world, who) for who in ("member", "viewer", "guest")}
+    purged = owner.call(
+        "POST",
+        f"{address}/purge",
+        body={
+            "expected_revision": preview["revision"],
+            "impact_token": preview["impact_token"],
+        },
+    )
+    assert purged.status_code == 200, purged.get_json()
+    told = {who: page.listen() for who, page in pages.items()}
+    assert told["viewer"] == told["guest"] == []
+    assert told["member"] == [{"session_id": None, "changed_entities": ["sessions"], "from": None}]
 
 
 def test_a_new_project_appears_for_the_others_of_its_workspace(world: World) -> None:

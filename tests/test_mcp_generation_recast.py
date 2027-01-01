@@ -191,9 +191,13 @@ def test_previews_keep_compact_metadata_and_bound_segments():
     # The next call asks for the same selection that was previewed.
     [recast] = outcome.next_actions
     assert recast.tool == "pandrator_recast_voices"
+    key = recast.arguments["idempotency_key"]
     assert RecastVoicesInput(**recast.arguments) == RecastVoicesInput(
-        session_id="session-1", expected_selection_hash="hash", idempotency_key="recast:hash"
+        session_id="session-1", expected_selection_hash="hash", idempotency_key=key
     )
+    # A recast that was cancelled is begun anew, not answered with its old receipt.
+    [again] = preview_recast(runtime, PreviewRecastInput(session_id="session-1")).next_actions
+    assert again.arguments["idempotency_key"] != key
     for nothing_to_do in ({"generate_count": 0}, {"blocked_reason": "Finish the run first."}):
         runtime, _ = _runtime({**preview, **nothing_to_do})
         assert not preview_recast(runtime, PreviewRecastInput(session_id="session-1")).next_actions

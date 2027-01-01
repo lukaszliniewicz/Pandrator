@@ -152,10 +152,10 @@ class CloudSTTTests(unittest.TestCase):
         self.assertEqual(mai_2["adapter"], "azure_speech_fast_transcription")
         self.assertTrue(mai_2["word_timestamps"])
         self.assertFalse(mai_2["diarization"])
-        self.assertEqual(mai_2["pricing"]["amount_usd"], 0.10)
+        self.assertEqual(mai_2["pricing"]["amount_usd"], 0.54)
         self.assertEqual(mai_2["pricing"]["unit"], "audio_hour")
         self.assertTrue(mai_2["pricing"]["estimate_only"])
-        self.assertEqual(mai_2["pricing"]["price_effective_until"], "2026-12-31")
+        self.assertNotIn("price_effective_until", mai_2["pricing"])
         self.assertEqual(
             mai_2["pricing"]["source_url"],
             "https://techcommunity.microsoft.com/blog/azure-ai-foundry-blog/mai-transcribe-2-highest-quality-transcription-at-the-fastest-speed-and-lowest-c/4550972",
@@ -494,11 +494,11 @@ class CloudSTTTests(unittest.TestCase):
         self.assertEqual(usage["submitted_audio_seconds"], 1.001)
         self.assertEqual(usage["billing_increment_seconds"], 1)
         self.assertEqual(usage["billable_audio_seconds"], 2)
-        self.assertAlmostEqual(usage["estimated_cost_usd"], 0.10 * 2 / 3600)
+        self.assertAlmostEqual(usage["estimated_cost_usd"], 0.54 * 2 / 3600)
         self.assertEqual(usage["currency"], "USD")
         self.assertEqual(usage["cost_source"], "published_list_price_estimate")
         self.assertFalse(usage["usage_reported_by_provider"])
-        self.assertEqual(usage["price_effective_until"], "2026-12-31")
+        self.assertNotIn("price_effective_until", usage)
         self.assertNotIn("phraseList", json.loads(request["files"]["definition"][1]))
 
     def test_missing_endpoint_and_credential_are_typed_configuration_errors(self):

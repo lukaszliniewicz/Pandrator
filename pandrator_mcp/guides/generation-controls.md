@@ -13,7 +13,9 @@ where the chosen model takes them: see `providers-and-voices`. Keep them sparse.
    the `revision_id`, `segment_id`, `expected_segment_revision`, `start` and `end`, and what shall
    change: `speaker` (`narrator`, `dialogue` or `character` with `character_id`), `voice`,
    `delivery` (`instruction`, `emotion`, `pace`, `cadence`, `emphasis`), `vocal_event`, or
-   `speech_xml` in place of all these. What you leave out stays; `null` clears it.
+   `speech_xml` in place of all these. What you leave out stays. `null` clears `voice` and
+   `delivery`; a speaker goes back with `speaker="narrator"`, and a sound of the voice goes away
+   with a `speech_xml` that leaves it out.
 3. `pandrator_apply_speech_selection_batch` with the same changes and the
    `expected_preview_revision`. It makes no speech: follow with `pandrator_regenerate_segments`.
 

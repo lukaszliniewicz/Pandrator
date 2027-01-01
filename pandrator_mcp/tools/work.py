@@ -52,12 +52,13 @@ def list_work(
     runtime: McpRuntime,
     arguments: ListWorkInput,
 ) -> dict[str, Any]:
-    # One more than asked for tells whether there are more.
+    # One more than asked for tells whether there are more. Pandrator gives a hundred at most.
+    asked = min(arguments.limit + 1, 100)
     answer = runtime.require_application().list_work(
         session_id=arguments.session_id,
         kinds=arguments.kinds,
         states=arguments.states,
-        limit=arguments.limit + 1,
+        limit=asked,
     )
     rows = answer.get("items") or []
     return {
@@ -66,7 +67,7 @@ def list_work(
             known({key: value for key, value in row.items() if key not in _LEFT_OUT_OF_A_LIST})
             for row in rows[: arguments.limit]
         ],
-        "truncated": len(rows) > arguments.limit,
+        "truncated": len(rows) > arguments.limit or len(rows) >= 100,
     }
 
 

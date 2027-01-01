@@ -22,6 +22,7 @@ a failed job                           get_work, with its events
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Callable
 from typing import Any
 
 from .errors import NextAction, PandratorMcpError
@@ -172,6 +173,25 @@ IF_THE_MANIFEST_IS_KNOWN = (
     "Add known_manifest_hash with the manifest_hash of the last claim if you still have its "
     "manifest; leave it out once your conversation was shortened."
 )
+
+
+def after_claim(idempotency_key: str) -> str:
+    """A short name for what follows this claim; the key itself would grow with every step."""
+
+    return hashlib.sha256(idempotency_key.encode()).hexdigest()[:12]
+
+
+def after_an_old_claim(
+    payload: dict[str, Any], claim: Callable[[str], NextAction], look: NextAction
+) -> NextAction:
+    """A claim key whose batch is accepted already gives it back: nothing is left to submit."""
+
+    state = str(payload.get("run_status") or "")
+    if state == "finalizing":
+        return finish_run(claim("finish"))
+    if state in {"ready", "running"}:
+        return claim(str(payload.get("batch_id") or "next"))
+    return look
 
 
 def finish_run(claim: NextAction) -> NextAction:
@@ -376,7 +396,20 @@ def _stages(workflow: dict[str, Any]) -> dict[str, dict[str, Any]]:
     }
 
 
-def plan_project_export(session_id: str, workflow: dict[str, Any]) -> NextAction:
+def chose_subtitles(application: Any, session_id: str) -> bool:
+    """Whether the person has set which subtitles an export takes, here or for all projects."""
+
+    try:
+        settings = application.get_session_settings(session_id, "output")
+    except PandratorMcpError:
+        return False
+    saved = [settings.get(layer) for layer in ("override", "global")]
+    return any(isinstance(layer, dict) and "subtitle_selection" in layer for layer in saved)
+
+
+def plan_project_export(
+    session_id: str, workflow: dict[str, Any], application: Any = None
+) -> NextAction:
     """An export of a whole project; narration takes the recordings chosen now."""
 
     workflow_kind = str(workflow.get("workflow_kind") or "")
@@ -388,8 +421,9 @@ def plan_project_export(session_id: str, workflow: dict[str, Any]) -> NextAction
     }
     if workflow_kind == "subtitles":
         arguments["export_mode"] = "subtitles"
-        # The project's own setting brings the source as well, or alone.
-        if str(_stages(workflow).get("translate", {}).get("status") or "") in _DONE:
+        # Without a choice of the person's, an export would bring the source as well.
+        translated = str(_stages(workflow).get("translate", {}).get("status") or "") in _DONE
+        if translated and not (application and chose_subtitles(application, session_id)):
             arguments["subtitle_selection"] = "translation"
     elif workflow_kind in _SPOKEN_KINDS:
         arguments["current_recordings"] = True
@@ -443,7 +477,7 @@ def missing_input(
         ]
     elif stage == target == "export" and not current_recordings:
         advice = "Name the finished run, or export the recordings chosen now."
-        actions = [plan_project_export(session_id, workflow)]
+        actions = [plan_project_export(session_id, workflow, application)]
     elif stage in {target, "export"}:
         advice = "Name the finished run, or ask which step is open."
         actions = [what_is_next(session_id)]

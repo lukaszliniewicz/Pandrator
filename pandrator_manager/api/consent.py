@@ -19,7 +19,8 @@ SCOPE_WORDS = {
 
 def duration_words(seconds: int) -> str:
     hours = max(1, seconds // 3600)
-    number, unit = (hours // 24, "day") if hours >= 48 else (hours, "hour")
+    days, rest = divmod(hours, 24)
+    number, unit = (days, "day") if days > 1 and not rest else (hours, "hour")
     return f"{number} {unit}{'' if number == 1 else 's'}"
 
 
