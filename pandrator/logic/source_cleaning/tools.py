@@ -46,13 +46,17 @@ def repeated_line_groups(repeated: list[dict[str, Any]]) -> dict[str, Any]:
     groups = []
     for item in repeated[:MAX_REPEATED_GROUPS]:
         lines = item["line_numbers"]
-        words = r"\s+".join(re.escape(word) for word in str(item["text"]).split())
+        # A search ignores case, and does so more widely than the grouping:
+        # "KIR" would also match "KİR". So it names the spellings themselves.
+        words = "|".join(
+            r"\s+".join(re.escape(word) for word in text.split()) for text in item["variants"]
+        )
         groups.append(
             {
                 "text": item["text"],
                 "count": item["count"],
                 "sample_lines": [lines[0], lines[len(lines) // 2]],
-                "selector": {"text_regex": rf"\A\s*{words}\s*\Z"},
+                "selector": {"text_regex": rf"\A\s*(?-i:{words})\s*\Z"},
             }
         )
     return {
@@ -541,6 +545,7 @@ class SourceCleaningTools:
                 {
                     "text": blocks[0].text,
                     "normalized": normalized,
+                    "variants": _dedupe_values(" ".join(block.text.split()) for block in blocks),
                     "count": len(blocks),
                     "line_numbers": [block.line_start for block in blocks],
                     "pages": _dedupe_values(

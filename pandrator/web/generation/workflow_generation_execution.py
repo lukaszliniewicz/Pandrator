@@ -30,7 +30,7 @@ from .generation_run_inputs import (
     read_run_inputs,
     read_speech_settings,
 )
-from .segment_renderer import SegmentRenderer
+from .segment_renderer import SegmentRenderer, stop_asked_before_request
 from .workflow_generation_finalization import (
     finalize_generation_run,
     restore_optional_pass_status,
@@ -88,7 +88,7 @@ def run_generation(
             return proof
 
         def before_io() -> None:
-            if cancel_event.is_set():
+            if stop_asked_before_request(cancel_event):
                 raise ValueError("Audio generation was cancelled before its next request.")
             prove()
 

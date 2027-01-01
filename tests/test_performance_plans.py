@@ -1009,6 +1009,55 @@ def test_usage_initialization_failure_preserves_error_and_releases_lease(case, f
             assert batch.lease_token is None and batch.lease_expires_at is None
 
 
+def test_an_analysis_job_that_was_taken_over_gives_back_nothing(case):
+    from types import SimpleNamespace
+
+    from pandrator.web.db.job_execution import current_job_lease
+    from pandrator.web.jobs.job_lease_fence import JobLeaseLost
+
+    plan = create(case, mode="passive", batch_size=1)
+    handlers = case["services"]["workflow_handlers"]
+    database = case["services"]["database"]
+    payload = {"session_id": case["session_id"], "performance_plan_id": plan["id"]}
+    handlers.jobs.enqueue("performance.analyse", payload, session_id=case["session_id"])
+    claimed = handlers.jobs.claim("old-worker")
+    with database.immediate_session() as session:
+        job = session.get(m.Job, claimed.id)
+        job.lease_owner = "successor"
+        job.lease_generation = claimed.lease_generation + 1
+        # The successor has taken a batch of the plan.
+        batch = session.scalar(
+            select(m.PerformanceBatch)
+            .where(m.PerformanceBatch.performance_plan_id == plan["id"])
+            .order_by(m.PerformanceBatch.ordinal)
+        )
+        batch.status, batch.lease_token = "leased", "successor-token"
+        batch.usage_json = {"analysis_lease": "successor-token"}
+        batch_id = batch.id
+
+    token = current_job_lease.set(
+        {
+            "job_id": claimed.id,
+            "owner_id": "old-worker",
+            "lease_generation": claimed.lease_generation,
+        }
+    )
+    try:
+        with (
+            patch(
+                "pandrator.web.providers.provider_settings.build_llm_settings",
+                return_value=(SimpleNamespace(provider_configs=[]), "local/test"),
+            ),
+            pytest.raises(JobLeaseLost),
+        ):
+            plans.run_analysis(handlers, payload, lambda *args: None, threading.Event())
+    finally:
+        current_job_lease.reset(token)
+    with database.session() as session:
+        batch = session.get(m.PerformanceBatch, batch_id)
+        assert (batch.status, batch.lease_token) == ("leased", "successor-token")
+
+
 @pytest.mark.parametrize("replacement_lease", [False, True])
 def test_progress_failure_releases_only_its_owned_analysis_lease(case, replacement_lease):
     from types import SimpleNamespace

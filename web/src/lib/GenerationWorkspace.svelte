@@ -1192,7 +1192,7 @@
   const topologyUndoLabel = $derived(
     topologyUndoOf ? `Undo ${topologyUndoOf}` : 'Undo change of the plan'
   );
-  let undoAsked = $state(false);
+  let undoAsked = $state<{ revision: string; parent: string } | null>(null);
   const comparisonDecisionRows = $derived.by(() => {
     const decisions = new Map(
       (comparisonPlan?.decisions ?? [])
@@ -1729,26 +1729,25 @@
     if (regenerateAfterReview) await start('regenerate', [updated.id]);
   }
 
-  async function reviseSpeechBlocks(operation: {
-    action: 'split' | 'merge' | 'restore';
-    segment_id?: string;
-    left_segment_id?: string;
-    right_segment_id?: string;
-    cursor?: number;
-    text_layer?: 'display' | 'speech';
-    passage_boundary_id?: string;
-    target_revision_id?: string;
-  }) {
-    if (!payload.plan_revision_id || topologyBusy || selectedRunId) return;
+  async function reviseSpeechBlocks(
+    operation: {
+      action: 'split' | 'merge' | 'restore';
+      segment_id?: string;
+      left_segment_id?: string;
+      right_segment_id?: string;
+      cursor?: number;
+      text_layer?: 'display' | 'speech';
+      passage_boundary_id?: string;
+      target_revision_id?: string;
+    },
+    expected = payload.plan_revision_id
+  ) {
+    if (!expected || topologyBusy || selectedRunId) return;
     topologyBusy = true;
     error = '';
     stopPlayback();
     try {
-      await generationApi.reviseSpeechBlocks(
-        sessionId,
-        payload.plan_revision_id,
-        operation
-      );
+      await generationApi.reviseSpeechBlocks(sessionId, expected, operation);
       selectedRow = '';
       selectedRows = [];
       selectionAnchor = '';
@@ -1789,12 +1788,15 @@
   }
 
   function undoSpeechBlockRevision() {
-    undoAsked = false;
-    if (!payload.parent_revision_id) return;
-    return reviseSpeechBlocks({
-      action: 'restore',
-      target_revision_id: payload.parent_revision_id
-    });
+    // A question answers for the plan that was shown when it was asked.
+    const asked = undoAsked;
+    undoAsked = null;
+    const parent = asked?.parent ?? payload.parent_revision_id;
+    if (!parent) return;
+    return reviseSpeechBlocks(
+      { action: 'restore', target_revision_id: parent },
+      asked?.revision
+    );
   }
 
   async function refreshAssembly() {
@@ -3704,7 +3706,11 @@
             type="button"
             onclick={() => {
               if (topologyUndoOf) void undoSpeechBlockRevision();
-              else undoAsked = true;
+              else
+                undoAsked = {
+                  revision: payload.plan_revision_id!,
+                  parent: payload.parent_revision_id!
+                };
             }}
             disabled={topologyDisabled}
             class="action icon-action"
@@ -4596,7 +4602,7 @@
   <ChoiceDialog
     title="Undo change of the plan?"
     description="The speech plan goes back to how it was before the last change. The present plan stays in the plan history."
-    oncancel={() => (undoAsked = false)}
+    oncancel={() => (undoAsked = null)}
     choices={[
       {
         label: 'Undo change',

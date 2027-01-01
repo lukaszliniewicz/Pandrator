@@ -583,6 +583,9 @@ def design_google_voice(
 
     def cleanup_owns_design(session: Session, current: Voice) -> bool:
         _, current_design = _design_metadata(current)
+        if current_design.get("taken_up"):
+            # It was there before this attempt, and collections may hold it.
+            return False
         stored_job = effect._job(session)
         previous = effect._load(stored_job) if stored_job is not None else None
         if previous is not None and previous["state"] != "prepared":
@@ -682,7 +685,7 @@ def design_google_voice(
                 current.metadata_json = metadata
                 current.revision += 1
                 current.updated_at = utcnow()
-                safe_to_delete = not has_samples(session)
+                safe_to_delete = not has_samples(session) and not current_design.get("taken_up")
                 if safe_to_delete and not dispatched:
                     safe_to_delete = cleanup_owns_design(session, current)
                 # User-added recordings outlive a refusal or cancellation.

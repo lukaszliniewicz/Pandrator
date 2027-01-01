@@ -108,3 +108,45 @@ test('a file in another encoding is refused and not guessed', async () => {
   await assert.rejects(readCaptionFile(latin), /as UTF-8/);
   assert.equal(await readCaptionFile(new File(['zło'], 'pl.srt')), 'zło');
 });
+
+test('WebVTT text is cleaned as the program cleans it', () => {
+  const [caption, plain] = parseCaptions(
+    'WEBVTT\n\n00:01.000 --> 00:02.000\n<v Ana>Hello</v>\n<v Ben><i.x>Good&amp;bye</i> &#8211; <00:01.500><c.y>now</c></v>\n\n' +
+      '00:03.000 --> 00:04.000\n<Music> 1 &lt; 2\n'
+  );
+  assert.deepEqual(
+    [caption.speaker, caption.text],
+    ['Ana', 'Hello\n<i>Good&bye</i> – now']
+  );
+  assert.equal(plain.text, '<Music> 1 < 2');
+});
+
+const vtt = (text) =>
+  parseCaptions(`WEBVTT\n\n00:01.000 --> 00:02.000\n${text}\n`);
+
+test('an unknown entity stays as written', () => {
+  const [caption] = vtt('Rock &amp; roll &constructor; &toString; &hellip;');
+  assert.equal(caption.text, 'Rock & roll &constructor; &toString; &hellip;');
+});
+
+test(
+  'thousands of tags without an end are read at once',
+  { timeout: 20_000 },
+  () => {
+    for (const tag of ['<c ', '<rt.', '<v.a', '<v ', '<v' + ' '.repeat(50)]) {
+      const text = tag.repeat(40_000).trim();
+      assert.equal(vtt(text)[0].text, text);
+    }
+  }
+);
+
+test('empty lines inside a long file are kept out of the captions', () => {
+  const gap = '\n'.repeat(5000);
+  const captions = parseCaptions(
+    `1\n00:00:01,000 --> 00:00:02,000\none${gap}2\n00:00:03,000 --> 00:00:04,000\ntwo${gap}`
+  );
+  assert.deepEqual(
+    captions.map(({ text }) => text),
+    ['one', 'two']
+  );
+});

@@ -549,14 +549,17 @@
         result.items.map((sample) => {
           const old = previous.get(sample.id);
           const draft = transcripts[sample.id];
+          const replaced =
+            takeChanges &&
+            (old?.transcript ?? '') !== (sample.transcript ?? '');
           const dirty =
             old?.artifact_id === sample.artifact_id &&
             draft !== undefined &&
-            draft !== (old.transcript ?? '') &&
-            !(
-              takeChanges &&
-              (old.transcript ?? '') !== (sample.transcript ?? '')
-            );
+            !replaced &&
+            // Edited since its transcription began, also back to empty.
+            ((sample.id in transcribedFrom &&
+              draft !== transcribedFrom[sample.id]) ||
+              draft !== (old.transcript ?? ''));
           return [sample.id, dirty ? draft : (sample.transcript ?? '')];
         })
       );
@@ -1300,6 +1303,9 @@
     );
   }
 
+  /** The text of each sample when its transcription began. */
+  const transcribedFrom: Record<string, string | undefined> = {};
+
   /** Ends with what went wrong, for the caller to say with the sample's name. */
   async function transcribe(sample: Sample): Promise<string> {
     if (!selected || !canEdit || !workspaceId || transcribing[sample.id])
@@ -1309,6 +1315,7 @@
     const workspace = workspaceId;
     const selection = voiceSelection;
     const draft = transcripts[sample.id];
+    transcribedFrom[sample.id] = draft;
     const currentSample = () =>
       alive &&
       workspaceId === workspace &&
@@ -1340,7 +1347,8 @@
         workspace
       );
       transcriptionJobs = { ...transcriptionJobs, [sample.id]: job.id };
-      if (stoppingTranscriptions[sample.id]) await jobApi.cancel(job.id);
+      // The job was accepted: it is followed also when it cannot be stopped.
+      if (stoppingTranscriptions[sample.id]) await cancelJob(sample, job.id);
       // A first transcription may have a model to download.
       const completed = await followJob(job.id, { signal: life.signal });
       if (!currentSample()) return '';
@@ -1375,6 +1383,7 @@
         delete next[sample.id];
         return next;
       };
+      delete transcribedFrom[sample.id];
       transcribing = without(transcribing);
       transcriptionJobs = without(transcriptionJobs);
       stoppingTranscriptions = without(stoppingTranscriptions);
@@ -1392,7 +1401,10 @@
     stoppingTranscriptions = { ...stoppingTranscriptions, [sample.id]: true };
     const job = transcriptionJobs[sample.id];
     // Without a job yet, it is stopped as soon as it has one.
-    if (!job) return;
+    if (job) await cancelJob(sample, job);
+  }
+
+  async function cancelJob(sample: Sample, job: string) {
     try {
       await jobApi.cancel(job);
     } catch (caught) {

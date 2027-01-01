@@ -284,7 +284,8 @@ test('a voice of a service is used by default for its language until somebody st
     const session = await created.json();
     const url = `/api/v1/sessions/${session.id}/settings/tts`;
     const { revision } = await (await page.request.get(url)).json();
-    await put(url, { service: id, language }, revision);
+    // No voice of the project's own: the service's default for the language.
+    await put(url, { service: id, language, voice: '' }, revision);
     const resolved = await page.request.post(
       `/api/v1/sessions/${session.id}/settings/resolve`,
       { headers, data: { sections: ['tts'] } }

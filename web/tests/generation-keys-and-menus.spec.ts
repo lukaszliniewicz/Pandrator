@@ -26,6 +26,7 @@ async function fixture(page: Page, options: Options = {}) {
   expect(created.ok()).toBeTruthy();
   const id = (await created.json()).id as string;
   const writes: string[] = [];
+  const plan = { id: 'keys-plan', read: 0, expected: [] as string[] };
   const topology: Record<string, unknown>[] = [];
   const rows = [0, 1, 2].map((ordinal) => ({
     id: `row-${ordinal}`,
@@ -55,17 +56,24 @@ async function fixture(page: Page, options: Options = {}) {
   await page.route(`**/api/v1/sessions/${id}/generation-runs*`, (route) =>
     route.fulfill({ json: { items: [] } })
   );
-  await page.route(`**/api/v1/sessions/${id}/generation-segments?*`, (route) =>
-    route.fulfill({
-      json: {
-        items: rows,
-        total: rows.length,
-        next_cursor: null,
-        plan_revision_id: 'keys-plan',
-        parent_revision_id: options.operation ? 'keys-parent' : null,
-        operation_json: options.operation ?? {}
-      }
-    })
+  await page.route(
+    `**/api/v1/sessions/${id}/generation-segments?*`,
+    (route) => {
+      plan.read += 1;
+      return route.fulfill({
+        json: {
+          items:
+            plan.id === 'keys-plan'
+              ? rows
+              : rows.map((row) => ({ ...row, text: `${row.text} Changed.` })),
+          total: rows.length,
+          next_cursor: null,
+          plan_revision_id: plan.id,
+          parent_revision_id: options.operation ? `${plan.id}-parent` : null,
+          operation_json: options.operation ?? {}
+        }
+      });
+    }
   );
   await page.route('**/api/v1/generation-segments/**', (route) => {
     writes.push(`${route.request().method()} ${route.request().url()}`);
@@ -75,6 +83,7 @@ async function fixture(page: Page, options: Options = {}) {
     `**/api/v1/sessions/${id}/generation-plan/topology*`,
     (route) => {
       topology.push(route.request().postDataJSON());
+      plan.expected.push(route.request().headers()['if-match']);
       return route.fulfill({
         status: 409,
         json: { error: { code: 'revision_conflict', message: 'Changed.' } }
@@ -94,7 +103,7 @@ async function fixture(page: Page, options: Options = {}) {
   );
   await page.goto(`/sessions/${id}/generation`);
   await expect(page.locator('tr[data-segment-id="row-2"]')).toBeVisible();
-  return { id, writes, topology };
+  return { id, writes, topology, plan, csrf };
 }
 
 const row = (page: Page, ordinal: number) =>
@@ -260,4 +269,32 @@ test('the reading view says which text it shows', async ({ page }) => {
   await expect(reader).toContainText('Speech text is shown');
   await reader.getByRole('button', { name: 'Display', exact: true }).click();
   await expect(reader).toContainText('Display text is shown');
+});
+
+test('undo answers for the plan that was shown when it asked', async ({
+  page
+}) => {
+  const f = await fixture(page, { operation: { action: 'prepare' } });
+  await page
+    .getByRole('button', { name: 'Undo change of the plan', exact: true })
+    .click();
+  const question = page.getByRole('alertdialog', {
+    name: 'Undo change of the plan?'
+  });
+  await expect(question).toBeVisible();
+  // Somebody else changes the plan while the question is open.
+  f.plan.id = 'other-plan';
+  const planned = await page.request.post(
+    `/api/v1/sessions/${f.id}/generation-plan`,
+    {
+      headers: { 'X-CSRF-Token': f.csrf },
+      data: { segments: [{ text: 'Another block.' }] }
+    }
+  );
+  expect(planned.ok(), await planned.text()).toBeTruthy();
+  // The page has taken the other plan over, and not only asked for it.
+  await expect(page.getByText('Block 1 text. Changed.').first()).toBeAttached();
+  await question.getByRole('button', { name: 'Undo change' }).click();
+  await expect.poll(() => f.plan.expected.at(0)).toContain('keys-plan');
+  expect(f.topology.at(0)?.target_revision_id).toBe('keys-plan-parent');
 });

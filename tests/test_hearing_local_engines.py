@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 from sqlalchemy import select
 
+from pandrator.logic import cancellable_process
 from pandrator.logic.audio_cpp_cli import CliProbe
 from pandrator.logic.cancellable_process import run_cancellable
 from pandrator.logic.dubbing import crispasr, qwen_alignment, qwen_asr, speaker_turns, transcription
@@ -24,6 +25,7 @@ from pandrator.logic.dubbing.engine_messages import (
     error_reason,
     recognition_listener,
 )
+from pandrator.logic.media import media_process
 from pandrator.logic.model_acquisition import model_acquisition_scope
 from pandrator.web.artifacts.artifacts import ArtifactService
 from pandrator.web.db.database import Database
@@ -244,6 +246,47 @@ def test_messages_arrive_while_the_program_works_and_an_error_in_them_does_not_m
         assert heard == ["zażółć", "second", "without an end"]
         assert ended.stderr.decode("utf-8").split() == "zażółć second without an end".split()
         assert len(caplog.records) == 1
+
+
+@pytest.mark.parametrize("media", [False, True])
+def test_a_program_whose_messages_cannot_be_followed_is_ended(monkeypatch, media):
+    started = []
+    popen = subprocess.Popen
+
+    def start(*args, **kwargs):
+        started.append(popen(*args, **kwargs))
+        return started[-1]
+
+    def refused(_output):
+        raise OSError("Too many open files")
+
+    module = media_process if media else cancellable_process
+    monkeypatch.setattr(module, "ChildOutput", refused)
+    monkeypatch.setattr(module.subprocess, "Popen", start)
+    command = [sys.executable, "-c", "import time; time.sleep(60)"]
+    with pytest.raises(OSError, match="Too many"):
+        if media:
+            media_process.run_media_process(command, progress_callback=lambda _record: None)
+        else:
+            run_cancellable(command, on_stderr=lambda _line: None)
+    assert started[0].poll() is not None
+
+
+def test_reading_along_moves_nothing_that_the_program_writes():
+    """On Windows a look used to send the program back to the start of its own file."""
+    child = (
+        "import sys, time\n"
+        "for block in range(5):\n"
+        "    for line in range(2000): print(f'{block} {line}', file=sys.stderr)\n"
+        "    sys.stderr.flush(); time.sleep(0.25)\n"
+    )
+    written = [f"{block} {line}" for block in range(5) for line in range(2000)]
+    heard = []
+    ended = run_cancellable(
+        [sys.executable, "-c", child], check=True, capture_output=True, on_stderr=heard.append
+    )
+    assert heard == written
+    assert ended.stderr.decode("ascii").splitlines() == written
 
 
 def test_the_bar_says_whole_percents_once_a_second_and_never_goes_back():
@@ -728,6 +771,31 @@ def test_a_cancel_while_the_speakers_are_told_apart_ends_the_run(
             cancel_event=event,
         )
     assert engines.calls == []
+
+
+def test_speakers_are_numbered_by_who_says_the_first_word():
+    def word(text, speaker, at):
+        return {"text": text, "speaker": speaker, "offsets": {"from": at, "to": at + 300}}
+
+    # The passage carries the speaker of most of it, who does not begin it.
+    payload = {
+        "transcription": [
+            {
+                "text": "Twenty one of them left.",
+                "speaker": "(speaker 1)",
+                "offsets": {"from": 0, "to": 2000},
+                "words": [
+                    word("21", "(speaker 0)", 0),
+                    word("of", "(speaker 1)", 400),
+                    word("them", "(speaker 1)", 800),
+                ],
+            }
+        ]
+    }
+    crispasr.normalize_speakers(payload)
+    passage = payload["transcription"][0]
+    assert [item["speaker"] for item in passage["words"]][:2] == ["(speaker 1)", "(speaker 2)"]
+    assert passage["speaker"] == "(speaker 2)"
 
 
 def _given(

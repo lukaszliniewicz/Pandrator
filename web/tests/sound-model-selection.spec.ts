@@ -715,3 +715,155 @@ test('the library says what it did not find and keeps a name that is being typed
   await expect(row).toBeFocused();
   expect(f.errors).toEqual([]);
 });
+
+/** Two saved clips, one take to save, and a server that answers when asked to. */
+async function savedClips(page: Page) {
+  const candidates: SoundCandidate[] = [take(1)];
+  const f = await fixture(page, { candidates });
+  const clip = (id: string, name: string) => ({
+    id,
+    name,
+    tags: [],
+    revision: 1,
+    archived: false,
+    preferred_variant: take(2),
+    created_at: '2026-12-29T12:00:00Z',
+    updated_at: '2026-12-29T12:00:00Z'
+  });
+  const bells = clip('bells', 'Village bells');
+  const kettle = clip('kettle', 'Kettle');
+  const server = {
+    saves: [] as Record<string, unknown>[],
+    held: Promise.resolve(),
+    refuse: false
+  };
+  await page.route('**/api/v1/sounds/save', async (route) => {
+    server.saves.push(route.request().postDataJSON());
+    await server.held;
+    if (server.refuse) {
+      server.refuse = false;
+      bells.revision = 2;
+      return route.fulfill({
+        status: 409,
+        json: {
+          error: { code: 'revision_conflict', message: 'Changed elsewhere.' }
+        }
+      });
+    }
+    return route.fulfill({
+      json: { item: bells, item_id: 'bells', reused: false }
+    });
+  });
+  await page.route('**/api/v1/sounds?*', (route) =>
+    route.fulfill({ json: { items: [bells, kettle], next_cursor: null } })
+  );
+  await page.route('**/api/v1/sounds/{bells,kettle}{,?*}', (route) => {
+    const item = route.request().url().includes('kettle') ? kettle : bells;
+    return route.fulfill({
+      json: { ...item, variants: { items: [take(2)], next_cursor: null } }
+    });
+  });
+  const library = page.getByRole('button', { name: 'Library', exact: true });
+  const playground = page.getByRole('button', {
+    name: 'Playground',
+    exact: true
+  });
+  const row = takes(page).filter({ hasText: 'Bells, take 1.' });
+  async function addVariant(name: string) {
+    await library.click();
+    await page
+      .getByRole('button', { name: new RegExp(`^${name}`) })
+      .first()
+      .click();
+    await page.getByRole('button', { name: 'Add a variant' }).click();
+    // From here on the form has no field for a name.
+    await expect(page.getByText(`New variant for ${name}.`)).toBeVisible();
+  }
+  async function save() {
+    const submit = row
+      .locator('form')
+      .getByRole('button', { name: 'Save', exact: true });
+    // The form may already be open, as it is after a variant was chosen.
+    if (!(await submit.isVisible()))
+      await row
+        .getByRole('button', { name: 'Save', exact: true })
+        .first()
+        .click();
+    // A new clip needs a name; a variant takes the one of its clip.
+    const name = row.getByRole('textbox', { name: 'Name', exact: true });
+    if (await name.isVisible()) await name.fill('Village bells');
+    await submit.click();
+  }
+  return { f, server, library, playground, row, addVariant, save };
+}
+
+test('a variant chosen while a save is on its way stays chosen', async ({
+  page
+}) => {
+  const s = await savedClips(page);
+  let release = () => {};
+  s.server.held = new Promise<void>((resolve) => (release = resolve));
+  await s.addVariant('Village bells');
+  await s.save();
+  await s.addVariant('Kettle');
+  release();
+  await expect(
+    page.getByText('“Village bells” is in the library.')
+  ).toBeVisible();
+  await expect(page.getByText('New variant for Kettle.')).toBeVisible();
+});
+
+test('a clip changed elsewhere can be saved onto at the second press', async ({
+  page
+}) => {
+  const s = await savedClips(page);
+  s.server.refuse = true;
+  await s.addVariant('Village bells');
+  await s.save();
+  await expect(page.getByRole('alert')).toContainText('Changed elsewhere.');
+  await s.row
+    .locator('form')
+    .getByRole('button', { name: 'Save', exact: true })
+    .click();
+  await expect(
+    page.getByText('“Village bells” is in the library.')
+  ).toBeVisible();
+  expect(s.server.saves.map((item) => item.expected_revision)).toEqual([1, 2]);
+});
+
+test('a save that ends late leaves the clip open in the library as it is', async ({
+  page
+}) => {
+  const s = await savedClips(page);
+  let release = () => {};
+  s.server.held = new Promise<void>((resolve) => (release = resolve));
+  await s.save();
+  await s.library.click();
+  await page.getByRole('button', { name: /^Kettle/ }).click();
+  const details = page.getByRole('region', { name: 'Sound or music details' });
+  const name = details.getByRole('textbox', { name: 'Name', exact: true });
+  await name.fill('Kettle, boiling');
+  const answered = page.waitForResponse('**/api/v1/sounds/save');
+  release();
+  await answered;
+  await s.playground.click();
+  await expect(
+    page.getByText('“Village bells” is in the library.')
+  ).toBeVisible();
+  await s.library.click();
+  await expect(
+    details.getByRole('heading', { name: 'Kettle', exact: true })
+  ).toBeVisible();
+});
+
+test('the settings of the hidden playground do not open over the library on a narrow window', async ({
+  page
+}) => {
+  const s = await savedClips(page);
+  await s.library.click();
+  await page.setViewportSize({ width: 800, height: 800 });
+  await expect(page.locator('dialog:modal')).toHaveCount(0);
+  await s.playground.click({ timeout: 5_000 });
+  // Shown again, it opens as the dialog of a narrow window.
+  await expect(page.locator('dialog:modal')).toHaveCount(1);
+});

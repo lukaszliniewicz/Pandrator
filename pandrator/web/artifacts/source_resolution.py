@@ -17,6 +17,9 @@ from pandrator.logic.source_media import VIDEO_SOURCE_EXTENSIONS as VIDEO_EXTENS
 from ..db.models import Artifact, SessionSource, SourceAsset
 
 SUBTITLE_EXTENSIONS = frozenset({".srt", ".vtt", ".ass", ".ssa"})
+# The setting that says which recording was kept by itself when captions became the
+# source. It names an attachment of its own project, so it is never copied as it is.
+KEPT_RECORDING = "_kept_recording"
 
 
 def classify_source(*, name: str, kind: str, mime_type: str) -> str:

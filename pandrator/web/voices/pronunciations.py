@@ -341,7 +341,7 @@ def _decode_list_cursor(value: str) -> tuple[int, datetime, str, str]:
         ):
             raise ValueError("not a cursor")
         return state, _naive_utc(datetime.fromisoformat(updated_text)), source_form, entry_id
-    except (ValueError, TypeError, UnicodeError) as error:
+    except (ValueError, TypeError, UnicodeError, OverflowError) as error:
         raise PronunciationCursorInvalid() from error
 
 
@@ -721,7 +721,14 @@ class PronunciationLibrary:
             )
             normalized["workspace_id"] = owner.workspace_id
             normalized["project_id"] = owner.project_id
-            if self._duplicate(session, normalized, excluding_id=entry.id):
+            taken = self._duplicate(session, normalized, excluding_id=entry.id)
+            sent = changes.get("language", entry.language)
+            if taken and _plain_language(sent) == _plain_language(entry.language):
+                # Two older entries may differ only in how they name one language.
+                # One whose language is not being changed then keeps its own name.
+                normalized["language"] = entry.language
+                taken = self._duplicate(session, normalized, excluding_id=entry.id)
+            if taken:
                 raise ValueError(
                     "A pronunciation for this written form, language, backend, and scope already exists."
                 )

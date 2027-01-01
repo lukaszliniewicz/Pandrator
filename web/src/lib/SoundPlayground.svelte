@@ -4,7 +4,7 @@
   let setupModal = $state(false);
   import { onMount, tick } from 'svelte';
   import { Sparkles, Trash2, Upload } from '@lucide/svelte';
-  import { ApiMutationAttempt } from './api';
+  import { ApiError, ApiMutationAttempt } from './api';
   import { appState } from './app-state.svelte';
   import { errorMessage } from './errors';
   import ParameterLabel from './ParameterLabel.svelte';
@@ -34,10 +34,13 @@
   } from './sound-api';
   let {
     onsaved,
+    active = true,
     onopen,
     workspaceId
   }: {
     onsaved: (itemId: string) => void;
+    /** False while the page shows something else in its place. */
+    active?: boolean;
     onopen: (itemId: string) => void;
     workspaceId?: string;
   } = $props();
@@ -442,6 +445,7 @@
   async function save() {
     if (!candidate || busy || (saveItemId && !saveItem)) return;
     const savedId = candidate.id;
+    const target = saveItemId;
     busy = true;
     error = '';
     try {
@@ -462,13 +466,26 @@
       await tick();
       activeTake?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       if (!alive) return;
-      leaveVariant();
+      // Another clip may have been chosen for a variant meanwhile.
+      if (saveItemId === target) leaveVariant();
       notice = `“${item.name}” is in the library.`;
       onsaved(item.id);
     } catch (caught) {
       error = errorMessage(caught);
+      if (caught instanceof ApiError && caught.status === 409)
+        await readVariantTarget(target);
     } finally {
       busy = false;
+    }
+  }
+  /** The clip was changed elsewhere: another Save goes onto it as it is now. */
+  async function readVariantTarget(id: string | undefined) {
+    if (!id) return;
+    try {
+      const item = await soundDetail(id, undefined, workspaceId);
+      if (alive && saveItemId === id) saveItem = item;
+    } catch {
+      // The refusal stays on the screen.
     }
   }
   function leaveVariant() {
@@ -643,6 +660,7 @@
       {notice}
     </p>{/if}
   <WorkspacePane
+    {active}
     bind:open={setupOpen}
     bind:modal={setupModal}
     title="Creation settings"

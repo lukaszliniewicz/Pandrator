@@ -16,10 +16,15 @@ const bundle = await build({
   format: 'esm',
   platform: 'browser'
 });
-const { defaultTargets, isDefaultVoice, ownLanguage, withDefaultVoice } =
-  await import(
-    `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`
-  );
+const {
+  defaultTargets,
+  isDefaultVoice,
+  ownLanguage,
+  withDefaultVoice,
+  withSavedDefaultVoice
+} = await import(
+  `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`
+);
 
 const SERVICES = [
   { id: 'audio-cpp', name: 'audio.cpp', connection_mode: 'managed_local' },
@@ -106,4 +111,34 @@ test('using a voice by default, and stopping, leaves every other default alone',
     records[0].default_voices_by_language
   );
   assert.deepEqual(withDefaultVoice([], targets, 'de', false), []);
+});
+
+test('a default in the older records is changed with the others', () => {
+  const service = { id: 'audio-cpp', name: 'audio.cpp' };
+  const targets = [{ service, model: 'clone', voice: 'anna' }];
+  const value = {
+    service_configs: [
+      {
+        name: 'audio.cpp',
+        api_base: 'kept',
+        default_voices_by_language: { clone: { de: 'old', en: 'eve' } }
+      },
+      // Of another service: only the name of the chosen one is the same.
+      { id: 'audio_cpp_2', default_voices_by_language: { clone: { de: 'x' } } }
+    ]
+  };
+  const saved = withSavedDefaultVoice(value, targets, 'de', true);
+  assert.deepEqual(saved.service_configs[0], {
+    name: 'audio.cpp',
+    api_base: 'kept',
+    default_voices_by_language: { clone: { de: 'anna', en: 'eve' } }
+  });
+  assert.equal(saved.service_configs[1], value.service_configs[1]);
+  const named = [
+    { ...targets[0], service: { id: 'own', name: 'audio_cpp_2' } }
+  ];
+  assert.equal(
+    withSavedDefaultVoice(value, named, 'de', true).service_configs[1],
+    value.service_configs[1]
+  );
 });

@@ -58,104 +58,121 @@ for (const saveAsDefaults of [false, true]) {
     const csrf = (await (await page.request.get('/api/v1/auth/status')).json())
       .csrf_token;
     const headers = { 'X-CSRF-Token': csrf };
-    const session = await (
-      await page.request.post('/api/v1/sessions', {
-        headers,
-        data: {
-          interface_mode: 'advanced',
-          name: `Provider switch ${crypto.randomUUID()}`,
-          workflow_kind: 'voiceover'
-        }
-      })
-    ).json();
-    const settingsUrl = `/api/v1/sessions/${session.id}/settings/tts`;
-    const current = await (await page.request.get(settingsUrl)).json();
-    const oldSettings = {
-      service: 'kobold_qwen',
-      tts_service: 'kobold_qwen',
-      model: 'Prebuilt Voices',
-      xtts_model: 'Prebuilt Voices',
-      voice: 'Ryan',
-      speaker: 'Ryan',
-      options: { temperature: 0.9 },
-      kobold_qwen_temperature: 0.9
-    };
-    expect(
-      (
-        await page.request.put(settingsUrl, {
-          headers: { ...headers, 'If-Match': `"${current.revision}"` },
-          data: { value: oldSettings }
+    // The defaults belong to the whole installation, which other files use too.
+    const defaults = async () =>
+      (await (await page.request.get('/api/v1/defaults/tts')).json()) as {
+        value: Record<string, unknown>;
+        revision: number;
+      };
+    const before = await defaults();
+    try {
+      const session = await (
+        await page.request.post('/api/v1/sessions', {
+          headers,
+          data: {
+            interface_mode: 'advanced',
+            name: `Provider switch ${crypto.randomUUID()}`,
+            workflow_kind: 'voiceover'
+          }
         })
-      ).ok()
-    ).toBeTruthy();
-    const storedBeforeSwitch = (
-      await (await page.request.get(settingsUrl)).json()
-    ).override;
-    expect(storedBeforeSwitch).toMatchObject(oldSettings);
-    await page.route('**/api/v1/services/tts**', (route) =>
-      route.fulfill({ json: { services, default_service: 'audio_cpp' } })
-    );
-    await page.route('**/api/v1/voices{,?*}', (route) =>
-      route.fulfill({ json: { items: [] } })
-    );
-    await page.goto(`/sessions/${session.id}`);
-    const card = page
-      .getByRole('heading', { name: 'Generate audio', exact: true })
-      .locator('xpath=ancestor::article');
-    await card.getByRole('button', { name: 'Settings', exact: true }).click();
-    const dialog = page.getByRole('dialog');
-    await expect(dialog.getByLabel('TTS service')).toHaveValue('kobold_qwen');
-    await expect(
-      dialog.getByLabel('TTS service').locator('option[value="fishs2"]')
-    ).toHaveCount(0);
-    await expect(
-      dialog.getByText('Compatibility provider', { exact: true })
-    ).toBeVisible();
-    await dialog.getByRole('button', { name: 'Switch to audio.cpp' }).click();
-    await expect(dialog.getByLabel('TTS service')).toHaveValue('audio_cpp');
-    await expect(
-      dialog.getByRole('button', { name: /^TTS model:/ })
-    ).toContainText(targetModel);
-    await expect(
-      dialog.getByRole('combobox', { name: 'Voice', exact: true })
-    ).toHaveValue('Ryan');
-    await expect(
-      dialog.getByRole('button', { name: 'Save settings', exact: true })
-    ).toBeDisabled();
-    expect(
-      (await (await page.request.get(settingsUrl)).json()).override
-    ).toEqual(storedBeforeSwitch);
-    await dialog
-      .getByLabel('I reviewed the target model, voice, and settings reset.')
-      .check();
-    await page.screenshot({
-      path: testInfo.outputPath('provider-switch-review.png'),
-      fullPage: false
-    });
-    await dialog
-      .getByRole('button', {
-        name: saveAsDefaults ? 'Save as defaults' : 'Save settings',
-        exact: true
-      })
-      .click();
-    await expect
-      .poll(
-        async () =>
-          (await (await page.request.get(settingsUrl)).json()).effective.service
-      )
-      .toBe('audio_cpp');
-    const saved = await (await page.request.get(settingsUrl)).json();
-    expect(saved.effective).toMatchObject({
-      service: 'audio_cpp',
-      tts_service: 'audio_cpp',
-      model: targetModel,
-      xtts_model: targetModel,
-      voice: 'Ryan',
-      speaker: 'Ryan',
-      options: {}
-    });
-    expect(saved.override).not.toHaveProperty('provider_switch_reviewed');
-    expect(saved.override).not.toHaveProperty('kobold_qwen_temperature');
+      ).json();
+      const settingsUrl = `/api/v1/sessions/${session.id}/settings/tts`;
+      const current = await (await page.request.get(settingsUrl)).json();
+      const oldSettings = {
+        service: 'kobold_qwen',
+        tts_service: 'kobold_qwen',
+        model: 'Prebuilt Voices',
+        xtts_model: 'Prebuilt Voices',
+        voice: 'Ryan',
+        speaker: 'Ryan',
+        options: { temperature: 0.9 },
+        kobold_qwen_temperature: 0.9
+      };
+      expect(
+        (
+          await page.request.put(settingsUrl, {
+            headers: { ...headers, 'If-Match': `"${current.revision}"` },
+            data: { value: oldSettings }
+          })
+        ).ok()
+      ).toBeTruthy();
+      const storedBeforeSwitch = (
+        await (await page.request.get(settingsUrl)).json()
+      ).override;
+      expect(storedBeforeSwitch).toMatchObject(oldSettings);
+      await page.route('**/api/v1/services/tts**', (route) =>
+        route.fulfill({ json: { services, default_service: 'audio_cpp' } })
+      );
+      await page.route('**/api/v1/voices{,?*}', (route) =>
+        route.fulfill({ json: { items: [] } })
+      );
+      await page.goto(`/sessions/${session.id}`);
+      const card = page
+        .getByRole('heading', { name: 'Generate audio', exact: true })
+        .locator('xpath=ancestor::article');
+      await card.getByRole('button', { name: 'Settings', exact: true }).click();
+      const dialog = page.getByRole('dialog');
+      await expect(dialog.getByLabel('TTS service')).toHaveValue('kobold_qwen');
+      await expect(
+        dialog.getByLabel('TTS service').locator('option[value="fishs2"]')
+      ).toHaveCount(0);
+      await expect(
+        dialog.getByText('Compatibility provider', { exact: true })
+      ).toBeVisible();
+      await dialog.getByRole('button', { name: 'Switch to audio.cpp' }).click();
+      await expect(dialog.getByLabel('TTS service')).toHaveValue('audio_cpp');
+      await expect(
+        dialog.getByRole('button', { name: /^TTS model:/ })
+      ).toContainText(targetModel);
+      await expect(
+        dialog.getByRole('combobox', { name: 'Voice', exact: true })
+      ).toHaveValue('Ryan');
+      await expect(
+        dialog.getByRole('button', { name: 'Save settings', exact: true })
+      ).toBeDisabled();
+      expect(
+        (await (await page.request.get(settingsUrl)).json()).override
+      ).toEqual(storedBeforeSwitch);
+      await dialog
+        .getByLabel('I reviewed the target model, voice, and settings reset.')
+        .check();
+      await page.screenshot({
+        path: testInfo.outputPath('provider-switch-review.png'),
+        fullPage: false
+      });
+      await dialog
+        .getByRole('button', {
+          name: saveAsDefaults ? 'Save as defaults' : 'Save settings',
+          exact: true
+        })
+        .click();
+      await expect
+        .poll(
+          async () =>
+            (await (await page.request.get(settingsUrl)).json()).effective
+              .service
+        )
+        .toBe('audio_cpp');
+      const saved = await (await page.request.get(settingsUrl)).json();
+      expect(saved.effective).toMatchObject({
+        service: 'audio_cpp',
+        tts_service: 'audio_cpp',
+        model: targetModel,
+        xtts_model: targetModel,
+        voice: 'Ryan',
+        speaker: 'Ryan',
+        options: {}
+      });
+      expect(saved.override).not.toHaveProperty('provider_switch_reviewed');
+      expect(saved.override).not.toHaveProperty('kobold_qwen_temperature');
+    } finally {
+      const now = await defaults();
+      const restored = await page.request.put('/api/v1/settings/defaults.tts', {
+        headers: { ...headers, 'If-Match': `"${now.revision}"` },
+        data: { value: before.value }
+      });
+      expect(restored.ok(), await restored.text()).toBeTruthy();
+    }
   });
 }
 

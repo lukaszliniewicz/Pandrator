@@ -58,7 +58,15 @@
   async function load() {
     sources = (await sessionApi.sources(sessionId)).items;
   }
-  const loadChanged = () => Promise.all([load(), context.reload()]);
+  let actions = 0;
+  /** First the project as it is now: whoever reads the message may go on at once. */
+  async function report(text: string) {
+    const action = ++actions;
+    await Promise.all([load(), context.reload()]).finally(() => {
+      // A later action has the last word.
+      if (action === actions) message = text;
+    });
+  }
   async function makeCurrent(source: SessionSource) {
     if (!context.session) return;
     error = '';
@@ -69,8 +77,9 @@
         context.session.revision,
         source.attachment.role
       );
-      message = `${source.display_name} is now the current ${source.attachment.role} source.`;
-      await loadChanged();
+      await report(
+        `${source.display_name} is now the current ${source.attachment.role} source.`
+      );
     } catch (caught) {
       error = errorMessage(caught);
       // The next attempt has to start from the project as it is now.
@@ -92,15 +101,16 @@
         source.attachment.id,
         source.attachment.revision
       );
-      message = 'Source detached. Its library record and file were preserved.';
-      await loadChanged();
+      await report(
+        'Source detached. Its library record and file were preserved.'
+      );
     } catch (caught) {
       error = errorMessage(caught);
     }
   }
   async function sourceAdded(value: string) {
     message = value;
-    await loadChanged();
+    await report(value);
   }
   // `path` is the absolute managed file; older payloads may only carry the
   // original `external_path`.

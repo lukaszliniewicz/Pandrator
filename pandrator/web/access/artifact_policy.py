@@ -152,13 +152,17 @@ def require_artifact_content_access(
         ).one_or_none()
         if row is None:
             from .sound_dependency_visibility import current_sound_dependency_clause
-            from .source_dependency_visibility import current_source_dependency_clause
+            from .source_dependency_visibility import (
+                current_source_copy_clause,
+                current_source_dependency_clause,
+            )
 
             row = session.execute(
                 statement.where(
                     or_(
                         current_sound_dependency_clause(actor),
                         current_source_dependency_clause(actor),
+                        current_source_copy_clause(actor),
                     )
                 )
             ).one_or_none()

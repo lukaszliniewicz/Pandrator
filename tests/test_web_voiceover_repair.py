@@ -1,9 +1,9 @@
 import tempfile
 import threading
-import time
 import unittest
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from pydub import AudioSegment
@@ -636,8 +636,6 @@ class VoiceoverRepairTests(unittest.TestCase):
             calls += 1
             if stage == "child" and calls == 3:
                 request_pause()
-                # Real speech takes longer than the stop check's memory.
-                time.sleep(0.25)
             return Sine(440).to_audio_segment(
                 duration=(2000 if text.startswith(self.first) and self.second in text else 1000)
             )
@@ -646,7 +644,14 @@ class VoiceoverRepairTests(unittest.TestCase):
             if stage == "inspection" and detail == "Repairing timing: 1 of 2 blocks":
                 request_pause()
 
-        with patch("pandrator.logic.tts_handler.text_to_audio", side_effect=synth):
+        from pandrator.web.repair import voiceover_repair
+
+        # The stop check may still remember its last answer when the next
+        # request is due: no request may start on that memory.
+        with (
+            patch.object(voiceover_repair, "_STOP_ANSWER_SECONDS", 3600),
+            patch("pandrator.logic.tts_handler.text_to_audio", side_effect=synth),
+        ):
             result = self.handlers.run_generation(
                 {"generation_run_id": self.run_id}, progress, threading.Event()
             )
@@ -2409,6 +2414,26 @@ class VoiceoverRepairTests(unittest.TestCase):
         self.complete_repair_job(job, again)
         self.assertEqual(4, again["repaired_blocks"])
 
+    def test_a_refusal_before_a_silence_stays_a_decision(self):
+        from pandrator.logic.tts_handler import TtsGenerationError
+
+        self.plan(enabled=False, groups=4)
+        self.generate()
+
+        def refuse_one_then_down(text, *_args, **_kwargs):
+            # The first block is refused, then the service is gone.
+            reason = "content_refused" if len(self.pass_revisions()) == 1 else "unreachable"
+            raise TtsGenerationError("No.", retryable=reason == "unreachable", reason=reason)
+
+        timing_repairs_of(self.repair_service()).request(self.run_id)
+        job, result = self.run_queued_repair_job(synth=refuse_one_then_down)
+        self.complete_repair_job(job, result)
+
+        self.assertEqual(
+            ["not_applied", "failed", "failed"],
+            [item["repair_status"] for item in self.pass_revisions()],
+        )
+
     def test_a_completed_repair_without_a_voiced_passage_can_be_asked_for_again(self):
         self.plan(enabled=False)
         self.generate()
@@ -2441,8 +2466,13 @@ class VoiceoverRepairTests(unittest.TestCase):
         stop = RepairCancellation(self.handlers, self.run_id, threading.Event())
         event.listen(self.database.engine, "before_cursor_execute", log)
         try:
-            self.assertFalse(stop.is_set())
-            self.assertFalse(stop.is_set())
+            # A clock that stands still: a loaded machine does not age the answer.
+            with patch(
+                "pandrator.web.repair.voiceover_repair.time",
+                SimpleNamespace(monotonic=lambda: 100.0),
+            ):
+                self.assertFalse(stop.is_set())
+                self.assertFalse(stop.is_set())
             self.assertEqual(1, len(statements))
             with self.database.session() as session:
                 root = session.get(GenerationRun, self.run_id)

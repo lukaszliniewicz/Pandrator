@@ -25,7 +25,7 @@ from typing import Any
 from ..cancellable_process import ProcessCancelled
 from ..media_edit import MediaCue, MediaWord
 from . import crispasr, qwen_alignment
-from .word_letters import parts_of_words, spoken_words
+from .word_letters import letters, parts_of_words, spoken_words
 
 logger = logging.getLogger(__name__)
 
@@ -851,6 +851,13 @@ def _record_failure(diagnostics: AlignmentDiagnostics, cue_id: str, reason: str)
         reasons.append(reason)
 
 
+def _said_within(words: Sequence[str], other: Sequence[str]) -> bool:
+    """Whether ``words`` stand, one after the other, in ``other``."""
+
+    size = len(words)
+    return any(list(other[at : at + size]) == list(words) for at in range(len(other) - size + 1))
+
+
 def map_ctc_words_to_cues(
     cues: Sequence[MediaCue],
     raw_words: Sequence[dict[str, Any]],
@@ -904,6 +911,26 @@ def map_ctc_words_to_cues(
                 if any(span is None for _word, span in spans)
                 else [timed(word, raw_words[slice(*span)]) for word, span in spans if span]
             )
+        # Words heard for one caption may be those of another that says the
+        # same about then and went without: which one was heard is not known.
+        spelt = [[letters(word) for word in own] for own in words]
+        lost = [
+            (own, cue.start_ms - padding_ms, cue.end_ms + padding_ms)
+            for own, cue, segment in zip(spelt, cues, segments, strict=True)
+            if segment is None
+        ]
+        segments = [
+            None
+            if segment
+            and any(
+                segment[0]["start"] * 1000 < until
+                and segment[-1]["end"] * 1000 > since
+                and _said_within(own, other)
+                for other, since, until in lost
+            )
+            else segment
+            for own, segment in zip(spelt, segments, strict=True)
+        ]
 
     output: list[MediaCue] = []
     for cue, segment in zip(cues, segments, strict=True):

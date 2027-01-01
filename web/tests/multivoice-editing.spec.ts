@@ -687,3 +687,55 @@ test('a searched voice stays listed, and typing after a choice replaces it', asy
   await field.click();
   await expect(field).toHaveAttribute('aria-expanded', 'true');
 });
+
+test('a choice list opened again with the keyboard is searched afresh', async ({
+  page
+}) => {
+  await setup(page);
+  await page.route('**/api/v1/voice-catalog?*', (route) => {
+    const warm =
+      new URL(route.request().url()).searchParams.get('query') === 'warm';
+    return route.fulfill({
+      json: {
+        items: warm
+          ? [
+              {
+                id: 'warm',
+                name: 'Only when searched',
+                reference: { kind: 'managed', voice_id: 'warm' },
+                compatibility: [
+                  {
+                    service_id: 'audio_cpp',
+                    model: preview.model,
+                    ready: true,
+                    voice: 'warm'
+                  }
+                ]
+              }
+            ]
+          : [],
+        total: warm ? 1 : 0,
+        next_cursor: null
+      }
+    });
+  });
+  const editor = await selectPhrase(page, 0, 21);
+  await editor
+    .getByRole('combobox', { name: 'Speaker', exact: true })
+    .fill('Scrooge');
+  await editor.getByRole('option', { name: 'Scrooge', exact: true }).click();
+  await editor
+    .getByText('Override voice for these words (optional)', { exact: true })
+    .click();
+  const field = editor.getByRole('combobox', {
+    name: 'Voice override',
+    exact: true
+  });
+  await field.fill('warm');
+  const found = editor.getByRole('option', { name: /Only when searched/ });
+  await expect(found).toBeVisible();
+  await field.press('Escape');
+  await field.press('ArrowDown');
+  await expect(field).toHaveAttribute('aria-expanded', 'true');
+  await expect(found).toHaveCount(0);
+});

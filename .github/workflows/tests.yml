@@ -30,7 +30,7 @@ on:
         default: all
         options: [all, chromium, firefox]
       e2e_shard:
-        description: 'Browser shard (Linux 1-2; Windows 1-4)'
+        description: 'Browser shard (Linux 1-3; Windows 1-4)'
         type: choice
         default: all
         options: [all, '1', '2', '3', '4']

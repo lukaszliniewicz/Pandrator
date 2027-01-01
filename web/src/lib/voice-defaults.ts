@@ -1,7 +1,7 @@
-import type { TtsService } from './api-models';
+import type { TtsService, TtsSettingsValue } from './api-models';
 import { canonicalLanguageTag, languageMatches } from './language-registry';
 import { editedRecord, recordById, saveRecord } from './tts-service-records';
-import { serviceMatches } from './tts-provider-policy';
+import { serviceIdentity, serviceMatches } from './tts-provider-policy';
 import type { CatalogVoice } from './voice-library-api';
 
 /** A model that can speak with the voice, and its name for it. */
@@ -54,6 +54,70 @@ export const isDefaultVoice = (
     )
   );
 
+function changedDefaults(
+  current: TtsService['default_voices_by_language'],
+  targets: readonly DefaultTarget[],
+  language: string,
+  use: boolean
+) {
+  const defaults = { ...current };
+  for (const { model, voice } of targets) {
+    const kept = Object.entries(defaults[model] ?? {}).filter(
+      ([code, used]) =>
+        canonicalLanguageTag(code) !== language || (!use && used !== voice)
+    );
+    if (use) kept.push([language, voice]);
+    if (kept.length) defaults[model] = Object.fromEntries(kept);
+    else delete defaults[model];
+  }
+  return defaults;
+}
+
+/**
+ * The saved speech settings with this voice used by default, or no longer. An
+ * older installation may also hold defaults in `service_configs`, which the
+ * program reads after the others: they are changed with them.
+ */
+export function withSavedDefaultVoice(
+  value: TtsSettingsValue,
+  targets: readonly DefaultTarget[],
+  language: string,
+  use: boolean
+): TtsSettingsValue {
+  const saved: TtsSettingsValue = {
+    ...value,
+    provider_configs: withDefaultVoice(
+      value.provider_configs ?? [],
+      targets,
+      language,
+      use
+    )
+  };
+  if (Array.isArray(value.service_configs))
+    saved.service_configs = (value.service_configs as TtsService[]).map(
+      (record) => {
+        // By its id; the name of another service may be the same.
+        const own = targets.filter(({ service }) =>
+          record.id
+            ? serviceIdentity(service.id) === serviceIdentity(record.id)
+            : serviceMatches(service, record.name)
+        );
+        return own.length && record.default_voices_by_language
+          ? {
+              ...record,
+              default_voices_by_language: changedDefaults(
+                record.default_voices_by_language,
+                own,
+                language,
+                use
+              )
+            }
+          : record;
+      }
+    );
+  return saved;
+}
+
 /**
  * The saved services with this voice used by default for the language, or no
  * longer. Defaults for other languages and models stay as they are.
@@ -68,18 +132,12 @@ export function withDefaultVoice(
   for (const service of new Set(targets.map((target) => target.service))) {
     const record = recordById(saved, service.id);
     if (!record && !use) continue;
-    const defaults = { ...record?.default_voices_by_language };
-    for (const { model, voice } of targets.filter(
-      (target) => target.service === service
-    )) {
-      const kept = Object.entries(defaults[model] ?? {}).filter(
-        ([code, used]) =>
-          canonicalLanguageTag(code) !== language || (!use && used !== voice)
-      );
-      if (use) kept.push([language, voice]);
-      if (kept.length) defaults[model] = Object.fromEntries(kept);
-      else delete defaults[model];
-    }
+    const defaults = changedDefaults(
+      record?.default_voices_by_language,
+      targets.filter((target) => target.service === service),
+      language,
+      use
+    );
     saved = saveRecord(
       saved,
       editedRecord(saved, service, { default_voices_by_language: defaults })

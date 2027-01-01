@@ -15,7 +15,15 @@ from sqlalchemy import func, select
 
 from pandrator.web.access.contracts import AccessContext
 from pandrator.web.accounts.execution_actor import actor_from_principal, execution_actor_scope
-from pandrator.web.db.models import Artifact, Document, DocumentRevision, utcnow
+from pandrator.web.db.models import (
+    Artifact,
+    ArtifactEdge,
+    Document,
+    DocumentRevision,
+    SessionSource,
+    SourceAsset,
+    utcnow,
+)
 from pandrator.web.jobs.jobs import Worker
 from pandrator.web.public_links.models import ProjectLink, ProjectLinkSubmission
 from pandrator.web.public_links.public_link_http import cookie_name
@@ -813,6 +821,7 @@ def translated(case, film):
         create=create,
         visit=visit,
         videos=videos,
+        film=film,
     )
 
 
@@ -863,6 +872,71 @@ def test_a_link_shows_the_original_and_the_video_only_where_it_was_made_to(trans
         f"/sessions/{target.id}",
     ):
         assert both.get(path).status_code == 403, path
+
+
+def _make_copy(translated, video):
+    asked = _post(translated.case, f"/api/v1/artifacts/{video}/video-preview")
+    assert asked.status_code == 202, asked.get_json()
+    handlers = translated.services.workflow_handlers.handlers()
+    assert Worker(translated.services.jobs, "copy-worker", handlers).run_once()
+
+
+def _played(shown):
+    return shown["video"]["content_url"].split("/")[4]
+
+
+def test_a_recording_of_another_project_plays_as_its_copy(translated):
+    library = translated.project("Where the film is")
+    (video,) = translated.videos(library.id)
+    target = translated.project("Borrows the film", video=False)
+    with translated.case.database.session() as session:
+        asset = session.scalar(select(SourceAsset.id).where(SourceAsset.artifact_id == video))
+    translated.services.source_library.attach(target.id, asset, role="media")
+    visitor = translated.visit(target, show_original=True, allow_video=True)
+    assert _played(visitor.review().get_json()) == video
+
+    _make_copy(translated, video)
+    copy = _played(visitor.review().get_json())
+    assert copy != video
+    assert visitor.get(f"/artifacts/{copy}/content").status_code == 200
+
+    # Neither the other project's files nor a copy of a recording it did not lend.
+    translated.upload(library.id, "private.mkv", translated.film + b"private")
+    (private,) = [item for item in translated.videos(library.id) if item != video]
+    _make_copy(translated, private)
+    with translated.case.database.session() as session:
+        private_copy = session.scalar(
+            select(ArtifactEdge.child_artifact_id).where(ArtifactEdge.parent_artifact_id == private)
+        )
+    for artifact_id in (private, private_copy, library.original_id, library.translation_id):
+        assert visitor.get(f"/artifacts/{artifact_id}/content").status_code == 403
+
+    # Once the recording is not lent any more, neither is its copy.
+    with translated.case.database.immediate_session() as session:
+        for row in session.scalars(
+            select(SessionSource).where(SessionSource.session_id == target.id)
+        ):
+            row.is_current = False
+    assert visitor.review().get_json()["video"] is None
+    assert visitor.get(f"/artifacts/{copy}/content").status_code in (403, 404)
+
+
+def test_a_copy_whose_file_is_gone_leaves_the_recording_to_play(translated):
+    target = translated.project("Film")
+    (video,) = translated.videos(target.id)
+    visitor = translated.visit(target, allow_video=True)
+    _make_copy(translated, video)
+    copy = _played(visitor.review().get_json())
+
+    def delete_file(artifact_id):
+        with translated.case.database.session() as session:
+            path = session.get(Artifact, artifact_id).relative_path
+        translated.services.paths.managed_path(path).unlink()
+
+    delete_file(copy)
+    assert _played(visitor.review().get_json()) == video
+    delete_file(video)
+    assert visitor.review().get_json()["video"] is None
 
 
 def test_a_link_opens_no_file_of_another_language_or_project(translated):

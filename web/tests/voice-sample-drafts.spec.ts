@@ -519,3 +519,72 @@ for (const width of [1280, 390]) {
     });
   });
 }
+
+for (const cancelFails of [true, false])
+  test(
+    cancelFails
+      ? 'a transcription that could not be stopped early is still followed'
+      : 'a draft cleared during a transcription stays cleared',
+    async ({ page }) => {
+      const f = await fixture(page, { reviewed: false, transcribed: false });
+      const started = gate();
+      const finished = gate();
+      await page.route(
+        '**/api/v1/voices/*/samples/first/transcribe{,?*}',
+        async (route) => {
+          await started.ready;
+          await route.fulfill({
+            status: 202,
+            json: { id: 'job-first', status: 'queued' }
+          });
+        }
+      );
+      await page.route('**/api/v1/jobs/job-first/cancel', (route) =>
+        route.fulfill({
+          status: 500,
+          json: { error: { code: 'x', message: 'Not now.' } }
+        })
+      );
+      await page.route('**/api/v1/jobs/job-first', async (route) => {
+        await finished.ready;
+        f.samples[0] = { ...f.samples[0], transcript: 'Recognised words' };
+        await route.fulfill({
+          json: {
+            id: 'job-first',
+            status: 'succeeded',
+            result_json: { transcript: 'Recognised words' }
+          }
+        });
+      });
+      await f.rows.nth(0).locator('summary').click();
+      const text = f.rows.nth(0).locator('textarea');
+      await text.fill('My own words');
+      await f.rows
+        .nth(0)
+        .getByRole('button', { name: 'Transcribe', exact: true })
+        .click();
+      if (cancelFails) {
+        await f.rows
+          .nth(0)
+          .getByRole('button', { name: 'Cancel transcribing sample 1' })
+          .click();
+        started.release();
+        await expect(page.getByRole('alert')).toContainText('Not now.');
+        await expect(
+          f.rows
+            .nth(0)
+            .getByRole('button', { name: 'Cancel transcribing sample 1' })
+        ).toBeEnabled();
+        finished.release();
+        await expect(text).toHaveValue('Recognised words');
+      } else {
+        started.release();
+        await text.fill('');
+        finished.release();
+        await expect(
+          page.getByText(/transcript edits were kept/)
+        ).toBeVisible();
+        await expect(text).toHaveValue('');
+      }
+    }
+  );

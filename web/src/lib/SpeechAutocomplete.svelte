@@ -115,7 +115,7 @@
     onkeydown={(event) => {
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault();
-        open = true;
+        if (!open) show();
         active = !matches.length
           ? -1
           : active < 0

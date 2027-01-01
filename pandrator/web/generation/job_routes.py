@@ -30,7 +30,7 @@ def _cursor_place(cursor: str) -> tuple[datetime, str]:
     try:
         moment, job_id = base64.urlsafe_b64decode(cursor.encode()).decode().split("|", 1)
         created_at = as_utc(datetime.fromisoformat(moment))
-    except (binascii.Error, UnicodeError) as error:
+    except (binascii.Error, UnicodeError, OverflowError) as error:
         raise ValueError("Unreadable cursor.") from error
     if not job_id:
         raise ValueError("Unreadable cursor.")

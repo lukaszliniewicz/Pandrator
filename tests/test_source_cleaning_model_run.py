@@ -16,6 +16,7 @@ from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.artifacts.artifacts import ArtifactService
 from pandrator.web.db.database import Database
 from pandrator.web.db.models import Provider, ProviderModel, UsageEvent
+from pandrator.web.sessions.session_purge import SessionPurgeService
 from pandrator.web.sessions.sessions import SessionService
 from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.test_source_cleaning_keeps_text import write_book
@@ -79,13 +80,15 @@ def library(tmp_path_factory):
 def clean(library, monkeypatch):
     paths, database = library
 
-    def run(name: str, write, script, *, cancel=None, **settings):
+    def run(name: str, write, script, *, cancel=None, owned=False, **settings):
         """Clean the file that ``write`` makes, kept as an upload with this name."""
         model = Model(script)
         monkeypatch.setattr(llm_handler, "_get_litellm_clients", lambda: (model, None))
         project = SessionService(database).create("Book")
         (paths.sessions / project.storage_key).mkdir(exist_ok=True)
-        path = paths.uploads / f"{uuid4()}-{name}"
+        # Only a file in the project's own folder goes with the project.
+        folder = paths.sessions / project.storage_key if owned else paths.uploads
+        path = folder / f"{uuid4()}-{name}"
         write(path)
         source = ArtifactService(database, paths).register(
             path,
@@ -416,6 +419,11 @@ def test_each_reply_is_counted_when_it_arrives_also_without_an_account(library, 
     )
 
     assert (text, result) == ("", {})
+    # Stop does not wait for the reply that is still being counted.
+    for _ in range(300):
+        if len(_spent(database, project_id)) >= 3:
+            break
+        threading.Event().wait(0.1)
     assert _spent(database, project_id) == [(100, 10, 0.01)] * 3
 
 
@@ -443,6 +451,44 @@ def test_stop_does_not_wait_for_the_model_and_its_reply_is_counted(library, clea
         threading.Event().wait(0.1)
     assert _spent(database, project_id) == [(100, 10, 0.01)]
     assert len(model.requests) == 1
+
+
+def test_a_reply_is_counted_after_the_stopped_project_was_purged(library, clean):
+    paths, database = library
+    cancel, answer_now = threading.Event(), threading.Event()
+
+    def script(_call, _messages):
+        cancel.set()
+        answer_now.wait(30)
+        return _finish()
+
+    _model, _text, result, project_id = clean(
+        "boat.txt", _write_text("\n\n".join([PROSE] * 5)), script, cancel=cancel, owned=True
+    )
+    assert result == {}
+    with database.snapshot_session() as unit:
+        before = set(unit.scalars(select(UsageEvent.id)))
+    sessions = SessionService(database)
+    sessions.trash(project_id, sessions.get(project_id).revision)
+    purge = SessionPurgeService(database, paths)
+    preview = purge.preview(project_id)
+    assert purge.purge(project_id, preview["revision"], preview["impact_token"])["state"] == (
+        "complete"
+    )
+
+    answer_now.set()
+    added: list[tuple] = []
+    for _ in range(300):
+        with database.snapshot_session() as unit:
+            added = [
+                (row.session_id, row.input_tokens, row.output_tokens, row.cost_usd)
+                for row in unit.scalars(select(UsageEvent))
+                if row.id not in before
+            ]
+        if added:
+            break
+        threading.Event().wait(0.1)
+    assert added == [(None, 100, 10, 0.01)]
 
 
 def test_the_model_can_take_back_a_chapter_that_the_rules_found_in_a_plain_text(clean):

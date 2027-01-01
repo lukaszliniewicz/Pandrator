@@ -161,6 +161,7 @@ test('the text is cleaned by the settings, and again only after a question', asy
   await again.click();
   await question.getByRole('button', { name: 'Clean again' }).click();
   await expect.poll(() => started.length).toBe(3);
+  await page.unrouteAll({ behavior: 'wait' });
 });
 
 test('scanned pages that were not read offer to install what reads them', async ({
@@ -250,6 +251,14 @@ test('scanned pages that were not read offer to install what reads them', async 
     }
   ]);
 
+  // Going to another page and back does not lose the installation.
+  await page.locator('a[href$="/output"]').first().click();
+  await expect(page.getByText(warning)).toHaveCount(0);
+  await page.goBack();
+  await expect(
+    page.getByRole('button', { name: 'Installing…' })
+  ).toBeDisabled();
+
   installed = true;
   operation = { ...operation, state: 'succeeded', progress: 1 };
   await expect(
@@ -258,6 +267,7 @@ test('scanned pages that were not read offer to install what reads them', async 
   await expect(
     page.getByRole('button', { name: 'Install text recognition' })
   ).toHaveCount(0);
+  await page.unrouteAll({ behavior: 'wait' });
 });
 
 test('a cleaning with a language model that fails says why', async ({

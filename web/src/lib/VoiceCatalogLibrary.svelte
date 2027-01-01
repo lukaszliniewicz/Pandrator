@@ -51,7 +51,7 @@
     defaultTargets,
     isDefaultVoice,
     ownLanguage,
-    withDefaultVoice
+    withSavedDefaultVoice
   } from './voice-defaults';
   import {
     voiceLanguageName,
@@ -442,15 +442,7 @@
       const saved = await settingApi.put<TtsSettingsValue>(
         'services.tts',
         revision,
-        {
-          ...value,
-          provider_configs: withDefaultVoice(
-            value.provider_configs ?? [],
-            targets,
-            language,
-            use
-          )
-        },
+        withSavedDefaultVoice(value, targets, language, use),
         writeWorkspaceId
       );
       defaultsSaved += 1;

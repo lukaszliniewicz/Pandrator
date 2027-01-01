@@ -194,7 +194,9 @@
     if (
       !proof ||
       !binding ||
-      rendererId !== 'audio_cpp' ||
+      // Also an audio.cpp address of the person's own.
+      (rendererId !== 'audio_cpp' &&
+        selectedService?.adapter !== 'audio_cpp') ||
       proof.model !== model
     )
       return false;
@@ -917,6 +919,7 @@
             service={rendererId}
             {model}
             disabled={blocked || !sourceLabel.trim()}
+            wholeText
             onchange={(value) => {
               if (value) {
                 bindVoice('source_speakers', sourceLabel.trim(), value);

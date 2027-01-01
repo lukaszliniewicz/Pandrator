@@ -37,6 +37,7 @@
   // The file it began with, so that turning a page does not stop the video.
   let video = $state<PublicReview['video']>(null);
   let videoError = $state('');
+  let player = $state<HTMLVideoElement>();
   let drafts = $state<Record<string, string>>({});
   let originals = $state<Record<string, string>>({});
   let reviewer = $state('');
@@ -340,6 +341,19 @@
         page.params.id!,
         list.items[0].submission_id
       );
+    } catch (caught) {
+      failed(caught);
+    }
+  }
+  /** The program may have prepared a copy that this browser plays. */
+  async function retryVideo() {
+    error = '';
+    try {
+      const data = await publicLinkApi.preview(page.params.id!, offset);
+      videoError = '';
+      video = data.video;
+      await tick();
+      player?.load();
     } catch (caught) {
       failed(caught);
     }
@@ -658,11 +672,15 @@
           preload="metadata"
           src={projectLinkUrl(video.content_url)}
           aria-label="Video of this translation"
+          bind:this={player}
           onerror={() =>
             (videoError = 'Your browser could not play this video.')}
         ></video>
         {#if videoError}<p role="alert" class="mt-1 text-sm">
             {videoError}
+            <button class="btn btn-sm btn-secondary" onclick={retryVideo}
+              >Try again</button
+            >
           </p>{/if}
       </div>{:else if preview.video_allowed}<p class="muted text-sm">
         The video is no longer available.

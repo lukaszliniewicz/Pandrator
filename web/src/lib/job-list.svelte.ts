@@ -1,17 +1,20 @@
+import { ApiError } from './api';
 import type { JobRecord } from './api-models';
-import { appApi } from './domain-api';
+import { appApi, jobApi } from './domain-api';
 import { errorMessage } from './errors';
 import {
   invalidates,
   invalidationBus,
   type InvalidationBatch
 } from './invalidation';
+import { jobIsActive } from './job-following';
 import { isJobStatus } from './job-status';
 import { apiTimestamp } from './run-metrics';
 
 const PAGE = 40;
 const MOST = 500;
 const AGAIN_MS = 1_000;
+const DETAIL_MS = 15_000;
 
 const newest = (job: JobRecord) => apiTimestamp(job.created_at);
 const behind = (job: JobRecord, other: JobRecord) =>
@@ -37,6 +40,10 @@ export class JobList {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private unsubscribe: (() => void) | undefined;
   private closed = false;
+  /** The jobs that events told of while single rows were being read. */
+  private told = new Set<string>();
+  /** Counts the times the older rows were dropped. */
+  private breaks = 0;
 
   constructor(private readonly sessionId?: string) {}
 
@@ -70,15 +77,19 @@ export class JobList {
       // Rows further down than this answer stay, unless so many jobs arrived
       // that there would be a hole between the two.
       let kept: JobRecord[] = [];
-      if (next && last && this.jobs.length && !behind(this.jobs[0], last)) {
+      if (next && last && this.jobs.length) {
+        if (behind(this.jobs[0], last)) this.breaks += 1;
         const ids = new Set(fresh.map((job) => job.id));
-        kept = this.jobs.filter((job) => !ids.has(job.id) && behind(job, last));
+        kept = behind(this.jobs[0], last)
+          ? []
+          : this.jobs.filter((job) => !ids.has(job.id) && behind(job, last));
       }
       this.jobs = [...fresh, ...kept];
       if (!kept.length) this.olderCursor = next;
       this.counts = page.counts ?? null;
       this.loaded = true;
       this.error = '';
+      await this.readAgainAtWork(kept);
     } catch (caught) {
       if (!this.closed) this.error = errorMessage(caught);
     } finally {
@@ -95,13 +106,15 @@ export class JobList {
     if (!this.olderCursor || this.loadingOlder) return;
     this.loadingOlder = true;
     this.olderError = '';
+    const breaks = this.breaks;
     try {
       const page = await appApi.jobs(PAGE, {
         sessionId: this.sessionId,
         compact: true,
         cursor: this.olderCursor
       });
-      if (this.closed) return;
+      // The list began again meanwhile: these rows belong to the old one.
+      if (this.closed || breaks !== this.breaks) return;
       const ids = new Set(this.jobs.map((job) => job.id));
       this.jobs = [
         ...this.jobs,
@@ -115,12 +128,39 @@ export class JobList {
     }
   }
 
+  /** Rows further down than one answer reaches: those still at work. */
+  private async readAgainAtWork(rows: JobRecord[]) {
+    const ids = rows.filter((job) => jobIsActive(job)).map((job) => job.id);
+    this.told.clear();
+    // One that gets no answer does not hold up the next look.
+    const read = await Promise.allSettled(
+      ids.map((id) => jobApi.get(id, AbortSignal.timeout(DETAIL_MS)))
+    );
+    if (this.closed) return;
+    read.forEach((answer, index) => {
+      const job = this.jobs.find((item) => item.id === ids[index]);
+      if (answer.status === 'fulfilled') {
+        // An event that came meanwhile is newer than this answer.
+        if (job && !this.told.has(job.id)) Object.assign(job, answer.value);
+      }
+      // Deleted with its project meanwhile. After any other failure the row
+      // stays as it is until the next look.
+      else if (
+        answer.status === 'rejected' &&
+        answer.reason instanceof ApiError &&
+        answer.reason.status === 404
+      )
+        this.jobs = this.jobs.filter((item) => item.id !== ids[index]);
+    });
+  }
+
   private heard(batch: InvalidationBatch) {
     if (!batch.everything && !invalidates(batch, 'jobs', this.sessionId))
       return;
     for (const event of batch.events) {
       const job = this.jobs.find((item) => item.id === event.job_id);
       if (!job) continue;
+      this.told.add(job.id);
       if (isJobStatus(event.status)) job.status = event.status;
       if (event.progress !== undefined) job.progress = Number(event.progress);
       if (event.detail !== undefined) job.progress_detail = event.detail;

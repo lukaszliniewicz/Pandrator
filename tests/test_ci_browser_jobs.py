@@ -15,10 +15,7 @@ def test_a_pull_request_runs_all_specs_on_linux_and_the_server_specs_on_windows(
     jobs = browser_jobs({"EVENT": "pull_request"})
     linux = [job for job in jobs if job["os"] == "ubuntu-latest"]
     assert {(job["browser"], job["shard"], job["count"]) for job in linux} == {
-        ("chromium", 1, 2),
-        ("chromium", 2, 2),
-        ("firefox", 1, 2),
-        ("firefox", 2, 2),
+        (browser, shard, 3) for browser in ("chromium", "firefox") for shard in (1, 2, 3)
     }
     assert {job["script"] for job in linux} == {ALL_SPECS}
     windows = [job for job in jobs if job not in linux]
@@ -29,8 +26,8 @@ def test_a_pull_request_runs_all_specs_on_linux_and_the_server_specs_on_windows(
 @pytest.mark.parametrize(
     ("chosen", "count"),
     [
-        ({}, 12),
-        ({"E2E_OS": "all", "E2E_BROWSER": "all", "E2E_SHARD": "all"}, 12),
+        ({}, 14),
+        ({"E2E_OS": "all", "E2E_BROWSER": "all", "E2E_SHARD": "all"}, 14),
         ({"E2E_OS": "windows-latest", "E2E_BROWSER": "firefox"}, 4),
         ({"E2E_OS": "ubuntu-latest", "E2E_BROWSER": "firefox", "E2E_SHARD": "2"}, 1),
     ],

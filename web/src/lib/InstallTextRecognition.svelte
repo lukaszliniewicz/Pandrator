@@ -1,3 +1,8 @@
+<script module lang="ts">
+  /** The installation this tab began; it outlives the page that began it. */
+  let started = $state('');
+</script>
+
 <script lang="ts">
   import { onMount } from 'svelte';
   import { managerApi } from './admin-api';
@@ -15,7 +20,6 @@
   const COMPONENT = 'text_recognition';
   let plan = $state.raw<ManagerPlan | null>(null);
   let asking = $state(false);
-  let started = $state('');
   const installed = $derived(
     appState.capabilities.services?.text_recognition === true
   );
@@ -24,6 +28,9 @@
   const working = $derived(
     Boolean(operation && !MANAGER_TERMINAL_STATES.has(operation.state))
   );
+
+  // Another operation may have taken its place while this page was away.
+  const installing = $derived(working && operation?.id === started);
 
   async function ask() {
     asking = true;
@@ -59,13 +66,15 @@
   }
 
   // The bar at the top of every page shows the progress and a failure.
-  onMount(() =>
-    managerOperationStore.connect((current) => {
+  onMount(() => {
+    // It may have been installed while this page was not open.
+    if (!installed) void appState.refreshCapabilities();
+    return managerOperationStore.connect((current) => {
       if (!started || current?.id !== started) return;
       if (current.state === 'succeeded') void appState.refreshCapabilities();
       if (MANAGER_TERMINAL_STATES.has(current.state)) started = '';
-    })
-  );
+    });
+  });
 </script>
 
 {#if installed}
@@ -75,9 +84,9 @@
 {:else if appState.isAdministrator && managerOperationStore.status?.available}
   <div class="flex flex-wrap items-center gap-3">
     <button class="btn btn-secondary" disabled={asking || working} onclick={ask}
-      >{started ? 'Installing…' : 'Install text recognition'}</button
+      >{installing ? 'Installing…' : 'Install text recognition'}</button
     >
-    {#if started}<span class="muted text-sm" role="status"
+    {#if installing}<span class="muted text-sm" role="status"
         >You can leave this page meanwhile.</span
       >{/if}
   </div>

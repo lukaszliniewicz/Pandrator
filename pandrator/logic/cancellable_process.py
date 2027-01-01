@@ -79,6 +79,9 @@ class _Listener:
             except Exception as error:
                 self._tell(error)
 
+    def close(self) -> None:
+        self._output.close()
+
     def _tell(self, error: Exception) -> None:
         if not self._told:
             logger.warning("Could not follow the output of a program", exc_info=error)
@@ -143,8 +146,10 @@ def run_cancellable(
             **kwargs,
         )
         deadline = None if timeout is None else time.monotonic() + timeout
-        listener = _Listener(stderr_file, on_stderr) if on_stderr is not None else None
+        listener = None
         try:
+            if on_stderr is not None:
+                listener = _Listener(stderr_file, on_stderr)
             while process.poll() is None:
                 if listener is not None:
                     listener.hear()
@@ -165,6 +170,9 @@ def run_cancellable(
         except BaseException:
             _stop_process(process)
             raise
+        finally:
+            if listener is not None:
+                listener.close()
 
         stdout: str | bytes | None = None
         stderr: str | bytes | None = None

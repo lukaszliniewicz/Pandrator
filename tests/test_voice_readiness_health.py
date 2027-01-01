@@ -1,3 +1,4 @@
+import threading
 from unittest.mock import Mock
 
 import pytest
@@ -476,3 +477,56 @@ def test_failed_commercial_discovery_marks_service_offline(catalogue_case, monke
     assert service["online"] is False
     assert "The key was rejected." in service["availability_reason"]
     assert "The key was rejected." in service["catalogue"]["error"]
+
+
+def test_what_the_manager_does_leaves_an_external_connection_alone():
+    service = {"id": "audio_cpp", "adapter": "audio_cpp", "api_base": "http://native.invalid"}
+    running = {"process": {"pid": 1}, "health": {"state": "healthy"}}
+    stopped = {"process": None, "health": {"state": "stopped"}}
+
+    def key(mode, managed):
+        return TtsCatalogueService._health_observation_key(
+            {**service, "connection_mode": mode, "manager_service": managed}, {}
+        )
+
+    assert key("external", running) == key("external", stopped)
+    assert key("managed_local", running) != key("managed_local", stopped)
+
+
+def test_an_asking_that_ended_after_the_models_leaves_the_health_to_others(catalogue_case):
+    catalogue, _services = catalogue_case
+    with catalogue._answers_guard:
+        assert catalogue._latest_asking("models", "one", 2)
+        assert catalogue._latest_asking("health", "one", 1)
+        assert not catalogue._latest_asking("models", "one", 1)
+
+
+def test_an_older_check_does_not_replace_a_newer_answer(catalogue_case, monkeypatch):
+    catalogue, services = catalogue_case
+    _configure_audio_cpp(services)
+    started, release = threading.Event(), threading.Event()
+    answers = iter([False, True])
+
+    def health(_service):
+        up = next(answers)
+        if not up:
+            started.set()
+            assert release.wait(30)
+        return TtsHealth(up, up, "" if up else "Not there.")
+
+    monkeypatch.setattr(catalogue.providers, "health", health)
+    monkeypatch.setattr(
+        catalogue.providers,
+        "enrich_catalog",
+        lambda _service, **_kwargs: {"models": ["fixture-model"]},
+    )
+    older = threading.Thread(
+        target=catalogue.service_detail, args=("audio_cpp",), kwargs={"refresh": True}, daemon=True
+    )
+    older.start()
+    assert started.wait(30)
+    catalogue.service_detail("audio_cpp", refresh=True)
+    release.set()
+    older.join(30)
+
+    assert catalogue.service_detail("audio_cpp")[0]["service"]["available"] is True

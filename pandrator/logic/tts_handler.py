@@ -2910,12 +2910,6 @@ _vertex_credentials: OrderedDict[tuple[str, tuple[str, ...]], tuple[Any, Lock]] 
 _vertex_credentials_lock = Lock()
 
 
-def forget_vertex_credentials() -> None:
-    """Build the credentials of every service account anew at its next request."""
-    with _vertex_credentials_lock:
-        _vertex_credentials.clear()
-
-
 def _vertex_access_token(
     service: dict[str, object],
     *,
