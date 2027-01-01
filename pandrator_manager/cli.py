@@ -1099,23 +1099,33 @@ def _plan_or_change(client: ManagerClient, args: argparse.Namespace) -> Any:
         ),
     )
     if kind == OperationKind.UPDATE and "pandrator" in plan.desired:
+        _say_when_an_update_counts(client, args)
+    return _wait_for_operation(client, operation) if args.wait else operation
+
+
+def _say_when_an_update_counts(client: ManagerClient, args: argparse.Namespace) -> None:
+    """Name the command that is left to a person, if the Manager says what runs."""
+
+    try:
         running = any(
             service.get("id") == "pandrator.api" and service.get("process")
             for service in client.services()
         )
-        if not running:
-            print(
-                "Pandrator is not running and stays stopped. Start it with: "
-                + _command_line(args.workspace, "runtime-start", "pandrator"),
-                file=sys.stderr,
-            )
-        elif getattr(args, "no_restart", False):
-            print(
-                "Pandrator goes on running the old version until you restart it: "
-                + _command_line(args.workspace, "runtime-restart", "pandrator"),
-                file=sys.stderr,
-            )
-    return _wait_for_operation(client, operation) if args.wait else operation
+    except (ManagerApiError, ManagerUnavailable, requests.RequestException):
+        # The update is accepted already, and its outcome matters more than this.
+        return
+    if not running:
+        print(
+            "Pandrator is not running and stays stopped. Start it with: "
+            + _command_line(args.workspace, "runtime-start", "pandrator"),
+            file=sys.stderr,
+        )
+    elif getattr(args, "no_restart", False):
+        print(
+            "Pandrator goes on running the old version until you restart it: "
+            + _command_line(args.workspace, "runtime-restart", "pandrator"),
+            file=sys.stderr,
+        )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1123,7 +1133,7 @@ def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         reconfigure = getattr(stream, "reconfigure", None)
         if reconfigure is not None:
-            reconfigure(encoding="utf-8")
+            reconfigure(encoding="utf-8", errors="backslashreplace")
     parser = _parser()
     args = parser.parse_args(argv)
     try:

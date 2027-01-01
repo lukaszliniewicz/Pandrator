@@ -98,12 +98,26 @@ def _configure_tray_logging(layout: WorkspaceLayout) -> None:
         root.setLevel(logging.INFO)
 
 
+def _windows_session() -> int | None:
+    import ctypes
+
+    session = ctypes.c_ulong()
+    try:
+        kernel32 = ctypes.windll.kernel32
+        found = kernel32.ProcessIdToSessionId(os.getpid(), ctypes.byref(session))
+    except (AttributeError, OSError):
+        return None
+    return session.value if found else None
+
+
 def desktop_session_available() -> bool:
-    """Whether this computer has a graphical session the tray can use."""
+    """Whether this process has a graphical session the tray can use."""
 
     if sys.platform.startswith("linux"):
         return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
-    return True
+    # Windows keeps session 0 for what runs in the background, a remote shell
+    # for example. An icon that starts there is seen by nobody.
+    return sys.platform != "win32" or _windows_session() != 0
 
 
 def tray_available() -> tuple[bool, str]:

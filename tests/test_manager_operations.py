@@ -21,6 +21,7 @@ from pandrator_manager.components import ComponentRegistry
 from pandrator_manager.components.builtin import MarkerComponentDriver
 from pandrator_manager.components.slots import (
     active_component_path,
+    component_container,
     component_pointer,
 )
 from pandrator_manager.context import CancellationToken
@@ -1628,6 +1629,31 @@ class OperationEngineTests(unittest.TestCase):
                 if record["owner_id"] == "fixture"
             ]
         )
+
+    def test_removing_what_is_gone_already_is_remembered(self):
+        engine = OperationEngine(
+            self.application.context,
+            self.application.store,
+            self.application.registry,
+        )
+        self.application.attach_operation_queue(engine)
+        engine.start()
+        self.addCleanup(engine.shutdown)
+        _, installed = self._plan_and_submit(OperationKind.INSTALL, DesiredComponentState())
+        self.assertEqual(_wait(self.application, installed.id).state, OperationState.SUCCEEDED)
+        layout = self.application.context.layout
+        component_pointer(layout, "fixture").unlink()
+        shutil.rmtree(component_container(layout, "fixture"))
+
+        plan, submitted = self._plan_and_submit(
+            OperationKind.REMOVE, DesiredComponentState(present=False)
+        )
+        self.assertEqual((), plan.tasks)
+        self.assertEqual(_wait(self.application, submitted.id).state, OperationState.SUCCEEDED)
+        # The self-check would go on calling it missing otherwise.
+        desired, _inspection = self.application.store.component_records()["fixture"]
+        assert desired is not None
+        self.assertFalse(desired.present)
 
     def test_database_commit_failure_rolls_back_files_and_leaves_no_ownership(self):
         engine = OperationEngine(

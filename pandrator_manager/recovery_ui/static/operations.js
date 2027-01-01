@@ -449,15 +449,18 @@ export function renderOperationFailure() {
 }
 
 export async function updateFailureContext() {
-  const latest = snapshot.operations[0] || null;
-  const selected =
+  const latest = snapshot.operations[0];
+  const needsReading =
     latest &&
     (["failed", "recovery_required"].includes(latest.state) ||
       (latest.state === "cancelled" && latest.recovery?.failure?.retry) ||
       wentOnWithout(latest) ||
-      Boolean(failedStart(latest)))
-      ? latest
-      : null;
+      Boolean(failedStart(latest)));
+  // What is half undone waits for a person, whatever has worked since.
+  const selected =
+    (needsReading && latest) ||
+    snapshot.operations.find((operation) => failureOf(operation).finishUndo) ||
+    null;
   if (!selected) {
     failedOperation = null;
     failedOperationTasks = [];

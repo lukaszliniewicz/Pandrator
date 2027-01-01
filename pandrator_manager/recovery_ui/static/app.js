@@ -3209,7 +3209,10 @@ function renderDoctor(report) {
       row.append(
         makeButton(
           "Start",
-          () => runtime(serviceId, "start"),
+          async () => {
+            await runtime(serviceId, "start");
+            await runDoctor();
+          },
           "button secondary",
         ),
       );

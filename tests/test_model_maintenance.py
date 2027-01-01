@@ -133,8 +133,9 @@ class ModelMaintenanceGuardTests(unittest.TestCase):
             self.assertEqual(0, count)
 
     def test_the_phase_and_the_engine_decide_which_work_has_to_wait(self):
+        owner = {"component_id": "audio_cpp"}
+
         def refused(stop: dict | None, state: str, attempt: int, kind: str, *keys: str) -> bool:
-            owner = {"component_id": "audio_cpp"}
             tasks = [{"id": "stage", "kind": "stage_audio_cpp", **owner}]
             if stop is not None:
                 tasks.append({"id": "stop", "kind": "stop_service", "inputs": stop, **owner})
@@ -154,7 +155,8 @@ class ModelMaintenanceGuardTests(unittest.TestCase):
             try:
                 ensure_app_job_allowed(application_database, kind, keys)
             except ValueError as error:
-                self.assertIn("changing audio.cpp at the moment", str(error))
+                named = {"audio_cpp": "audio.cpp", "rvc": "RVC"}[owner["component_id"]]
+                self.assertIn(f"changing {named} at the moment", str(error))
                 return True
             return False
 
@@ -187,6 +189,12 @@ class ModelMaintenanceGuardTests(unittest.TestCase):
             # An older Manager stops the engine first, and gives up beside any work.
             self.assertTrue(refused({}, "pending", 0, *speaks))
             self.assertTrue(refused({}, "pending", 0, *elsewhere))
+
+            # A narration may change the voice afterwards without saying so.
+            owner["component_id"] = "rvc"
+            self.assertTrue(refused(waits, "running", 1, *speaks))
+            self.assertTrue(refused(waits, "running", 1, *elsewhere))
+            self.assertFalse(refused(waits, "running", 1, "subtitles.translate", "service:llm"))
 
     def test_terminal_or_unrelated_manager_operation_does_not_block_app(self):
         with tempfile.TemporaryDirectory() as directory:

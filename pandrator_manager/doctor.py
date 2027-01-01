@@ -617,11 +617,12 @@ class ManagerDoctor:
             advice = ""
             if status != "pass" and not (repairable and "repair" in definition.supported_actions):
                 repairable = False
-                advice = (
-                    " This computer does not support it; remove it if you do not need it."
-                    if inspection.state == ComponentState.UNSUPPORTED
-                    else " Remove it and install it again."
-                )
+                if inspection.state == ComponentState.UNSUPPORTED:
+                    advice = " This computer does not support it; remove it if you do not need it."
+                elif "install" in definition.supported_actions:
+                    advice = " Remove it and install it again."
+                else:
+                    advice = " It can no longer be installed, so keep it if you still use it."
             yield _check(
                 f"component.{definition.id}",
                 "component",

@@ -285,6 +285,8 @@ def ensure_app_job_allowed(
         for engine, everything in changed.items()
         if everything
         or SERVICE_KEYS[engine] in services
+        # A narration that changes the voice afterwards names only the service that speaks.
+        or (engine == "rvc" and any(key.startswith("service:tts:") for key in services))
         or (unknown and engine == AUDIO_CPP_COMPONENT_ID)
     }
     if refused:
