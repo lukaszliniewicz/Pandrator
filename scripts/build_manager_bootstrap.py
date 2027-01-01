@@ -184,6 +184,9 @@ def _verify_wheel_provenance(
     for value in _iter_strings(analysis):
         if not value.casefold().endswith(".py"):
             continue
+        # A relative path is where a file goes in the package, not where it came from.
+        if not Path(value).is_absolute():
+            continue
         candidate = Path(value).resolve(strict=False)
         if "pandrator_manager" not in {part.casefold() for part in candidate.parts}:
             continue
