@@ -1,5 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
 
+// A handler that still waits for its answer would fail a test that has ended.
+test.afterEach(({ page }) => page.unrouteAll({ behavior: 'ignoreErrors' }));
+
 async function failedActivity(
   page: Page,
   options: {

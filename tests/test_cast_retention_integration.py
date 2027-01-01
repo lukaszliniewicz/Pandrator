@@ -1,7 +1,9 @@
 """Saved cast recordings survive shared generation and scoped historical recast."""
 
 import base64
+import io
 import json
+import wave
 from copy import deepcopy
 from types import SimpleNamespace
 
@@ -32,6 +34,7 @@ from tests.test_project_tts_retention import retained as retained  # noqa: F401
 from tests.test_project_tts_retention import save
 from tests.test_provider_workspace_access import scoped_token
 from tests.test_retained_preview_workspace import MODEL, TRANSCRIPT
+from tests.test_voice_crud_workspace_access import create, sample
 from tests.test_voice_lifecycle_idempotency import silent_wav
 from tests.test_voice_sample_execution_access import api_actor
 
@@ -360,3 +363,186 @@ def test_segment_identity_cache_keeps_distinct_retained_versions(cast_project):
         assert all("performance_error" not in value for value in identities), identities
         assert identities[0]["voice_reference_hash"] != identities[1]["voice_reference_hash"]
         assert len(context.cache) == 2
+
+
+def louder_wav() -> bytes:
+    output = io.BytesIO()
+    with wave.open(output, "wb") as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(2)
+        handle.setframerate(16000)
+        handle.writeframes(b"\1\0" * 320)
+    return output.getvalue()
+
+
+def record_again(r, voice):
+    """Another sample of a library voice, as an upload leaves it."""
+    services = r.f.case.app.extensions["pandrator"]["services"]
+    path = services.paths.voices / voice["id"] / "recorded-again.wav"
+    path.write_bytes(louder_wav())
+    artifact = services.artifacts.register(
+        path, kind="audio", role="voice_sample", workspace_id=voice["workspace_id"]
+    )
+    with r.f.case.database.immediate_session() as session:
+        session.add(
+            m.VoiceSample(
+                workspace_id=voice["workspace_id"],
+                voice_id=voice["id"],
+                artifact_id=artifact.id,
+                transcript="Recorded again.",
+                transcript_reviewed=True,
+            )
+        )
+
+
+@pytest.fixture
+def recorded_cast(project, monkeypatch):
+    """Fred and George share one voice, Wilma has another, and each has spoken."""
+    p, r = project, project.r
+    body(
+        save(
+            p,
+            {
+                "service": "audio_cpp",
+                "model": MODEL,
+                "voice": "narrator-without-reference",
+                "language": "en",
+                "casting_enabled": True,
+                "voice_mode_version": 1,
+                "performance_enabled": False,
+                "tts_concurrent_requests": 1,
+            },
+        )
+    )
+    other = body(
+        create(r.f.users.alice, r.f.users.ah, "Another voice", wid=r.f.users.workspace_id), 201
+    )
+    sample_id, _artifact, _path = sample(r.f.case, other)
+    with r.f.case.database.immediate_session() as session:
+        session.get_one(m.Voice, other["id"]).metadata_json = {
+            "providers": {
+                "audio_cpp": {
+                    "status": "ready",
+                    "resource_kind": "linked_reference",
+                    "voice_id": "another-reference",
+                }
+            }
+        }
+        row = session.get_one(m.VoiceSample, sample_id)
+        row.transcript, row.transcript_reviewed = SECOND_TRANSCRIPT, True
+    names = {"fred": r.voice["id"], "george": r.voice["id"], "wilma": other["id"]}
+    body(
+        cast_write(
+            p,
+            {"characters": {name: {"voice_id": voice} for name, voice in names.items()}},
+            revision=0,
+            key="three-voices-in-the-cast",
+            characters=[{"id": name, "display_name": name.title()} for name in names],
+        )
+    )
+    r.f.services.generation.create_plan(
+        p.source["id"],
+        source_revision_id=None,
+        settings={},
+        segments=[{"text": f"{name.title()} speaks.", "language": "en"} for name in names],
+    )
+    rows = r.f.services.generation.list_segments(p.source["id"])["items"]
+    with r.f.case.database.immediate_session() as session:
+        for name, item in zip(names, rows, strict=True):
+            plan_blocks.block_by_id(session, item["id"]).speech_plan_json = {
+                "speech_xml": f'<segment id="{item["id"]}"><dialogue><speaker ref="{name}">'
+                f"{name.title()} speaks.</speaker></dialogue></segment>"
+            }
+    c = SimpleNamespace(p=p, r=r)
+    calls = native_transport(monkeypatch)
+    g = admit(c)
+    assert g.worker.run_once()
+    result = r.f.services.jobs.get(g.result["job_id"])
+    assert result.status == "succeeded", result.error_message
+    assert len(calls) == 3
+    c.controls = f"/api/v1/sessions/{p.source['id']}/generation-controls"
+    return c
+
+
+def newer_recordings(c, client=None):
+    response = (client or c.r.f.users.alice).get(c.controls, query_string={"include_newer": "true"})
+    return body(response)["newer_recordings"]
+
+
+def changed_passages(c):
+    preview = body(
+        c.r.f.users.alice.post(
+            f"/api/v1/sessions/{c.p.source['id']}/generation-recast/preview",
+            json={},
+            headers=c.r.f.users.ah,
+        )
+    )
+    assert preview["blocked_reason"] is None or preview["generate_count"] == 0, preview
+    return {
+        item["key"]: item["changed_count"]
+        for item in preview["selectors"]
+        if item["affected_count"]
+    }
+
+
+def test_a_new_recording_of_a_voice_is_taken_up_for_one_speaker(recorded_cast):
+    c = recorded_cast
+    fred, george = 'cast:["characters","fred"]', 'cast:["characters","george"]'
+    before = cast_rows(c.p)
+    assert newer_recordings(c) == []
+    record_again(c.r, c.r.voice)
+    # What the project kept stays in use until somebody says otherwise.
+    assert newer_recordings(c) == [fred, george]
+    assert set(changed_passages(c).values()) == {0}
+
+    value = body(
+        c.r.f.users.alice.put(
+            c.controls,
+            json={"expected_revision": 1, "refresh_voices": [fred]},
+            headers=headers(c.r.f.users.ah, "take-up-the-new-recording"),
+        )
+    )
+    assert value["revision"] == 2
+    after = cast_rows(c.p)
+    assert after[fred].pin != before[fred].pin
+    assert {slot: after[slot].pin for slot in before if slot != fred} == {
+        slot: before[slot].pin for slot in before if slot != fred
+    }
+    assert newer_recordings(c) == [george]
+    changed = changed_passages(c)
+    assert {key for key, count in changed.items() if count} == {"character:fred"}
+    assert changed["character:fred"] == 1
+
+
+def test_a_new_recording_is_neither_shown_nor_taken_without_the_library(recorded_cast):
+    c = recorded_cast
+    record_again(c.r, c.r.voice)
+    _token, bearer = scoped_token(
+        c.r.f.case,
+        c.r.f.users.alice_id,
+        {"app.read", "app.write"},
+        project=c.p.source["project_id"],
+    )
+    client = c.r.f.case.app.test_client()
+    answer = client.get(c.controls, query_string={"include_newer": "true"}, headers=bearer)
+    assert body(answer)["newer_recordings"] == []
+    before = cast_rows(c.p)
+    refused = client.put(
+        c.controls,
+        json={"expected_revision": 1, "refresh_voices": ['cast:["characters","fred"]']},
+        headers=headers(bearer, "no-library-no-new-recording"),
+    )
+    assert refused.status_code in {403, 404}, refused.get_json()
+    assert cast_rows(c.p) == before
+
+
+def test_only_a_kept_voice_of_the_cast_can_be_taken_again(recorded_cast):
+    c = recorded_cast
+    for number, slot in enumerate(['cast:["characters","nobody"]', "cast:narrator", "tts"]):
+        refused = c.r.f.users.alice.put(
+            c.controls,
+            json={"expected_revision": 1, "refresh_voices": [slot]},
+            headers=headers(c.r.f.users.ah, f"take-up-something-else-{number}"),
+        )
+        assert refused.status_code == 422, refused.get_json()
+    assert body(c.r.f.users.alice.get(c.controls))["revision"] == 1

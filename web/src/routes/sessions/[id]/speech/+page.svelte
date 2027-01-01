@@ -1,9 +1,11 @@
 <script lang="ts">
-  import { onDestroy, untrack } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import { page } from '$app/state';
   import { useSessionContext } from '$lib/session-context';
   import { appState } from '$lib/app-state.svelte';
   import PerformancePanel from '$lib/PerformancePanel.svelte';
+  import { invalidationBus, invalidates } from '$lib/invalidation';
+  import { oneReading } from '$lib/one-reading';
   import ParameterLabel from '$lib/ParameterLabel.svelte';
   import {
     speechPlanState,
@@ -18,6 +20,47 @@
   let error = $state('');
   let request = 0;
   let loadedSessionId = '';
+  let panel = $state<{ hasBlockDraft: () => boolean }>();
+  /** A newer speech plan that waits because a block has unsaved text. */
+  let newer = $state<SpeechPlanState | null>(null);
+  /** The newer plan the person chose to do without for now. */
+  let kept = '';
+  /** Something changed while the plan was being read for the first time. */
+  let missed = false;
+  /** Read again without taking the page away from the person. */
+  const loadAgain = oneReading(async () => {
+    const id = context.session?.id;
+    if (loading) missed = true;
+    if (!id || loading) return;
+    const serial = ++request;
+    try {
+      const result = await speechPlanState(id, { summary: true });
+      if (serial !== request) return;
+      const moved =
+        result.selected_revision_id !== plan?.selected_revision_id &&
+        Boolean(plan?.selected_revision_id);
+      if (moved && panel?.hasBlockDraft()) {
+        newer = result.selected_revision_id === kept ? null : result;
+        return;
+      }
+      newer = null;
+      plan = result;
+    } catch {
+      // What is shown stays, and the next change reads again.
+    }
+  });
+  onMount(() =>
+    invalidationBus.subscribe((change) => {
+      const id = context.session?.id;
+      if (
+        id &&
+        !change.progressOnly &&
+        (invalidates(change, 'generation', id) ||
+          invalidates(change, 'workflow', id))
+      )
+        void loadAgain();
+    })
+  );
   async function load(id: string) {
     const serial = ++request;
     loading = true;
@@ -29,6 +72,10 @@
       if (serial === request) error = errorMessage(caught);
     } finally {
       if (serial === request) loading = false;
+      if (serial === request && missed) {
+        missed = false;
+        void loadAgain();
+      }
     }
   }
   $effect(() => {
@@ -36,6 +83,8 @@
     if (id && id !== loadedSessionId) {
       loadedSessionId = id;
       plan = null;
+      newer = null;
+      kept = '';
       untrack(() => void load(id));
     }
   });
@@ -106,8 +155,29 @@
         Project work is active. You can read existing annotations; editing and
         adoption become available when it finishes.
       </p>{/if}
+    {#if newer}<div
+        class="mb-4 flex flex-wrap items-center gap-2 rounded-xl border border-[var(--line)] p-3 text-sm"
+        role="status"
+      >
+        <p class="mr-auto">The speech plan was prepared again.</p>
+        <button
+          class="btn btn-secondary"
+          onclick={() => {
+            plan = newer;
+            newer = null;
+          }}>Load the new plan</button
+        >
+        <button
+          class="btn btn-secondary"
+          onclick={() => {
+            kept = newer?.selected_revision_id ?? '';
+            newer = null;
+          }}>Keep my text here</button
+        >
+      </div>{/if}
     {#key context.session.id}
       <PerformancePanel
+        bind:this={panel}
         initialOpen
         sessionId={context.session.id}
         revisionId={plan.selected_revision_id}

@@ -437,6 +437,11 @@ test('a chosen gain and the found sounds stay when more is looked for', async ({
   await gain.fill('0');
   await picker.getByLabel('Sound variant').selectOption('variant-two');
   await expect(gain).toHaveValue('0');
+
+  // The sounds found before are still there.
+  await picker.getByRole('button', { name: 'Back to sounds' }).click();
+  await expect(theme).toBeVisible();
+  await expect(picker.getByLabel('Search saved sounds')).toBeFocused();
 });
 
 test('a removed sound is put back with one press', async ({ page }) => {

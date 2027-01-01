@@ -17,6 +17,7 @@
     initialCategory = '',
     onbusychange,
     onqueued,
+    onfailed,
     oncreated,
     ondone
   }: {
@@ -27,6 +28,8 @@
     initialCategory?: string;
     onbusychange: (busy: boolean) => void;
     onqueued: (voiceId: string) => void;
+    /** Nothing was created: another request can be made. */
+    onfailed: () => void;
     oncreated: (receipt: GoogleVoiceDesignReceipt) => void;
     ondone: () => void;
   } = $props();
@@ -46,6 +49,11 @@
   let detail = $state('');
   let idempotencyKey = createId();
   let alive = true;
+  function askAnew() {
+    requested = false;
+    jobId = '';
+    idempotencyKey = createId();
+  }
   const validLanguage = $derived(
     /^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})*$/.test(language)
   );
@@ -122,6 +130,15 @@
           return;
         }
         if (['failed', 'canceled', 'interrupted'].includes(job.status)) {
+          // Where Google may have made the voice, asking again could pay twice.
+          if (
+            !['dispatching', 'uncertain', 'completed'].includes(
+              job.external_effect?.state ?? ''
+            )
+          ) {
+            askAnew();
+            onfailed();
+          }
           throw new Error(
             job.error_message ||
               `Voice creation ${job.status}. Check the saved request in Activity & logs before creating another voice.`
@@ -141,8 +158,7 @@
           [400, 401, 403, 409, 422].includes(caught.status) &&
           caught.code !== 'idempotency_in_progress'
         ) {
-          requested = false;
-          idempotencyKey = createId();
+          askAnew();
         }
       }
     } finally {

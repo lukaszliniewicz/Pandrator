@@ -10,8 +10,9 @@ from typing import Any, TypeVar
 from pandrator.runtime import DataPaths
 
 from ..db.database import Database
-from ..db.models import UsageEvent
-from ..ownership.usage_identity import bind_usage_ownership
+from ..db.models import Job, SessionRecord, UsageEvent
+from ..ownership.usage_identity import bind_usage_ownership, usage_creation_ownership
+from ..projects.models import Project
 from ..providers.llm_effects import _request_identity as _request_identity
 from ..providers.llm_effects import _sanitized_usage as _sanitized_usage
 from ..providers.provider_settings import build_llm_settings
@@ -96,6 +97,9 @@ def build_source_cleaning_completion(
         except ValueError:
             raise ValueError(_CONNECTION_CHANGED) from None
         provider_key = str(details["provider_key"])
+        # Read now: after Stop the project may be purged before the reply comes.
+        with database.snapshot_session() as unit:
+            owner = usage_creation_ownership(unit, session_id=session_id)
 
         def before_request() -> None:
             fresh = current_settings()
@@ -128,6 +132,14 @@ def build_source_cleaning_completion(
                     cost_source=response.cost_source or None,
                     raw_usage_json=usage,
                 )
+                if unit.get(SessionRecord, session_id) is None:
+                    event.session_id = None
+                    if job_id is not None and unit.get(Job, job_id) is None:
+                        event.job_id = None
+                    event.workspace_id = owner.workspace_id
+                    # The project goes with its last session unless receipts name it.
+                    if unit.get(Project, owner.project_id) is not None:
+                        event.project_id = owner.project_id
                 bind_usage_ownership(unit, event)
                 unit.add(event)
 

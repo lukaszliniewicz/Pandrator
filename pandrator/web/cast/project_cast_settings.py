@@ -2,32 +2,41 @@
 
 from __future__ import annotations
 
+import json
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from pandrator.logic.speech_performance import resolve_capabilities
 from pandrator.logic.tts_service_identity import normalize_service_id
 from pandrator.runtime import DataPaths
 
-from ..access.contracts import ProjectAction
+from ..access.contracts import AccessDenied, ProjectAction, WorkspaceNotFound
 from ..access.current_session_policy import require_current_session_access
 from ..access.session_policy import SessionNotFound
 from ..access.voice_policy import require_current_voice_library_read
 from ..accounts.auth import Principal
 from ..db.database import Database
-from ..db.models import ApiIdempotency, KnowledgeLedger
+from ..db.models import (
+    ApiIdempotency,
+    Artifact,
+    ArtifactEdge,
+    KnowledgeLedger,
+    ProjectSpeechReference,
+)
 from ..http.idempotency import IdempotencyService
 from ..projects.identity import session_project
 from ..settings.guest_choices import require_guest_cast
+from ..settings.project_choices import acts_for_guest
 from ..settings.settings_policy import RevisionConflict
 from ..settings.workspace_settings import WorkspaceSettingsService
 from .generation_control_schemas import CastSettings, VoiceBinding
 from .generation_controls import (
     GENERATION_CONTROLS_KIND,
+    get_generation_controls,
     iter_cast_voice_bindings,
     prepare_generation_controls_update,
     save_generation_controls,
@@ -35,6 +44,7 @@ from .generation_controls import (
 from .project_speech_reference_capture import (
     ProjectSpeechReferenceCapture,
     capture_project_speech_reference,
+    capture_speech_selection,
     prepare_project_speech_reference,
     publish_project_speech_reference,
 )
@@ -51,6 +61,7 @@ from .speech_input_contracts import (
     PROJECT_SPEECH_SELECTOR_KEY,
     PreparedSpeechInput,
     SpeechInputCapture,
+    SpeechInputOwner,
     canonical_json,
 )
 from .speech_inputs import cleanup_unpublished_speech_input, speech_input_adapter
@@ -96,6 +107,83 @@ def _selected_settings(tts: dict[str, Any], binding: VoiceBinding) -> dict[str, 
     return selected
 
 
+def cast_slots_with_newer_recordings(
+    session: Session,
+    paths: DataPaths,
+    workspace_settings: WorkspaceSettingsService,
+    session_id: str,
+) -> list[str]:
+    """Saved cast voices that the library has another recording of than the project keeps.
+
+    Empty for those who may not read the library. No recording is read here.
+    """
+    root = session_project(session, session_id)
+    if acts_for_guest():
+        return []
+    try:
+        require_current_voice_library_read(session, root.workspace_id)
+    except (AccessDenied, WorkspaceNotFound):
+        return []
+    audio = aliased(Artifact)
+    kept = {
+        slot: (selector_hash, model, content_hash)
+        for slot, selector_hash, model, content_hash in session.execute(
+            select(
+                ProjectSpeechReference.slot_key,
+                ProjectSpeechReference.selector_hash,
+                ProjectSpeechReference.binding_json["model"].as_string(),
+                audio.content_hash,
+            )
+            .join(
+                ArtifactEdge,
+                ArtifactEdge.child_artifact_id == ProjectSpeechReference.input_artifact_id,
+            )
+            .join(audio, audio.id == ArtifactEdge.parent_artifact_id)
+            .where(
+                ProjectSpeechReference.session_id == session_id,
+                ProjectSpeechReference.slot_key.like("cast:%"),
+                ArtifactEdge.relation == "speech_reference",
+                audio.content_hash.is_not(None),
+            )
+        )
+    }
+    if not kept:
+        return []
+    cast = CastSettings.model_validate(get_generation_controls(session, session_id)["cast"])
+    resolved, _digest = workspace_settings.resolve_in_session(session, session_id, ["tts"])
+    owner = SpeechInputOwner(root.workspace_id, root.id, session_id)
+    present: dict[str, str | None] = {}
+
+    def present_recording(selector: dict[str, Any], settings: dict[str, Any]) -> str | None:
+        try:
+            core, _binding = capture_speech_selection(session, paths, owner, selector, settings)
+        except (KeyError, ValueError):
+            # Gone from the library, or without a readable sample: nothing to take up.
+            return None
+        if core.source_state_json is None:
+            return None
+        return json.loads(core.source_state_json)["artifact"]["content_hash"]
+
+    newer = []
+    for slot, binding in iter_cast_voice_bindings(cast):
+        if slot not in kept:
+            continue
+        selector_hash, model, content_hash = kept[slot]
+        selector = binding.model_dump(mode="json")
+        settings = _selected_settings(resolved["tts"], binding)
+        if (
+            settings is None
+            or settings["model"] != model
+            or speech_reference_selector_hash(selector) != selector_hash
+        ):
+            continue
+        if selector_hash not in present:
+            present[selector_hash] = present_recording(selector, settings)
+        if present[selector_hash] not in (None, content_hash):
+            newer.append(slot)
+    return newer
+
+
 def write_project_cast_settings(
     database: Database,
     paths: DataPaths,
@@ -106,11 +194,16 @@ def write_project_cast_settings(
     characters: list[dict[str, Any]] | None = None,
     cast: dict[str, Any] | None = None,
     unlock_ids: list[str] | None = None,
+    refresh_voices: list[str] | None = None,
     idempotency: IdempotencyService,
     principal: Principal,
     idempotency_key: str,
 ) -> ProjectCastSettingsWrite:
-    """Stage unique inputs outside the short controls/reference/receipt writer."""
+    """Stage unique inputs outside the short controls/reference/receipt writer.
+
+    ``refresh_voices`` names cast slots whose voice is taken from the library
+    again, in place of the recording the project keeps.
+    """
     key = idempotency.validate_key(idempotency_key)
     operation = "updateGenerationControls"
     payload = {"session_id": session_id, "expected_revision": expected_revision}
@@ -121,6 +214,7 @@ def write_project_cast_settings(
                 "characters": characters,
                 "cast": cast,
                 "unlock_ids": unlock_ids,
+                "refresh_voices": refresh_voices or None,
             }.items()
             if value is not None
         }
@@ -267,7 +361,7 @@ def write_project_cast_settings(
                         expected_revision=old.revision,
                         authorization_guard=guard,
                     )
-            elif cast is None:
+            elif cast is None and slot not in captures:
                 proofs[slot] = old
         value = save_generation_controls(
             session,
@@ -294,6 +388,10 @@ def write_project_cast_settings(
             previous = replay(session)
             if previous is not None:
                 return previous
+            refreshed = set(refresh_voices or ())
+            if refreshed:
+                # Without the library there is nothing to take, whatever else is saved.
+                source_guard(session)
             if cast is not None:
                 require_guest_cast(database, session, session_id, cast)
             candidate = prepare_generation_controls_update(
@@ -310,9 +408,13 @@ def write_project_cast_settings(
             bindings = dict(
                 iter_cast_voice_bindings(CastSettings.model_validate(candidate["cast"]))
             )
-            if cast is not None:
+            if not refreshed <= bindings.keys():
+                raise ValueError("A voice to take from the library again is not in the cast.")
+            if cast is not None or refreshed:
                 proofs: set[tuple[Any, ...]] = set()
                 for slot, binding in bindings.items():
+                    if cast is None and slot not in refreshed:
+                        continue
                     selected = _selected_settings(resolved["tts"], binding)
                     if selected is not None:
                         captures[slot] = capture_project_speech_reference(
@@ -324,8 +426,11 @@ def write_project_cast_settings(
                             settings=selected,
                             authorization_guard=guard,
                             source_authorization_guard=source_guard,
+                            refresh=slot in refreshed,
                             _proofs=proofs,
                         )
+            if not refreshed <= captures.keys():
+                raise ValueError("The project's speech model keeps no recording of this voice.")
             if not any(
                 c.core_capture is not None and c.core_capture.requires_files
                 for c in captures.values()

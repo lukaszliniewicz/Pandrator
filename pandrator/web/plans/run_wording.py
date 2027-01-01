@@ -311,6 +311,9 @@ def _saved_and_pronounced(
                 break
             if position % _WALK_REPORT_EVERY == 0:
                 progress(position / total, reading_saved_words_message(position, total))
+                # Telling may be what brings the request to stop.
+                if cancel_event.is_set():
+                    break
             segment = passages.block(session, position)
             entries: list[dict[str, Any]] = []
             if apply_reviewed:

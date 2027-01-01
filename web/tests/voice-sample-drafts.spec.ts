@@ -289,7 +289,7 @@ for (const width of [1280, 390]) {
     test('a transcription batch stops after switching voices', async ({
       page
     }) => {
-      const f = await fixture(page, false);
+      const f = await fixture(page, { reviewed: false, transcribed: false });
       const pending = gate();
       const started = gate();
       const submitted: string[] = [];
@@ -336,6 +336,152 @@ for (const width of [1280, 390]) {
       ).toHaveCount(0);
     });
 
+    test('transcribing what is missing leaves written text alone and names each sample that failed', async ({
+      page
+    }) => {
+      const f = await fixture(page, { reviewed: false, transcribed: false });
+      const more = ['third', 'fourth', 'fifth'].map((id) => ({
+        ...f.samples[0],
+        id,
+        artifact_id: `${id}-audio`
+      }));
+      f.setSamples([
+        { ...f.samples[0], transcript: 'Imported, not reviewed yet' },
+        f.samples[1],
+        ...more
+      ]);
+      await selectVoice(page, f.a.name);
+      await expect(f.rows).toHaveCount(5);
+      await f.second.fill('Typed and not saved');
+      const submitted: string[] = [];
+      await page.route(
+        '**/api/v1/voices/*/samples/*/transcribe{,?*}',
+        (route) => {
+          const id = new URL(route.request().url()).pathname.split('/').at(-2)!;
+          submitted.push(id);
+          return route.fulfill({
+            status: 202,
+            json: { id: `job-${id}`, status: 'queued' }
+          });
+        }
+      );
+      await page.route('**/api/v1/jobs/job-*', (route) => {
+        const id = new URL(route.request().url()).pathname.split('-').pop();
+        return route.fulfill({
+          json:
+            id === 'fourth'
+              ? {
+                  id: `job-${id}`,
+                  status: 'succeeded',
+                  result_json: { transcript: 'Recognized' }
+                }
+              : {
+                  id: `job-${id}`,
+                  status: 'failed',
+                  error_message: `No words in the ${id}.`
+                }
+        });
+      });
+      await page
+        .getByRole('button', { name: 'Transcribe missing', exact: true })
+        .click();
+      await expect(page.getByRole('alert')).toHaveText(
+        'Sample 3: No words in the third. Sample 5: No words in the fifth.'
+      );
+      expect(submitted).toEqual(['third', 'fourth', 'fifth']);
+      await expect(f.second).toHaveValue('Typed and not saved');
+      await f.rows.nth(0).locator('summary').click();
+      await expect(f.rows.nth(0).locator('textarea')).toHaveValue(
+        'Imported, not reviewed yet'
+      );
+      await expect(f.rows.nth(3).locator('textarea')).toHaveValue('Recognized');
+    });
+
+    test('a transcription may take longer than two minutes and can be canceled', async ({
+      page
+    }) => {
+      const f = await fixture(page, { reviewed: false, transcribed: false });
+      await page.route(
+        '**/api/v1/voices/*/samples/*/transcribe{,?*}',
+        (route) => {
+          const id = new URL(route.request().url()).pathname.split('/').at(-2)!;
+          return route.fulfill({
+            status: 202,
+            json: { id: `job-${id}`, status: 'queued' }
+          });
+        }
+      );
+      let asked = 0;
+      let canceled = false;
+      await page.route('**/api/v1/jobs/job-first', (route) =>
+        route.fulfill({
+          json:
+            ++asked > 250
+              ? {
+                  id: 'job-first',
+                  status: 'succeeded',
+                  result_json: { transcript: 'After the download' }
+                }
+              : { id: 'job-first', status: 'running' }
+        })
+      );
+      await page.route('**/api/v1/jobs/job-second', (route) =>
+        route.fulfill({
+          json: {
+            id: 'job-second',
+            status: canceled ? 'canceled' : 'running'
+          }
+        })
+      );
+      await page.route('**/api/v1/jobs/job-second/cancel', (route) => {
+        canceled = true;
+        return route.fulfill({
+          json: { id: 'job-second', status: 'cancel_requested' }
+        });
+      });
+      await page.clock.install();
+      await f.rows
+        .nth(0)
+        .getByRole('button', { name: 'Transcribe', exact: true })
+        .click();
+      await expect
+        .poll(
+          async () => {
+            await page.clock.runFor(1_000);
+            return asked;
+          },
+          { timeout: 60_000, intervals: [10] }
+        )
+        .toBeGreaterThan(250);
+      await f.rows.nth(0).locator('summary').click();
+      await expect(f.rows.nth(0).locator('textarea')).toHaveValue(
+        'After the download'
+      );
+      await expect(page.getByRole('alert')).toHaveCount(0);
+
+      await f.rows
+        .nth(1)
+        .getByRole('button', { name: 'Transcribe', exact: true })
+        .click();
+      await f.rows
+        .nth(1)
+        .getByRole('button', { name: 'Cancel transcribing sample 2' })
+        .click();
+      await expect
+        .poll(async () => {
+          await page.clock.runFor(1_000);
+          return page
+            .getByRole('status')
+            .filter({ hasText: 'Transcription canceled.' })
+            .count();
+        })
+        .toBe(1);
+      await expect(
+        f.rows.nth(1).getByRole('button', { name: 'Transcribe', exact: true })
+      ).toBeEnabled();
+      expect(canceled).toBe(true);
+    });
+
     test('a late sample response cannot replace the newly selected voice', async ({
       page
     }) => {
@@ -373,3 +519,72 @@ for (const width of [1280, 390]) {
     });
   });
 }
+
+for (const cancelFails of [true, false])
+  test(
+    cancelFails
+      ? 'a transcription that could not be stopped early is still followed'
+      : 'a draft cleared during a transcription stays cleared',
+    async ({ page }) => {
+      const f = await fixture(page, { reviewed: false, transcribed: false });
+      const started = gate();
+      const finished = gate();
+      await page.route(
+        '**/api/v1/voices/*/samples/first/transcribe{,?*}',
+        async (route) => {
+          await started.ready;
+          await route.fulfill({
+            status: 202,
+            json: { id: 'job-first', status: 'queued' }
+          });
+        }
+      );
+      await page.route('**/api/v1/jobs/job-first/cancel', (route) =>
+        route.fulfill({
+          status: 500,
+          json: { error: { code: 'x', message: 'Not now.' } }
+        })
+      );
+      await page.route('**/api/v1/jobs/job-first', async (route) => {
+        await finished.ready;
+        f.samples[0] = { ...f.samples[0], transcript: 'Recognised words' };
+        await route.fulfill({
+          json: {
+            id: 'job-first',
+            status: 'succeeded',
+            result_json: { transcript: 'Recognised words' }
+          }
+        });
+      });
+      await f.rows.nth(0).locator('summary').click();
+      const text = f.rows.nth(0).locator('textarea');
+      await text.fill('My own words');
+      await f.rows
+        .nth(0)
+        .getByRole('button', { name: 'Transcribe', exact: true })
+        .click();
+      if (cancelFails) {
+        await f.rows
+          .nth(0)
+          .getByRole('button', { name: 'Cancel transcribing sample 1' })
+          .click();
+        started.release();
+        await expect(page.getByRole('alert')).toContainText('Not now.');
+        await expect(
+          f.rows
+            .nth(0)
+            .getByRole('button', { name: 'Cancel transcribing sample 1' })
+        ).toBeEnabled();
+        finished.release();
+        await expect(text).toHaveValue('Recognised words');
+      } else {
+        started.release();
+        await text.fill('');
+        finished.release();
+        await expect(
+          page.getByText(/transcript edits were kept/)
+        ).toBeVisible();
+        await expect(text).toHaveValue('');
+      }
+    }
+  );

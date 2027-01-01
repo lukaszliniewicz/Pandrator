@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from ..access.artifact_policy import visible_artifact_ids_statement
 from ..access.contracts import AccessContext, AccessDenied, ProjectAction
 from ..access.project_policy import require_project_access, require_project_creation
+from ..artifacts.source_resolution import KEPT_RECORDING
 from ..cast import plan_blocks
 from ..cast.generation_control_schemas import CastSettings, VoiceBinding
 from ..cast.generation_controls import iter_cast_voice_bindings
@@ -1868,6 +1869,9 @@ def capture_current_project(
                             },
                         }
                     )
+            elif row["section"] == KEPT_RECORDING:
+                # It names an attachment of this project; the copy counts as chosen.
+                continue
             elif row["section"] not in SETTING_SECTIONS and row["value_json"]:
                 blockers.add(("unsupported_state", "custom_settings"))
         rows["session_settings"] = settings_rows

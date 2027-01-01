@@ -235,6 +235,30 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
         self.assertEqual(previous, self._state(ids[0]))
         self.assertEqual([], self._usage())
 
+    def test_a_cancel_brought_by_a_report_stops_the_walk_at_once(self):
+        ids = self._segments()
+        event = threading.Event()
+        details: list[str] = []
+
+        def progress(_value, detail=None):
+            details.append(detail)
+            event.set()
+
+        with mock.patch(
+            "pandrator.web.cast.plan_blocks.block_in_revision", return_value=None
+        ) as read:
+            optimize_in_run(
+                self.handlers,
+                self.session.id,
+                ids,
+                ["One."] * len(ids),
+                {"llm_tts_optimization": False},
+                event,
+                progress,
+            )
+        self.assertEqual(1, len(details))
+        read.assert_not_called()
+
     def test_speech_facades_recapture_ports_and_forward_identity(self):
         from pandrator.web.plans.run_wording import optimize_generation_texts
         from pandrator.web.plans.workflow_speech_optimization import optimize_tts

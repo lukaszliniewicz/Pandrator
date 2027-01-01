@@ -85,6 +85,11 @@ recordings, shared segments, and the project's current speech service and model.
 Unchanged and missing recordings are excluded unless explicitly requested.
 Explicit block or phrase voice overrides continue to take precedence.
 
+A project keeps its own copy of the recording a cast voice was made from. When
+you have recorded that voice again in the library, its speaker shows **Use the
+new recording of this voice**. It says how many recorded passages that changes,
+and marks only those of this speaker as changed.
+
 A shared segment is generated as a whole, preserving the recorded assignments
 of unselected speakers. If an earlier reference cannot be preserved, the preview
 asks you to include that speaker or restore its reference. Existing audio remains

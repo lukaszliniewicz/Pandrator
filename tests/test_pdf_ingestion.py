@@ -1805,6 +1805,44 @@ class PDFIngestionTests(unittest.TestCase):
             all(block.role_score("deterministic_chapter") < 0.85 for block in outline_entries)
         )
 
+    def test_large_contents_entries_do_not_make_the_heading_a_running_head(self):
+        document = SourceDocument(
+            source_type="pdf_structured",
+            source_path="book.pdf",
+            filename="book.pdf",
+        )
+        prose = "The wind turned in the night, and nobody in the harbour went out to sea."
+        lines = [
+            (1, "Contents", 90, 18),
+            (1, "Chapter 1", 150, 16),
+            (1, "Chapter 2", 190, 16),
+            (2, "Chapter 1", 40, 11),
+            *[(2, prose, 140 + row * 40, 11) for row in range(8)],
+        ]
+        for index, (page, text, y, size) in enumerate(lines, start=1):
+            document.blocks.append(
+                SourceBlock(
+                    block_id=f"line:{index}",
+                    text=text,
+                    line_start=index,
+                    line_end=index,
+                    source_index=index,
+                    page=page,
+                    tag="p",
+                    attributes={
+                        "bbox": [72, y, 430, y + 20],
+                        "page_size": [500, 700],
+                        "font_size": size,
+                        "source_lines": 1,
+                        "role_evidence": {},
+                    },
+                )
+            )
+
+        _annotate_structural_roles(document)
+
+        self.assertLess(document.blocks[3].role_score("repeated_marginal"), 0.95)
+
     def test_pdf_toc_boilerplate_and_roman_footnotes_are_safe_to_remove(self):
         with tempfile.TemporaryDirectory() as directory:
             path = os.path.join(directory, "front-matter.pdf")
@@ -2699,6 +2737,22 @@ class SourceWithoutTextTests(unittest.TestCase):
             self._clean(source)
         with self._with_ocr():
             self.assertIn("OCR narration begins here.", self._clean(source)[0])
+
+    def test_running_heads_and_page_numbers_are_listed_apart(self):
+        path = self.paths.uploads / "heads.pdf"
+        document = fitz.open()
+        for number in range(1, 9):
+            page = document.new_page(width=420, height=595)
+            page.insert_text((150, 30), "THE LAST BOAT", fontsize=8)
+            for row in range(8):
+                page.insert_text(
+                    (50, 90 + row * 15), f"On day {number}{row} the boat was late.", fontsize=11
+                )
+            page.insert_text((205, 575), str(number), fontsize=9)
+        document.save(path)
+        document.close()
+        _text, report = self._clean(self._register(path))
+        self.assertEqual(report["left_out_counts"], {"running_head": 8, "page_number": 8})
 
     def test_a_switched_off_recognition_is_named(self):
         with self.assertRaisesRegex(ValueError, "switched off"):

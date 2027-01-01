@@ -429,6 +429,26 @@
     previewSerial++;
   });
 
+  /** Whether the open block has text that only this page holds. */
+  export function hasBlockDraft(): boolean {
+    return editorDirty;
+  }
+  // The speech was prepared again: its drafts are read, and the block that
+  // was open belongs to the old one.
+  let readFor = untrack(() => revisionId);
+  $effect(() => {
+    if (revisionId === readFor) return;
+    readFor = revisionId;
+    untrack(() => {
+      selected = null;
+      selectUnit('');
+      message = '';
+      navigation = null;
+      listWaits = false;
+      if (opened) void load(undefined, 0, false);
+    });
+  });
+
   function selectUnit(id: string) {
     unitId = id;
     const unit = selected?.items?.find((item) => item.id === id);
@@ -572,6 +592,7 @@
           return true;
         }
         const oldVersion = selected?.version;
+        const wasStale = selected?.stale;
         listWaits = false;
         selected = result;
         offset = newOffset;
@@ -581,6 +602,12 @@
           result.items?.some((unit) => unit.id === oldUnit)
         ) {
           // Keep the revision the draft was based on; save must surface a conflict after concurrent changes.
+          // The same goes for a plan that has become stale: the draft stays
+          // editable to be copied, and saving it is refused by the server.
+          if (result.stale && !wasStale) {
+            selected = { ...selected!, stale: false };
+            listWaits = true;
+          }
           if (oldVersion !== result.version) {
             selected = { ...result, version: oldVersion ?? result.version };
             message =
@@ -1606,7 +1633,7 @@
                   >{field[0].toUpperCase() +
                     field.slice(1)}{#if field === 'emotion'}<input
                       class="input mt-1 w-full"
-                      maxlength="120"
+                      maxlength="80"
                       value={controls[field] ?? ''}
                       oninput={(event) =>
                         setControl(field, event.currentTarget.value)}

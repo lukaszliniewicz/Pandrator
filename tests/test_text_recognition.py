@@ -70,6 +70,7 @@ def test_one_program_reads_all_pages_in_their_order(workspace, scan):
     # A line lies where it lies on the page: 72 points are 200 pixels here.
     block = document.blocks[0]
     assert block.attributes["source_method"] == "ocr"
+    assert block.attributes["bbox"] == pytest.approx([36, 72, 360, 86.4], abs=1)
 
 
 def test_a_page_that_fails_is_named_and_the_others_are_read(workspace, scan):
@@ -131,6 +132,37 @@ def test_a_program_that_says_nothing_is_stopped(workspace, scan, monkeypatch):
     with pytest.raises(ocr_worker.RecognitionFailed, match="gave no answer"):
         reader.read(**request)
     assert reader._process is None
+
+
+def test_a_program_that_takes_no_picture_can_be_cancelled(workspace):
+    slot = install_recognition(workspace)
+    (slot / "worker.py").write_text(
+        "import time\nprint('{}', flush=True)\ntime.sleep(600)\n", encoding="utf-8"
+    )
+    stop = threading.Event()
+    reader = ocr_worker.TextRecognitionWorker(slot, stop)
+    reader._start()
+    process = reader._process
+    failures: list[BaseException] = []
+
+    def read():
+        try:
+            reader.read(page=1, width=2000, height=2000, picture=bytes(12_000_000), language="auto")
+        except BaseException as error:  # noqa: BLE001 - looked at below
+            failures.append(error)
+
+    reading = threading.Thread(target=read, daemon=True)
+    reading.start()
+    stop.set()
+    reading.join(timeout=20)
+    stuck = reading.is_alive()
+    if stuck:
+        process.kill()
+        reading.join(timeout=20)
+
+    assert not stuck, "the picture was still being written after Stop"
+    assert [type(error) for error in failures] == [InterruptedError]
+    assert process.poll() is not None
 
 
 @pytest.mark.parametrize(

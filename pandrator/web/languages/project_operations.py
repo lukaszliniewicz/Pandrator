@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import hmac
+import logging
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
+from threading import Event, Thread
 
 from sqlalchemy import select
 
@@ -73,6 +77,8 @@ _DISPATCH_RUNS_NOT_RESUMED = tuple(sorted(TERMINAL_DISPATCH_RUN_STATUSES - {"fai
 # An execute goes through its languages one after the other and notes each one.
 # After this long without a note nobody is working on the rest any more.
 _SUBMISSION_SILENCE = timedelta(minutes=10)
+_HEARTBEAT_SECONDS = 60.0
+logger = logging.getLogger(__name__)
 _NOT_SUBMITTED = "Pandrator did not get to this language. Try it again with a new preview."
 
 
@@ -1459,6 +1465,52 @@ class TranslationProjectOperationService:
             if not operation.cancel_requested:
                 operation.status = "running"
                 operation.updated_at = m.utcnow()
+        with self._at_work(operation_id):
+            self._start_children(
+                operation_id,
+                children,
+                captures,
+                principal,
+                target_identity,
+                accepted_confirmations,
+            )
+        return self.get(operation_id, principal=principal, target_identity=target_identity)
+
+    @contextmanager
+    def _at_work(self, operation_id: str) -> Iterator[None]:
+        """Say that a start is still at work, however long a language takes to prepare.
+
+        Others give it up for lost only after a silence, so only when it has stopped.
+        """
+        done = Event()
+
+        def beat() -> None:
+            while not done.wait(_HEARTBEAT_SECONDS):
+                try:
+                    with self.database.immediate_session() as db:
+                        operation = db.get(m.TranslationProjectOperation, operation_id)
+                        if operation is not None:
+                            operation.updated_at = m.utcnow()
+                except Exception:  # noqa: BLE001 - the next beat tries again
+                    logger.debug("A start could not be marked as at work.", exc_info=True)
+
+        thread = Thread(target=beat, name="project-operation-at-work", daemon=True)
+        thread.start()
+        try:
+            yield
+        finally:
+            done.set()
+            thread.join()
+
+    def _start_children(
+        self,
+        operation_id,
+        children,
+        captures,
+        principal,
+        target_identity,
+        accepted_confirmations,
+    ) -> None:
         outcome: dict
         for child in children:
             if child["state"] not in {"existing", "pending"}:
@@ -1497,7 +1549,6 @@ class TranslationProjectOperationService:
                         **({"details": error.details} if error.details else {}),
                     }
             self._link_child(operation_id, child["branch_id"], outcome, principal, target_identity)
-        return self.get(operation_id, principal=principal, target_identity=target_identity)
 
     @staticmethod
     def _submission_ended(operation) -> bool:

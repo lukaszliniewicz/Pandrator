@@ -239,6 +239,49 @@ def test_registered_member_worker_normalization_and_transcription_publish_scoped
     assert f.voice["id"] in str(f.attempts[0]) and f.attempts[0].parent.name == "transcriptions"
 
 
+def test_a_transcript_waits_with_its_sample_for_a_review(sample_case):
+    f = sample_case
+
+    def sample():
+        rows = body(
+            f.users.alice.get(
+                f"/api/v1/voices/{f.voice['id']}/samples",
+                query_string={"workspace_id": f.users.workspace_id},
+            )
+        )["items"]
+        return next(row for row in rows if row["id"] == f.sid)
+
+    before = sample()
+    assert before["transcript"] is None
+    queued = enqueue(f, "voice.transcribe")
+    run(f)
+    assert job(f, queued.id).status == "succeeded"
+    after = sample()
+    assert after["transcript"] == "Synthetic reference"
+    assert after["transcript_language"] == "en"
+    assert after["transcript_reviewed"] is False
+    # Nobody edited the voice: who has it open can go on with it.
+    assert after["voice_revision"] == before["voice_revision"]
+
+
+@pytest.mark.parametrize("reviewed", [False, True])
+def test_a_transcript_never_replaces_what_was_written_while_it_was_made(sample_case, reviewed):
+    f = sample_case
+
+    def write():
+        with f.case.database.immediate_session() as session:
+            row = session.get_one(m.VoiceSample, f.sid)
+            row.transcript, row.transcript_reviewed = "Written by hand", reviewed
+
+    f.hook["during"] = write
+    queued = enqueue(f, "voice.transcribe")
+    run(f)
+    assert job(f, queued.id).status == "succeeded"
+    with f.case.database.snapshot_session() as session:
+        row = session.get_one(m.VoiceSample, f.sid)
+        assert (row.transcript, row.transcript_reviewed) == ("Written by hand", reviewed)
+
+
 def test_policy_denies_wrong_header_payload_lease_and_resource_ceiling_before_private_payload(
     sample_case,
 ):

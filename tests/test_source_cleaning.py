@@ -35,6 +35,8 @@ from pandrator.logic.source_cleaning.epub_adapter import (
 from pandrator.logic.source_cleaning.pdf_text_adapter import (
     build_source_document_from_text,
 )
+from pandrator.logic.source_cleaning.selectors import blocks_matching_selector
+from pandrator.logic.source_cleaning.tools import repeated_line_groups
 
 
 class SourceCleaningTests(unittest.TestCase):
@@ -4151,6 +4153,46 @@ class SourceCleaningGuardTests(unittest.TestCase):
         operation = json.loads('{"op": "delete_range", "start_line": 1e999, "end_line": 2}')
         result = apply_cleaning_operations(document, [operation])
         self.assertIn("could not read operation", result.skipped_operations[0]["reason"])
+
+    def test_chapter_marks_by_selector_count_only_the_blocks_that_are_left(self):
+        texts = [f"Chapter {number}" for number in range(1, 31)] * 2
+        texts += ["The wind turned and nobody went out to sea."] * 40
+        document = SourceDocument(
+            source_type="pdf_structured",
+            source_path="book.pdf",
+            filename="book.pdf",
+            blocks=[
+                SourceBlock(f"b{index}", text, index, index, source_index=index)
+                for index, text in enumerate(texts, start=1)
+            ],
+        )
+
+        result = apply_cleaning_operations(
+            document,
+            [
+                {"op": "delete_blocks", "block_ids": [f"b{index}" for index in range(1, 31)]},
+                {"op": "mark_chapters_by_selector", "selector": {"text_regex": r"^Chapter \d+$"}},
+            ],
+        )
+
+        self.assertEqual(result.cleaned_text.count("[[Chapter]]"), 30)
+
+    def test_a_repeated_line_selector_takes_only_its_own_group(self):
+        texts = ["KIR", "KIR", "KIR", "K\u0130R", "The wind turned."]
+        document = SourceDocument(
+            source_type="pdf_structured",
+            source_path="book.pdf",
+            filename="book.pdf",
+            blocks=[
+                SourceBlock(f"b{index}", text, index, index, source_index=index)
+                for index, text in enumerate(texts, start=1)
+            ],
+        )
+        groups = repeated_line_groups(SourceCleaningTools(document).list_repeated_lines())
+
+        matched = blocks_matching_selector(document.blocks, groups["groups"][0]["selector"])
+
+        self.assertEqual([block.block_id for block in matched], ["b1", "b2", "b3"])
 
 
 class WrappedPlainTextIndexTests(unittest.TestCase):

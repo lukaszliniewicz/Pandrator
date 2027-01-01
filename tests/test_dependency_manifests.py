@@ -78,7 +78,7 @@ class DependencyManifestTests(unittest.TestCase):
         metadata = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]
 
         self.assertEqual(
-            ["pandrator-mcp[manager]>=0.9.18,<1"],
+            ["pandrator-mcp[manager]>=0.9.19,<1"],
             metadata["optional-dependencies"]["automation"],
         )
 

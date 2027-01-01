@@ -36,6 +36,8 @@
     updated_at: string;
   };
 
+  type Counts = Record<Pronunciation['status'] | 'global', number>;
+
   type FormState = {
     source_form: string;
     phonetic: string;
@@ -71,6 +73,10 @@
   });
   let canEdit = $state(true);
   let items = $state<Pronunciation[]>([]);
+  let counts = $state<Counts | null>(null);
+  let nextCursor = $state<string | null>(null);
+  let loadingMore = $state(false);
+  let asked = { query: '', status: '', scope: '', language: '' };
   let sessions = $state<SessionRecord[]>([]);
   let loading = $state(true);
   let saving = $state(false);
@@ -84,16 +90,6 @@
   let editing = $state<Pronunciation | null>(null);
   let form = $state<FormState>(blankForm());
 
-  const proposedCount = $derived(
-    items.filter((item) => item.status === 'proposed').length
-  );
-  const reviewedCount = $derived(
-    items.filter((item) => item.status === 'reviewed').length
-  );
-  const globalCount = $derived(
-    items.filter((item) => item.scope === 'global').length
-  );
-
   function rendered(phonetic: string) {
     return phonetic.replaceAll('-', '');
   }
@@ -104,24 +100,107 @@
     );
   }
 
+  const PAGE_SIZE = 100;
+  /** Only the newest reading of the list is taken. */
+  let request = 0;
+  /** Rows changed here, which an answer on its way does not know of. */
+  let changes = 0;
+
+  function listQuery(cursor?: string) {
+    const parameters = new URLSearchParams({ limit: String(PAGE_SIZE) });
+    if (cursor) parameters.set('cursor', cursor);
+    if (asked.query) parameters.set('q', asked.query);
+    if (asked.status) parameters.set('status', asked.status);
+    if (asked.scope) parameters.set('scope', asked.scope);
+    if (asked.language) parameters.set('language', asked.language);
+    if (workspaceId) parameters.set('workspace_id', workspaceId);
+    return parameters;
+  }
+
   async function load() {
+    const serial = ++request;
+    // What "Show more" asks for later belongs to this same list.
+    asked = {
+      query: query.trim(),
+      status,
+      scope,
+      language: language.trim()
+    };
     loading = true;
+    loadingMore = false;
     error = '';
     try {
-      const parameters = new URLSearchParams();
-      if (query.trim()) parameters.set('q', query.trim());
-      if (status) parameters.set('status', status);
-      if (scope) parameters.set('scope', scope);
-      if (language.trim()) parameters.set('language', language.trim());
-      if (workspaceId) parameters.set('workspace_id', workspaceId);
-      const result = await pronunciationApi.list<Pronunciation>(parameters);
+      const result = await pronunciationApi.list<Pronunciation>(listQuery());
+      if (serial !== request) return;
       items = result.items;
+      counts = result.counts;
+      nextCursor = result.next_cursor;
       canEdit = result.can_edit;
     } catch (caught) {
+      if (serial !== request) return;
       error = errorMessage(caught);
+      // The place kept belongs to the list that was asked for before.
+      nextCursor = null;
     } finally {
-      loading = false;
+      if (serial === request) loading = false;
     }
+  }
+
+  async function showMore() {
+    if (!nextCursor || loadingMore) return;
+    const serial = request;
+    const before = changes;
+    loadingMore = true;
+    error = '';
+    try {
+      const result = await pronunciationApi.list<Pronunciation>(
+        listQuery(nextCursor)
+      );
+      if (serial !== request) return;
+      // An entry approved after it was shown can come again.
+      const shown = new Set(items.map((item) => item.id));
+      items = [...items, ...result.items.filter((item) => !shown.has(item.id))];
+      if (before === changes) counts = result.counts;
+      nextCursor = result.next_cursor;
+    } catch (caught) {
+      if (serial === request) error = errorMessage(caught);
+    } finally {
+      if (serial === request) loadingMore = false;
+    }
+  }
+
+  function count(item: Pronunciation, by: number) {
+    changes += 1;
+    if (!counts) return;
+    counts[item.status] += by;
+    if (item.scope === 'global') counts.global += by;
+  }
+
+  /** Change the row from the answer, so that the list keeps its place. */
+  function replaceRow(updated: Pronunciation) {
+    const at = items.findIndex((item) => item.id === updated.id);
+    if (at < 0) return;
+    const before = items[at];
+    const session_name =
+      updated.session_name ??
+      (updated.session_id === before.session_id
+        ? before.session_name
+        : (sessions.find((item) => item.id === updated.session_id)?.name ??
+          null));
+    count(before, -1);
+    items[at] = { ...updated, session_name };
+    count(items[at], 1);
+  }
+
+  function mayLeave(before: Pronunciation, after: Pronunciation) {
+    const differs = (...keys: (keyof Pronunciation)[]) =>
+      keys.some((key) => before[key] !== after[key]);
+    return Boolean(
+      (asked.language && differs('language')) ||
+      (asked.scope && differs('scope')) ||
+      (asked.status && differs('status')) ||
+      (asked.query && differs('source_form', 'phonetic', 'notes'))
+    );
   }
 
   function createEntry() {
@@ -165,16 +244,21 @@
     };
     try {
       if (editing) {
-        await pronunciationApi.update<Pronunciation>(
-          editing.id,
-          editing.revision,
+        const before = editing;
+        const updated = await pronunciationApi.update<Pronunciation>(
+          before.id,
+          before.revision,
           payload
         );
+        if (form === submitted) editorOpen = false;
+        // The list is filtered by what was changed: the row may not belong.
+        if (mayLeave(before, updated)) await load();
+        else replaceRow(updated);
       } else {
         await pronunciationApi.create<Pronunciation>(payload);
+        if (form === submitted) editorOpen = false;
+        await load();
       }
-      if (form === submitted) editorOpen = false;
-      await load();
     } catch (caught) {
       if (form === submitted) saveError = errorMessage(caught);
     } finally {
@@ -185,11 +269,12 @@
   async function setStatus(item: Pronunciation, next: Pronunciation['status']) {
     error = '';
     try {
-      await pronunciationApi.update<Pronunciation>(item.id, item.revision, {
-        status: next,
-        workspace_id: workspaceId ?? null
-      });
-      await load();
+      replaceRow(
+        await pronunciationApi.update<Pronunciation>(item.id, item.revision, {
+          status: next,
+          workspace_id: workspaceId ?? null
+        })
+      );
     } catch (caught) {
       error = errorMessage(caught);
     }
@@ -200,18 +285,20 @@
     error = '';
     try {
       await pronunciationApi.remove(item.id, item.revision, workspaceId);
-      await load();
+      const at = items.findIndex((entry) => entry.id === item.id);
+      if (at >= 0) count(items.splice(at, 1)[0], -1);
     } catch (caught) {
       error = errorMessage(caught);
     }
   }
 
-  onMount(async () => {
-    const sessionResult = await sessionApi
+  onMount(() => {
+    // The list does not wait for the names of the projects.
+    void sessionApi
       .list(false, workspaceId)
-      .catch(() => ({ items: [] as SessionRecord[] }));
-    sessions = sessionResult.items;
-    await load();
+      .then((result) => (sessions = result.items))
+      .catch(() => {});
+    void load();
   });
 </script>
 
@@ -255,19 +342,18 @@
 
   <section class="mt-7 grid gap-3 sm:grid-cols-3">
     <div class="metric-card">
-      <span>Needs review</span><strong>{proposedCount}</strong><small
+      <span>Needs review</span><strong>{counts?.proposed ?? 0}</strong><small
         >Model suggestions remain inactive</small
       >
     </div>
     <div class="metric-card">
-      <span>Ready to reuse</span><strong>{reviewedCount}</strong><small
+      <span>Ready to reuse</span><strong>{counts?.reviewed ?? 0}</strong><small
         >Reviewed entries only</small
       >
     </div>
     <div class="metric-card">
-      <span>Available everywhere</span><strong>{globalCount}</strong><small
-        >Global scope</small
-      >
+      <span>Available everywhere</span><strong>{counts?.global ?? 0}</strong
+      ><small>Global scope</small>
     </div>
   </section>
 
@@ -319,7 +405,7 @@
       <div class="grid min-h-64 place-items-center">
         <span class="section-label">Loading pronunciations…</span>
       </div>
-    {:else if !items.length}
+    {:else if !items.length && !nextCursor}
       <div class="grid min-h-72 place-items-center px-6 text-center">
         <div>
           <Languages class="mx-auto text-[var(--accent)]" size={34} />
@@ -410,6 +496,15 @@
           </article>
         {/each}
       </div>
+      {#if nextCursor}<div
+          class="flex justify-center border-t border-[var(--line)] p-4"
+        >
+          <button
+            class="btn btn-secondary"
+            disabled={loadingMore}
+            onclick={() => void showMore()}>Show more</button
+          >
+        </div>{/if}
     {/if}
   </section>
 </div>

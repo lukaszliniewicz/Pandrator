@@ -1,4 +1,6 @@
+import base64
 import itertools
+import json
 import tempfile
 import threading
 import unittest
@@ -347,6 +349,30 @@ class PronunciationLibraryTests(unittest.TestCase):
             )
         self.assertEqual([entry["id"]], self._held("Tea is served.", "zh-tw"))
 
+    def test_another_change_leaves_the_stored_language_name_alone(self):
+        hant = self._entry("Tea", "cha-hant", "zh-hant")
+        old = self._entry("Tea", "cha", "zh")
+        with self.database.immediate_session() as session:
+            session.execute(
+                update(PronunciationEntry)
+                .where(PronunciationEntry.id == old["id"])
+                .values(language="zh-tw")
+            )
+        changed = self.library.update(old["id"], old["revision"], {"status": "disabled"})
+        self.assertEqual(("disabled", "zh-tw"), (changed["status"], changed["language"]))
+        again = self.library.update(
+            old["id"], changed["revision"], {"language": "zh-TW", "notes": "As before."}
+        )
+        self.assertEqual("zh-tw", again["language"])
+        self.assertEqual("zh-hant", hant["language"])
+        # Where the name of today is free, the entry takes it and is found by it.
+        self.library.delete(hant["id"], hant["revision"])
+        free = self.library.update(old["id"], again["revision"], {"notes": "Alone now."})
+        self.assertEqual("zh-hant", free["language"])
+        # An empty language is an answer too: the entry then holds for all of them.
+        every = self.library.update(old["id"], free["revision"], {"language": None})
+        self.assertEqual("und", every["language"])
+
     def test_the_dictionary_is_read_once_for_any_number_of_passages(self):
         for index in range(200):
             self._entry(_word(index), _sound(index), "en")
@@ -546,8 +572,19 @@ class PronunciationApiTests(unittest.TestCase):
         self.assertEqual(fifty, statements())
 
     def test_a_malformed_cursor_is_refused_with_a_validation_error(self):
-        response = self.client.get("/api/v1/pronunciations?cursor=not-a-cursor")
-        self.assertEqual(422, response.status_code)
+        early = base64.urlsafe_b64encode(
+            json.dumps(
+                {
+                    "state": 0,
+                    "updated_at": "0001-01-01T00:00:00+01:00",
+                    "source_form": "a",
+                    "id": "b",
+                }
+            ).encode()
+        ).decode()
+        for cursor in ("not-a-cursor", early):
+            response = self.client.get(f"/api/v1/pronunciations?cursor={cursor}")
+            self.assertEqual(422, response.status_code)
 
 
 if __name__ == "__main__":

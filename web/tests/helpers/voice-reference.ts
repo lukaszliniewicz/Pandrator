@@ -23,7 +23,10 @@ export async function selectVoice(page: Page, name: string) {
   await button.click();
 }
 
-export async function voiceReferenceFixture(page: Page, reviewed = true) {
+export async function voiceReferenceFixture(
+  page: Page,
+  { reviewed = true, transcribed = true } = {}
+) {
   await page.goto('/');
   await page.getByLabel('Owner password').fill('pandrator-e2e');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
@@ -47,14 +50,14 @@ export async function voiceReferenceFixture(page: Page, reviewed = true) {
     {
       id: 'first',
       artifact_id: 'first-audio',
-      transcript: 'First saved',
+      transcript: transcribed ? 'First saved' : '',
       transcript_reviewed: reviewed,
       available: true
     },
     {
       id: 'second',
       artifact_id: 'second-audio',
-      transcript: 'Second saved',
+      transcript: transcribed ? 'Second saved' : '',
       transcript_reviewed: reviewed,
       available: true
     }
@@ -97,9 +100,7 @@ export async function voiceReferenceFixture(page: Page, reviewed = true) {
     .click();
   await selectVoice(page, a.name);
   await expect(
-    page.locator(
-      'textarea[placeholder="Transcript will remain unsaved until you review it."]'
-    )
+    page.locator('textarea[placeholder="What is said in this sample."]')
   ).toHaveCount(2);
   const rows = page
     .locator('article')

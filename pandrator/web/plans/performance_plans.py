@@ -39,6 +39,7 @@ from ..cast.speech_annotation_records import (
 )
 from ..db import models as m
 from ..db.frozen_scope import OUTSIDE_FROZEN_SCOPE, outside_frozen_scope
+from ..jobs.job_lease_fence import require_job_lease
 from ..settings.settings_policy import RevisionConflict
 from . import performance_entries
 from .performance_annotations import BatchSummary, batch_counts, batch_summaries
@@ -2988,6 +2989,9 @@ def run_analysis(handlers, payload, progress, cancel_event) -> dict[str, Any]:
         str(payload["performance_plan_id"]),
     )
     with handlers.database.immediate_session() as session:
+        # A job taken over while this one waited gives back nothing: the
+        # batches and the plan belong to whoever runs it now.
+        require_job_lease(session)
         plan = get_plan(session, session_id, plan_id)
         requested_model = (
             plan.settings_json.get("effective_model_name")

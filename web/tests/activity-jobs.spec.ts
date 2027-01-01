@@ -125,3 +125,41 @@ test('an open log of a running job follows it', async ({ page }) => {
     timeout: 20_000
   });
 });
+
+test('a log that could not be read appears once a later reading has it', async ({
+  page
+}) => {
+  const app = await signIn(page);
+  const project = await app.project('Recovers');
+  let asked = 0;
+  await page.route('**/api/v1/jobs/*/logs?**', (route) => {
+    asked += 1;
+    if (asked === 1)
+      return route.fulfill({
+        status: 500,
+        json: { error: { code: 'x', message: 'The log could not be read.' } }
+      });
+    return route.fulfill({
+      json: {
+        truncated: false,
+        items: [
+          {
+            id: 1,
+            event_type: 'job.log',
+            payload_json: { message: 'Read at last' },
+            created_at: new Date().toISOString()
+          }
+        ]
+      }
+    });
+  });
+  await app.job(project, 30);
+  await page.goto(`/sessions/${project}/activity`);
+  await page.getByRole('button', { name: 'Logs', exact: true }).click();
+  await expect(page.getByText('The log could not be read.')).toBeVisible();
+  await expect(page.getByText('Read at last', { exact: true })).toBeVisible({
+    timeout: 15_000
+  });
+  await expect(page.getByText('The log could not be read.')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+});

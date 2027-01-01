@@ -174,7 +174,7 @@ def test_extraction_places_each_nested_note_at_its_own_reference(tmp_path):
 
 
 class _CountedBlocks(list):
-    """A list of blocks that counts each block an iteration reads."""
+    """A list of blocks that counts each block an iteration or an index reads."""
 
     def __init__(self, items, visits):
         super().__init__(items)
@@ -184,6 +184,11 @@ class _CountedBlocks(list):
         for block in super().__iter__():
             self.visits[0] += 1
             yield block
+
+    def __getitem__(self, index):
+        found = super().__getitem__(index)
+        self.visits[0] += len(found) if isinstance(index, slice) else 1
+        return found
 
 
 def _note_block_visits(count: int) -> tuple[int, list[str]]:

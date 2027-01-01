@@ -15,7 +15,7 @@ from collections.abc import Callable, Iterator, Mapping
 from collections.abc import Set as AbstractSet
 from contextlib import ExitStack, contextmanager
 from functools import wraps
-from threading import Event, RLock, Thread
+from threading import Event, Lock, RLock, Thread
 from typing import Any
 from urllib.parse import quote, urljoin, urlparse, urlsplit, urlunparse
 from xml.sax.saxutils import escape as escape_xml
@@ -2906,8 +2906,8 @@ def _request_openai_compatible_audio(
 # itself is never kept; the credentials object is, because a refresh needs it.
 # A key whose renewal is refused is dropped from here at once.
 _VERTEX_CREDENTIALS_LIMIT = 8
-_vertex_credentials: OrderedDict[tuple[str, tuple[str, ...]], Any] = OrderedDict()
-_vertex_credentials_lock = RLock()
+_vertex_credentials: OrderedDict[tuple[str, tuple[str, ...]], tuple[Any, Lock]] = OrderedDict()
+_vertex_credentials_lock = Lock()
 
 
 def _vertex_access_token(
@@ -2946,6 +2946,8 @@ def _vertex_access_token(
 
     scopes = ["https://www.googleapis.com/auth/cloud-platform"]
     cache_key: tuple[str, tuple[str, ...]] | None = None
+    # One account's renewal, which waits for Google, holds up no other account.
+    renewal = Lock()
     try:
         if credential_json:
             try:
@@ -2959,16 +2961,17 @@ def _vertex_access_token(
                 tuple(scopes),
             )
             with _vertex_credentials_lock:
-                credentials = _vertex_credentials.get(cache_key)
-                if credentials is None:
+                kept = _vertex_credentials.get(cache_key)
+                if kept is None:
                     credentials = service_account.Credentials.from_service_account_info(
                         credential_info,
                         scopes=scopes,
                     )
-                    _vertex_credentials[cache_key] = credentials
+                    _vertex_credentials[cache_key] = (credentials, renewal)
                     while len(_vertex_credentials) > _VERTEX_CREDENTIALS_LIMIT:
                         _vertex_credentials.popitem(last=False)
                 else:
+                    credentials, renewal = kept
                     _vertex_credentials.move_to_end(cache_key)
             project_id = str(credential_info.get("project_id") or "").strip()
         else:
@@ -2988,7 +2991,7 @@ def _vertex_access_token(
         if before_io is not None:
             before_io()
         if not credentials.valid or not credentials.token:
-            with _vertex_credentials_lock:
+            with renewal:
                 # Another passage may have renewed the token while this one waited.
                 if not credentials.valid or not credentials.token:
                     credentials.refresh(

@@ -596,7 +596,12 @@ export const pronunciationApi = {
     typedApiJson<
       '/api/v1/pronunciations',
       'get',
-      ItemPage<T> & { can_edit: boolean }
+      ItemPage<T> & {
+        can_edit: boolean;
+        total: number;
+        counts: Record<'proposed' | 'reviewed' | 'disabled' | 'global', number>;
+        next_cursor: string | null;
+      }
     >('/api/v1/pronunciations', 'get', { query }),
   create: <T>(body: ApiSchema<'PronunciationCreate'>) =>
     typedApiJson<'/api/v1/pronunciations', 'post', T>(

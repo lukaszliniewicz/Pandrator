@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { ApiError } from './api';
   import { errorMessage } from './errors';
   import SoundPreview from './SoundPreview.svelte';
   import SoundDownload from './SoundDownload.svelte';
@@ -12,12 +13,15 @@
   } from './sound-api';
   let {
     itemId,
+    focused = false,
     onclose,
     onchange,
     onvariant,
     workspaceId
   }: {
     itemId: string;
+    /** Opened by choosing it: below the list it would otherwise go unnoticed. */
+    focused?: boolean;
     onclose: () => void;
     onchange: () => void;
     onvariant?: (itemId: string) => void;
@@ -28,14 +32,33 @@
   let tags = $state('');
   let error = $state('');
   let busy = $state(false);
+  let heading: HTMLHeadingElement;
   let alive = true;
   let requestId = 0;
-  async function load(cursor?: string) {
+  const written = () =>
+    Boolean(
+      detail && (name !== detail.name || tags !== detail.tags.join(', '))
+    );
+  /**
+   * `changed`: here, just now. `saved`: the name and tags that were sent. Any
+   * others that were typed stay.
+   */
+  async function load(
+    cursor?: string,
+    { changed = false, saved }: { changed?: boolean; saved?: string[] } = {}
+  ) {
     const request = ++requestId;
     try {
       const result = await soundDetail(itemId, cursor, workspaceId);
       if (!alive || request !== requestId) return;
-      detail = result;
+      const keep =
+        written() && !(saved && name === saved[0] && tags === saved[1]);
+      // With the older revision, saving over somebody else's name is refused.
+      detail =
+        keep && detail && !changed
+          ? { ...detail, variants: result.variants }
+          : result;
+      if (keep) return;
       name = result.name;
       tags = result.tags.join(', ');
     } catch (caught) {
@@ -44,20 +67,28 @@
   }
   async function change(changes: Parameters<typeof updateSound>[1]) {
     if (!detail || busy) return;
+    const saved = changes.name === undefined ? undefined : [name, tags];
     busy = true;
     error = '';
     try {
       await updateSound(detail as SoundItem, changes, workspaceId);
-      await load();
+      await load(undefined, { changed: true, saved });
       if (alive) onchange();
     } catch (caught) {
-      if (alive) error = errorMessage(caught);
+      if (!alive) return;
+      error = errorMessage(caught);
+      if (caught instanceof ApiError && caught.status === 409) {
+        await load(undefined, { changed: true });
+        error =
+          'This clip was changed elsewhere in the meantime. What you typed is kept. Try again.';
+      }
     } finally {
       if (alive) busy = false;
     }
   }
   onMount(() => {
     alive = true;
+    if (focused) heading.focus();
     void load();
     return () => {
       alive = false;
@@ -68,7 +99,9 @@
 
 <section class="surface rounded-2xl p-5" aria-label="Sound or music details">
   <header class="mb-4 flex items-center justify-between gap-3">
-    <h2 class="text-lg font-semibold">{detail?.name ?? 'Loading clip…'}</h2>
+    <h2 class="text-lg font-semibold" tabindex="-1" bind:this={heading}>
+      {detail?.name ?? 'Loading clip…'}
+    </h2>
     <button
       class="btn btn-secondary"
       onclick={onclose}

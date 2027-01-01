@@ -260,11 +260,12 @@
     targetInitialized = true;
     const target = availableVoices.find((voice) => voice.id === targetVoiceId);
     const targetLanguage = String(target?.language ?? '').toLowerCase();
-    if (targetLanguage) {
-      language = targetLanguage.replaceAll('_', '-').split('-')[0];
-      sampleText = VOICE_DESIGN_SAMPLES[language] ?? '';
-    }
-    invalidatePreview();
+    const spoken = targetLanguage.replaceAll('_', '-').split('-')[0];
+    error = '';
+    // The auditions, which may have cost money, fit any voice of their language.
+    if (!spoken || spoken === language) return;
+    language = spoken;
+    chooseLanguage();
   }
 
   function chooseLanguage() {
@@ -675,6 +676,7 @@
                 voice_id: voiceId,
                 workspace_id: workspaceId
               })}
+            onfailed={() => (googleReceipt = null)}
             oncreated={(receipt) => (googleReceipt = receipt)}
             ondone={() => void finishGoogleDesign()}
           />

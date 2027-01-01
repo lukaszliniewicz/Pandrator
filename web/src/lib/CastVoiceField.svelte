@@ -28,6 +28,7 @@
     model = '',
     retained = false,
     disabled = false,
+    wholeText = false,
     onchange
   }: {
     label: string;
@@ -41,6 +42,8 @@
     model?: string;
     retained?: boolean;
     disabled?: boolean;
+    /** Typed text counts when the field is left. */
+    wholeText?: boolean;
     onchange: (value: VoiceBinding | null) => void;
   } = $props();
   const listId = $props.id();
@@ -196,6 +199,13 @@
     VoiceLibraryModal = (await import('./VoiceLibraryModal.svelte')).default;
     libraryOpen = true;
   }
+  /**
+   * Typed text counts at once, except where the first letter would assign it. An
+   * emptied field counts when it is left: it may be about to be filled again.
+   */
+  function typed(key: keyof VoiceBinding, text: string, done: boolean) {
+    if (done === (wholeText || !text.trim())) update(key, text);
+  }
   function update(key: keyof VoiceBinding, text: string) {
     const next = {
       ...value,
@@ -271,7 +281,10 @@
             list={listId}
             value={value?.voice ?? ''}
             placeholder="Use the inherited voice"
-            oninput={(event) => update('voice', event.currentTarget.value)}
+            oninput={(event) =>
+              typed('voice', event.currentTarget.value, false)}
+            onchange={(event) =>
+              typed('voice', event.currentTarget.value, true)}
           /></label
         >
         <datalist id={listId}
@@ -300,7 +313,9 @@
             {disabled}
             value={value?.voice_description ?? ''}
             oninput={(event) =>
-              update('voice_description', event.currentTarget.value)}
+              typed('voice_description', event.currentTarget.value, false)}
+            onchange={(event) =>
+              typed('voice_description', event.currentTarget.value, true)}
           ></textarea><span class="muted mt-1 block text-xs"
             >A description guides the model; it does not guarantee the same
             voice across different passages.</span

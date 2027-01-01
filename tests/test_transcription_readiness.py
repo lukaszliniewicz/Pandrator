@@ -911,6 +911,8 @@ def test_who_may_not_download_hears_what_the_run_does_instead(tmp_path, monkeypa
 
 def test_with_audio_cpp_the_file_it_needs_is_announced(tmp_path, monkeypatch):
     monkeypatch.setenv("CRISPASR_CACHE_DIR", str(tmp_path))
+    # The model path follows a workspace before the home folder.
+    monkeypatch.setenv("PANDRATOR_WORKSPACE", str(tmp_path / "workspace"))
     program = tmp_path / "audiocpp_cli"
     _write(program)
     monkeypatch.setattr(speaker_turns.audio_cpp_cli, "find_cli", lambda _asked: program)

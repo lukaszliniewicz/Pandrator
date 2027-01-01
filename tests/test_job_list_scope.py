@@ -313,7 +313,11 @@ def test_counts_cover_every_job_of_the_filters_not_only_the_page(queue_case):
     assert _page(client, kind="dubbing.export")["counts"] == {"running": 0, "queued": 0}
 
 
-@pytest.mark.parametrize("cursor", ["nonsense", "", "bm90IGEgZGF0ZXxhYmM="])
+# The last is a date of the year 1 that is before it in universal time.
+@pytest.mark.parametrize(
+    "cursor",
+    ["nonsense", "", "bm90IGEgZGF0ZXxhYmM=", "MDAwMS0wMS0wMVQwMDowMDowMCswMTowMHxhYmM="],
+)
 def test_list_refuses_a_cursor_it_did_not_give(queue_case, cursor):
     _, client = queue_case
     response = client.get("/api/v1/jobs", query_string={"cursor": cursor})

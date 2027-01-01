@@ -1086,6 +1086,11 @@ class RepairCancellation:
         self._answer = row is None or bool(row[0]) or bool(row[1])
         return self._answer
 
+    def is_set_at_boundary(self) -> bool:
+        """Asked before a speech request, which a remembered answer must not start."""
+
+        return self.is_set(fresh=True)
+
     def wait(self, timeout: float | None = None) -> bool:
         return self.is_set() or self.event.wait(timeout) or self.is_set()
 
@@ -1867,10 +1872,16 @@ def repair_early_blocks(
                     rejection_reasons[repair_reason or repair_status] += 1
         else:
             pass_completed = not stop.is_set(fresh=True) and not decision_invalidated
-        if service_silent and any(reason != "content_refused" for _, reason in unanswered):
+        judged = next(
+            (at for at, (_, reason) in enumerate(unanswered) if reason != "content_refused"),
+            None,
+        )
+        if service_silent and judged is not None:
             # The service did not judge these passages, so a later request
-            # takes them up again. A provider's refusal of the text stays.
-            _reopen_attempts(handler, [revision_id for revision_id, _ in unanswered])
+            # takes them up again. A provider's refusal of the text before them
+            # stays; one after them is reopened, since a pass resumes after the
+            # last settled block and would otherwise step over them.
+            _reopen_attempts(handler, [revision_id for revision_id, _ in unanswered[judged:]])
     if pass_completed and left is not None and len(left) == len(groups):
         # The whole voiceover as it now stands. A pass that stopped, or that
         # continued one, has not placed every block and says nothing.

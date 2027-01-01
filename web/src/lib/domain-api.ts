@@ -311,14 +311,18 @@ export const translationProjectApi = {
         body: JSON.stringify(body)
       }
     ),
-  operations: (projectId: string) =>
-    typedApiJson<
-      '/api/v1/translation-projects/{projectId}/operations',
-      'get',
-      ApiSchema<'ProjectOperationsResponse'>
-    >('/api/v1/translation-projects/{projectId}/operations', 'get', {
-      path: { projectId }
-    }),
+  operations: (projectId: string, limit?: number) =>
+    limit
+      ? apiJson<ApiSchema<'ProjectOperationsResponse'>>(
+          `/translation-projects/${encodeURIComponent(projectId)}/operations?limit=${limit}`
+        )
+      : typedApiJson<
+          '/api/v1/translation-projects/{projectId}/operations',
+          'get',
+          ApiSchema<'ProjectOperationsResponse'>
+        >('/api/v1/translation-projects/{projectId}/operations', 'get', {
+          path: { projectId }
+        }),
   operation: (id: string) =>
     apiJson<ProjectOperation>(
       `/translation-project-operations/${encodeURIComponent(id)}`

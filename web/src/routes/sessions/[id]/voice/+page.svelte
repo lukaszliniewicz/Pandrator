@@ -58,7 +58,6 @@
     <VoiceSetupCard
       {sessionId}
       workflowKind={context.session.workflow_kind}
-      initialCastOpen={true}
       onchanged={loadSettings}
     />
   {/if}

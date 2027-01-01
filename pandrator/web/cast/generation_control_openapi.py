@@ -22,6 +22,15 @@ def generation_control_paths() -> dict:
                     "schema": {"type": "boolean", "default": False},
                 }
             )
+            parameters.append(
+                {
+                    "name": "include_newer",
+                    "in": "query",
+                    "required": False,
+                    "description": "Name the cast slots (newer_recordings) whose voice has another recording in the library than the one kept with the project. Empty without access to the library.",
+                    "schema": {"type": "boolean", "default": False},
+                }
+            )
         if method == "put":
             parameters.append(
                 {

@@ -229,6 +229,9 @@ def _annotate_structural_roles(document: SourceDocument) -> None:
         >= 3
     }
 
+    front_limit = max(5, min(30, int(page_count * 0.2) + 1))
+    toc_ids = _find_toc_block_ids(blocks_by_page, front_limit)
+
     marginal_occurrences: dict[str, list[SourceBlock]] = defaultdict(list)
     structural_marginal_occurrences: dict[str, list[SourceBlock]] = defaultdict(list)
     large_heading_pages: dict[str, list[int]] = defaultdict(list)
@@ -247,7 +250,8 @@ def _annotate_structural_roles(document: SourceDocument) -> None:
             elif key:
                 exact_key = re.sub(r"[^\w]+", "", _normalize_space(block.text).casefold())
                 if exact_key and font_size > body_font * 1.10:
-                    if block.page not in chapter_outline_pages:
+                    # An entry of the contents is not the heading itself.
+                    if block.page not in chapter_outline_pages and block.block_id not in toc_ids:
                         large_heading_pages[exact_key].append(block.page or 0)
                 elif exact_key:
                     structural_marginal_occurrences[exact_key].append(block)
@@ -271,8 +275,6 @@ def _annotate_structural_roles(document: SourceDocument) -> None:
                 repeated_ids.add(block.block_id)
             previous_page = page
 
-    front_limit = max(5, min(30, int(page_count * 0.2) + 1))
-    toc_ids = _find_toc_block_ids(blocks_by_page, front_limit)
     boilerplate_ids = _find_front_boilerplate_ids(blocks_by_page, page_count)
     folio_ids = _folio_ids(document.blocks, body_font)
     running_header_ids = _running_header_ids(document.blocks, body_font, folio_ids)

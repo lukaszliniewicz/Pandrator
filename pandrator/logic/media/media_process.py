@@ -142,7 +142,6 @@ def run_media_process(
     normalized = [os.fspath(value) for value in command]
     creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
     with tempfile.TemporaryFile() as stdout_file, tempfile.TemporaryFile() as stderr_file:
-        progress_log = _ProgressLog(stdout_file) if progress_callback is not None else None
         try:
             process = subprocess.Popen(
                 normalized,
@@ -157,6 +156,7 @@ def run_media_process(
             raise MediaProcessError(
                 f"Could not start {Path(normalized[0]).name or normalized[0]}: {error}"
             ) from error
+        progress_log: _ProgressLog | None = None
 
         def deliver_progress(*, final: bool = False) -> None:
             if progress_callback is None or progress_log is None:
@@ -170,6 +170,8 @@ def run_media_process(
 
         deadline = time.monotonic() + timeout_seconds if timeout_seconds is not None else None
         try:
+            if progress_callback is not None:
+                progress_log = _ProgressLog(stdout_file)
             while process.poll() is None:
                 deliver_progress()
                 if deadline is not None and time.monotonic() >= deadline:
@@ -187,6 +189,9 @@ def run_media_process(
         except BaseException:
             _stop_process(process)
             raise
+        finally:
+            if progress_log is not None:
+                progress_log.output.close()
 
         stdout = ""
         if capture_stdout:

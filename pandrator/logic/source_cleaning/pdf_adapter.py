@@ -512,19 +512,25 @@ def propose_deterministic_operations(
     operations: list[dict[str, Any]] = []
     deletion_groups: list[tuple[str, list[str], float]] = []
     if remove_repeated_marginals:
-        repeated = [
+        page_numbers = [
+            block.block_id for block in document.blocks if block.role_score("page_number") >= 0.98
+        ]
+        # Apart from the numbers, since a reader looks for the two in different places.
+        running_heads = [
             block.block_id
             for block in document.blocks
-            if (
+            if block.role_score("page_number") < 0.98
+            and (
                 block.role_score("repeated_marginal") >= 0.95
                 or block.role_score("running_header") >= 0.98
-                or block.role_score("page_number") >= 0.98
             )
         ]
-        if repeated:
+        if running_heads:
             deletion_groups.append(
-                ("high-confidence repeated margins and page numbers", repeated, 0.98)
+                ("high-confidence running heads in the margin", running_heads, 0.98)
             )
+        if page_numbers:
+            deletion_groups.append(("high-confidence page numbers", page_numbers, 0.98))
         boilerplate = [
             block.block_id for block in document.blocks if block.role_score("boilerplate") >= 0.98
         ]

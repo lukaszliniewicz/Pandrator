@@ -661,6 +661,8 @@ def repair_regroup_blocks(
                 }:
                     repair_status, repair_reason = "stopped", "generation_stopped"
                 break
+            # The service answered, whatever is then found about the audio.
+            unanswered = 0
             with handler.database.session() as session:
                 merged_take = session.scalar(
                     select(AudioTake)
@@ -718,7 +720,6 @@ def repair_regroup_blocks(
                 _record_repair_outcome(session, staged_revision_id, "applied")
                 record_accepted_repair(session, staged_revision_id)
             repair_status, repair_reason = "applied", None
-            unanswered = 0
             current_ids = {
                 original: lineage[current][0]
                 for original, current in current_ids.items()

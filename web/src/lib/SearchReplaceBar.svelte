@@ -33,7 +33,9 @@
     searchScope = 'cue',
     onScopeChange,
     onclose,
-    autoFocus = false
+    autoFocus = false,
+    initialQuery = '',
+    initialOptions
   }: {
     texts: string[];
     onreplace: (updates: TextReplacement[]) => void | Promise<void>;
@@ -56,12 +58,15 @@
     onScopeChange?: (scope: 'cue' | 'tts') => void;
     onclose?: () => void;
     autoFocus?: boolean;
+    /** What the search held when it was last shown. */
+    initialQuery?: string;
+    initialOptions?: { matchCase: boolean; wholeWord: boolean };
   } = $props();
 
-  let query = $state('');
+  let query = $state(untrack(() => initialQuery));
   let replacement = $state('');
-  let matchCase = $state(false);
-  let wholeWord = $state(false);
+  let matchCase = $state(untrack(() => initialOptions?.matchCase ?? false));
+  let wholeWord = $state(untrack(() => initialOptions?.wholeWord ?? false));
   let activeIndex = $state(0);
   // Whether the active match has been shown: the first step goes to it.
   let shown = false;

@@ -71,7 +71,9 @@ test('generation workspace exposes the compact review controls', () => {
   expect(drawer).toContain('Regenerate selected ({selectedSegmentIds.length})');
   expect(drawer).toContain('Regenerate marked ({markedIds.length})');
   expect(drawer).toContain('Different settings / provider…');
-  expect(drawer).toContain('aria-labelledby="rvc-conversion-title"');
+  expect(source('RvcConversionDialog.svelte')).toContain(
+    'aria-labelledby="rvc-conversion-title"'
+  );
   expect(drawer).not.toContain('RVC speech-to-speech {showRvc');
   expect(segmentTable).toContain('Spoken override (TTS only)');
   expect(segmentTable).toContain(
@@ -82,7 +84,7 @@ test('generation workspace exposes the compact review controls', () => {
   expect(segmentTable).toContain(
     'Split segment ${item.ordinal + 1} at text cursor'
   );
-  expect(drawer).toContain('Undo the latest speech-block edit');
+  expect(drawer).toContain('Undo change of the plan');
   expect(drawer).toContain('generationApi.reviseSpeechBlocks');
   expect(boundaryMarker).toContain('Speech block boundary details');
   expect(boundaryMarker).toContain('sourceCues');

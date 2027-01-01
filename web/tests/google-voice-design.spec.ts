@@ -179,3 +179,71 @@ for (const provider of ['gemini', 'vertex_ai']) {
     }
   }
 }
+
+test('a Google request that failed before Google was asked can be made again', async ({
+  page
+}) => {
+  await page.route(/\/api\/v1\/services\/tts(\?.*)?$/, async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    for (const service of json.services)
+      if (service.id === 'gemini')
+        Object.assign(service, {
+          credential_configured: true,
+          available: true
+        });
+    await route.fulfill({ response, json });
+  });
+  const asked: { key: string; name: string }[] = [];
+  await page.route('**/api/v1/voices/design/google*', async (route) => {
+    const request = route.request();
+    const body = request.postDataJSON();
+    asked.push({ key: request.headers()['idempotency-key'], name: body.name });
+    await route.fulfill({
+      status: 202,
+      json: {
+        id: `google-job-${asked.length}`,
+        status: 'queued',
+        voice_id: `voice-${asked.length}`,
+        workspace_id:
+          new URL(request.url()).searchParams.get('workspace_id') ??
+          body.workspace_id
+      }
+    });
+  });
+  // The first one never reached Google; of the second nobody knows.
+  await page.route('**/api/v1/jobs/google-job-*', (route) => {
+    const first = route.request().url().includes('google-job-1');
+    return route.fulfill({
+      json: {
+        id: first ? 'google-job-1' : 'google-job-2',
+        status: 'failed',
+        error_message: first ? 'The key was refused.' : 'The line went dead.',
+        external_effect: { state: first ? 'prepared' : 'uncertain' }
+      }
+    });
+  });
+  await page.goto('/voices');
+  await page.getByLabel('Owner password').fill('pandrator-e2e');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await page.getByRole('button', { name: 'Design voice', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Design a reusable voice' });
+  await dialog.getByLabel('Voice design provider').selectOption('gemini');
+  const name = dialog.getByLabel('Voice name', { exact: true });
+  await name.fill('First try');
+  await dialog
+    .getByRole('textbox', { name: /^Voice description/ })
+    .fill('A calm reader.');
+  const create = dialog.getByRole('button', {
+    name: 'Create & save voice',
+    exact: true
+  });
+  await create.click();
+  await expect(dialog.getByText('The key was refused.')).toBeVisible();
+  await name.fill('Second try');
+  await create.click();
+  await expect(dialog.getByText('The line went dead.')).toBeVisible();
+  expect(asked.map((item) => item.name)).toEqual(['First try', 'Second try']);
+  expect(asked[0].key).not.toBe(asked[1].key);
+  await expect(name).toBeDisabled();
+});

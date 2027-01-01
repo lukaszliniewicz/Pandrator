@@ -3,6 +3,8 @@
   import { apiJson } from './api';
   import { sessionApi } from './domain-api';
   import { errorMessage } from './errors';
+  import { getVoiceLibrary } from './tts-catalogue-cache';
+  import type { VoiceRecord } from './api-models';
   import CastVoiceField from './CastVoiceField.svelte';
   import DeliveryFields from './DeliveryFields.svelte';
   import { emptyDelivery, type SpeechDelivery } from './speech-inspector';
@@ -61,6 +63,7 @@
   let error = $state('');
   let unlock = $state(false);
   let projectVoice = $state('');
+  let voices = $state<VoiceRecord[]>([]);
   const dirty = $derived(
     JSON.stringify({ identity, direction, voice }) !== baseline
   );
@@ -77,6 +80,12 @@
       .settings(sessionId, 'tts')
       .then((settings) => {
         if (alive) projectVoice = String(settings.effective.voice ?? '');
+      })
+      .catch(() => {});
+    // Without the list the field says so itself: it keeps what is assigned.
+    void getVoiceLibrary(false, { sessionId })
+      .then((library) => {
+        if (alive) voices = library.items;
       })
       .catch(() => {});
     return () => {
@@ -198,6 +207,8 @@
     aliases identify the speaker.
   </p>
   <CastVoiceField
+    {sessionId}
+    {voices}
     label={`Voice for ${character.display_name}`}
     value={voice}
     {inherited}

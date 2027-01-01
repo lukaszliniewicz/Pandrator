@@ -182,6 +182,15 @@ def _own_write(session: Session) -> None:
     require_job_lease(session)
 
 
+def stop_asked_before_request(event: Any) -> bool:
+    """Whether to start no further speech request.
+
+    A stop that remembers its last answer is asked afresh here.
+    """
+
+    return bool(getattr(event, "is_set_at_boundary", event.is_set)())
+
+
 class _PauseSignal:
     """Observe the run's pause flag while waiting between attempts."""
 
@@ -597,7 +606,7 @@ class SegmentRenderer:
             if run is None:
                 raise KeyError(inputs.run_id)
             status = None
-            if run.cancel_requested or self.cancel_event.is_set():
+            if run.cancel_requested or stop_asked_before_request(self.cancel_event):
                 status = "canceled"
             elif run.pause_requested and (not self._wave_starts or segment_id in self._wave_starts):
                 status = "paused"
