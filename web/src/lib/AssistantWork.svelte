@@ -13,6 +13,8 @@
   import { notifySessionFlowChange } from './session-flow';
 
   let { sessionId }: { sessionId: string } = $props();
+  // Reading the same project again must not close a question that is open here.
+  const project = $derived(sessionId);
 
   let items = $state<AssistantWorkItem[]>([]);
   let asking = $state('');
@@ -20,10 +22,10 @@
   let error = $state('');
 
   const load = oneReading(async () => {
-    const wanted = sessionId;
+    const wanted = project;
     try {
       const { items: found } = await assistantWorkApi.list(wanted);
-      if (wanted === sessionId) items = found;
+      if (wanted === project) items = found;
     } catch {
       // The page is complete without this list; the next change asks again.
     }
@@ -45,7 +47,7 @@
   }
 
   $effect(() => {
-    void sessionId;
+    void project;
     items = [];
     asking = '';
     error = '';

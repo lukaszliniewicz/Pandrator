@@ -20,10 +20,11 @@
   let error = $state('');
   let refresh = $state(0);
   const selection = $derived(JSON.stringify(settings));
+  const project = $derived(sessionId);
 
   $effect(() => {
     const selected = JSON.parse(selection) as Record<string, unknown>;
-    const id = sessionId;
+    const id = project;
     const savedFirst = unsavedLocalFile;
     void refresh;
     const controller = new AbortController();
