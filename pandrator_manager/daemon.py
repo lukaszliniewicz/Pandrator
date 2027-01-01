@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import signal
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -288,6 +289,21 @@ def _wait_for_launcher_release(
         if clock.monotonic() >= deadline:
             return
         clock.sleep(_LAUNCHER_RELEASE_POLL_SECONDS)
+
+
+def _programs_may_start(store: ManagerStore) -> bool:
+    """Whether nothing else decides at the moment what runs.
+
+    An operation that was interrupted in its changes finishes first, and starts
+    what has to run then. A handoff only waits for this Manager.
+    """
+
+    try:
+        operation = operation_that_changes(store)
+    except sqlite3.OperationalError:
+        # The disk is full or slow. It is asked again in a moment.
+        return False
+    return operation is None or operation.state == OperationState.HANDOFF_PENDING
 
 
 def _restart_tray(layout: WorkspaceLayout, clock: _RenewalClock) -> None:
@@ -935,12 +951,6 @@ def run_daemon(
             protect=True,
         )
 
-        def programs_may_start() -> bool:
-            # An operation that was interrupted in its changes finishes first,
-            # and starts what has to run then. A handoff only waits for this Manager.
-            operation = operation_that_changes(application.store)
-            return operation is None or operation.state == OperationState.HANDOFF_PENDING
-
         def restore_desired_services() -> None:
             # Restoration reads durable running intent and can spawn services.
             # Each service takes the lifecycle lock of its own, so a person
@@ -950,7 +960,7 @@ def run_daemon(
             failures = supervisor.restore_desired(
                 cancellation=DirectStartSignal(api_shutdown),
                 lifecycle_lock=application.lifecycle_lock,
-                may_start=programs_may_start,
+                may_start=lambda: _programs_may_start(application.store),
             )
             for service_id, message in failures.items():
                 logging.error(

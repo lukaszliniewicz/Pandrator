@@ -457,24 +457,23 @@ class ApplicationRuntime:
 
     def launch_url(self) -> str:
         current = self.snapshot()
-        started = False
+        mcp_asked = None
         if not self._ready_to_open(current):
+            # From now on somebody may ask for the MCP server to be stopped.
+            mcp_asked = self._mcp_asked = object()
             with self.lifecycle("launch"):
                 current = self.snapshot()
                 if not self._ready_to_open(current):
                     current = self.start(with_mcp=False)
-                    started = True
         # What runs is only opened, so this may happen beside an installation.
         try:
             return self._browser_url(current)
         finally:
-            if started:
-                self._start_mcp_afterwards()
+            if mcp_asked is not None:
+                self._start_mcp_afterwards(mcp_asked)
 
-    def _start_mcp_afterwards(self) -> None:
+    def _start_mcp_afterwards(self, asked: object) -> None:
         """Start the optional MCP server without keeping a person from Pandrator."""
-
-        asked = self._mcp_asked = object()
 
         def run() -> None:
             # Held like any other change, so a stop that came first is seen.

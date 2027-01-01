@@ -20,7 +20,7 @@ What changed for people who use Pandrator. Every release has its own notes, with
 ### The Manager
 
 - **One Manager at a time.** After sleep or a corrected clock a second one could start beside the first, and an update could stop for the same reason.
-- **On Linux, Pandrator and its narration go on when the icon's service is restarted** or the icon fails. **Quit tray** in its menu still ends both where the desktop runs the icon as a service.
+- **On Linux, Pandrator and its narration go on when the icon's service is restarted** or the icon fails. **Quit tray** in its menu does what it did before: on older systems, such as Ubuntu 22.04, it ends both.
 - **The tray and an open Manager page cost next to nothing.** Each used to read about 42 MB a minute from the Manager, even when nobody looked; now it is less than 20 kB.
 - **"Check" offers a repair only where one helps.** A stopped service gets **Start**, a part that is damaged gets **Review repair**, and everything else gets one sentence that says what to do.
 - **Removing Pandrator** first looks whether something of it still runs, says what that is, and removes nothing until it has ended.

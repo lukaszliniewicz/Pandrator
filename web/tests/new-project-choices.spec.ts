@@ -96,6 +96,10 @@ test('the dialog stays open while a new project gets its recording', async ({
 }) => {
   const wizard = await openWizard(page, /Create subtitles/);
   await wizard.getByLabel('Source file').setInputFiles(recording);
+  // Its answer moves the button below it.
+  await expect(
+    wizard.getByRole('status', { name: 'Transcription check' })
+  ).toContainText('No transcription engine');
   await wizard.getByRole('button', { name: 'Continue' }).click();
   await wizard.getByRole('button', { name: 'Review', exact: true }).click();
   await wizard.getByLabel('Project name').fill(`Upload ${crypto.randomUUID()}`);

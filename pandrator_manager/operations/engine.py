@@ -14,8 +14,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from ..application_work import ApplicationWork, saved_secret
 from ..components import ComponentRegistry
-from ..context import ManagerContext
+from ..context import DirectStartSignal, ManagerContext
 from ..errors import CancellationRequested, ManagerError
 from ..failures import explain
 from ..model_maintenance import (
@@ -1154,6 +1155,9 @@ class OperationEngine:
             for service in self.supervisor.snapshot()
             if service.component_id in held and service.process is not None
         ]
+        application = {
+            service.id for service in running if service.component_id == PRODUCT_COMPONENT
+        }
         engines = {service.component_id for service in running} - {PRODUCT_COMPONENT}
 
         def unless() -> None:
@@ -1163,6 +1167,21 @@ class OperationEngine:
         while engines and (waiting := self._work(engines, final=False)) is not None:
             self._say(operation, waiting)
             self._pause(unless)
+        work = ApplicationWork(self.supervisor, saved_secret(self.context.layout.credential))
+        if application:
+            # No task of an update stops Pandrator alone, so undoing them starts nothing.
+            # The stop before may have ended only some of it.
+            application.update(operation.recovery.get("starts_again", ()))
+            operation.recovery = {**operation.recovery, "starts_again": sorted(application)}
+            self.store.update_operation(operation)
+            try:
+                work.pause(
+                    goes_on=True,
+                    report=lambda detail: self._say(operation, detail),
+                    cancellation=DirectStartSignal(self._stop_event),
+                )
+            except CancellationRequested as stopped:
+                raise _ManagerStops() from stopped
         for record in records:
             service = next(
                 (item for item in running if item.component_id == record.task.component_id), None
@@ -1183,8 +1202,13 @@ class OperationEngine:
                         "desired_running": service.desired_running,
                     },
                 )
-        for service in reversed(running):
-            self.supervisor.stop(service.id)
+        try:
+            for service in reversed(running):
+                self.supervisor.stop(service.id)
+        except Exception:
+            if application:
+                work.go_on()
+            raise
 
     def _rollback(
         self,
@@ -1262,6 +1286,13 @@ class OperationEngine:
                     operation.id,
                 )
                 rollback_errors.append(self._not_undone(None, cleanup_error))
+        if again := operation.recovery.get("starts_again"):
+            self._say(operation, "Starting Pandrator again")
+            try:
+                self.task_handler.start_application_again(execution, again)
+            except Exception:
+                # It can be opened by hand; what was undone stays undone.
+                logging.exception("Pandrator did not start again after the undoing.")
         operation.current_task_id = None
         operation.finished_at = self._now()
         operation.updated_at = operation.finished_at

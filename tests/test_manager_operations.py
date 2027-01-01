@@ -41,7 +41,7 @@ from pandrator_manager.models import (
     TaskSpec,
     TaskState,
 )
-from pandrator_manager.operations import OperationEngine
+from pandrator_manager.operations import OperationEngine, service_tasks
 from pandrator_manager.operations.contracts import OperationTaskContext
 from pandrator_manager.operations.engine import _StoreCancellation, _task_weights
 from pandrator_manager.operations.handlers import FilesystemTaskHandler
@@ -933,11 +933,14 @@ class OperationEngineTests(unittest.TestCase):
         again = FilesystemTaskHandler()._execute_stop_service(execution, stop)
         self.assertEqual(first, again)
 
-        FilesystemTaskHandler()._rollback_stop_service(execution, stop, again)
+        with mock.patch.object(service_tasks, "ApplicationWork") as work:
+            FilesystemTaskHandler()._rollback_stop_service(execution, stop, again)
         self.assertEqual(
             ["pandrator.api", "pandrator.worker"],
             [call.args[0] for call in supervisor.start.call_args_list],
         )
+        # One that did not stop was only paused.
+        work.return_value.go_on.assert_called_once_with()
 
     def test_an_install_with_another_setting_changes_what_is_installed(self):
         engine = OperationEngine(

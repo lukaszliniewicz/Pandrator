@@ -184,7 +184,8 @@ class ApplicationRuntimeTests(unittest.TestCase):
         runtime = self._runtime(supervisor)
         for stopped in (True, False):
             with runtime.exclusive:
-                runtime._start_mcp_afterwards()
+                asked = runtime._mcp_asked = object()
+                runtime._start_mcp_afterwards(asked)
                 if stopped:
                     runtime.leave_mcp_stopped()
             for thread in threading.enumerate():
@@ -230,6 +231,30 @@ class ApplicationRuntimeTests(unittest.TestCase):
                 if thread.name == "pandrator-manager-mcp-start":
                     thread.join(30)
         self.assertIn(PANDRATOR_MCP_SERVICE, supervisor.running)
+
+    def test_an_assistant_server_stopped_while_pandrator_opens_stays_stopped(self):
+        supervisor = _Supervisor()
+
+        def specs(layout, **options):
+            api, worker = _specs(layout, **options)
+            return api, worker, api.model_copy(update={"service_id": PANDRATOR_MCP_SERVICE})
+
+        runtime = self._runtime(supervisor)
+
+        def stopped_meanwhile(_current):
+            runtime.leave_mcp_stopped()
+            return "http://127.0.0.1:18097/"
+
+        with (
+            mock.patch.object(runtime_module, "pandrator_runtime_specs", side_effect=specs),
+            mock.patch.object(runtime, "_browser_url", side_effect=stopped_meanwhile),
+        ):
+            runtime.launch_url()
+            for thread in threading.enumerate():
+                if thread.name == "pandrator-manager-mcp-start":
+                    thread.join(30)
+        self.assertIn(PANDRATOR_WORKER_SERVICE, supervisor.running)
+        self.assertNotIn(PANDRATOR_MCP_SERVICE, supervisor.running)
 
     def test_what_runs_can_be_opened_beside_an_installation(self):
         runtime = self._runtime(self._running_supervisor())

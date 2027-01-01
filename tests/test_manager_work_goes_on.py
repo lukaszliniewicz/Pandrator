@@ -19,6 +19,7 @@ from dulwich import porcelain
 from pandrator.web.db.database import Database, upgrade_database
 from pandrator.web.db.models import Job
 from pandrator.web.jobs.jobs import JobQueue
+from pandrator_manager import daemon
 from pandrator_manager.api import create_api
 from pandrator_manager.application import create_application
 from pandrator_manager.components import ComponentRegistry
@@ -95,6 +96,15 @@ class WorkGoesOnTests(unittest.TestCase):
                     owned_paths=("services/xtts",),
                     resource_locks=("component:xtts",),
                     service_key=ENGINE,
+                ),
+                ComponentDefinition(
+                    id="pandrator",
+                    label="Pandrator",
+                    driver="marker",
+                    repo_url=str(self.repository),
+                    source_markers=("marker.txt",),
+                    owned_paths=("app",),
+                    resource_locks=("component:pandrator",),
                 ),
             ),
             (MarkerComponentDriver(),),
@@ -188,9 +198,15 @@ class WorkGoesOnTests(unittest.TestCase):
             self.addCleanup(handler.go_on.set)
         return engine
 
-    def _submit(self, kind: OperationKind, desired: DesiredComponentState | None = None) -> str:
+    def _submit(
+        self,
+        kind: OperationKind,
+        desired: DesiredComponentState | None = None,
+        *,
+        component: str = "xtts",
+    ) -> str:
         plan = self.application.plan(
-            kind=kind, desired={"xtts": desired or DesiredComponentState()}
+            kind=kind, desired={component: desired or DesiredComponentState()}
         )
         operation, _created = self.application.submit_operation(
             plan_id=plan.id,
@@ -307,6 +323,80 @@ class WorkGoesOnTests(unittest.TestCase):
             job = session.get(Job, cloud)
             assert job is not None
             self.assertEqual("queued", job.status)
+
+    def test_pandrator_runs_again_once_its_undoing_was_finished(self) -> None:
+        layout = self.application.context.layout
+        services = (PANDRATOR_API_SERVICE, PANDRATOR_WORKER_SERVICE)
+
+        def programs(*_arguments) -> tuple[ManagedProcessSpec, ...]:
+            active = active_component_path(layout, "pandrator")
+            return tuple(
+                self._program(service).model_copy(update={"cwd": str(active)})
+                for service in services
+            )
+
+        specs = mock.patch.object(
+            FilesystemTaskHandler, "_application_runtime_specs", side_effect=programs
+        )
+        specs.start()
+        self.addCleanup(specs.stop)
+        install = self._submit(OperationKind.INSTALL, component="pandrator")
+        self._engine()._execute(install)
+        self.assertEqual(self._operation(install).state, OperationState.SUCCEEDED)
+        first = active_component_path(layout, "pandrator")
+        self._release("three")
+
+        # The update fails behind the exchange, and a file is in use when it is undone.
+        handler = FilesystemTaskHandler()
+        engine = self._engine(handler)
+        self.application.attach_operation_queue(engine)
+        update = self._submit(OperationKind.UPDATE, component="pandrator")
+        before = [self._process(service) for service in services]
+        with (
+            mock.patch.object(handler, "_execute_start_application", side_effect=OSError("full")),
+            mock.patch.object(
+                handler, "_rollback_activate_component", side_effect=PermissionError(13, "in use")
+            ),
+        ):
+            engine.start()
+            engine.enqueue(update)
+            self.assertEqual(self._ended(update), OperationState.RECOVERY_REQUIRED)
+        self.assertEqual(before, [self._process(service) for service in services])
+
+        with mock.patch.object(engine_module, "ApplicationWork") as work:
+            # The first attempt ends the worker and not the other, which goes on.
+            stop = self.supervisor.stop
+
+            def stop_one(service_id):
+                if service_id == PANDRATOR_API_SERVICE:
+                    raise OSError("not ours")
+                return stop(service_id)
+
+            with (
+                mock.patch.object(self.supervisor, "stop", side_effect=stop_one),
+                self.assertRaisesRegex(OSError, "not ours"),
+            ):
+                engine._stop_before_undoing(self._operation(update))
+            work.return_value.go_on.assert_called_once_with()
+            self.assertIsNone(self._process(PANDRATOR_WORKER_SERVICE))
+            self.application.finish_undo(update)
+            self.assertEqual(self._ended(update), OperationState.FAILED)
+        self.assertIs(True, work.return_value.pause.call_args.kwargs["goes_on"])
+        self.assertEqual(first, active_component_path(layout, "pandrator"))
+        for service, process in zip(services, before, strict=True):
+            self.assertIsNotNone(self._process(service))
+            self.assertIsNot(self._process(service), process)
+            spec = self.supervisor.spec(service)
+            assert spec is not None
+            self.assertEqual(str(first), spec.cwd)
+        self.assertNotIn("starts_again", self._operation(update).recovery)
+
+    def test_nothing_starts_while_the_journal_cannot_be_read(self) -> None:
+        store = self.application.store
+        self.assertTrue(daemon._programs_may_start(store))
+        full = sqlite3.OperationalError("database or disk is full")
+        with mock.patch.object(daemon, "operation_that_changes", side_effect=full):
+            self.assertFalse(daemon._programs_may_start(store))
 
     def test_a_run_that_starts_just_before_the_stop_delays_it(self) -> None:
         operation = self._submit(OperationKind.UPDATE)

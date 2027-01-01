@@ -204,6 +204,8 @@ def test_publishing_details_do_not_make_a_contents_entry_a_chapter(clean, detail
         "All rights reserved for himself, he thought, was no way to love.",
         "Published by the local newspaper, her story soon reached every house in the town.",
         "Published by the local newspaper, in a few days her story reached every house in town.",
+        "Published by the local newspaper, in the spring her story reached every house in town.",
+        "Published by the local newspaper, with surprising speed her story reached every house.",
     ],
 )
 def test_a_story_about_rights_keeps_two_chapters_apart(clean, story):
@@ -216,6 +218,7 @@ def test_a_story_about_rights_keeps_two_chapters_apart(clean, story):
     "credit",
     [
         "with illustrations by John Smith and Mary Jones.",
+        "with the kind support of the Example Trust and others.",
         "in association with Example Books and the Example Trust.",
         "under licence from Example Books and the Example Trust.",
         "in the spring of 1923 by the local press.",
