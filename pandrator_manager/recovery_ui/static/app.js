@@ -28,13 +28,18 @@ import {
   idempotencyKey,
   requestJson,
   send,
+  setChangeListener,
   setCsrf,
   setSessionExpiredHandler,
   setSessionResumer,
   UNREACHABLE,
 } from "./request.js";
 import {
+  BUSY_POLL_MS,
+  hurryPoll,
+  IDLE_POLL_MS,
   isPollingStopped,
+  pausePolling,
   READ_TIMEOUT_MS,
   readSnapshot,
   replaceSnapshot,
@@ -84,6 +89,7 @@ let selectedPlanAttempt = null;
 let planSubmitting = false;
 let refreshInFlight = null;
 let refreshQueued = false;
+let connectionLost = false;
 let catalogueSignature = "";
 let selectionInitialized = false;
 let applicationBusy = false;
@@ -1175,7 +1181,19 @@ function buildComponentCard(component) {
   return card;
 }
 
+/** Of each list of components, which stays the same one until it changes. */
+const catalogueShapes = new WeakMap();
+
 function catalogueShape() {
+  let shape = catalogueShapes.get(snapshot.components);
+  if (shape === undefined) {
+    shape = shapeOfComponents();
+    catalogueShapes.set(snapshot.components, shape);
+  }
+  return shape;
+}
+
+function shapeOfComponents() {
   return JSON.stringify(
     snapshot.components
       .filter((component) => component.definition.id !== "pandrator")
@@ -2312,6 +2330,7 @@ async function refresh() {
       while (refreshQueued) {
         refreshQueued = false;
         const { next, problem } = await readSnapshot();
+        connectionLost = Boolean(problem);
         replaceSnapshot(next);
         settleChoices(rowOf);
         setNotice(byId("connection-problem"), problem);
@@ -2340,6 +2359,7 @@ async function refresh() {
         reloadAfterManagerUpdate();
       }
     } catch (error) {
+      connectionLost = true;
       if (error.code === "authentication_required") {
         blockManagerAccess(error.message);
         return;
@@ -2358,11 +2378,42 @@ async function refresh() {
   return refreshInFlight;
 }
 
+/** An installation that this page still has to finish, also while hidden. */
+function mustKeepWatching() {
+  return Boolean(pendingInstallOperationId) || finishingInstall;
+}
+
+function somethingUnderWay() {
+  return Boolean(
+    runtimeState.activeOperation ||
+    mustKeepWatching() ||
+    applicationBusy ||
+    autostartBusy ||
+    planning ||
+    networkBusy ||
+    managerUpdateBusy ||
+    runtimeBusy.size ||
+    connectionLost ||
+    snapshot.services.some(
+      (service) =>
+        service.health?.state === "starting" ||
+        (service.desired_running &&
+          !service.process &&
+          service.health?.state !== "failed"),
+    ),
+  );
+}
+
+function scheduleNextPoll() {
+  if (document.hidden && !mustKeepWatching()) return pausePolling();
+  schedulePoll(poll, somethingUnderWay() ? BUSY_POLL_MS : IDLE_POLL_MS);
+}
+
 async function poll() {
   if (isPollingStopped()) return;
   await refresh();
   void readUpdates();
-  schedulePoll(poll);
+  scheduleNextPoll();
 }
 
 /** What a plan asks for. A repair restores what is saved and changes nothing. */
@@ -3133,7 +3184,7 @@ function renderDoctor(report) {
       "p",
       report.healthy
         ? "Nothing is broken."
-        : `${count(report.summary?.error || 0, "problem", "problems")} to repair.`,
+        : `${count(report.summary?.error || 0, "problem", "problems")} found.`,
     ),
   );
   const actionable = (report.checks || []).filter(
@@ -3148,10 +3199,18 @@ function renderDoctor(report) {
       text("p", check.message, "meta"),
     );
     row.append(copy);
-    if (
-      check.repairable &&
-      String(check.repair_target || "").startsWith("component:")
-    ) {
+    const target = String(check.repair_target || "");
+    if (check.repairable && target.startsWith("service:")) {
+      const serviceId = target.slice("service:".length);
+      row.append(
+        makeButton(
+          "Start",
+          () => runtime(serviceId, "start"),
+          "button secondary",
+        ),
+      );
+    }
+    if (check.repairable && target.startsWith("component:")) {
       const componentId = check.repair_target.slice("component:".length);
       const component = snapshot.components.find(
         (item) => item.definition.id === componentId,
@@ -3563,10 +3622,21 @@ document.addEventListener("DOMContentLoaded", async () => {
     await refresh();
     void readUpdates();
     void readLibraryCheck();
-    schedulePoll(poll);
+    // A change asked for is followed closely from its start.
+    setChangeListener(() => hurryPoll(poll));
+    scheduleNextPoll();
   } catch (error) {
     showMessage(error.message, true);
     blockManagerAccess(error.message);
+  }
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    if (!mustKeepWatching()) pausePolling();
+  } else if (!isPollingStopped() && hasCsrf() && !removalStarted) {
+    void poll();
+    void readLibraryCheck();
   }
 });
 

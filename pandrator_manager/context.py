@@ -297,6 +297,8 @@ class ManagerContext:
     cancellation: CancellationToken = field(default_factory=CancellationToken)
     event_sink: EventSink = field(default_factory=NullEventSink)
     environment: Mapping[str, str] = field(default_factory=lambda: dict(os.environ))
+    # What was looked up about this computer and is kept for a while.
+    looked_up: dict[str, Any] = field(default_factory=dict, compare=False, repr=False)
 
     @property
     def platform_id(self) -> str:
@@ -311,4 +313,5 @@ class ManagerContext:
             cancellation=self.cancellation,
             event_sink=event_sink,
             environment=self.environment,
+            looked_up=self.looked_up,
         )

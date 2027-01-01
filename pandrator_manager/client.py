@@ -50,6 +50,7 @@ from .processes.identity import (
     IdentityMismatch,
     validate_identity,
 )
+from .redaction import DiagnosticRedactor
 from .releases.bundles import active_manager_bundle
 from .releases.handoff import (
     handoff_operation_waiting,
@@ -236,10 +237,15 @@ class ManagerClient:
             OSError,
         ):
             pass
-        cls.start_daemon(workspace)
+        started = cls.start_daemon(workspace)
         deadline = time.monotonic() + timeout_seconds
         last_error: Exception | None = None
+        ended = False
         while time.monotonic() < deadline:
+            if not ended and isinstance(started.poll(), int):
+                # Another one may hold the lock and be starting, so look on briefly.
+                ended = True
+                deadline = min(deadline, time.monotonic() + 5)
             try:
                 client = cls.discover(workspace)
                 client.status()
@@ -256,7 +262,26 @@ class ManagerClient:
             ) as error:
                 last_error = error
                 time.sleep(0.1)
-        raise ManagerUnavailable(f"Manager did not become ready: {last_error or 'timeout'}")
+        raise ManagerUnavailable(
+            f"Manager did not become ready: {last_error or 'timeout'}{cls._launch_messages(layout)}"
+        )
+
+    @staticmethod
+    def _launch_messages(layout: WorkspaceLayout) -> str:
+        """The last lines the starting Manager wrote, without keys and names."""
+
+        path = layout.logs / "manager-launch.log"
+        try:
+            with path.open("rb") as handle:
+                handle.seek(max(0, path.stat().st_size - 4096))
+                text = handle.read().decode("utf-8", errors="replace")
+        except OSError:
+            return ""
+        redactor = DiagnosticRedactor(layout.workspace)
+        lines = [line.strip() for line in redactor.text(text).splitlines() if line.strip()]
+        if not lines:
+            return ""
+        return f"\nThe last messages in {path}:\n" + "\n".join(lines[-4:])
 
     @classmethod
     def _idle(cls, client: "ManagerClient") -> bool:
@@ -571,8 +596,11 @@ class ManagerClient:
             except Exception:
                 pass
 
-    def components(self) -> list[dict]:
-        return self.request("GET", "/v1/components").json()["items"]
+    def components(self, *, summary: bool = False) -> list[dict]:
+        """The components; in short for a menu, which an older Manager answers in full."""
+
+        path = "/v1/components?summary=1" if summary else "/v1/components"
+        return self.request("GET", path).json()["items"]
 
     def services(self) -> list[dict]:
         return self.request("GET", "/v1/services").json()["items"]

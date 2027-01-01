@@ -15,14 +15,64 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+import psutil
+
 from ..context import WorkspaceLayout
 from ..control_files import atomic_json as _atomic_json
 from ..control_files import is_link_or_junction
 from ..errors import ManagerError
 from ..models import TaskSpec
 from ..state import ManagerStore
-from ..uninstall import _file_sha256, prepare_uninstall_handoff, rollback_prepared_uninstall
+from ..uninstall import (
+    _file_sha256,
+    _safe_targets,
+    prepare_uninstall_handoff,
+    rollback_prepared_uninstall,
+)
 from .contracts import OperationTaskContext
+
+
+def _started_outside(
+    layout: WorkspaceLayout, store: ManagerStore, managed: list[int]
+) -> list[psutil.Process]:
+    """Programs of the installation that the Manager did not start and will not stop.
+
+    The Manager's own programs (its folders) are left out, as are those of its
+    services and everything these have started.
+    """
+    own = {layout.bin, layout.root / "manager", layout.state, layout.logs, layout.cache}
+    folders = [
+        path
+        for path in _safe_targets(layout, store, purge_data=False)
+        if path not in {folder.resolve(strict=False) for folder in own}
+    ]
+    ours = {os.getpid(), *(parent.pid for parent in psutil.Process().parents())}
+    for pid in managed:
+        try:
+            ours.update(child.pid for child in psutil.Process(pid).children(recursive=True))
+        except psutil.Error:
+            continue
+        ours.add(pid)
+    found = []
+    for process in psutil.process_iter():
+        if process.pid in ours:
+            continue
+        said = []
+        # A Python environment's program is often a link to one outside it, and
+        # then only the command line names the environment.
+        for question in (process.exe, process.cmdline):
+            try:
+                answer = question()
+            except (psutil.Error, OSError):
+                continue
+            said += [answer] if isinstance(answer, str) else answer[:1]
+        if any(
+            os.path.isabs(text) and any(layout.contains(folder, Path(text)) for folder in folders)
+            for text in said
+            if text
+        ):
+            found.append(process)
+    return found
 
 
 class UninstallTasks:
@@ -73,7 +123,25 @@ class UninstallTasks:
                 "Uninstall requires the live manager supervisor.",
                 http_status=409,
             )
-        before = {service.id: service.model_dump(mode="json") for service in supervisor.snapshot()}
+        services = supervisor.snapshot()
+        outside = _started_outside(
+            execution.context.layout,
+            execution.store,
+            [service.process.pid for service in services if service.process is not None],
+        )
+        if outside:
+            # Asked before anything is stopped, so that a refusal changes nothing.
+            numbers = ", ".join(str(process.pid) for process in outside[:5])
+            raise ManagerError(
+                "installation_in_use",
+                "A program that the Manager did not start still runs from this "
+                f"installation (process {numbers}). Close it, then remove Pandrator "
+                "again; an assistant connected to Pandrator counts too. Nothing was "
+                "stopped or removed.",
+                {"process_ids": [process.pid for process in outside]},
+                409,
+            )
+        before = {service.id: service.model_dump(mode="json") for service in services}
         stopped = supervisor.stop_all()
         after = {service.id: service for service in supervisor.snapshot()}
         still_live = [

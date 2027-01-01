@@ -313,3 +313,12 @@ export async function installManagerFixture(page: Page) {
 
   return { runtimeRequests };
 }
+
+/** An idle page looks every 15 seconds; shown again, it looks at once. */
+export async function lookAgain(page: Page) {
+  const answered = page.waitForResponse('**/v1/components');
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event('visibilitychange'))
+  );
+  await answered;
+}

@@ -1,4 +1,5 @@
 import faulthandler
+import json
 import shutil
 import sqlite3
 import sys
@@ -816,6 +817,176 @@ class OperationEngineTests(unittest.TestCase):
                 mock.call("fixture.service", stoppable=False),
             ],
         )
+
+    def _pandrator_application(self):
+        definition = ComponentDefinition(
+            id="pandrator",
+            label="Pandrator",
+            driver="marker",
+            source_markers=("marker.txt",),
+            markers=(),
+            owned_paths=("app",),
+            resource_locks=("component:pandrator",),
+            repo_url=str(self.repository),
+        )
+        application = create_application(
+            self.base / "program",
+            registry=ComponentRegistry((definition,), (MarkerComponentDriver(),)),
+        )
+        layout = application.context.layout
+        slot = layout.root / "app" / "versions" / "one"
+        slot.mkdir(parents=True)
+        (slot / "marker.txt").write_text("one", encoding="utf-8")
+        component_pointer(layout, "pandrator").parent.mkdir(parents=True, exist_ok=True)
+        component_pointer(layout, "pandrator").write_text(
+            json.dumps({"component_id": "pandrator", "path": str(slot)}), encoding="utf-8"
+        )
+        return application
+
+    def test_an_update_restarts_a_running_pandrator_however_it_was_asked(self):
+        application = self._pandrator_application()
+        # Which release is fetched is not what is asked here.
+        releases = mock.patch.object(MarkerComponentDriver, "_release_inputs", return_value={})
+        releases.start()
+        self.addCleanup(releases.stop)
+
+        def plan(**options):
+            return application.plan(
+                kind=OperationKind.UPDATE,
+                desired={"pandrator": DesiredComponentState(options=options)},
+                persist=False,
+            )
+
+        # As an assistant and "update all" ask, which say nothing about it.
+        for asked in ({}, {"start_after_install": False}):
+            start = [task for task in plan(**asked).tasks if task.kind == "start_application"]
+            self.assertEqual([True], [task.inputs["only_if_running"] for task in start], asked)
+        declined = plan(start_after_install=False, restart_if_running=False)
+        self.assertNotIn("start_application", [task.kind for task in declined.tasks])
+        # Asked of one operation, not a saved setting.
+        self.assertNotIn("restart_if_running", declined.desired["pandrator"].options)
+        asked_to_start = plan(start_after_install=True)
+        self.assertNotIn(
+            "only_if_running",
+            next(t for t in asked_to_start.tasks if t.kind == "start_application").inputs,
+        )
+
+    def test_a_restart_of_a_stopped_pandrator_starts_nothing(self):
+        handler = FilesystemTaskHandler()
+        supervisor = mock.Mock()
+        supervisor.snapshot.return_value = []
+        execution = mock.Mock()
+        execution.supervisor = supervisor
+        execution.context.layout = self.application.context.layout
+        execution.operation.id = str(uuid.uuid4())
+        execution.prior_results = {}
+        task = mock.Mock(
+            id="pandrator:start",
+            kind="start_application",
+            component_id="pandrator",
+            inputs={"only_if_running": True},
+        )
+
+        result = handler._execute_start_application(execution, task)
+        handler._rollback_start_application(execution, task, result)
+
+        self.assertEqual({"not_running": True}, result)
+        supervisor.start.assert_not_called()
+        supervisor.stop.assert_not_called()
+
+    def test_removing_pandrator_stops_its_services_and_puts_them_back(self):
+        application = self._pandrator_application()
+        plan = application.plan(
+            kind=OperationKind.REMOVE,
+            desired={"pandrator": DesiredComponentState(present=False)},
+            persist=False,
+        )
+        stop = next(task for task in plan.tasks if task.kind == "stop_service")
+        running = {"pandrator.api", "pandrator.worker"}
+
+        def snapshot(**_):
+            return [
+                ManagedService(
+                    id=name,
+                    component_id="pandrator",
+                    service_key=name,
+                    desired_running=name in running,
+                    process=None,
+                )
+                for name in ("pandrator.api", "pandrator.worker", "pandrator.mcp")
+            ]
+
+        supervisor = mock.Mock()
+        supervisor.snapshot.side_effect = snapshot
+        supervisor.stop.side_effect = running.discard
+        execution = mock.Mock()
+        execution.supervisor = supervisor
+        execution.registry = application.registry
+        execution.context.layout = application.context.layout
+        execution.operation.id = str(uuid.uuid4())
+
+        first = FilesystemTaskHandler()._execute_stop_service(execution, stop)
+        self.assertEqual(["pandrator.api", "pandrator.worker"], first["services"])
+        self.assertEqual(set(), running)
+        # The Manager was ended here: the same task again, in a new handler.
+        again = FilesystemTaskHandler()._execute_stop_service(execution, stop)
+        self.assertEqual(first, again)
+
+        FilesystemTaskHandler()._rollback_stop_service(execution, stop, again)
+        self.assertEqual(
+            ["pandrator.api", "pandrator.worker"],
+            [call.args[0] for call in supervisor.start.call_args_list],
+        )
+
+    def test_an_install_with_another_setting_changes_what_is_installed(self):
+        engine = OperationEngine(
+            self.application.context, self.application.store, self.application.registry
+        )
+        self.application.attach_operation_queue(engine)
+        engine.start()
+        self.addCleanup(engine.shutdown)
+        _, installed = self._plan_and_submit(
+            OperationKind.INSTALL, DesiredComponentState(options={"flavour": "plain"})
+        )
+        self.assertEqual(OperationState.SUCCEEDED, _wait(self.application, installed.id).state)
+
+        same = self.application.plan(
+            kind=OperationKind.INSTALL,
+            desired={"fixture": DesiredComponentState(options={"flavour": "plain"})},
+            persist=False,
+        )
+        self.assertEqual((), same.tasks)
+        other = self.application.plan(
+            kind=OperationKind.INSTALL,
+            desired={"fixture": DesiredComponentState(options={"flavour": "strong"})},
+            persist=False,
+        )
+        self.assertIn("activate_component", [task.kind for task in other.tasks])
+
+    def test_a_plan_with_nothing_to_do_saves_no_setting(self):
+        layout = self.application.context.layout
+        engine = OperationEngine(
+            self.application.context, self.application.store, self.application.registry
+        )
+        self.application.attach_operation_queue(engine)
+        engine.start()
+        self.addCleanup(engine.shutdown)
+        slot = layout.service_root("fixture") / "versions" / "by-hand"
+        slot.mkdir(parents=True)
+        (slot / "marker.txt").write_text("one", encoding="utf-8")
+        component_pointer(layout, "fixture").parent.mkdir(parents=True, exist_ok=True)
+        component_pointer(layout, "fixture").write_text(
+            json.dumps({"component_id": "fixture", "path": str(slot)}), encoding="utf-8"
+        )
+
+        plan, operation = self._plan_and_submit(
+            OperationKind.INSTALL, DesiredComponentState(options={"flavour": "strong"})
+        )
+        self.assertEqual((), plan.tasks)
+        self.assertEqual(OperationState.SUCCEEDED, _wait(self.application, operation.id).state)
+
+        desired = self.application.store.component_records().get("fixture", (None, None))[0]
+        self.assertIsNone(desired)
 
     def test_most_of_an_engine_arrives_when_it_first_starts(self):
         def task(name, kind, component, download=0):

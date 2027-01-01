@@ -767,6 +767,16 @@ class ServiceTasks(ComponentSourceTasks):
                 "started": False,
                 "error": "The process supervisor is unavailable.",
             }
+        if (
+            journal is None
+            and task.inputs.get("only_if_running") is True
+            and not any(
+                service.id in PANDRATOR_CORE_SERVICES
+                and (service.process is not None or service.desired_running)
+                for service in execution.supervisor.snapshot()
+            )
+        ):
+            return {"not_running": True}
         previous_pointer = execution.prior_results.get("pandrator:activate", {}).get(
             "previous_pointer"
         )
@@ -1068,7 +1078,7 @@ class ServiceTasks(ComponentSourceTasks):
         task: TaskSpec,
         *,
         component_id: str,
-        service_id: str,
+        service_id: str | None,
     ) -> dict | None:
         try:
             path = ServiceTasks._service_stop_journal_path(execution, task)
@@ -1093,11 +1103,74 @@ class ServiceTasks(ComponentSourceTasks):
             raise RuntimeError(
                 "The service stop journal is invalid or does not match this operation task."
             )
-        return {
+        receipt = {
             "service_id": journal["service_id"],
             "was_running": journal["was_running"],
             "desired_running": journal["desired_running"],
         }
+        services = journal.get("services")
+        if services is not None:
+            if not isinstance(services, list) or not set(services) <= set(
+                PANDRATOR_SERVICE_START_ORDER
+            ):
+                raise RuntimeError(
+                    "The service stop journal is invalid or does not match this operation task."
+                )
+            receipt["services"] = services
+        return receipt
+
+    def _execute_stop_application(
+        self,
+        execution: OperationTaskContext,
+        task: TaskSpec,
+    ) -> dict:
+        """Stop Pandrator, which is several services, before its files are moved."""
+
+        idle = {"service_id": None, "was_running": False, "desired_running": False}
+        result = self._load_service_stop_receipt(
+            execution, task, component_id="pandrator", service_id=None
+        )
+        if execution.supervisor is None:
+            if result is not None:
+                raise RuntimeError(
+                    "The process supervisor is unavailable for service stop recovery."
+                )
+            return idle
+        if result is None:
+            running = {
+                service.id: service
+                for service in execution.supervisor.snapshot()
+                if service.id in PANDRATOR_SERVICE_STOP_ORDER
+                and (service.process is not None or service.desired_running)
+            }
+            result = {
+                **idle,
+                "was_running": any(item.process is not None for item in running.values()),
+                "desired_running": any(item.desired_running for item in running.values()),
+                "services": sorted(running),
+            }
+            _atomic_json(
+                ServiceTasks._service_stop_journal_path(execution, task),
+                {
+                    "schema_version": 1,
+                    "operation_id": execution.operation.id,
+                    "task_id": task.id,
+                    "component_id": "pandrator",
+                    **result,
+                },
+            )
+        if result.get("services"):
+            ApplicationWork(
+                execution.supervisor, saved_secret(execution.context.layout.credential)
+            ).pause(
+                goes_on=True,
+                report=lambda detail: execution.report_progress(None, detail),
+                cancellation=execution.cancellation,
+            )
+        for service_id in PANDRATOR_SERVICE_STOP_ORDER:
+            if execution.supervisor.spec(service_id) is not None:
+                execution.supervisor.stop(service_id)
+        return result
 
     def _execute_stop_service(
         self,
@@ -1105,6 +1178,8 @@ class ServiceTasks(ComponentSourceTasks):
         task: TaskSpec,
     ) -> dict:
         definition = self._definition(execution, task)
+        if definition.id == "pandrator":
+            return self._execute_stop_application(execution, task)
         if not definition.service_key:
             return {
                 "service_id": None,
@@ -1157,7 +1232,7 @@ class ServiceTasks(ComponentSourceTasks):
     ) -> None:
         if not result:
             definition = self._definition(execution, task)
-            if not definition.service_key:
+            if not definition.service_key and definition.id != "pandrator":
                 return
             result = (
                 self._load_service_stop_receipt(
@@ -1168,6 +1243,13 @@ class ServiceTasks(ComponentSourceTasks):
                 )
                 or {}
             )
+        if result.get("services"):
+            if execution.supervisor is None:
+                raise RuntimeError("The process supervisor is unavailable for service rollback.")
+            for service_id in PANDRATOR_SERVICE_START_ORDER:
+                if service_id in result["services"]:
+                    execution.supervisor.start(service_id, stoppable=False)
+            return
         if (result.get("was_running") or result.get("desired_running")) and result.get(
             "service_id"
         ):

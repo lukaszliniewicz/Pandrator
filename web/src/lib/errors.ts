@@ -2,7 +2,16 @@
 export function errorMessage(caught: unknown): string {
   if (isNoAnswer(caught))
     return 'Pandrator is not answering. Check that it is running, then try again.';
-  return caught instanceof Error ? caught.message : String(caught);
+  if (!(caught instanceof Error)) return String(caught);
+  // The server's log has the same number beside what went wrong.
+  if (
+    'code' in caught &&
+    caught.code === 'internal_error' &&
+    'requestId' in caught &&
+    caught.requestId
+  )
+    return `${caught.message} Reference: ${String(caught.requestId)}`;
+  return caught.message;
 }
 
 /**

@@ -31,6 +31,7 @@ export const terminalStates = new Set([
   "recovery_required",
 ]);
 
+/** @type {Record<string, [string, (answer: any) => any]>} */
 export const SOURCES = {
   status: ["/v1/status", (answer) => answer],
   application: ["/v1/application", (answer) => answer],
@@ -48,14 +49,37 @@ export const READ_TIMEOUT_MS = 30_000;
 let refreshTimer = null;
 let pollingStopped = false;
 
+/** While something is under way, and while nothing is. */
+export const BUSY_POLL_MS = 2_500;
+export const IDLE_POLL_MS = 15_000;
+
+/** The component list is large: kept until the Manager says it changed. */
+let knownComponents = { tag: "", items: /** @type {any[]} */ ([]) };
+
+async function readComponents() {
+  let tag = "";
+  const answer = await requestJson(SOURCES.components[0], {
+    signal: AbortSignal.timeout(READ_TIMEOUT_MS),
+    headers: knownComponents.tag
+      ? { "If-None-Match": knownComponents.tag }
+      : {},
+    onResponse: (response) => {
+      tag = response.headers.get("ETag") || "";
+    },
+  });
+  if (answer === null) return knownComponents.items;
+  const items = SOURCES.components[1](answer);
+  knownComponents = { tag, items };
+  return items;
+}
+
 export function replaceSnapshot(next) {
   Object.assign(snapshot, next);
 }
 
 export function stopPolling() {
   pollingStopped = true;
-  if (refreshTimer !== null) window.clearTimeout(refreshTimer);
-  refreshTimer = null;
+  pausePolling();
 }
 
 export function resumePolling() {
@@ -66,9 +90,20 @@ export function isPollingStopped() {
   return pollingStopped;
 }
 
-export function schedulePoll(callback) {
+export function pausePolling() {
+  if (refreshTimer !== null) window.clearTimeout(refreshTimer);
+  refreshTimer = null;
+}
+
+export function schedulePoll(callback, delay = BUSY_POLL_MS) {
+  pausePolling();
   if (pollingStopped) return;
-  refreshTimer = window.setTimeout(callback, 2500);
+  refreshTimer = window.setTimeout(callback, delay);
+}
+
+/** Brings the next look forward, if one is waiting. */
+export function hurryPoll(callback) {
+  if (refreshTimer !== null) schedulePoll(callback);
 }
 
 export async function readSnapshot() {
@@ -79,8 +114,11 @@ export async function readSnapshot() {
     read("/v1/computer").catch(() => null),
     read("/v1/autostart").catch(() => null),
     ...names.map((name) =>
-      read(SOURCES[name][0]).then(
-        (answer) => ({ value: SOURCES[name][1](answer) }),
+      (name === "components"
+        ? readComponents()
+        : read(SOURCES[name][0]).then(SOURCES[name][1])
+      ).then(
+        (value) => ({ value }),
         (error) => ({ error }),
       ),
     ),

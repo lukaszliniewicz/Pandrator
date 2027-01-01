@@ -1,4 +1,4 @@
-"""What a job's own thread logs, kept with the job without holding up its work."""
+"""What is logged for a job, kept with the job without holding up its work."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from typing import Any, Protocol
 
 from sqlalchemy.orm import Session
 
-from pandrator.runtime.service_logging import configure_service_logging
+from pandrator.runtime.service_logging import configure_service_logging, current_log_job
 
 from ..credentials.credentials import SecretRedactor
 from ..db.database import Database, is_sqlite_busy
@@ -77,10 +77,11 @@ class _PendingJobLog:
 
 
 class JobLogHandler(logging.Handler):
-    """Buffer only this handler thread's logs; emitting never writes to SQLite.
+    """Buffer only this job's logs; emitting never writes to SQLite.
 
-    Child-thread diagnostics require explicit attribution in their own logging
-    port. Thread attribution is deliberately not inherited from a parent worker.
+    A line belongs to the job that ``current_log_job`` names where it is logged.
+    Another thread has to be told (``for_this_job``), so that no job's lines are
+    booked to another one by chance.
     """
 
     MAX_RECORDS = 256
@@ -98,7 +99,6 @@ class JobLogHandler(logging.Handler):
         self.job_id = job_id
         self.worker_id = worker_id
         self.lease_generation = lease_generation
-        self.owner_thread_id = threading.get_ident()
         self._pending: deque[_PendingJobLog] = deque()
         self._pending_lock = threading.Lock()
         self._flush_lock = threading.Lock()
@@ -112,7 +112,7 @@ class JobLogHandler(logging.Handler):
         return safe.encode("utf-8")[: self.MAX_TEXT_BYTES].decode("utf-8", errors="ignore")
 
     def emit(self, record: logging.LogRecord) -> None:
-        if record.thread != self.owner_thread_id:
+        if current_log_job.get() != self.job_id:
             return
         try:
             trace = logging.Formatter().formatException(record.exc_info) if record.exc_info else ""

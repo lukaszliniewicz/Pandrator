@@ -331,6 +331,28 @@ class Planner:
         installed = inspection.installed_model_ids
         return bool(wanted) and installed is not None and set(wanted) != set(installed)
 
+    @staticmethod
+    def _other_settings(
+        desired: DesiredComponentState,
+        stored: DesiredComponentState | None,
+    ) -> bool:
+        """Whether an install asks for another setting than the saved one."""
+
+        if stored is None:
+            return False
+        if desired.compute != stored.compute:
+            return True
+        if desired.quantization is not None and desired.quantization != stored.quantization:
+            return True
+        # Models are compared with what is installed; the others say how to
+        # carry out this one operation.
+        passing = {"models", "add_models", "start_after_install", "offline"}
+        return any(
+            stored.options.get(key) != value
+            for key, value in desired.options.items()
+            if key not in passing
+        )
+
     def create_plan(
         self,
         *,
@@ -347,6 +369,14 @@ class Planner:
     ) -> OperationPlan:
         if expected_revision != actual_revision:
             raise RevisionConflict(expected_revision, actual_revision)
+        # Asked of this one operation only, so it is not part of the saved state.
+        restart_running = True
+        program = desired.get("pandrator")
+        if program is not None and "restart_if_running" in program.options:
+            options = dict(program.options)
+            restart_running = bool(options.pop("restart_if_running"))
+            desired = {**desired, "pandrator": program.model_copy(update={"options": options})}
+        requested = set(desired)
         normalized = self.normalize_desired(desired)
         normalized = self._normalize_audio_cpp_model_options(
             normalized,
@@ -390,7 +420,16 @@ class Planner:
                     kind == OperationKind.UPDATE
                     or (
                         kind == OperationKind.INSTALL
-                        and self._other_models(desired_state, inspection)
+                        and (
+                            self._other_models(desired_state, inspection)
+                            or (
+                                component_id in requested
+                                and self._other_settings(
+                                    desired_state,
+                                    (persisted_desired or {}).get(component_id),
+                                )
+                            )
+                        )
                     )
                 ):
                     self._require_action(definition, "update")
@@ -583,7 +622,30 @@ class Planner:
                     },
                 ),
             )
-        if additional_downloads and any(task.id == "pandrator:start" for task in tasks):
+        if (
+            not start_requested
+            and restart_running
+            and any(task.id == "pandrator:activate" for task in tasks)
+            and inspections["pandrator"].state in {ComponentState.PRESENT, ComponentState.DEGRADED}
+        ):
+            # Whoever asked, the old version does not go on running unnoticed.
+            tasks = (
+                *tasks,
+                TaskSpec(
+                    id="pandrator:start",
+                    kind="start_application",
+                    label="Restart Pandrator if it is running",
+                    component_id="pandrator",
+                    dependencies=tuple(task.id for task in tasks),
+                    resource_locks=("service:pandrator",),
+                    inputs={"failure_policy": "rollback", "only_if_running": True},
+                ),
+            )
+        if (
+            start_requested
+            and additional_downloads
+            and any(task.id == "pandrator:start" for task in tasks)
+        ):
             tasks = (
                 *tasks,
                 TaskSpec(

@@ -47,6 +47,8 @@ _ResultT = TypeVar("_ResultT")
 _TRAY_LOG_BYTES = 1024 * 1024
 _TRAY_LOG_BACKUPS = 3
 _TRAY_HOST_WAIT_SECONDS = 30.0
+# How often the menu looks at the engines while nobody uses it.
+_MENU_REFRESH_SECONDS = 10.0
 _LOST_CONNECTION = (
     ManagerUnavailable,
     requests.ConnectionError,
@@ -193,6 +195,9 @@ class TrayApplication:
         self.icon = None
         self._engine_snapshot = unavailable_engine_snapshot("Loading engine status")
         self._menu_refresh_stop = threading.Event()
+        self._menu_refresh_now = threading.Event()
+        # Set by a menu that keeps its own time, to hear of a finished action.
+        self._after_action: Callable[[], None] = self._menu_refresh_now.set
         self._busy_guard = threading.Lock()
         self._busy: set[str] = set()
         self._snapshot_failure_key: tuple | None = None
@@ -244,7 +249,7 @@ class TrayApplication:
         def load(client: ManagerClient) -> EngineMenuSnapshot:
             status = client.status()
             return build_engine_menu_snapshot(
-                client.components(),
+                client.components(summary=True),
                 client.services(),
                 busy=bool(status.get("active_operation_id")),
             )
@@ -430,6 +435,7 @@ class TrayApplication:
         except Exception as error:
             self._log_icon_failure("visible", error)
         while not self._menu_refresh_stop.is_set():
+            self._menu_refresh_now.clear()
             self.engine_snapshot()
             label = self._status_label()
             try:
@@ -439,8 +445,10 @@ class TrayApplication:
                 self._log_icon_failure(label, error)
             else:
                 self._icon_failure_key = None
-            if self._menu_refresh_stop.wait(2.5):
-                break
+            self._menu_refresh_now.wait(_MENU_REFRESH_SECONDS)
+
+    def hears_actions(self, listener: Callable[[], None]) -> None:
+        self._after_action = listener
 
     def open_pandrator(self, _icon=None, _item=None) -> None:
         self._in_background(
@@ -488,6 +496,7 @@ class TrayApplication:
             finally:
                 with self._busy_guard:
                     self._busy.discard(service)
+                self._after_action()
 
         try:
             threading.Thread(
@@ -571,6 +580,7 @@ class TrayApplication:
 
     def quit_tray(self, icon=None, _item=None) -> None:
         self._menu_refresh_stop.set()
+        self._menu_refresh_now.set()
         selected = icon or self.icon
         if selected is not None:
             selected.stop()
@@ -633,6 +643,7 @@ def main(argv: list[str] | None = None) -> int:
                     },
                     engine_provider=application.engine_snapshot,
                     engine_action=application.control_engine,
+                    engine_wake=application.hears_actions,
                     # At login the desktop's tray may come later than this one.
                     # A small window manager on X11 never has one.
                     host_wait_seconds=None if only_native else _TRAY_HOST_WAIT_SECONDS,

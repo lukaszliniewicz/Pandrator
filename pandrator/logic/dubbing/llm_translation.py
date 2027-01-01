@@ -14,6 +14,8 @@ from pathlib import Path
 from threading import Lock
 from typing import Any
 
+from pandrator.runtime.service_logging import for_this_job
+
 from .. import llm_handler
 from .correction_splits import validate_turn_merge
 from .languages import LANGUAGE_DISPLAY_NAMES, normalize_language_code
@@ -1909,7 +1911,7 @@ def translate_srt_content(
         ordered: dict[int, _TranslationUnitResult] = {}
         executor = ThreadPoolExecutor(max_workers=min(workers, len(blocks)))
         futures = {
-            executor.submit(translate_block, index, block, "", base_glossary): index
+            executor.submit(for_this_job(translate_block), index, block, "", base_glossary): index
             for index, block in enumerate(blocks)
         }
         try:

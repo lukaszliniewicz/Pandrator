@@ -17,6 +17,13 @@ export function setSessionExpiredHandler(handler) {
   sessionExpiredHandler = handler;
 }
 
+let changeListener = () => {};
+
+/** Called when the page asks for something to be changed. */
+export function setChangeListener(listener) {
+  changeListener = listener;
+}
+
 /** How to take up the browser's session again: true when it is still there. */
 export function setSessionResumer(resume) {
   resumeSession = resume;
@@ -59,6 +66,8 @@ export async function send(path, options) {
 
 async function attempt(path, options) {
   const response = await send(path, options);
+  if (response.status === 304)
+    return { response, payload: {}, envelope: {}, expired: false };
   const payload = await response.json().catch((cause) => {
     if (cause instanceof SyntaxError && !response.ok) return {};
     throw unreachable(cause);
@@ -73,6 +82,10 @@ async function attempt(path, options) {
   };
 }
 
+/**
+ * `onResponse` sees the headers. A request with `If-None-Match` resolves to
+ * null when nothing has changed.
+ */
 export async function requestJson(path, options = {}) {
   const method = String(options.method || "GET").toUpperCase();
   const headers = new Headers(options.headers || {});
@@ -86,6 +99,7 @@ export async function requestJson(path, options = {}) {
       headers.set("Idempotency-Key", idempotencyKey());
     }
     headers.set("Content-Type", "application/json");
+    changeListener();
   }
   let answer = await attempt(path, { ...options, method, headers });
   if (answer.expired && changes) {
@@ -99,6 +113,8 @@ export async function requestJson(path, options = {}) {
     }
   }
   const { response, payload, envelope, expired } = answer;
+  if (response.status === 304 && headers.has("If-None-Match")) return null;
+  options.onResponse?.(response);
   if (!response.ok) {
     if (expired) {
       csrf = "";

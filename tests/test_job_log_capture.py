@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import io
 import logging
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -12,6 +14,11 @@ from unittest.mock import Mock
 
 import pytest
 
+from pandrator.runtime.service_logging import (
+    configure_service_logging,
+    current_log_job,
+    for_this_job,
+)
 from pandrator.web.db.database import Database
 from pandrator.web.db.models import Job, utcnow
 from pandrator.web.jobs import job_log_capture, jobs
@@ -28,6 +35,13 @@ def runtime(tmp_path):
         yield database, JobQueue(database)
     finally:
         database.dispose()
+
+
+@pytest.fixture(autouse=True)
+def no_job_left_over():
+    token = current_log_job.set("")
+    yield
+    current_log_job.reset(token)
 
 
 def _logs(queue, job_id):
@@ -109,6 +123,8 @@ def _capture(queue, kind="capture"):
     job = queue.enqueue(kind, max_attempts=2)
     claimed = queue.claim("owner")
     assert claimed is not None and claimed.id == job.id
+    # What follows is logged for this job, as it is inside its run.
+    current_log_job.set(job.id)
     return claimed, JobLogHandler(queue, job.id, "owner", claimed.lease_generation)
 
 
@@ -269,7 +285,8 @@ def test_terminal_drain_can_flush_full_buffer_before_success(runtime, monkeypatc
 
     def handler(_payload, _progress, _cancel):
         assert renewed.wait(30)
-        for number in range(256):
+        # With the job's start and end lines this fills the buffer exactly.
+        for number in range(254):
             logging.info("terminal-burst-%s", number)
         return {}
 
@@ -282,7 +299,7 @@ def test_terminal_drain_can_flush_full_buffer_before_success(runtime, monkeypatc
         for record in _logs(queue, job.id)
         if str(record.get("message", "")).startswith("terminal-burst-")
     ]
-    assert len(burst) == 256
+    assert len(burst) == 254
 
 
 def test_terminal_drain_waits_for_a_briefly_held_writer(runtime, monkeypatch):
@@ -456,3 +473,46 @@ def test_terminal_budget_expiry_retains_tail_without_failing_job(runtime, monkey
     logged = [row["message"] for row in _logs(queue, job.id) if row["message"].startswith(ours)]
     assert pending and logged
     assert [*logged, *pending] == [f"{ours}{number}" for number in range(100)]
+
+
+def test_each_job_has_a_start_and_an_end_and_its_own_lines_from_its_pools(runtime, monkeypatch):
+    """Two lanes at once, each with a pool: no line lands in the other job."""
+    _database, queue = runtime
+    root = logging.getLogger()
+    monkeypatch.setattr(root, "handlers", [])
+    monkeypatch.setattr(root, "level", logging.WARNING)
+    written = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", written)
+    configure_service_logging()
+    both = threading.Barrier(2)
+
+    def handler(payload, _progress, _cancel):
+        both.wait(timeout=30)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            warn = for_this_job(logging.warning)
+            pool.submit(warn, "retrying for %s", payload["marker"]).result(timeout=30)
+        if payload["marker"] == "second":
+            raise RuntimeError("the provider refused")
+        return {}
+
+    enqueued = {name: queue.enqueue("capture", {"marker": name}) for name in ("first", "second")}
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        runs = [
+            executor.submit(Worker(queue, name, {"capture": handler}).run_once) for name in enqueued
+        ]
+        assert all(run.result(timeout=60) for run in runs)
+
+    lines = written.getvalue().splitlines()
+    for name, job in enqueued.items():
+        other = "second" if name == "first" else "first"
+        kept = [entry["message"] for entry in _logs(queue, job.id)]
+        assert f"retrying for {name}" in kept
+        assert f"retrying for {other}" not in kept
+        assert f"Job {job.id} started: kind=capture project=-" in kept
+        result = "succeeded" if name == "first" else "failed"
+        ended = f"Job {job.id} ended: kind=capture project=- result={result} seconds="
+        assert any(message.startswith(ended) for message in kept)
+        tagged = [line for line in lines if f"[job {job.id}] " in line]
+        assert any(line.endswith(f"retrying for {name}") for line in tagged)
+        assert any(ended in line for line in tagged)
+        assert not any(line.endswith(f"retrying for {other}") for line in tagged)

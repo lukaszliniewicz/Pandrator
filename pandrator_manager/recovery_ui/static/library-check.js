@@ -65,7 +65,10 @@ function render(answer) {
   });
   clearTimeout(timer);
   if (check.running)
-    timer = setTimeout(() => void readLibraryCheck(), LOOK_AGAIN_MS);
+    // A hidden page does not ask; it does again when it is shown.
+    timer = setTimeout(() => {
+      if (!document.hidden) void readLibraryCheck();
+    }, LOOK_AGAIN_MS);
 }
 
 export async function readLibraryCheck() {
