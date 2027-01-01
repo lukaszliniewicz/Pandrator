@@ -2,11 +2,20 @@
 // a service. Run: node unit-tests/speech-service-state.test.mjs (from web/).
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {
-  checkedLabel,
-  speechServiceState,
-  withEarlierAnswers
-} from '../src/lib/speech-service-state.ts';
+import { Buffer } from 'node:buffer';
+import { build } from 'esbuild';
+
+// Bundled: the module imports others without an extension.
+const bundle = await build({
+  entryPoints: ['./src/lib/speech-service-state.ts'],
+  bundle: true,
+  write: false,
+  format: 'esm',
+  platform: 'browser'
+});
+const { checkedLabel, speechServiceState, withEarlierAnswers } = await import(
+  `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`
+);
 
 const service = (extra = {}) => ({ id: 'home', name: 'Home', ...extra });
 const observed = (extra = {}) => ({

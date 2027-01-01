@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { apiTimestamp } from './run-metrics';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { page as route } from '$app/state';
   import {
@@ -14,13 +15,19 @@
     WandSparkles,
     X
   } from '@lucide/svelte';
-  import { voiceApi } from './admin-api';
+  import { settingApi, voiceApi } from './admin-api';
   import { sessionApi } from './domain-api';
   import type { SpeechCatalogueScope } from './speech-catalogue-api';
   import { serviceMatches } from './tts-provider-policy';
+  import { ApiError } from './api';
   import { errorMessage } from './errors';
-  import { invalidates, invalidationBus } from './invalidation';
-  import type { TtsService, VoiceRecord } from './api-models';
+  import { changesVoices, invalidationBus } from './invalidation';
+  import type {
+    TtsCompactCatalogue,
+    TtsService,
+    TtsSettingsValue,
+    VoiceRecord
+  } from './api-models';
   import {
     emptyVoiceProfile,
     voiceFacetLabel,
@@ -40,6 +47,12 @@
   import AudioPlayer from './AudioPlayer.svelte';
   import { modalFocus } from './modal-focus';
   import VoiceComparison from './VoiceComparison.svelte';
+  import {
+    defaultTargets,
+    isDefaultVoice,
+    ownLanguage,
+    withSavedDefaultVoice
+  } from './voice-defaults';
   import {
     voiceLanguageName,
     readinessLabel,
@@ -102,6 +115,10 @@
   const canEdit = $derived(Boolean(page?.can_edit && writeWorkspaceId));
   let services = $state<TtsService[]>([]);
   let voices = $state<VoiceRecord[]>([]);
+  /** The saved speech services, for whoever may change them. */
+  let savedServices = $state<TtsService[] | null>(null);
+  let savingDefault = $state(false);
+  let defaultsSaved = 0;
   let loading = $state(false);
   let error = $state('');
   let notice = $state('');
@@ -114,6 +131,13 @@
       ([, registration]) => registration.resource_kind === 'designed_voice'
     )
   );
+  const defaultLanguage = $derived(detail ? ownLanguage(detail) : '');
+  const defaultFor = $derived(
+    savedServices && detail ? defaultTargets(detail, services) : []
+  );
+  const isDefault = $derived(
+    isDefaultVoice(savedServices ?? [], defaultFor, defaultLanguage)
+  );
   let editing = $state(false);
   let samplesOpen = $state(false);
   let editName = $state('');
@@ -122,6 +146,8 @@
   let profile = $state<VoiceProfile>(emptyVoiceProfile());
   let editBaseline = $state('');
   let saving = $state(false);
+  // Somebody else changed the open voice while its form holds unsaved text.
+  let changedElsewhere = $state(false);
   let collectionName = $state('');
   let collectionForm = $state(false);
   let collectionBusy = $state(false);
@@ -323,22 +349,41 @@
     const timeout = setTimeout(() => void load(), 220);
     return () => clearTimeout(timeout);
   });
+  async function savedVoice(id: string) {
+    const result = await voiceLibraryApi.query(
+      { query: id, kind: 'managed', limit: 1 },
+      scope
+    );
+    return result.items.find((voice) => voice.id === id);
+  }
+  /** The open voice as it is saved now. Unsaved text stays until it is given up. */
+  async function readDetail(giveUpText = false) {
+    if (detail?.kind !== 'managed') return;
+    const { id, name } = detail;
+    const found = await savedVoice(id);
+    // Saving shows the new state itself.
+    if (!alive || detail?.id !== id || saving) return;
+    if (!giveUpText && (dirty || (!found && samplesUnsaved))) {
+      changedElsewhere = found?.revision !== detail.revision;
+      return;
+    }
+    changedElsewhere = false;
+    if (!found) {
+      leaveDetail();
+      notice = `${name} is no longer in the library.`;
+      return;
+    }
+    detail = found;
+    if (editing) edit();
+  }
   async function refreshDetail() {
     await Promise.all([refreshAuxiliary(), readAgain()]);
-    if (detail?.kind === 'managed' && !editing) {
-      const id = detail.id;
-      const result = await voiceLibraryApi.query(
-        {
-          query: id,
-          kind: 'managed',
-          limit: 1
-        },
-        scope
-      );
-      if (alive && detail?.id === id)
-        detail = result.items.find((v) => v.id === id) ?? null;
-    }
+    await readDetail();
   }
+  const sampleToolsChanged = () =>
+    void refreshDetail().catch((caught) => {
+      if (alive) error = errorMessage(caught);
+    });
   const closeSamples = () => requestClose(() => void hideSamples());
   async function hideSamples() {
     samplesOpen = false;
@@ -348,17 +393,65 @@
       error = errorMessage(caught);
     }
   }
+  const savedSpeech = (workspace: string | undefined) =>
+    settingApi.get<TtsSettingsValue>('services.tts', workspace);
+  /** The defaults as they are saved; nothing where they cannot be changed. */
+  async function readSavedServices(catalogue: TtsCompactCatalogue) {
+    if (embedded || !catalogue.can_manage) return null;
+    if (!catalogue.revision) return [];
+    const saved = await savedSpeech(catalogue.workspace_id).catch(() => null);
+    return saved && (saved.value.provider_configs ?? []);
+  }
+  async function readServices() {
+    const catalogue = await sessionApi.ttsCatalogueCompact(false, scope);
+    return {
+      services: catalogue.services,
+      saved: await readSavedServices(catalogue)
+    };
+  }
   async function refreshAuxiliary() {
     const ticket = ++auxiliarySequence;
-    const [groupPayload, servicePayload, library] = await Promise.all([
+    const before = defaultsSaved;
+    const [groupPayload, speech, library] = await Promise.all([
       voiceLibraryApi.collections(scope),
-      sessionApi.ttsCatalogueCompact(false, scope),
+      readServices(),
       voiceApi.list<VoiceRecord>(scope)
     ]);
     if (!alive || ticket !== auxiliarySequence) return;
     collections = groupPayload.items;
-    services = servicePayload.services;
+    services = speech.services;
+    // What was read before a default was saved does not know of it.
+    if (before === defaultsSaved) savedServices = speech.saved;
     voices = library.items;
+  }
+  async function useByDefault(use: boolean) {
+    if (savingDefault || !writeWorkspaceId) return;
+    const targets = defaultFor;
+    const language = defaultLanguage;
+    savingDefault = true;
+    error = '';
+    try {
+      const { value, revision } = await savedSpeech(writeWorkspaceId).catch(
+        (caught) => {
+          // No speech service has been saved yet.
+          if (caught instanceof ApiError && caught.status === 404)
+            return { value: {} as TtsSettingsValue, revision: 0 };
+          throw caught;
+        }
+      );
+      const saved = await settingApi.put<TtsSettingsValue>(
+        'services.tts',
+        revision,
+        withSavedDefaultVoice(value, targets, language, use),
+        writeWorkspaceId
+      );
+      defaultsSaved += 1;
+      if (alive) savedServices = saved.value.provider_configs ?? [];
+    } catch (caught) {
+      if (alive) error = errorMessage(caught);
+    } finally {
+      savingDefault = false;
+    }
   }
   let backgroundRefreshRunning = false;
   let backgroundRefreshPending = false;
@@ -369,7 +462,7 @@
     try {
       while (alive && backgroundRefreshPending) {
         backgroundRefreshPending = false;
-        await Promise.all([readAgain(), refreshAuxiliary()]);
+        await refreshDetail();
       }
     } catch (caught) {
       if (alive) error = errorMessage(caught);
@@ -380,7 +473,8 @@
   onMount(() => {
     service = initialService || route.url.searchParams.get('service') || '';
     model = initialModel || route.url.searchParams.get('model') || '';
-    if (initialView === 'prebuilt') defaultKind = 'provider';
+    if ((initialView ?? route.url.searchParams.get('view')) === 'prebuilt')
+      defaultKind = 'provider';
     kind = defaultKind;
     initialized = true;
     void refreshAuxiliary().catch((caught) => (error = errorMessage(caught)));
@@ -393,15 +487,7 @@
         })
         .catch((caught) => (error = errorMessage(caught)));
     return invalidationBus.subscribe((change) => {
-      if (
-        invalidates(change, 'voices') &&
-        change.events.some(
-          (event) =>
-            !event.job_id ||
-            ['job.succeeded', 'job.failed', 'job.canceled'].includes(event.type)
-        )
-      )
-        void refreshBackgroundVoices();
+      if (changesVoices(change)) void refreshBackgroundVoices();
     });
   });
   onDestroy(() => {
@@ -436,6 +522,7 @@
     detail = voice;
     editing = false;
     samplesOpen = false;
+    changedElsewhere = false;
     notice = '';
     error = '';
     void tick().then(() => {
@@ -443,16 +530,38 @@
       else window.scrollTo({ top: 0 });
     });
   }
-  function closeDetail() {
-    requestClose(async () => {
-      detail = null;
-      editing = false;
-      samplesOpen = false;
-      await tick();
-      if (scrollContainer) scrollContainer.scrollTo({ top: scrollY });
-      else window.scrollTo({ top: scrollY });
-      opener?.focus({ preventScroll: true });
-    });
+  async function leaveDetail() {
+    detail = null;
+    editing = false;
+    samplesOpen = false;
+    changedElsewhere = false;
+    await tick();
+    if (scrollContainer) scrollContainer.scrollTo({ top: scrollY });
+    else window.scrollTo({ top: scrollY });
+    opener?.focus({ preventScroll: true });
+  }
+  const closeDetail = () => requestClose(() => void leaveDetail());
+  async function voiceDeleted(message: string) {
+    void leaveDetail();
+    notice = message;
+    try {
+      await Promise.all([refreshAuxiliary(), readAgain()]);
+    } catch (caught) {
+      if (alive) error = errorMessage(caught);
+    }
+  }
+  /** The sample tools saved a designed sample with another voice. */
+  async function openSaved(id: string, message: string) {
+    try {
+      const saved = await savedVoice(id);
+      if (!alive || !saved) return;
+      requestClose(() => {
+        openDetail(saved);
+        notice = message;
+      });
+    } catch (caught) {
+      if (alive) error = errorMessage(caught);
+    }
   }
   function edit() {
     if (!detail || !canEdit) return;
@@ -493,12 +602,15 @@
         revision: result.revision
       };
       editing = false;
+      changedElsewhere = false;
       await load();
       await refreshAuxiliary();
       notice = 'Voice profile saved.';
       return true;
     } catch (caught) {
       error = errorMessage(caught);
+      if (caught instanceof ApiError && caught.code === 'revision_conflict')
+        changedElsewhere = true;
       return false;
     } finally {
       saving = false;
@@ -752,6 +864,20 @@
     >
       {notice}
     </p>{/if}
+  {#if changedElsewhere}<div
+      role="status"
+      class="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[var(--accent-soft)] p-4 text-sm"
+    >
+      <span>This voice was changed elsewhere.</span>
+      <button
+        type="button"
+        class="btn btn-sm btn-secondary"
+        onclick={() => {
+          error = '';
+          readDetail(true).catch((caught) => (error = errorMessage(caught)));
+        }}>Load it again</button
+      >
+    </div>{/if}
 
   {#if detail}
     <article class="surface rounded-2xl p-4 sm:p-7">
@@ -763,6 +889,17 @@
           </p>
         </div>
         <div class="flex flex-wrap gap-2">
+          {#if defaultFor.length && !editing}{#if isDefault}<span
+                class="muted self-center text-sm"
+                >Default for {voiceLanguageName(defaultLanguage)}</span
+              >{/if}<button
+              class="btn btn-secondary"
+              aria-busy={savingDefault}
+              onclick={() => useByDefault(!isDefault)}
+              >{isDefault
+                ? 'Stop using by default'
+                : `Use by default for ${voiceLanguageName(defaultLanguage)}`}</button
+            >{/if}
           {#if detail.origin === 'designed' && !editing && canEdit}<button
               class="btn btn-secondary"
               onclick={() => openDesigner(detail)}
@@ -773,7 +910,8 @@
               onclick={edit}><SlidersHorizontal size={15} />Edit profile</button
             >{/if}{#if onselect || onvoicepublished}<button
               class="btn btn-primary"
-              onclick={() => selectVoice(detail!)}>Use this voice</button
+              onclick={() => requestClose(() => selectVoice(detail!))}
+              >Use this voice</button
             >{/if}
         </div>
       </div>
@@ -931,7 +1069,7 @@
                   </p>
                   {#if binding.health_checked_at}<p class="muted mt-1 text-xs">
                       Availability checked {new Date(
-                        binding.health_checked_at
+                        apiTimestamp(binding.health_checked_at)
                       ).toLocaleTimeString()}{binding.availability_reason
                         ? ` · ${binding.availability_reason}`
                         : ''}
@@ -939,7 +1077,7 @@
                   {#if binding.catalogue}<p class="muted mt-1 text-xs">
                       {#if binding.catalogue.checked_at}
                         Model list checked {new Date(
-                          binding.catalogue.checked_at
+                          apiTimestamp(binding.catalogue.checked_at)
                         ).toLocaleTimeString()}{binding.catalogue.source ===
                         'cache'
                           ? ' · cached'
@@ -992,17 +1130,12 @@
           workspaceId={writeWorkspaceId ?? workspaceId}
           {sessionId}
           {canEdit}
-          onback={closeSamples}
           initialVoice={detail.id}
           initialService={service}
-          embedded
-          detailOnly
-          profileManaged
-          referencesOnly
-          onvoicepublished={async (id, from) => {
-            onvoicepublished?.(id, from);
-            await refreshDetail();
-          }}
+          {onvoicepublished}
+          onchanged={sampleToolsChanged}
+          ondeleted={(message) => void voiceDeleted(message)}
+          onopen={(id, message) => void openSaved(id, message)}
         />
       </div>{/if}
     {#if !samplesOpen && detail.kind === 'managed'}
@@ -1042,9 +1175,6 @@
       workspaceId={writeWorkspaceId ?? workspaceId}
       {sessionId}
       {canEdit}
-      onback={closeSamples}
-      embedded
-      referencesOnly
       focused
       initialService={service}
     />

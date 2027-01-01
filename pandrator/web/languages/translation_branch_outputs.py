@@ -7,6 +7,7 @@ from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from sqlalchemy.sql.elements import ColumnElement
 
 from ..artifacts.artifact_lineage import translation_lineage
 from ..db.model_base import as_utc
@@ -47,6 +48,15 @@ def output_kind_for_role(role: str | None, metadata: dict[str, Any] | None = Non
     if value in _DUB_AUDIO_ROLES or value in _DUB_AUDIO_EXPORT_ROLES:
         return "dub_audio"
     return None
+
+
+def _roles_of(kind: str) -> ColumnElement[bool]:
+    """The roles that ``output_kind_for_role`` can map to this kind, for a query."""
+    if kind == "subtitles":
+        return Artifact.role.startswith("export_subtitle_", autoescape=True)
+    if kind == "dub_video":
+        return Artifact.role == "export"
+    return Artifact.role.in_(sorted(_DUB_AUDIO_ROLES | _DUB_AUDIO_EXPORT_ROLES))
 
 
 def _iso(value: datetime) -> str:
@@ -125,6 +135,7 @@ def list_branch_outputs(
             .where(
                 Artifact.session_id == branch.session_id,
                 Artifact.state != "deleted",
+                _roles_of(kind),
             )
             .order_by(Artifact.created_at.desc(), Artifact.id.desc())
         ).all()

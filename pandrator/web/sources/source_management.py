@@ -29,11 +29,13 @@ from ..accounts.execution_actor import UserActor, current_execution_actor
 from ..artifacts.artifact_selection import select_source_path
 from ..artifacts.artifacts import sha256_file
 from ..artifacts.source_resolution import (
+    KEPT_RECORDING,
     classify_source,
     resolve_media_source,
     resolve_primary_source,
 )
 from ..db import models as m
+from ..db.job_execution import current_job_lease
 from ..projects.identity import session_project
 from ..projects.source_identity import validate_source_attachment
 from ..settings.settings_policy import RevisionConflict
@@ -72,7 +74,11 @@ def _digest(value: Any) -> str:
 def assert_session_idle(
     session, session_id: str, *, include_editing_dispatches: bool = True
 ) -> None:
-    """Never race a worker or a leased external editing batch during a reset."""
+    """Never race a worker or a leased external editing batch during a reset.
+
+    The job that asks, one that publishes a source, is not in its own way.
+    """
+    lease = current_job_lease.get()
     record = session.get(m.SessionRecord, session_id)
     if record is None or record.trashed_at is not None or record.status == "purging":
         raise RevisionConflict(
@@ -80,7 +86,11 @@ def assert_session_idle(
         )
     if session.scalar(
         select(m.Job.id)
-        .where(m.Job.session_id == session_id, m.Job.status.in_(ACTIVE_JOB))
+        .where(
+            m.Job.session_id == session_id,
+            m.Job.status.in_(ACTIVE_JOB),
+            m.Job.id != (lease["job_id"] if lease is not None else ""),
+        )
         .limit(1)
     ):
         raise RevisionConflict("Stop or cancel active session work before changing its sources.")
@@ -666,7 +676,7 @@ def start_new_source_session_in_session(
     for setting in session.scalars(
         select(m.SessionSetting).where(m.SessionSetting.session_id == session_id)
     ):
-        if setting.section != "_recording_timing_review":
+        if setting.section not in {"_recording_timing_review", KEPT_RECORDING}:
             session.add(
                 m.SessionSetting(
                     session_id=created.id,

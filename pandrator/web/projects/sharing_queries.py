@@ -19,6 +19,7 @@ from ..access.project_policy import require_project_access, visible_project_ids_
 from ..accounts.auth_models import UserCredential
 from ..accounts.models import User, WorkspaceMembership
 from ..db.models import SessionRecord
+from ..db.text_search import name_contains
 from .models import Project, ProjectMembership
 from .sharing_contracts import project_sharing_error
 
@@ -141,7 +142,6 @@ class ProjectSharingQueries:
         if not 2 <= len(normalized) <= 64:
             return []
 
-        term = _escaped_like(normalized)
         workspace_member = exists(
             select(WorkspaceMembership.user_id).where(
                 WorkspaceMembership.workspace_id == Project.workspace_id,
@@ -160,10 +160,7 @@ class ProjectSharingQueries:
             .join(Project, Project.id == project_id)
             .where(
                 User.is_active.is_(True),
-                or_(
-                    UserCredential.login_name.ilike(term, escape="\\"),
-                    User.display_name.ilike(term, escape="\\"),
-                ),
+                name_contains(normalized, UserCredential.login_name, User.display_name),
                 not_(workspace_member),
                 not_(current_project_grant),
             )
@@ -234,13 +231,15 @@ class ProjectSharingQueries:
             )
         )
         if term:
-            pattern = _escaped_like(term)
             statement = statement.where(
                 or_(
-                    SessionRecord.name.ilike(pattern, escape="\\"),
-                    SessionRecord.workflow_kind.ilike(pattern, escape="\\"),
-                    SessionRecord.source_language.ilike(pattern, escape="\\"),
-                    SessionRecord.target_language.ilike(pattern, escape="\\"),
+                    name_contains(
+                        term,
+                        SessionRecord.name,
+                        SessionRecord.source_language,
+                        SessionRecord.target_language,
+                    ),
+                    SessionRecord.workflow_kind.ilike(_escaped_like(term), escape="\\"),
                 )
             )
         rows = session.execute(

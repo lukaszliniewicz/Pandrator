@@ -118,6 +118,10 @@ const sectionPresentation = {
     title: "Speech to speech",
     description: "Convert an existing recording into another trained voice.",
   },
+  documents: {
+    title: "Documents",
+    description: "Read the text of scanned books.",
+  },
   compatibility: {
     title: "Older engines",
     description:

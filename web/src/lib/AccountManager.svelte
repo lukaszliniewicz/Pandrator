@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { apiTimestamp } from './run-metrics';
   import { onDestroy, onMount } from 'svelte';
   import {
     Copy,
@@ -549,7 +550,7 @@
       </header>
       <p class="muted mt-4 text-sm">
         Share this link privately with {resetName}. It can be used once and
-        expires {new Date(resetLink.expires_at).toLocaleString()}.
+        expires {new Date(apiTimestamp(resetLink.expires_at)).toLocaleString()}.
       </p>
       <label class="mt-5 block text-sm font-semibold"
         >Password setup link<input

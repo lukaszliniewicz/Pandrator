@@ -161,17 +161,17 @@ Creating a source-cleaning run queues deterministic preparation. PDF
 preparation may include local, page-by-page OCR according to the requested OCR
 settings. EPUB preparation uses the deterministic cleaned-text baseline and
 retains structural metadata and navigation evidence. Neither path calls an
-LLM provider.
+LLM provider. A book without any text, such as a scan with OCR switched off,
+fails here, and the run's error message says what to do.
 
 Poll `pandrator_get_dispatch_run` (`kind="source_cleaning"`) until the run is `ready`,
 then process these phases sequentially:
 
-1. `metadata`;
-2. `navigation`;
-3. `boilerplate`;
-4. `repeated_elements`;
-5. `chapter_marking`; and
-6. `text_repair`.
+1. `navigation`;
+2. `boilerplate`;
+3. `repeated_elements`;
+4. `chapter_marking`; and
+5. `text_repair`.
 
 Each claim contains a phase description, capabilities, document summary,
 bounded evidence, candidate blocks with stable IDs, server-owned proposals,
@@ -223,7 +223,6 @@ describe the current working document rather than a stale copy of the original.
 
 | Phase | Agent-authored operation |
 | --- | --- |
-| Metadata | `set_metadata` using the supplied metadata-key allowlist |
 | Navigation | `delete_blocks` |
 | Boilerplate | `delete_blocks` |
 | Repeated elements | `delete_blocks` |
@@ -245,7 +244,7 @@ more candidates, while remembering that very large tool results also consume
 the MCP host model's context. MCP application responses allow 8 MiB by default
 and retain a 16 MiB safety ceiling.
 
-After the sixth accepted phase, Pandrator reloads the persisted structured
+After the last accepted phase, Pandrator reloads the persisted structured
 index, applies all accepted operations deterministically, validates the
 result, writes the rules/report/diff audit set, and registers a selected
 `clean_text` artifact. The agent can then plan and execute narration

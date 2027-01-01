@@ -156,9 +156,22 @@ def _jobs_of_kind(session: Session, session_id: str, kind: str, root_id: str) ->
     )
 
 
+def _chain_links():
+    """What a walk along a pass reads of a run; snapshots stay in the database."""
+
+    return select(
+        GenerationRun.id,
+        GenerationRun.session_id,
+        GenerationRun.status,
+        GenerationRun.source_generation_run_id,
+        GenerationRun.job_id,
+        GenerationRun.settings_snapshot_json[EARLY_REPAIR_MARKER_KEY].as_string().label("marker"),
+    )
+
+
 def _active_chain(
     session: Session, root: GenerationRun, active_revision_id: str
-) -> list[GenerationRun] | None:
+) -> list[Any] | None:
     """Return the completed, marker-bearing chain from the active run back to the root.
 
     The active revision may be owned by more than one run; the newest run that
@@ -167,8 +180,8 @@ def _active_chain(
     a continuation.
     """
 
-    owners = session.scalars(
-        select(GenerationRun)
+    owners = session.execute(
+        _chain_links()
         .where(
             GenerationRun.session_id == root.session_id,
             GenerationRun.plan_revision_id == active_revision_id,
@@ -198,10 +211,8 @@ def on_active_chain(session: Session, root: GenerationRun, run_id: str) -> bool:
     return chain is not None and any(item.id == run_id for item in chain)
 
 
-def _chain_to_root(
-    session: Session, root: GenerationRun, owner: GenerationRun
-) -> list[GenerationRun] | None:
-    chain: list[GenerationRun] = []
+def _chain_to_root(session: Session, root: GenerationRun, owner: Any) -> list[Any] | None:
+    chain: list[Any] = []
     seen: set[str] = set()
     current = owner
     while current.id != root.id:
@@ -212,16 +223,11 @@ def _chain_to_root(
         source_id = current.source_generation_run_id
         if not source_id:
             return None
-        current = session.get(GenerationRun, source_id)
+        current = session.execute(_chain_links().where(GenerationRun.id == source_id)).first()
         if current is None or current.session_id != root.session_id:
             return None
     for run in chain:
-        snapshot = run.settings_snapshot_json
-        if (
-            run.status != "completed"
-            or not isinstance(snapshot, dict)
-            or snapshot.get(EARLY_REPAIR_MARKER_KEY) != root.id
-        ):
+        if run.status != "completed" or run.marker != root.id:
             return None
     return chain
 

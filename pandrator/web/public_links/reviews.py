@@ -34,6 +34,7 @@ from ..subtitles.subtitle_review import SubtitleReviewService, cleanup_review_pu
 from .authorization import aware, require_link_in_session, require_project_link_actor_in_session
 from .contracts import PublicLinkError
 from .models import ProjectLink, ProjectLinkSession, ProjectLinkSubmission
+from .review_material import original_texts, video_to_play
 
 _ACCEPT_OPERATION = "acceptLinkSubmission"
 _REJECT_OPERATION = "rejectLinkSubmission"
@@ -269,8 +270,12 @@ class PublicTranslationReviewService:
             target_is_head, head_revision = self._head_state(session, link)
         column = self._column(context, link)
         rows = column["logical_passages"]
+        shown = rows[offset : offset + limit]
         with self.database.snapshot_session() as session:
-            self._guest(session, context, link_id)
+            link = self._guest(session, context, link_id)
+            shows_original = link.original_artifact_id is not None
+            originals = original_texts(session, link, shown) if shows_original else None
+            video = video_to_play(session, context, link, self.subtitle_review.artifacts.paths)
         return {
             "link_id": link.id,
             "project_id": link.project_id,
@@ -284,12 +289,25 @@ class PublicTranslationReviewService:
             "total": len(rows),
             "offset": offset,
             "limit": limit,
+            "original": (
+                None if not shows_original else "unavailable" if originals is None else "shown"
+            ),
+            "video_allowed": link.video_artifact_id is not None,
+            "video": (
+                {
+                    "content_url": f"/api/v1/artifacts/{video.id}/content",
+                    "mime_type": video.mime_type,
+                }
+                if video is not None
+                else None
+            ),
             "items": [
                 {
                     "ordinal": offset + index,
                     **{key: row[key] for key in ("id", "start_ms", "end_ms", "text")},
+                    "original": originals[index] if originals is not None else None,
                 }
-                for index, row in enumerate(rows[offset : offset + limit])
+                for index, row in enumerate(shown)
             ],
         }
 

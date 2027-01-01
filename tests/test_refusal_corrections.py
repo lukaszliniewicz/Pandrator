@@ -323,29 +323,6 @@ def test_dubbing_partial_summary_counts_provider_responses(stage):
     assert spent.usage["provider_response_count"] == 5
 
 
-def test_source_cleaning_partial_summary_counts_provider_responses():
-    from pandrator.logic.source_cleaning import agent as cleaning_agent
-
-    agent_result = cleaning_agent.SourceCleaningAgentResult()
-    cleaning_agent._record_llm_call(
-        agent_result,
-        1,
-        {
-            "usage": {
-                "prompt_tokens": 4,
-                "completion_tokens": 2,
-                "provider_response_count": 3,
-            },
-            "cost": 0.03,
-            "cost_source": "fixture",
-        },
-    )
-    summary = cleaning_agent._agent_usage_summary(agent_result, "openai/gpt-5.4-mini")
-    assert summary is not None
-    assert summary.cost == pytest.approx(0.03)
-    assert summary.usage["provider_response_count"] == 3
-
-
 def test_sum_completion_results_keeps_fractional_usage_cost():
     first = llm_handler.ChatCompletionResult(
         content="",

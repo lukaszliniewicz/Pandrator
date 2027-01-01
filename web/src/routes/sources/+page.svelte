@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { apiTimestamp } from '$lib/run-metrics';
   import { errorMessage } from '$lib/errors';
   import {
     ArchiveRestore,
@@ -86,7 +87,10 @@
       const result = await sourceApi.list(showTrash, true, workspaceId);
       if (current === request) {
         sources = result.items;
+        // The panel shows what was read before, so it closes with it.
         references = {};
+        referencesOpen = '';
+        referencesError = '';
       }
     } catch (caught) {
       if (current === request) error = errorMessage(caught);
@@ -95,7 +99,11 @@
     }
   }
   async function showReferences(item: SourceAsset, more = false) {
-    if (!more) referencesOpen = referencesOpen === item.id ? '' : item.id;
+    if (!more) {
+      referencesOpen = referencesOpen === item.id ? '' : item.id;
+      // What went wrong with another source is not said of this one.
+      referencesError = '';
+    }
     if (referencesOpen !== item.id || (references[item.id] && !more)) return;
     referencesLoading = item.id;
     referencesError = '';
@@ -230,7 +238,9 @@
       <label
         class="flex cursor-pointer items-center gap-2 rounded-xl bg-[var(--action-bg)] px-4 py-3 text-sm font-semibold text-white"
         ><Plus size={17} />{uploading
-          ? `Uploading ${Math.round(progress * 100)}%`
+          ? progress > 0
+            ? `Uploading ${Math.round(progress * 100)}%`
+            : 'Uploading…'
           : 'Add source'}<input
           type="file"
           class="sr-only"
@@ -438,7 +448,9 @@
         {#if item.state === 'trashed' && item.purge_after}<p
             class="muted mt-3 text-xs"
           >
-            Deleted for good after {new Date(item.purge_after).toLocaleString()}
+            Deleted for good after {new Date(
+              apiTimestamp(item.purge_after)
+            ).toLocaleString()}
           </p>{/if}
         <div class="mt-4 flex gap-2">
           {#if item.artifact_id}<button

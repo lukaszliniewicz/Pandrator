@@ -11,7 +11,7 @@ import threading
 import wave
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, NamedTuple
 
 import numpy as np
 
@@ -208,6 +208,18 @@ def speech_edges_ms(
     return (lead_ms, tail_ms)
 
 
+def _trim_frame_bounds(
+    total_frames: int, sample_rate: int, lead_cut_ms: int, tail_cut_ms: int
+) -> tuple[int, int]:
+    """The frames ``[start, end)`` that a trim keeps; every trim cuts on these."""
+    start_frame = min(total_frames - 1, int(lead_cut_ms * sample_rate / 1000))
+    end_frame = max(
+        start_frame + 1,
+        total_frames - int(tail_cut_ms * sample_rate / 1000),
+    )
+    return start_frame, end_frame
+
+
 def _trim_pcm_bytes(
     raw: bytes,
     *,
@@ -235,18 +247,23 @@ def _trim_pcm_bytes(
     total_frames = len(raw) // frame_width
     if total_frames <= 1:
         return raw, 0, 0
-    start_frame = min(total_frames - 1, int(lead_cut_ms * sample_rate / 1000))
-    end_frame = max(
-        start_frame + 1,
-        total_frames - int(tail_cut_ms * sample_rate / 1000),
-    )
+    start_frame, end_frame = _trim_frame_bounds(total_frames, sample_rate, lead_cut_ms, tail_cut_ms)
     trimmed = raw[start_frame * frame_width : end_frame * frame_width]
     if not trimmed:
         return raw, 0, 0
     return trimmed, lead_cut_ms, tail_cut_ms
 
 
-def _trim_block_wav(source: Path, destination: Path) -> tuple[Path, int, int]:
+class _BlockCut(NamedTuple):
+    """A trimmed block: its file, the silence cut from each edge and the front frames cut."""
+
+    path: Path
+    lead_ms: int
+    tail_ms: int
+    start_frame: int
+
+
+def _trim_block_cut(source: Path, destination: Path) -> _BlockCut:
     """Write a silence-trimmed copy of one block WAV next to the original."""
     with wave.open(str(source), "rb") as reader:
         sample_rate = reader.getframerate()
@@ -260,13 +277,44 @@ def _trim_block_wav(source: Path, destination: Path) -> tuple[Path, int, int]:
         sample_width=sample_width,
     )
     if not lead_cut_ms and not tail_cut_ms:
-        return source, 0, 0
+        return _BlockCut(source, 0, 0, 0)
+    total_frames = len(raw) // max(1, channels * sample_width)
+    start_frame, _ = _trim_frame_bounds(total_frames, sample_rate, lead_cut_ms, tail_cut_ms)
     with wave.open(str(destination), "wb") as writer:
         writer.setnchannels(channels)
         writer.setsampwidth(sample_width)
         writer.setframerate(sample_rate)
         writer.writeframes(trimmed)
-    return destination, lead_cut_ms, tail_cut_ms
+    return _BlockCut(destination, lead_cut_ms, tail_cut_ms, start_frame)
+
+
+def _trim_block_wav(source: Path, destination: Path) -> tuple[Path, int, int]:
+    """Write a silence-trimmed copy of one block WAV next to the original."""
+    cut = _trim_block_cut(source, destination)
+    return cut.path, cut.lead_ms, cut.tail_ms
+
+
+def _recording_places_after_edits(
+    recordings: list[tuple[int, int]],
+    *,
+    cut_start_frame: int,
+    trimmed_frames: int,
+    written_frames: int,
+) -> list[tuple[int, int]]:
+    """Where each recording lies in a block once its edges are trimmed and tempo changed.
+
+    ``recordings`` are the frames of the untrimmed block. The trim removed
+    ``cut_start_frame`` frames from the front and left ``trimmed_frames``, and the
+    tempo change turned those into ``written_frames``. A recording the trim cut
+    away whole comes out empty at the block's edge; no place leaves the block.
+    """
+    scale = written_frames / trimmed_frames if trimmed_frames > 0 else 0.0
+
+    def place(frame: int) -> int:
+        inside = min(max(frame - cut_start_frame, 0), trimmed_frames)
+        return min(written_frames, round(inside * scale))
+
+    return [(place(start), place(end)) for start, end in recordings]
 
 
 def _atempo_filter_chain(factor: float) -> str:
@@ -453,6 +501,7 @@ def _align_audio_blocks_streaming(
     trim_silence: bool = False,
     progress: Callable[[int, int], None] | None = None,
     speech_frames: list[tuple[int, int]] | None = None,
+    take_frames: list[list[tuple[int, int]]] | None = None,
 ) -> str:
     from pandrator.logic.media.audio_assembly import (
         AudioAssemblyPart,
@@ -491,6 +540,7 @@ def _align_audio_blocks_streaming(
     with WorkFolder("sync", session_path) as temporary:
         temporary_path = Path(temporary)
         aligned_parts: list[AudioAssemblyPart] = []
+        block_places: list[list[tuple[int, int]]] = []
         for index, block in enumerate(ordered_blocks):
             if cancel_event is not None and cancel_event.is_set():
                 from pandrator.logic.media.media_process import MediaProcessCancelled
@@ -521,15 +571,20 @@ def _align_audio_blocks_streaming(
             original_audio_duration = block_result.duration_ms
             trimmed_lead_ms = 0
             trimmed_tail_ms = 0
+            cut_start_frame = 0
             if trim_silence:
-                block_path, trimmed_lead_ms, trimmed_tail_ms = _trim_block_wav(
+                cut = _trim_block_cut(
                     block_path,
                     temporary_path / f"block-{index + 1:06d}-trimmed.wav",
                 )
+                block_path = cut.path
+                trimmed_lead_ms, trimmed_tail_ms = cut.lead_ms, cut.tail_ms
+                cut_start_frame = cut.start_frame
                 if trimmed_lead_ms or trimmed_tail_ms:
                     original_audio_duration = _processed_frames_and_ms(block_path, sample_rate_hz)[
                         1
                     ]
+            trimmed_frames = _processed_frames_and_ms(block_path, sample_rate_hz)[0]
             if original_audio_duration <= 0:
                 raise AudioSyncError(
                     f"Speech block {block.number} contains no audible generated audio."
@@ -617,6 +672,20 @@ def _align_audio_blocks_streaming(
             processed_frames, processed_duration = _processed_frames_and_ms(
                 processed_path, sample_rate_hz
             )
+            block_places.append(
+                _recording_places_after_edits(
+                    list(
+                        zip(
+                            block_result.part_start_frames,
+                            block_result.part_end_frames,
+                            strict=True,
+                        )
+                    ),
+                    cut_start_frame=cut_start_frame,
+                    trimmed_frames=trimmed_frames,
+                    written_frames=processed_frames,
+                )
+            )
             delay_frames = round(adjustment.start_delay_ms * sample_rate_hz / 1000)
             silence_before_frames = initial_silence_frames + delay_frames
             silence_before_ms = int(round(silence_before_frames * 1000 / sample_rate_hz))
@@ -696,6 +765,21 @@ def _align_audio_blocks_streaming(
         # voice rather than the subtitle's times.
         if speech_frames is not None:
             speech_frames.extend(zip(result.part_start_frames, result.part_end_frames, strict=True))
+        if take_frames is not None:
+            # A recording's place is kept inside its block, and the block's own
+            # place in the finished file is then added.
+            for block_index, places in enumerate(block_places):
+                block_start = result.part_start_frames[block_index]
+                block_end = result.part_end_frames[block_index]
+                take_frames.append(
+                    [
+                        (
+                            min(block_end, block_start + start),
+                            min(block_end, block_start + end),
+                        )
+                        for start, end in places
+                    ]
+                )
         for index, detail in enumerate(alignment_details):
             if index >= len(result.part_start_frames):
                 break
@@ -769,6 +853,7 @@ def align_audio_blocks(
     trim_silence: bool = False,
     progress: Callable[[int, int], None] | None = None,
     speech_frames: list[tuple[int, int]] | None = None,
+    take_frames: list[list[tuple[int, int]]] | None = None,
 ) -> str:
     return _align_audio_blocks_streaming(
         alignment_blocks,
@@ -785,6 +870,7 @@ def align_audio_blocks(
         trim_silence=trim_silence,
         progress=progress,
         speech_frames=speech_frames,
+        take_frames=take_frames,
     )
 
 

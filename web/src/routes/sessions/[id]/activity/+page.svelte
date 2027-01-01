@@ -1,14 +1,12 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { page } from '$app/state';
-  import { appState } from '$lib/app-state.svelte';
-  import JobActivityList from '$lib/JobActivityList.svelte';
-  const jobs = $derived(
-    appState.jobs.filter(
-      (job) =>
-        job.session_id === page.params.id ||
-        job.payload_json?.session_id === page.params.id
-    )
-  );
+  import JobListView from '$lib/JobListView.svelte';
+  import { JobList } from '$lib/job-list.svelte';
+
+  // The layout builds this page again for another project.
+  const list = new JobList(page.params.id);
+  onMount(() => list.follow());
 </script>
 
 <div>
@@ -16,5 +14,5 @@
   <p class="muted mt-2">
     Jobs, complete logs, errors, progress, and costs for this workspace.
   </p>
-  <div class="mt-6"><JobActivityList {jobs} /></div>
+  <div class="mt-6"><JobListView {list} /></div>
 </div>

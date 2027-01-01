@@ -62,7 +62,10 @@ _PARAMETERS: dict[tuple[str, str], tuple[dict, ...]] = {
     ("get", "/api/v1/generation-runs/{runId}/coverage"): (
         _query("audio_version_side", enum=["before", "after"], default="after"),
     ),
-    ("get", "/api/v1/jobs/{jobId}/logs"): (_limit(1000),),
+    ("get", "/api/v1/jobs/{jobId}/logs"): (
+        _limit(1000),
+        _query("include_progress", "Progress lines too.", type="boolean", default=False),
+    ),
     ("get", "/api/v1/manager/logs"): (
         _query("service_id", required=True),
         _query("bytes", "How much of the end of the log.", type="integer", default=65536),
@@ -77,6 +80,7 @@ _PARAMETERS: dict[tuple[str, str], tuple[dict, ...]] = {
         _query("language"),
         _query("status"),
         _query("scope"),
+        _query("cursor", "The next_cursor of the page before, to continue the list."),
         _limit(500),
     ),
     ("delete", "/api/v1/pronunciations/{entryId}"): (_query("workspace_id", _WORKSPACE),),

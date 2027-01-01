@@ -894,7 +894,7 @@
     {#if blockedReason}<p class="muted text-xs">{blockedReason}</p>{/if}
     {#if context?.edit_blocked_reason}<p class="muted text-sm">
         {context.edit_blocked_reason}
-        <a class="underline" href={`/sessions/${sessionId}#speech-preparation`}
+        <a class="underline" href={`/sessions/${sessionId}/speech`}
           >Open analysis and draft review</a
         >
       </p>{/if}
@@ -1054,6 +1054,7 @@
                   <div class="mt-2 space-y-2">
                     <SpeechAutocomplete
                       label="Voice override"
+                      searched
                       value={voice}
                       choices={[
                         {

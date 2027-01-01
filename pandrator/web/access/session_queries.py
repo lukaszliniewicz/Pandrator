@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..db.models import SessionRecord
+from ..db.text_search import casefold_text
 from ..projects.models import Project
 from .contracts import AccessContext
 from .session_policy import (
@@ -50,8 +51,8 @@ def list_session_records(
         if not include_trashed:
             statement = statement.where(SessionRecord.trashed_at.is_(None))
         if term:
-            # SQLite compares only the letters of English without regard to case.
-            words = term.casefold()
+            # The same folding as the names in the database (text_search.casefold_text).
+            words = casefold_text(term) or ""
             columns = (
                 SessionRecord.name,
                 SessionRecord.id,
@@ -61,7 +62,7 @@ def list_session_records(
             found = [
                 row.id
                 for row in session.execute(statement.with_only_columns(*columns))
-                if any(words in (value or "").casefold() for value in row)
+                if any(words in (casefold_text(value) or "") for value in row)
             ]
             statement = statement.where(SessionRecord.id.in_(found))
         statement = statement.order_by(SessionRecord.updated_at.desc(), SessionRecord.id.asc())

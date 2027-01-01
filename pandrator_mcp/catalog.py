@@ -532,6 +532,7 @@ ACTION_CATALOG = ActionCatalog(
             "GET",
             "/api/v1/translation-project-operations/{operationId}",
             True,
+            operation_ids_by_kind=("listTranslationProjectOperations",),
         ),
         ActionSpec(
             "pandrator_execute_translation_project_operation",

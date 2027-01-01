@@ -153,6 +153,8 @@ You do not need every engine:
   diarization.
 - Add an LLM or translation provider only when you want its language work.
 - Add **RVC** only when you want speech-to-speech voice conversion.
+- Add **Text recognition** when you have PDFs whose pages are pictures. It needs
+  about 630 MB.
 
 See [providers and voices](../guides/providers-and-voices.md) before choosing a
 larger local model.

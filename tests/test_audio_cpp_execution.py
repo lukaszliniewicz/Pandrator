@@ -129,8 +129,8 @@ _LOCKS = {
     "lock = g.local_audio_cpp_lock\n",
     "model download": "from pandrator.logic.audio_cpp_assets import _model_lock\n"
     "lock = lambda: _model_lock(path, 'model', None)\n",
-    "alignment download": "from pandrator.logic.dubbing.qwen_alignment import _download_lock\n"
-    "lock = lambda: _download_lock(path, None)\n",
+    "pinned model": "from pandrator.logic.dubbing.pinned_models import _one_at_a_time\n"
+    "lock = lambda: _one_at_a_time(path, None)\n",
 }
 
 

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { tick } from 'svelte';
+
   let {
     label,
     value,
@@ -7,11 +9,14 @@
     loading = false,
     onquery,
     oncreate,
-    onchange
+    onchange,
+    searched = false
   }: {
     label: string;
     value: string;
     choices: Array<{ value: string; label: string; searchText?: string }>;
+    /** The choices already are the answer to what was typed. */
+    searched?: boolean;
     disabled?: boolean;
     loading?: boolean;
     onquery?: (query: string) => void;
@@ -22,15 +27,18 @@
   let query = $state('');
   let open = $state(false);
   let active = $state(-1);
+  let input: HTMLInputElement | undefined = $state();
   const selected = $derived(
     choices.find((entry) => entry.value === value)?.label ?? value
   );
   const matches = $derived(
     choices
-      .filter((entry) =>
-        `${entry.label} ${entry.value} ${entry.searchText ?? ''}`
-          .toLowerCase()
-          .includes(query.toLowerCase())
+      .filter(
+        (entry) =>
+          searched ||
+          `${entry.label} ${entry.value} ${entry.searchText ?? ''}`
+            .toLowerCase()
+            .includes(query.toLowerCase())
       )
       .slice(0, 50)
   );
@@ -43,17 +51,28 @@
       )
     )
   );
-  function create() {
-    oncreate?.(query.trim());
+  /** Closed, the field shows what was chosen, and typing replaces it. */
+  function close() {
     open = false;
     query = '';
     active = -1;
+    void tick().then(() => {
+      if (!open && input === document.activeElement) input?.select();
+    });
+  }
+  function show() {
+    query = '';
+    open = true;
+    active = -1;
+    onquery?.('');
+  }
+  function create() {
+    oncreate?.(query.trim());
+    close();
   }
   function choose(next: string) {
     onchange(next);
-    open = false;
-    query = '';
-    active = -1;
+    close();
   }
 </script>
 
@@ -80,13 +99,12 @@
       ? `${id}-option-${active}`
       : undefined}
     {disabled}
+    bind:this={input}
     value={open ? query : selected}
     placeholder={open ? 'Type to find a choice…' : 'Choose…'}
-    onfocus={() => {
-      query = '';
-      open = true;
-      active = -1;
-      onquery?.('');
+    onfocus={show}
+    onclick={() => {
+      if (!open) show();
     }}
     oninput={(event) => {
       query = event.currentTarget.value;
@@ -97,7 +115,7 @@
     onkeydown={(event) => {
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault();
-        open = true;
+        if (!open) show();
         active = !matches.length
           ? -1
           : active < 0
@@ -120,7 +138,7 @@
       } else if (event.key === 'Escape' && open) {
         event.preventDefault();
         event.stopPropagation();
-        open = false;
+        close();
       }
     }}
   />

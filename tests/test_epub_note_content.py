@@ -3,7 +3,10 @@ from __future__ import annotations
 import pytest
 from ebooklib import epub
 
-from pandrator.logic.source_cleaning.deterministic.footnotes import _resolve_fragment_index
+from pandrator.logic.source_cleaning.deterministic.footnotes import (
+    _NoteTargets,
+    reposition_footnotes_in_document,
+)
 from pandrator.logic.source_cleaning.deterministic.note_content import get_footnote_text_multi_block
 from pandrator.logic.source_cleaning.deterministic.parser import EPUBHTMLParser
 from tests.epub_text import extract_clean_epub
@@ -17,7 +20,7 @@ def parse(markup):
 
 
 def note(document, fragment):
-    index = _resolve_fragment_index(document, fragment)
+    index = _NoteTargets(document).resolve(fragment)
     assert index is not None
     return get_footnote_text_multi_block(document["blocks"], index)
 
@@ -168,3 +171,54 @@ def test_extraction_places_each_nested_note_at_its_own_reference(tmp_path):
     assert text.count("Second distinct note.") == 1
     assert text.index("First claim") < text.index("First note only.") < text.index("Second claim")
     assert text.index("Second claim") < text.index("Second distinct note.")
+
+
+class _CountedBlocks(list):
+    """A list of blocks that counts each block an iteration or an index reads."""
+
+    def __init__(self, items, visits):
+        super().__init__(items)
+        self.visits = visits
+
+    def __iter__(self):
+        for block in super().__iter__():
+            self.visits[0] += 1
+            yield block
+
+    def __getitem__(self, index):
+        found = super().__getitem__(index)
+        self.visits[0] += len(found) if isinstance(index, slice) else 1
+        return found
+
+
+def _note_block_visits(count: int) -> tuple[int, list[str]]:
+    notes_markup = "".join(
+        f'<aside id="fn{number}" epub:type="footnote"><p>Note number {number}.</p></aside>'
+        for number in range(1, count + 1)
+    )
+    body_markup = "".join(
+        f'<p>Sentence {number}.<a href="notes.xhtml#fn{number}" epub:type="noteref">{number}</a></p>'
+        for number in range(1, count + 1)
+    )
+    visits = [0]
+    notes = parse(notes_markup)
+    notes["blocks"] = _CountedBlocks(notes["blocks"], visits)
+    body = parse(body_markup)
+    lines = reposition_footnotes_in_document(
+        "body.xhtml",
+        body["blocks"],
+        {"body.xhtml": body, "notes.xhtml": notes},
+        set(),
+        filter_citations=False,
+    )
+    return visits[0], lines
+
+
+def test_endnotes_are_found_in_time_that_grows_with_their_number():
+    # Each note used to walk every block of the notes file: doubling the notes
+    # quadrupled the reads. The notes file is now indexed once, so they double.
+    small_visits, _ = _note_block_visits(500)
+    large_visits, lines = _note_block_visits(1000)
+    assert large_visits <= 2.5 * small_visits
+    assert len(lines) == 1000
+    assert lines[-1] == "Sentence 1000. [Footnote: Note number 1000.]"

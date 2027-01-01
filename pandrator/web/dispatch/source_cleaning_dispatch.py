@@ -55,6 +55,7 @@ from ..jobs.jobs import JobQueue
 from ..jobs.review_holds import require_no_live_review_holds
 from ..settings.source_narration_settings import validate_source_narration_settings
 from ..settings.workspace_settings import WorkspaceSettingsService
+from ..sources.workflow_source_cleaning import why_empty
 from .dispatch import DispatchError
 from .dispatch_conflicts import end_changed_run, fail_run, why_it_ended
 
@@ -446,6 +447,10 @@ def _build_phase_packets(
         block_id = str(item.get("block_id") or "")
         if not block_id or block_id in existing_chapter_ids:
             continue
+        if document.source_type == "epub_cleaned_text" and (
+            item.get("chapter_evidence") == "numbered_heading"
+        ):
+            continue  # Shown as evidence; the rules that clean an EPUB did not mark it.
         operation = {
             "op": "mark_chapter",
             "block_id": block_id,
@@ -1035,6 +1040,7 @@ class SourceCleaningDispatchRunService:
                     ),
                     artifact_dir=str(dispatch_dir / "pdf-ingestion"),
                     progress_callback=lambda message: checked_progress(0.25, str(message)),
+                    stop_event=cancel_event,
                 )
                 baseline_text = document.plain_text()
                 deterministic_operations = source_cleaning.propose_deterministic_operations(
@@ -1076,6 +1082,12 @@ class SourceCleaningDispatchRunService:
                     list(extraction_result.left_out), baseline_text, document.blocks
                 )
             document.filename = _source_name(_source)
+            if not baseline_text.strip():
+                raise DispatchError(
+                    "source_has_no_text",
+                    why_empty(document.filename, baseline_text, document),
+                    422,
+                )
             if cancel_event.is_set():
                 self._mark_preparation_cancelled(run_id)
                 return {"run_id": run_id, "status": "cancelled"}
@@ -1182,6 +1194,9 @@ class SourceCleaningDispatchRunService:
                 payload = self._run_payload(run)
             progress(1.0, "Passive source-cleaning batches are ready")
             return payload
+        except InterruptedError:
+            self._mark_preparation_cancelled(run_id)
+            return {"run_id": run_id, "status": "cancelled"}
         except Exception as error:
             self._mark_preparation_failed(run_id, error)
             raise
@@ -1942,7 +1957,7 @@ class SourceCleaningDispatchRunService:
                 trusted_operations=len(trusted),
             ),
         )
-        for skipped in source_cleaning.oversized_deletions(result):
+        for skipped in source_cleaning.oversized_operations(result):
             message = f"Refused: {skipped['reason']}."
             details = {"operation": skipped.get("operation")}
             position = int(skipped["index"]) - len(trusted) - 1

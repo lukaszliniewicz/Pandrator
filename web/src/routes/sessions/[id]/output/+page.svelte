@@ -1119,7 +1119,7 @@
               </div>
               <div class="muted mt-1 text-xs">
                 {progressPercent(job)}% · {new Date(
-                  job.created_at
+                  apiTimestamp(job.created_at)
                 ).toLocaleString()}
               </div>
               {#if progressDetail(job) && !isStorageWait(job) && ['queued', 'running', 'cancel_requested'].includes(job.status)}<div
@@ -1157,7 +1157,9 @@
               {#if isStorageWait(job) && job.available_at}
                 <p class="muted mt-2 text-xs">
                   Next check <time datetime={job.available_at}
-                    >{new Date(job.available_at).toLocaleString()}</time
+                    >{new Date(
+                      apiTimestamp(job.available_at)
+                    ).toLocaleString()}</time
                   >
                 </p>
               {/if}

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import json
 import os
@@ -23,6 +24,7 @@ from cryptography.hazmat.primitives.serialization import (
     PublicFormat,
 )
 
+from pandrator_manager.components.text_recognition import component_files
 from pandrator_manager.releases.trust import TrustStore
 from scripts.build_manager_appimage import (
     qualify_linux_build_host,
@@ -172,6 +174,23 @@ class ManagerBootstrapBuildTests(unittest.TestCase):
             )
             self.assertIn(f'"{filename}"', package_configuration)
             self.assertTrue((repository / "pandrator_manager" / filename).is_file())
+
+    def test_text_recognition_is_included_in_the_wheel_and_frozen_bootstrap(self) -> None:
+        repository = Path(__file__).resolve().parents[1]
+        specification = (repository / "pandrator_manager_bootstrap.spec").read_text(
+            encoding="utf-8"
+        )
+        package_configuration = (repository / "pandrator_manager" / "pyproject.toml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn(
+            '(str(manager_package / "text_recognition"), "pandrator_manager/text_recognition")',
+            specification,
+        )
+        folder = repository / "pandrator_manager" / "text_recognition"
+        for name in component_files():
+            self.assertTrue((folder / name).is_file())
+            self.assertIn(f'"text_recognition/{name}"', package_configuration)
 
     def test_release_bundle_uses_public_platform_names(self) -> None:
         self.assertEqual(
@@ -376,6 +395,21 @@ class ManagerBootstrapBuildTests(unittest.TestCase):
 
             with self.assertRaisesRegex(RuntimeError, "checkout"):
                 _verify_wheel_provenance(root, wheel.parent)
+
+    def test_provenance_takes_a_place_in_the_package_for_no_source(self) -> None:
+        with tempfile.TemporaryDirectory() as raw, contextlib.chdir(raw):
+            root = Path(raw).resolve()
+            inside = Path("pandrator_manager", "text_recognition", "worker.py")
+            analysis = root / "build" / "pandrator_manager_bootstrap"
+            analysis.mkdir(parents=True)
+            for folder in (root, root / "wheel"):
+                (folder / inside).parent.mkdir(parents=True)
+                (folder / inside).write_text("", encoding="utf-8")
+            (analysis / "Analysis-00.toc").write_text(
+                repr([(str(inside), str(root / "wheel" / inside), "DATA")]), encoding="utf-8"
+            )
+
+            _verify_wheel_provenance(root, root / "wheel")
 
     @unittest.skipIf(
         os.name == "nt",

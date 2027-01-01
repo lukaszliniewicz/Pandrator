@@ -74,7 +74,7 @@ then fail clearly when **Clean source** starts.
 
 | Format | Extraction path | Important dependency or limitation |
 | --- | --- | --- |
-| TXT or pasted text | UTF-8 text, accepting an optional byte-order mark | Use UTF-8; review line and paragraph boundaries. |
+| TXT or pasted text | UTF-8 text, accepting an optional byte-order mark. Chapter titles on a line of their own are marked | Use UTF-8; review line and paragraph boundaries and the chapter marks. |
 | PDF | Geometry-aware PyMuPDF extraction, with optional page-local OCR | Scans, unusual layouts, and large pages cost more and need visual review. |
 | EPUB | OPF/spine-aware archive parsing and deterministic book cleanup | Publisher markup varies widely; spine and navigation can disagree. |
 | DOCX | Calibre `ebook-convert` to text | Calibre must be installed and discoverable. |
@@ -91,10 +91,10 @@ the common settings; advanced integrations can also provide the phase maps.
 
 | Setting | Default | Effect |
 | --- | --- | --- |
-| `agentic` | `false` | Runs only deterministic extraction when false. When true, a configured LLM performs the app-executed five-phase review described below. Passive MCP cleanup uses a separate run and leaves this false. |
+| `agentic` | `false` | Runs only deterministic extraction when false. When true, a configured LLM performs the app-executed four-phase review described below. Passive MCP cleanup uses a separate run and leaves this false. |
 | `max_iterations` | `53` | Total model-turn budget distributed across enabled cleanup phases. It is a ceiling, not a target. |
 | `phase_max_iterations` | `{}` | Optional per-phase ceilings. Supplied values override the distributed total for those phases and are clamped to pipeline limits. |
-| `phase_names` | all phases | Advanced ordered subset of `metadata`, `navigation`, `boilerplate`, `repeated_elements`, and `chapter_marking`. |
+| `phase_names` | all phases | Advanced ordered subset of `navigation`, `boilerplate`, `repeated_elements`, and `chapter_marking`. Older settings may still name `metadata`; it is skipped, since title and author are read from the file itself. |
 | `request_timeout_seconds` | `600` | Deadline for one provider request during model-assisted cleanup. |
 | `remove_footnotes` | `false` | Permits deterministic and model-assisted removal of likely footnotes. Leave false when notes belong in the narration. |
 | `filter_citations` | `true` | Filters citation-like note references where the format adapter can identify them safely. |
@@ -103,6 +103,24 @@ the common settings; advanced integrations can also provide the phase maps.
 Changing a setting and rerunning **Clean source** produces a new cleaned-text
 artifact. Review the diff and downstream stale-state warnings before
 regenerating audio.
+
+## Chapters in a plain text
+
+A line of its own such as `Chapter 3`, `Kapitel 1: Der See`, `Rozdział drugi`
+or `Epilogue` begins a chapter, also in a DOCX or MOBI file, which is converted to
+text first. The same vocabulary decides as for PDF and EPUB,
+and a doubtful line stays ordinary text. Pandrator does not mark:
+
+- a table of contents, or any titles with none of the story between them, except
+  a part and its first chapter;
+- a sentence that mentions a chapter, and a line inside a paragraph;
+- the same title again, as at the head of every page; and
+- the chapter names over the notes at the end of a book.
+
+The cleaning report lists the titles as `chapters`. To decide yourself, put
+`[[Chapter]]` in front of each title in the file: such a text gets no other
+marks. The marks come with **Clean source**, so a project that was cleaned
+before keeps its text and its narration until the source is cleaned again.
 
 ## PDF ingestion
 
@@ -131,8 +149,8 @@ substantive text that genuinely disappeared.
 | Setting | Default | Effect |
 | --- | --- | --- |
 | `pdf_ocr_mode` | `auto` | `auto` OCRs only pages whose native layer looks sparse or corrupt; `force` OCRs every page; `off` never OCRs. Older saved values `always` and `never` remain accepted aliases. |
-| `pdf_ocr_language` | `auto` | Selects the OCR language/model family. A concrete language can improve recognition when automatic selection is weak. |
-| `pdf_ocr_dpi` | `200` | Raster resolution for OCR. The accepted range is 120–400 DPI. Higher values use more time and memory and do not repair a wrong reading order by themselves. |
+| `pdf_ocr_language` | `auto` | Names the language on the pages, and with it the model. `auto` reads the Latin alphabet, Chinese and Japanese. It does not notice another script: name the language for Russian, Ukrainian and Belarusian (`ru`, `uk`, `be`), other languages in Cyrillic (`bg`, `sr`), Greek (`el`), Korean (`ko`), Arabic and Persian (`ar`, `fa`), Hindi and its neighbours (`hi`, `mr`, `ne`), Thai (`th`), Tamil (`ta`) or Telugu (`te`). |
+| `pdf_ocr_dpi` | `200` | Raster resolution for OCR. The accepted range is 120–400 DPI. Higher values use more time and memory and do not repair a wrong reading order by themselves. An A4 page at 300 DPI takes about 1.4 GB of memory while it is read. |
 
 Automatic OCR considers native character volume, suspicious one-token line
 patterns, replacement/bad-character ratios, and related page diagnostics.
@@ -140,8 +158,18 @@ A page with little text is recognised only when it holds an image or a drawing,
 so blank pages and dedications are left alone, and the native text stays when
 recognition finds less.
 
-OCR runs page by page through the lazy CPU ONNX PaddleOCR integration. If OCR
-fails for one page and usable native text exists, Pandrator records a warning
+OCR needs **Text recognition**, which the Manager installs under **Local
+components** (about 270 MB to download and 630 MB on disk; about 500 MB on
+Windows). It is RapidOCR with the small PP-OCRv6 models, and PP-OCRv5 models for
+the other scripts, on the processor. It is found without a restart. Pandrator
+starts it with the first page that needs it, hands it one page after another and
+ends it with the document, or at once when the job is cancelled. Without it the
+affected pages keep their native text, and a warning names them and says where
+to install it. A Pandrator installed without the Manager can use the `ocr` extra
+instead (PaddleOCR with the medium models, which it downloads with the first
+page); the Manager's component wins when both are there.
+
+If OCR fails for one page and usable native text exists, Pandrator records a warning
 and retains the native extraction instead of discarding the page. An extraction
 with a failed page is not cached, so the next run tries again. When a source
 gives no text at all, the cleaning job fails and says why.
@@ -193,9 +221,9 @@ derived artifact and keep the original until the result has been reviewed.
 
 Pandrator reads `META-INF/container.xml`, the package document, manifest,
 spine, metadata, and EPUB navigation. Deterministic narration follows spine
-order. The structured metadata pass can inspect remaining manifest documents
-after the spine for evidence, but those extra documents are not silently added
-to deterministic narration.
+order. The structured index also covers remaining manifest documents after the
+spine as evidence, but those extra documents are not silently added to
+deterministic narration.
 
 The structured index records, where available:
 
@@ -317,19 +345,25 @@ text whenever unusual typography or a complex scholarly edition matters.
 
 ## Constrained model-assisted cleanup
 
-When `agentic=true`, Pandrator runs five focused phases in order:
+When `agentic=true`, Pandrator runs four focused phases in order:
 
-1. metadata;
-2. navigation and contents;
-3. boilerplate;
-4. repeated elements; and
-5. chapter marking and completeness review.
+1. navigation and contents;
+2. boilerplate;
+3. repeated elements; and
+4. chapter marking and completeness review.
+
+The instructions of each phase name only the tools and selectors that the
+source at hand answers: a text, a cleaned EPUB and a PDF with a layout know
+different things about their blocks. Repeated lines are shown by group, the
+largest first, each with its count and a selector for the whole group. The
+completeness review names the lines that look like a chapter heading and would
+get no mark; the model may mark them or leave them, and is asked only once.
 
 The model does not receive permission for an unconstrained whole-book rewrite.
-The normal phases permit only typed metadata updates, deletion by stable
-blocks, line ranges or selectors, and chapter marking/unmarking. A guarded
-compatibility operation can replace at most five matched blocks and 1,000
-characters, but the normal five-phase pipeline does not grant that operation.
+The normal phases permit only deletion by stable blocks, line ranges or
+selectors, and chapter marking/unmarking. A guarded compatibility operation can
+replace at most five matched blocks and 1,000 characters, but the normal
+pipeline does not grant that operation.
 Phase-specific allowed-operation sets, inspection requirements, finish
 reviews, iteration ceilings, validation, and an audit trail constrain the
 result.
@@ -341,14 +375,15 @@ deletion, and related structure before registering the result. Warnings mean
 
 Agentic cleanup writes a session-local audit set containing the working index,
 raw text, cleaned text, typed rules, a report, and a diff. Token/cost usage is
-recorded when the provider reports it.
+recorded with each reply, when the provider reports it. **Stop** does not wait
+for a request that is under way; what it cost is recorded when its reply comes.
 
 ### Passive host-model cleanup
 
-The same five structural concerns, followed by an explicit text-repair pass,
+The same four structural concerns, followed by an explicit text-repair pass,
 can instead be reviewed by the model already running in an MCP host. Create a
 source-cleaning dispatch run for an attached PDF or EPUB. Pandrator prepares
-the structured baseline as durable work, then leases `metadata`, `navigation`,
+the structured baseline as durable work, then leases `navigation`,
 `boilerplate`, `repeated_elements`, and `chapter_marking` packets followed by
 `text_repair`.
 
@@ -504,7 +539,7 @@ Generate a small sample before committing substantial provider time or cost.
 | --- | --- |
 | Upload succeeds but Clean source fails with unsupported type | The source library can store more formats than the audiobook adapter consumes. Convert to TXT, PDF, EPUB, DOCX, or MOBI. |
 | `invalid_pdf` or unreadable PDF | Open the source in a PDF viewer, save/repair a derived copy, then attach that copy. |
-| OCR warning with native fallback | Inspect the named page. Try a concrete language, different DPI, `force`, or a repaired/cropped derived PDF. |
+| OCR warning with native fallback | If it says that text recognition is not installed, install **Text recognition** in the Manager. Otherwise inspect the named page. Try a concrete language, different DPI, `force`, or a repaired/cropped derived PDF. |
 | PDF order is wrong | Use the PDF editor where useful, or convert a representative section to cleaner text. OCR cannot infer every layout. |
 | EPUB reports missing `container.xml`, rootfile, or package document | The archive is corrupt or not a conforming EPUB. Repair or reconvert it before retrying. |
 | EPUB structured-index fallback warning | Cleaned text remains available, but markup/selector evidence was unavailable. Review navigation and chapters carefully. |

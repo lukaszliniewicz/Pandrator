@@ -7,35 +7,29 @@ No transcript or audio is uploaded. Only the pinned public GGUF is downloaded.
 
 from __future__ import annotations
 
-import hashlib
 import json
-import logging
 import math
 import os
-import shutil
 import subprocess
 import tempfile
 import threading
 import unicodedata
 import wave
 from collections.abc import Callable, Sequence
-from contextlib import contextmanager
 from pathlib import Path
 from typing import TypedDict
-from urllib.request import Request, urlopen
+from urllib.request import urlopen
 
 import regex
 
-from pandrator.runtime.file_locks import file_lock
+import pandrator.logic.dubbing.pinned_models as pinned_models
 
 from .. import audio_cpp_cli
 from ..audio_cpp_execution import native_audio_cpp_guard
 from ..cancellable_process import ProcessCancelled, run_cancellable
-from ..model_acquisition import require_model_acquisition
 from .languages import normalize_language_code
 from .text_units import infer_cjk_language, subtitle_units
 
-logger = logging.getLogger(__name__)
 MODEL_ID = "qwen3-forced-aligner"
 MODEL_FILENAME = "qwen3-forced-aligner-0.6b-q8_0.gguf"
 MODEL_REVISION = "dc6fecccc2b0c6bdda0a8b2f38fa61394fee0b9c"
@@ -62,8 +56,6 @@ LANGUAGES = {
 ALIASES = frozenset({MODEL_ID, "qwen3_forced_aligner", "qwen3-forced-aligner-0.6b", MODEL_FILENAME})
 MAX_BATCH_REQUESTS = 8
 MAX_AUDIO_SECONDS = 300
-_CACHE_LOCK = threading.Lock()
-_VERIFIED: set[tuple[str, int, int, int]] = set()
 
 
 class QwenAlignmentError(RuntimeError):
@@ -131,45 +123,6 @@ def cache_path(settings: dict) -> Path:
     return root / MODEL_FILENAME
 
 
-def _verified(path: Path, event: threading.Event | None) -> bool:
-    try:
-        stat = path.stat()
-        key = (str(path.resolve()), stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
-        if stat.st_size != MODEL_SIZE:
-            return False
-        if key in _VERIFIED:
-            return True
-        digest = hashlib.sha256()
-        with path.open("rb") as source:
-            while chunk := source.read(1024 * 1024):
-                check_cancelled(event)
-                digest.update(chunk)
-        if digest.hexdigest() != MODEL_SHA256:
-            return False
-        _VERIFIED.add(key)
-        return True
-    except OSError:
-        return False
-
-
-def _pause(event: threading.Event | None) -> None:
-    (event or threading.Event()).wait(0.1)
-    check_cancelled(event)
-
-
-@contextmanager
-def _download_lock(destination: Path, event: threading.Event | None):
-    # Thread and process locks: concurrent workers must not download 1 GB each.
-    while not _CACHE_LOCK.acquire(timeout=0.1):
-        check_cancelled(event)
-    try:
-        check_cancelled(event)
-        with file_lock(destination.with_suffix(".lock"), lambda: _pause(event)):
-            yield
-    finally:
-        _CACHE_LOCK.release()
-
-
 def ensure_model(
     settings: dict, event: threading.Event | None = None, *, opener: Callable = urlopen
 ) -> Path:
@@ -185,63 +138,17 @@ def ensure_model(
                     "Custom Qwen aligner must be a compatible GGUF, not an ASR/TTS model."
                 )
         return path.resolve()
-    destination = cache_path(settings)
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    with _download_lock(destination, event):
-        if _verified(destination, event):
-            return destination.resolve()
-        require_model_acquisition()
-        if shutil.disk_usage(destination.parent).free < MODEL_SIZE + 64 * 1024 * 1024:
-            raise QwenAlignmentError("Not enough free space for the 1.13 GB Qwen alignment model.")
-        temporary = None
-        try:
-            logger.info("Downloading the pinned Qwen3 forced aligner (%s bytes).", MODEL_SIZE)
-            request = Request(MODEL_URL, headers={"User-Agent": "Pandrator-Qwen-Alignment"})
-            with (
-                opener(request, timeout=30) as response,
-                tempfile.NamedTemporaryFile(
-                    dir=destination.parent,
-                    prefix=".qwen-download-",
-                    delete=False,
-                ) as output,
-            ):
-                temporary = Path(output.name)
-                digest = hashlib.sha256()
-                size = 0
-                while True:
-                    check_cancelled(event)
-                    chunk = response.read(1024 * 1024)
-                    if not chunk:
-                        break
-                    size += len(chunk)
-                    if size > MODEL_SIZE:
-                        raise QwenAlignmentError("Qwen model download exceeded its pinned size.")
-                    digest.update(chunk)
-                    output.write(chunk)
-                if size != MODEL_SIZE or digest.hexdigest() != MODEL_SHA256:
-                    raise QwenAlignmentError(
-                        "Qwen model download failed its pinned size/SHA-256 verification."
-                    )
-                output.flush()
-                os.fsync(output.fileno())
-            check_cancelled(event)
-            os.replace(temporary, destination)
-            temporary = None
-            stat = destination.stat()
-            _VERIFIED.add(
-                (
-                    str(destination.resolve()),
-                    stat.st_size,
-                    stat.st_mtime_ns,
-                    stat.st_ctime_ns,
-                )
-            )
-        except OSError as error:
-            raise QwenAlignmentError(f"Could not cache the Qwen forced aligner: {error}") from error
-        finally:
-            if temporary is not None:
-                temporary.unlink(missing_ok=True)
-    return destination.resolve()
+    model = pinned_models.PinnedModel("Qwen model download", MODEL_URL, MODEL_SIZE, MODEL_SHA256)
+    try:
+        return pinned_models.ensure(model, cache_path(settings), event, opener=opener).resolve()
+    except pinned_models.NoSpaceForModelError as error:
+        raise QwenAlignmentError(
+            "Not enough free space for the 1.13 GB Qwen alignment model."
+        ) from error
+    except pinned_models.PinnedModelError as error:
+        raise QwenAlignmentError(str(error)) from error
+    except OSError as error:
+        raise QwenAlignmentError(f"Could not cache the Qwen forced aligner: {error}") from error
 
 
 def alignment_key(text: str) -> str:

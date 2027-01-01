@@ -7,10 +7,11 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Callable
 
 from .. import llm_handler
-from .models import SourceDocument
-from .operations import apply_cleaning_operations, oversized_deletions
+from .headings import is_explicit_chapter_heading_text
+from .models import CleaningResult, SourceDocument
+from .operations import apply_cleaning_operations, oversized_operations
 from .prompts import build_initial_user_prompt, build_system_prompt
-from .tools import SourceCleaningTools
+from .tools import MAX_REPEATED_GROUPS, SourceCleaningTools, repeated_line_groups
 from .validators import validate_cleaning_result
 
 CompletionFunc = Callable[..., Any]
@@ -20,44 +21,9 @@ ProgressCallback = Callable[[str], None]
 class SourceCleaningModelError(RuntimeError):
     """The model gave no usable answer, for example a rejected key or a provider outage."""
 
-    def __init__(self, message: str, *, result: Any = None):
-        super().__init__(message)
-        self.result = result
 
-
-def _agent_usage_summary(
-    result: "SourceCleaningAgentResult", model_name: str
-) -> "llm_handler.ChatCompletionResult | None":
-    usage = result.llm_usage
-    try:
-        cost = float(usage.get("cost_usd") or 0.0)
-    except (TypeError, ValueError):
-        cost = 0.0
-    try:
-        call_count = int(usage.get("provider_response_count") or usage.get("call_count") or 0)
-    except (TypeError, ValueError):
-        call_count = 0
-    tokens = {
-        key: int(usage.get(key) or 0)
-        for key in (
-            "prompt_tokens",
-            "completion_tokens",
-            "total_tokens",
-            "cached_prompt_tokens",
-            "uncached_prompt_tokens",
-        )
-        if usage.get(key) is not None
-    }
-    models = usage.get("models")
-    model = str(models[0]) if isinstance(models, list) and models else model_name
-    return llm_handler.completion_result_summary(
-        model=model,
-        cost=cost,
-        response_count=call_count,
-        cost_sources=usage.get("cost_sources") or (),
-        usage=tokens,
-    )
-
+# So many headings without a mark are named in one review; the rest is counted.
+MAX_UNMARKED_HEADINGS = 20
 
 _INSPECTION_ACTIONS = {
     "inspect_document_structure",
@@ -81,7 +47,7 @@ _INSPECTION_ACTIONS = {
 @dataclass
 class SourceCleaningAgentConfig:
     model_name: str = "default"
-    phase_name: str = "metadata"
+    phase_name: str = "navigation"
     max_iterations: int = 30
     max_tool_result_chars: int = 12000
     max_evidence_ledger_chars: int = 10000
@@ -142,24 +108,30 @@ def run_source_cleaning_agent(
     if "chapter_hypotheses" in components:
         source_overview["chapter_hypotheses"] = tools.analyze_chapter_structure(max_candidates=4)
 
+    # A pass that may not delete is not asked for a deletion.
+    marks_only = resolved_config.allowed_op_types is not None and not any(
+        name.startswith("delete") for name in resolved_config.allowed_op_types
+    )
     finish_review_attempts = 0
     deletions_returned = False
+    headings_returned = False
     inspection_actions: set[str] = set()
 
     base_messages: list[dict[str, Any]] = [
         {
             "role": "system",
             "content": build_system_prompt(
-                resolved_config.remove_footnotes,
-                phase_name=resolved_config.phase_name,
+                document,
+                resolved_config.phase_name,
+                remove_footnotes=resolved_config.remove_footnotes,
             ),
         },
         {
             "role": "user",
             "content": build_initial_user_prompt(
                 document,
+                resolved_config.phase_name,
                 source_overview=source_overview,
-                phase_name=resolved_config.phase_name,
                 previous_phase_summaries=list(resolved_config.previous_phase_summaries or []),
             ),
         },
@@ -192,20 +164,11 @@ def run_source_cleaning_agent(
             completion_kwargs["cancel_event"] = stop_event
         try:
             completion_response = completion(**completion_kwargs)
-        except (llm_handler.LLMRequestError, InterruptedError) as error:
-            llm_handler.carry_completion_usage(
-                error,
-                _agent_usage_summary(result, resolved_config.model_name),
-            )
-            if isinstance(error, llm_handler.LLMRequestError):
-                if stop_event is not None and stop_event.is_set():
-                    result.warnings.append("Stopped by user request.")
-                    break
-                raise SourceCleaningModelError(
-                    f"The language model did not answer: {error}",
-                    result=getattr(error, "result", None),
-                ) from error
-            raise
+        except llm_handler.LLMRequestError as error:
+            if stop_event is not None and stop_event.is_set():
+                result.warnings.append("Stopped by user request.")
+                break
+            raise SourceCleaningModelError(f"The language model did not answer: {error}") from error
         response, call_metadata = _normalize_completion_response(completion_response)
         _record_llm_call(
             result,
@@ -219,10 +182,7 @@ def run_source_cleaning_agent(
             if stop_event is not None and stop_event.is_set():
                 result.warnings.append("Stopped by user request.")
                 break
-            raise SourceCleaningModelError(
-                _empty_reply_message(completion_response),
-                result=_agent_usage_summary(result, resolved_config.model_name),
-            )
+            raise SourceCleaningModelError(_empty_reply_message(completion_response))
 
         command, parse_error = parse_json_command(response)
         correction = (
@@ -311,14 +271,14 @@ def run_source_cleaning_agent(
                 result.warnings.extend(workflow_gaps)
                 break
 
-            # A deletion that takes too much is skipped later; say so once, while the
-            # model can still propose something smaller.
+            # An operation that deletes or marks too much is skipped later; say so once,
+            # while the model can still propose something smaller.
             refusals = [
                 {
                     "operation": skipped["index"] - len(resolved_config.baseline_operations),
                     "reason": skipped["reason"],
                 }
-                for skipped in oversized_deletions(
+                for skipped in oversized_operations(
                     apply_cleaning_operations(
                         document,
                         [*resolved_config.baseline_operations, *proposed_operations],
@@ -328,7 +288,7 @@ def run_source_cleaning_agent(
             ]
             if refusals and not deletions_returned and iteration < resolved_config.max_iterations:
                 deletions_returned = True
-                observation = {"accepted": False, "refused_deletions": refusals}
+                observation = {"accepted": False, "refused_operations": refusals}
                 arguments = {"proposed_operation_count": len(proposed_operations)}
                 result.tool_trace.append(
                     {
@@ -341,7 +301,7 @@ def run_source_cleaning_agent(
                 _append_conversation_turn(
                     conversation_turns,
                     response,
-                    "These deletions would be skipped (operations counted from 1):\n"
+                    "These operations would be skipped (counted from 1):\n"
                     + _json_dumps_truncated(observation, resolved_config.max_tool_result_chars)
                     + "\n\nCorrect them, then finish with all operations of this phase.",
                     action="deletion_review",
@@ -359,17 +319,22 @@ def run_source_cleaning_agent(
             if _run_chapter_review:
                 finish_review = _review_finish_command(
                     document,
-                    list(resolved_config.baseline_operations) + proposed_operations,
+                    resolved_config.baseline_operations,
+                    proposed_operations,
                     remove_footnotes=resolved_config.remove_footnotes,
+                    marks_only=marks_only,
                 )
                 result.finish_reviews.append(finish_review)
                 blocking_warnings = finish_review.get("blocking_warnings") or []
+                missed_headings = finish_review["unmarked_headings"]
                 if (
-                    blocking_warnings
+                    # Named once: the model may have left them unmarked on purpose.
+                    (blocking_warnings or (missed_headings and not headings_returned))
                     and finish_review_attempts < resolved_config.max_finish_reviews
                     and iteration < resolved_config.max_iterations
                 ):
                     finish_review_attempts += 1
+                    headings_returned = True
                     result.tool_trace.append(
                         {
                             "iteration": iteration,
@@ -379,12 +344,20 @@ def run_source_cleaning_agent(
                         }
                     )
                     feedback = (
-                        "Finish review rejected the proposal because cleanup or chapter marking appears incomplete.\n"
+                        "Finish review returned the proposal because chapter marking"
+                        + ("" if marks_only else " or cleanup")
+                        + " appears incomplete.\n"
                         + _json_dumps_truncated(
                             finish_review, resolved_config.max_tool_result_chars
                         )
-                        + "\n\nInspect the remaining cleanup groups and any repeated chapter selector, then submit "
-                        "a corrected finish command. Remove complete confirmed sections, not only their headings."
+                        + "\n\n`unmarked_headings` are lines that look like a chapter heading and would get no "
+                        "marker. Mark those that open a part of the narrative and leave out the others, then "
+                        "submit a finish command with all operations of this phase."
+                        + (
+                            ""
+                            if marks_only
+                            else " Remove complete confirmed sections, not only their headings."
+                        )
                     )
                     _append_conversation_turn(
                         conversation_turns,
@@ -398,6 +371,11 @@ def run_source_cleaning_agent(
                         observation=finish_review,
                     )
                     continue
+                if missed_headings:
+                    blocking_warnings = [
+                        *blocking_warnings,
+                        _missed_headings_warning(finish_review),
+                    ]
             elif _run_boilerplate_review:
                 boilerplate_review = _review_boilerplate_finish(document, proposed_operations)
                 result.finish_reviews.append(boilerplate_review)
@@ -421,8 +399,8 @@ def run_source_cleaning_agent(
                         + _json_dumps_truncated(
                             boilerplate_review, resolved_config.max_tool_result_chars
                         )
-                        + "\n\nCheck BOTH the first 2–3 documents (front-matter preamble, copyright notice, "
-                        "licensing statements) AND the last 2–3 documents (end-matter, publisher notes, "
+                        + "\n\nCheck BOTH the beginning of the source (front-matter preamble, copyright notice, "
+                        "licensing statements) AND its end (end-matter, publisher notes, "
                         "digitization credits). Preview any flagged candidate groups, then submit a corrected "
                         "finish command. Delete complete confirmed sections, not only their headings."
                     )
@@ -462,8 +440,10 @@ def run_source_cleaning_agent(
             ]
             observation = _review_finish_command(
                 document,
-                list(resolved_config.baseline_operations) + proposed_operations,
+                resolved_config.baseline_operations,
+                proposed_operations,
                 remove_footnotes=resolved_config.remove_footnotes,
+                marks_only=marks_only,
             )
         else:
             observation = execute_tool_action(
@@ -487,7 +467,8 @@ def run_source_cleaning_agent(
             "observation": observation,
         }
         result.tool_trace.append(trace_item)
-        model_observation = _observation_for_model(action, observation)
+        readable_observation = _with_repeated_lines_by_group(action, observation)
+        model_observation = _observation_for_model(action, readable_observation)
         feedback = (
             "Tool result:\n"
             + _json_dumps_truncated(model_observation, resolved_config.max_tool_result_chars)
@@ -499,7 +480,7 @@ def run_source_cleaning_agent(
             feedback,
             action=action,
             arguments=trace_item["arguments"],
-            observation=observation,
+            observation=readable_observation,
         )
 
     if not result.summary:
@@ -949,9 +930,11 @@ def _compact_for_ledger(
     string_limit: int = 220,
     block_list_limit: int = 4,
 ) -> Any:
-    if depth >= 7:
+    if depth >= 7 and isinstance(value, (dict, list)):
         return "<nested data omitted>"
     if isinstance(value, str):
+        if key == "text_regex":
+            return value  # A pattern that was cut short finds nothing.
         return value if len(value) <= string_limit else value[: max(0, string_limit - 3)] + "..."
     if isinstance(value, dict):
         compact: dict[str, Any] = {}
@@ -969,6 +952,8 @@ def _compact_for_ledger(
     if isinstance(value, list):
         if key in {"operations", "proposed_operations"}:
             limit = 20
+        elif key == "groups":
+            limit = MAX_REPEATED_GROUPS
         elif key in {"blocks", "matches", "documents", "likely_chapters", "entries"}:
             limit = block_list_limit
         else:
@@ -1008,6 +993,26 @@ def _compact_for_ledger(
     return value
 
 
+def _with_repeated_lines_by_group(action: str, observation: Any) -> Any:
+    """Every block ID of four hundred running heads leaves no room for the second one."""
+    if action == "list_repeated_lines" and isinstance(observation, list):
+        return repeated_line_groups(observation)
+    if action == "batch" and isinstance(observation, dict):
+        return {
+            **observation,
+            "results": [
+                {
+                    **item,
+                    "observation": _with_repeated_lines_by_group(
+                        str(item.get("action") or ""), item.get("observation")
+                    ),
+                }
+                for item in observation.get("results") or []
+            ],
+        }
+    return observation
+
+
 def _observation_for_model(action: str, observation: Any) -> Any:
     if action == "batch":
         return _compact_for_ledger(
@@ -1029,14 +1034,27 @@ def _truncate_middle(text: str, max_chars: int) -> str:
 
 def _review_finish_command(
     document: SourceDocument,
+    baseline_operations: list[dict[str, Any]],
     operations: list[dict[str, Any]],
     remove_footnotes: bool,
+    *,
+    marks_only: bool = False,
 ) -> dict[str, Any]:
-    cleaning_result = apply_cleaning_operations(document, operations)
+    """What would become of the text with these operations, and what still looks wrong in it.
+
+    ``marks_only``: the pass may change chapter marks and nothing else, so nothing
+    that only a deletion could mend is held against it.
+    """
+    cleaning_result = apply_cleaning_operations(
+        document,
+        [*baseline_operations, *operations],
+        trusted_operations=len(baseline_operations),
+    )
     validation = validate_cleaning_result(
         document,
         cleaning_result,
         remove_footnotes=remove_footnotes,
+        marks_only=marks_only,
     )
     blocking_warnings = list(validation.errors) + list(validation.blocking_warnings)
     advisory_warnings = [
@@ -1047,14 +1065,14 @@ def _review_finish_command(
         block.block_id for block in document.blocks if block.block_id not in deleted_ids
     ]
     tools = SourceCleaningTools(document)
-    chapter_structure = tools.analyze_chapter_structure(max_candidates=6)
-    remaining_cleanup = tools.analyze_cleanup_structure(
-        max_candidates=8,
-        scope={"block_ids": retained_ids},
-    )
-    review = {
-        "accepted": not blocking_warnings,
+    chapter_structure = tools.analyze_chapter_structure(max_candidates=max(1, len(document.blocks)))
+    likely_chapters = chapter_structure.get("likely_chapters", [])
+    unmarked_headings = _unmarked_headings(likely_chapters, cleaning_result)
+    review: dict[str, Any] = {
+        "accepted": not blocking_warnings and not unmarked_headings,
         "blocking_warnings": blocking_warnings,
+        "unmarked_heading_count": len(unmarked_headings),
+        "unmarked_headings": unmarked_headings[:MAX_UNMARKED_HEADINGS],
         "advisory_warnings": advisory_warnings,
         "validation_stats": validation.stats,
         "chapter_structure": {
@@ -1063,17 +1081,60 @@ def _review_finish_command(
             "numbered_heading_count": chapter_structure.get("numbered_heading_count"),
             "selector_suggestions": chapter_structure.get("selector_suggestions", []),
         },
-        "remaining_cleanup_structure": remaining_cleanup,
     }
-    if blocking_warnings:
-        review["remaining_document_structure"] = tools.inspect_document_structure(
-            max_documents=8,
+    if not marks_only:
+        review["remaining_cleanup_structure"] = tools.analyze_cleanup_structure(
+            max_candidates=8,
             scope={"block_ids": retained_ids},
         )
-        review["chapter_structure"]["likely_chapters"] = chapter_structure.get(
-            "likely_chapters", []
-        )
+    if blocking_warnings:
+        if not marks_only:
+            review["remaining_document_structure"] = tools.inspect_document_structure(
+                max_documents=8,
+                scope={"block_ids": retained_ids},
+            )
+        review["chapter_structure"]["likely_chapters"] = likely_chapters[:6]
     return review
+
+
+def _unmarked_headings(
+    likely_chapters: list[dict[str, Any]], result: CleaningResult
+) -> list[dict[str, Any]]:
+    """The chapter headings that would get no mark.
+
+    Only "Chapter 7" and the like are named: a lone number or "1. Bread" is as
+    often a list or a note. What the model took a mark from is its decision.
+    """
+    settled = {
+        *result.chapter_block_ids,
+        *result.deleted_block_ids,
+        *(
+            str(applied["details"]["block_id"])
+            for applied in result.applied_operations
+            if applied["details"].get("unmarked_chapter")
+        ),
+    }
+    return [
+        {"block_id": item["block_id"], "line": item["line"], "text": _heading_name(item["text"])}
+        for item in likely_chapters
+        if item["block_id"] not in settled
+        and (
+            item["chapter_evidence"] != "numbered_heading"
+            or is_explicit_chapter_heading_text(item["text"])
+        )
+    ]
+
+
+def _heading_name(text: str) -> str:
+    name = " ".join(str(text or "").split())
+    return name if len(name) <= 100 else f"{name[:97]}..."
+
+
+def _missed_headings_warning(review: dict[str, Any]) -> str:
+    names = [str(item["text"]) for item in review["unmarked_headings"][:5]]
+    more = int(review["unmarked_heading_count"]) - len(names)
+    others = f" and {more} more" if more else ""
+    return f"These lines look like chapter headings but got no chapter mark: {'; '.join(names)}{others}."
 
 
 def _review_boilerplate_finish(

@@ -3,6 +3,69 @@
 What changed for people who use Pandrator. Every release has its own notes, with the downloads, on
 [GitHub Releases](https://github.com/lukaszliniewicz/Pandrator/releases); this page keeps the last versions.
 
+## [0.23.3](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.23.3)
+
+### Updating
+
+- **Versions.** Pandrator 0.23.3, Manager 0.9.46 and MCP 0.9.19. Update the Manager first: it brings the text recognition.
+- **The database** changes at the first start. With a library of several gigabytes this takes a few minutes. 0.23.2 and older cannot open the data folder afterwards, so make a backup first if you might want to go back.
+
+### Books and scans
+
+- **Scanned PDFs can be read on your own computer.** Install **Text recognition** in the Manager (270 MB to download, about 630 MB on the disk), and Pandrator reads the pages that are only pictures, without sending them anywhere. Latin scripts and Chinese and Japanese are recognised by themselves; for Cyrillic, Greek, Korean, Arabic, Thai and Indian scripts, name the language in the cleaning settings. The cleaning page says which pages could not be read and offers the installation there.
+- **Plain text, Word and MOBI files get chapters.** "Chapter 3", "Kapitel 1: Der See", "Rozdział drugi" or "Epilogue" on a line of its own is marked, so the audiobook has chapter marks and the pause before a chapter. A project you have cleaned already stays as it is until you clean it again.
+- **Chapters of PDFs begin at their headings.** "Stave One", with the title below it in smaller type, was taken for a book and its author and got no mark; the mark went to a later page, where the line at the top of the page was read aloud as well.
+- **Cleaning a PDF with a language model takes fewer requests**: 16 instead of 35 for *A Christmas Carol*, in my trial with one model. **Stop** no longer waits for a request that is under way, which could take ten minutes.
+- **Notes in books that were saved by Word** are recognised. Until now their numbers were read aloud in the middle of the sentence.
+- **Books with long tables or thousands of notes** are read in seconds; a table of 1,000 rows took over two minutes.
+- The cleaning page lists running heads apart from page numbers.
+
+### Transcription
+
+- **A transcription on your computer shows how far it is.** It stood at one value from beginning to end, so a film of two hours looked like a program that hangs.
+- **On Windows, progress is shown as it happens.** The bar of an export could stand still to the end, because Pandrator overwrote what the program in the background had reported.
+- **Every word gets its speaker** when you let a transcription tell speakers apart. A change of speaker inside a passage was lost; now the passage is divided there. This needs audio.cpp and its model for telling speakers apart (107 MB, fetched once).
+- **Nothing is thrown away.** With MOSS, one passage that could not be timed cost the whole transcription, which may have taken an hour. It now keeps the times MOSS gave it.
+- **Captions are timed to the spoken words much sooner**, because the model is loaded once and not for every caption. A hyphen or a number such as "1,000" no longer costs a caption its times.
+- When a local engine fails, you read the line that names the cause and no longer its whole log. A quick transcription in the cloud says which setting or limit is wrong.
+
+### Voices and speech
+
+- **A voice by default.** A voice's page has **Use by default for German** (or whatever its language is), and projects without a voice of their own take it.
+- **Speech services that the Manager runs** stand on the page of speech services, where you can make one the default or use it at another address.
+- **A new recording of a voice** can be taken up for one speaker of a cast. The page says first how many recorded passages that changes.
+- **Transcribing a voice sample** may take longer than two minutes and can be cancelled, and its text is kept for your review when you leave the page.
+- **Pronunciations hold for regional languages**: an entry for English also applies to British and American English. The list shows all entries, where it used to stop at 500, and keeps its place when you change one.
+- **Speakers of a long book** are analysed without reading the whole book for every batch, and an interrupted analysis goes on at once. Until now a part of it stayed locked for an hour.
+- **Timing repair of a voiceover goes on** when the speech service refuses one passage. Joining passages keeps their pauses, voices and directions.
+- **Sounds and captions stay in step with each recording**, also after silence was trimmed or the speed changed; in one case a recording stood 0.8 seconds too late.
+- **About 1 GB of memory is given back** once a text has been divided into sentences.
+- A voice that is ready stays in the list of ready voices; it dropped out a minute after its service had last been asked. Ming3 voices have their default voices again.
+- The sound playground keeps its description, settings and takes while you look at the library.
+
+### Translations and captions
+
+- **Bring in subtitles you already have.** Every language has **Import subtitles…**, for the original or the translation, and says before it stores anything which captions do not fit. A new project can take a recording and its subtitles together, and then nothing is transcribed.
+- **A reviewer can see the original and play the video.** You decide both when you make the link. Links you made before show neither.
+- **Work on several languages** can be seen and stopped from any browser, also after a restart.
+- Refreshing only the subtitles of a language no longer makes its whole voiceover again.
+- When a language cannot be added, the page says why: a full disk, a missing file, or a change made in the meantime.
+
+### Pages
+
+- **Activity** lists all jobs of a project, with names you can read and the right times. It used to show only what was among the last 40 jobs of the whole installation.
+- **Projects** remembers your search, filters and order when you go back, and its buttons fit on a phone.
+- **Generation:** the keys for deleting, playing and moving act only in the list, never behind an open window. **Undo** says what it takes back and asks before anything larger than one split or merge.
+- **Speakers & delivery** notices when the speech plan was prepared again, and keeps text you have not saved. Voices are found by accent or description.
+- **A project can be renamed while it is being worked on.** The new name was refused whenever something else in the project had changed in the meantime.
+- **Names are found however they are typed**: with accents as one letter or two, and "Straße" with "strasse".
+- Waveforms and short previews no longer wait for another project's narration.
+
+### Assistants and scripts
+
+- An assistant is told at once when a PDF has no text to clean, and what to do about it.
+- An assistant finds the work on several languages that is running in a project, and can read a long list of pronunciations to its end.
+
 ## [0.23.2](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.23.2)
 
 ### Updating

@@ -28,6 +28,8 @@ export type RecastPreview = {
   selected_keys: string[];
   generate_count: number;
   keep_count: number;
+  /** Recordings that stay although their words changed; older servers leave it out. */
+  kept_with_other_words?: number;
   missing_count: number;
   shared_segment_count: number;
   blocked_reason?: string | null;

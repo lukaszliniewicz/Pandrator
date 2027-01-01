@@ -32,10 +32,11 @@ from pandrator.runtime import startup_status
 
 from .maintenance_threads import MaintenanceThread
 from .model_base import new_ordered_id
+from .text_search import casefold_text
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_HEAD = "0104_shared_cues"
+SCHEMA_HEAD = "0105_review_link_material"
 MIGRATIONS = Path(__file__).parents[1] / "migrations"
 _WriteResult = TypeVar("_WriteResult")
 # How long a connection waits for SQLite's single write lock before the write fails.
@@ -471,6 +472,10 @@ def create_database_engine(
             try:
                 # For rows copied inside the database (INSERT ... SELECT).
                 dbapi_connection.create_function("new_ordered_id", 0, new_ordered_id)
+                # Name searches compare the folded text of both sides (text_search.py).
+                dbapi_connection.create_function(
+                    "casefold_text", 1, casefold_text, deterministic=True
+                )
                 cursor.execute("PRAGMA foreign_keys = ON")
                 journal_mode = cursor.execute("PRAGMA journal_mode = WAL").fetchone()[0]
                 if str(journal_mode).lower() == "wal":

@@ -11,14 +11,9 @@ from .deterministic.chapters import (
     STANDALONE_CHAPTER_NUMBER_RE,
     STANDALONE_CHAPTER_RE,
 )
+from .left_out import CHAPTER_MARK
 from .models import SourceBlock, SourceDocument
-
-_MANAGED_UPLOAD_PREFIX_RE = re.compile(
-    r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-"
-    r"[0-9a-f]{12}-",
-    re.IGNORECASE,
-)
-
+from .source_names import metadata_from_filename
 
 _PAGE_NUMBER_RE = re.compile(r"\d{1,4}")
 _ENDS_SENTENCE_RE = re.compile(r"[.!?…。！？][\"'”’»」』)\]]*$")
@@ -32,7 +27,7 @@ def build_source_document_from_text(
     """Builds a searchable index from already-extracted PDF text."""
     normalized_path = os.path.abspath(source_path) if source_path else ""
     resolved_filename = filename or (os.path.basename(source_path) if source_path else "")
-    metadata_candidates = _metadata_from_filename(os.path.splitext(resolved_filename)[0])
+    metadata_candidates = metadata_from_filename(resolved_filename)
     document = SourceDocument(
         source_type="pdf_text",
         source_path=normalized_path,
@@ -91,8 +86,8 @@ def _block_texts(lines: list[str], *, by_paragraph: bool, paged: bool = False) -
     """The cleaned text of each block on one page.
 
     One block per non-blank line, or, when the file has blank lines, one block
-    per paragraph, with its lines joined. A page number or a chapter heading that
-    no blank line sets off keeps a block of its own.
+    per paragraph, with its lines joined. A page number, a chapter heading or a
+    marked chapter that no blank line sets off keeps a block of its own.
     """
     cleaned_lines = [_normalize_pdf_line(line) for line in lines]
     if not by_paragraph:
@@ -109,8 +104,12 @@ def _block_texts(lines: list[str], *, by_paragraph: bool, paged: bool = False) -
         after.append(cleaned_lines.pop())
     blocks: list[str] = []
     for filled, paragraph in groupby(cleaned_lines, key=bool):
-        if filled:
-            blocks.extend(join_wrapped_lines(group) for group in _parted(list(paragraph)))
+        if not filled:
+            continue
+        for marked, grouped in groupby(paragraph, key=lambda line: line.startswith(CHAPTER_MARK)):
+            part = list(grouped)
+            groups = [[line] for line in part] if marked else _parted(part)
+            blocks.extend(join_wrapped_lines(group) for group in groups)
     return [*before, *blocks, *after]
 
 
@@ -141,35 +140,6 @@ def _is_heading_line(line: str) -> bool:
         or STANDALONE_CHAPTER_RE.match(line)
         or (line.isupper() and sum(char.isalpha() for char in line) > 1)
     )
-
-
-def _metadata_from_filename(stem: str) -> dict[str, list[dict[str, Any]]]:
-    original = str(stem or "").strip()
-    cleaned = re.sub(r"[_]+", " ", _MANAGED_UPLOAD_PREFIX_RE.sub("", original)).strip()
-    if not cleaned:
-        return {}
-
-    candidates: dict[str, list[dict[str, Any]]] = {
-        "title": [{"value": cleaned, "source": "filename", "confidence": 0.4}]
-    }
-    for separator in (" - ", " -- ", " by "):
-        if separator not in cleaned:
-            continue
-        left, right = [part.strip() for part in cleaned.split(separator, 1)]
-        if not left or not right:
-            continue
-        if separator.strip().lower() == "by":
-            candidates = {
-                "title": [{"value": left, "source": "filename", "confidence": 0.55}],
-                "author": [{"value": right, "source": "filename", "confidence": 0.45}],
-            }
-        else:
-            candidates = {
-                "title": [{"value": right, "source": "filename", "confidence": 0.45}],
-                "author": [{"value": left, "source": "filename", "confidence": 0.35}],
-            }
-        break
-    return candidates
 
 
 def _front_matter_metadata(blocks: list[SourceBlock]) -> dict[str, list[dict[str, Any]]]:

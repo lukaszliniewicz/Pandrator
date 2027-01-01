@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 from collections import OrderedDict
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 from copy import deepcopy
 from datetime import date, datetime, timezone
-from threading import Lock
+from itertools import count
+from threading import Lock, Thread
 from time import monotonic
 from typing import Any, Protocol
 
@@ -82,9 +84,26 @@ from .tts_catalogue_projection import (
 )
 from .tts_provider_contracts import TtsCapabilities, TtsHealth, TtsProviderError
 
+logger = logging.getLogger(__name__)
+
 _CONNECTION_APPROVAL_SERVICE_FIELDS = frozenset(
     {"id", "name", "enabled", "models", "connection_mode"}
 )
+
+
+def _without_language_voices(settings: dict[str, Any]) -> dict[str, Any]:
+    """Which voice speaks a language by default says nothing about a connection."""
+    return {
+        name: [
+            {key: item for key, item in record.items() if key != "default_voices_by_language"}
+            if isinstance(record, dict)
+            else record
+            for record in value
+        ]
+        if name in {"provider_configs", "service_configs"} and isinstance(value, list)
+        else value
+        for name, value in settings.items()
+    }
 
 
 class TtsCatalogueProviders(Protocol):
@@ -119,13 +138,22 @@ class TtsCatalogueService:
         self._owns_manager_bridge = manager_bridge is None
         self.manager_bridge = LocalManagerProxy() if manager_bridge is None else manager_bridge
         self._native_discovery: OrderedDict[str, tuple[float, dict[str, Any]]] = OrderedDict()
-        self._native_discovery_guard = Lock()
         self._health_observations: OrderedDict[str, tuple[float, dict[str, Any]]] = OrderedDict()
-        self._health_observations_guard = Lock()
+        # Guards what the services answered, their models and their health, and
+        # which of them are being asked again.
+        self._answers_guard = Lock()
+        self._asking: dict[str, Thread] = {}
+        # Each time the services are asked gets a number; per connection, the
+        # number of the latest asking whose answer is kept, for its health and for
+        # its models apart: an asking may end between the two.
+        self._askings = count(1)
+        self._answered_asking: OrderedDict[tuple[str, str], int] = OrderedDict()
+        self._closed = False
         self._connection_config_cache = _connection_config_cache
         self._connection_cache_day: date | None = None
 
-    _HEALTH_OBSERVATION_TTL_SECONDS = 60.0
+    # After this an answer still stands, until the service has been asked again.
+    _ANSWER_SECONDS = 300.0
     _MAX_HEALTH_OBSERVATIONS = 128
 
     @staticmethod
@@ -142,18 +170,9 @@ class TtsCatalogueService:
             "vertex_ai",
         }:
             return None
-        identity = {
-            "workspace_id": workspace_id,
-            "service_id": normalize_service_id(service.get("id") or service.get("name")),
-            "endpoint": str(service.get("api_base") or "").rstrip("/"),
-            "connection_mode": service.get("connection_mode"),
-            "settings": settings,
-            "credential_hash": hashlib.sha256(api_key.encode()).hexdigest(),
-            "adc_identity_hash": service.get("_adc_identity_hash", ""),
-        }
-        return hashlib.sha256(
-            json.dumps(identity, sort_keys=True, default=str).encode()
-        ).hexdigest()
+        return TtsCatalogueService._health_observation_key(
+            service, settings, api_key, workspace_id=workspace_id
+        )
 
     @staticmethod
     def _health_observation_key(
@@ -163,16 +182,23 @@ class TtsCatalogueService:
         *,
         workspace_id: str | None = None,
     ) -> str | None:
-        """Fence short-lived health by provider, endpoint, settings, and credential."""
+        """Fence an answer by provider, endpoint, settings, credential, and managed process."""
         service_id = normalize_service_id(service.get("id") or service.get("name"))
         if not service_id:
             return None
+        managed = service.get("manager_service")
+        # A connection of its own is not moved by what the Manager does with its copy.
+        if service.get("connection_mode") != "managed_local" or not isinstance(managed, dict):
+            managed = {}
         identity = {
             "workspace_id": workspace_id,
             "service_id": service_id,
+            # An answer from before the Manager started or stopped it says nothing now.
+            "managed_process": managed.get("process"),
+            "managed_state": (managed.get("health") or {}).get("state"),
             "endpoint": str(service.get("api_base") or "").rstrip("/"),
             "connection_mode": service.get("connection_mode"),
-            "settings": settings,
+            "settings": _without_language_voices(settings),
             "credential_hash": hashlib.sha256(api_key.encode()).hexdigest(),
             "adc_identity_hash": service.get("_adc_identity_hash", ""),
         }
@@ -180,15 +206,28 @@ class TtsCatalogueService:
             json.dumps(identity, sort_keys=True, default=str).encode()
         ).hexdigest()
 
+    def _latest_asking(self, answer: str, key: str, asked: int | None) -> bool:
+        """Whether nothing asked later has answered. Call with ``_answers_guard``."""
+        asked = next(self._askings) if asked is None else asked
+        place = (answer, key)
+        if self._answered_asking.get(place, 0) > asked:
+            return False
+        self._answered_asking[place] = asked
+        self._answered_asking.move_to_end(place)
+        while len(self._answered_asking) > 2 * self._MAX_HEALTH_OBSERVATIONS:
+            self._answered_asking.popitem(last=False)
+        return True
+
     def _remember_health_observations(
         self,
         services: list[dict[str, Any]],
         keys: Sequence[str | None],
         sensitive_values: Sequence[Sequence[str]],
+        asked: int | None = None,
     ) -> None:
-        expiry = monotonic() + self._HEALTH_OBSERVATION_TTL_SECONDS
+        answered = monotonic()
         checked_at = datetime.now(timezone.utc).isoformat()
-        with self._health_observations_guard:
+        with self._answers_guard:
             for service, key, values in zip(services, keys, sensitive_values, strict=True):
                 if key is None:
                     continue
@@ -208,8 +247,15 @@ class TtsCatalogueService:
                     "health_checked_at": checked_at,
                 }
                 service["health_checked_at"] = checked_at
-                self._health_observations[key] = (expiry, observation)
+                if not self._latest_asking("health", key, asked):
+                    continue
+                self._health_observations[key] = (answered, observation)
                 self._health_observations.move_to_end(key)
+                discovery = self._native_discovery.get(key)
+                learned = (service.get("catalogue") or {}).get("source") == "runtime"
+                if discovery is not None and learned:
+                    # Learned with this answer, so it stands as long as the answer does.
+                    self._native_discovery[key] = (answered, discovery[1])
             while len(self._health_observations) > self._MAX_HEALTH_OBSERVATIONS:
                 self._health_observations.popitem(last=False)
 
@@ -217,9 +263,11 @@ class TtsCatalogueService:
         self,
         services: list[dict[str, Any]],
         keys: Sequence[str | None],
-    ) -> None:
+    ) -> list[tuple[dict[str, Any], str]]:
+        """Show what each service answered last; returns those to be asked again."""
         now = monotonic()
-        with self._health_observations_guard:
+        due: list[tuple[dict[str, Any], str]] = []
+        with self._answers_guard:
             for service, key in zip(services, keys, strict=True):
                 if key is None:
                     service.update(
@@ -230,9 +278,7 @@ class TtsCatalogueService:
                     )
                     continue
                 cached = self._health_observations.get(key)
-                if cached is None or now >= cached[0]:
-                    if cached is not None:
-                        del self._health_observations[key]
+                if cached is None:
                     service.update(
                         online=None,
                         available=None,
@@ -242,15 +288,67 @@ class TtsCatalogueService:
                     continue
                 self._health_observations.move_to_end(key)
                 service.update(deepcopy(cached[1]))
+                if now - cached[0] >= self._ANSWER_SECONDS:
+                    due.append((service, key))
+        return due
+
+    def _ask_again(
+        self,
+        due: list[tuple[dict[str, Any], str]],
+        *,
+        workspace_id: str | None,
+        settings: tuple[dict[str, Any], int, dict[str, Any], int],
+        allow_host_adc: bool,
+    ) -> None:
+        """Ask these services in the background; what they answered last stands meanwhile."""
+
+        def still_wanted() -> None:
+            # A connection that was changed or removed meanwhile is not called any more.
+            if self._closed:
+                raise CatalogueChanged()
+            _, revision, _, default_revision = self._settings(workspace_id=workspace_id)
+            if (revision, default_revision) != (settings[1], settings[3]):
+                raise CatalogueChanged()
+
+        def ask(service_id: str, key: str) -> None:
+            try:
+                self._build_services(
+                    refresh=True,
+                    selected=[service_id],
+                    compact=False,
+                    workspace_id=workspace_id,
+                    settings_snapshot=settings,
+                    allow_host_adc=allow_host_adc,
+                    before_io=still_wanted,
+                )
+            except Exception:  # noqa: BLE001 - the last answer stands, and a later read asks again
+                logger.debug("A speech service could not be asked again.", exc_info=True)
+            finally:
+                with self._answers_guard:
+                    self._asking.pop(key, None)
+
+        for service, key in due:
+            service_id = normalize_service_id(service.get("id") or service.get("name"))
+            with self._answers_guard:
+                if self._closed or key in self._asking:
+                    continue
+                thread = Thread(
+                    target=ask, args=(service_id, key), name="speech-service-answer", daemon=True
+                )
+                self._asking[key] = thread
+                thread.start()
 
     def _cached_native_discovery(self, key: str | None) -> dict[str, Any] | None:
         if key is None:
             return None
-        with self._native_discovery_guard:
+        with self._answers_guard:
             cached = self._native_discovery.get(key)
             if cached is None:
                 return None
-            if monotonic() - cached[0] >= 300:
+            now = monotonic()
+            answer = self._health_observations.get(key)
+            asked_again = answer is not None and now - answer[0] >= self._ANSWER_SECONDS
+            if now - cached[0] >= self._ANSWER_SECONDS and not asked_again:
                 del self._native_discovery[key]
                 return None
             self._native_discovery.move_to_end(key)
@@ -283,6 +381,7 @@ class TtsCatalogueService:
         key: str | None,
         error: object,
         api_key: str,
+        asked: int | None = None,
     ) -> None:
         values = (api_key, str(service.get("credential_reference") or ""))
         safe_error = redact_secret_text(error, values)
@@ -300,12 +399,14 @@ class TtsCatalogueService:
         )
         # Keep prior inventory and its original TTL, but never hide a failed
         # refresh behind the previous complete observation on the next read.
-        with self._native_discovery_guard:
+        with self._answers_guard:
             cached = self._native_discovery.get(key) if key else None
-            if cached is not None:
+            if cached is not None and self._latest_asking("models", str(key), asked):
                 cached[1]["catalogue"] = deepcopy(service["catalogue"])
 
-    def _retain_native_discovery(self, key: str | None, catalogue: dict[str, Any]) -> None:
+    def _retain_native_discovery(
+        self, key: str | None, catalogue: dict[str, Any], asked: int | None = None
+    ) -> None:
         if key is None or catalogue.get("voice_catalogue_warning"):
             return
         # Availability belongs to the current manager/health projection, never
@@ -321,15 +422,23 @@ class TtsCatalogueService:
                 "health_checked_at",
             }
         }
-        with self._native_discovery_guard:
+        with self._answers_guard:
+            if not self._latest_asking("models", key, asked):
+                return
             self._native_discovery[key] = (monotonic(), discovery)
             self._native_discovery.move_to_end(key)
             while len(self._native_discovery) > 64:
                 self._native_discovery.popitem(last=False)
 
     def close(self) -> None:
-        """Retire only the manager bridge created by this catalogue."""
+        """Stop asking services again, and retire the manager bridge created here."""
 
+        with self._answers_guard:
+            self._closed = True
+            asking = list(self._asking.values())
+        for thread in asking:
+            # One that waits for a silent service longer than this does nothing afterwards.
+            thread.join(timeout=5)
         if self._owns_manager_bridge:
             self.manager_bridge.close()
 
@@ -594,6 +703,7 @@ class TtsCatalogueService:
         *,
         resolved_api_keys: Sequence[str],
         discovery_keys: Sequence[str | None] = (),
+        asked: int | None = None,
         before_io: Callable[[], None] | None = None,
         allow_host_adc: bool = True,
     ) -> None:
@@ -690,7 +800,7 @@ class TtsCatalogueService:
                 before_io()
             unknown_online = service.get("online") is None
             if error is not None:
-                self._mark_discovery_failure(service, key, error, api_key)
+                self._mark_discovery_failure(service, key, error, api_key, asked)
                 if unknown_online:
                     service["online"] = False
                     service["availability_reason"] = str(
@@ -713,7 +823,7 @@ class TtsCatalogueService:
                 warning = catalogue.get("voice_catalogue_warning")
                 if warning:
                     # An optional voice-list warning is not a synthesis outage.
-                    self._mark_discovery_failure(service, key, warning, api_key)
+                    self._mark_discovery_failure(service, key, warning, api_key, asked)
                 else:
                     if unknown_online and catalogue:
                         service["online"] = True
@@ -724,7 +834,7 @@ class TtsCatalogueService:
                         complete=True,
                     )
                     discovery["catalogue"] = deepcopy(service["catalogue"])
-                    self._retain_native_discovery(key, discovery)
+                    self._retain_native_discovery(key, discovery, asked)
 
     def _project_manager(
         self,
@@ -893,8 +1003,10 @@ class TtsCatalogueService:
         the payload to selected services (matched by id or name) before any
         refresh probing happens. ``include_profiles=False`` omits only the
         provider profiles from the full view without building their deepcopy.
-        Successful native audio.cpp discoveries remain available to reads for
-        five minutes within this process, fenced by settings and endpoint identity.
+        What a service answered last, its models and its health, is kept within this
+        process, fenced by settings and endpoint identity. A read that finds an
+        answer older than five minutes shows it and has the service asked again in
+        the background; it never waits for a service.
         """
         if view not in TTS_CATALOGUE_VIEWS:
             raise ValueError("Unknown TTS catalogue view. Use 'full' or 'compact'.")
@@ -1381,6 +1493,7 @@ class TtsCatalogueService:
                 if service_id == "xtts":
                     service["supports_model_upload"] = capabilities.model_upload
         if refresh:
+            asked = next(self._askings)
             with workspace_reach_scope(self.database, workspace_id):
                 self._refresh(
                     services,
@@ -1388,6 +1501,7 @@ class TtsCatalogueService:
                         resolved.resolved_value() for resolved in resolved_credentials
                     ],
                     discovery_keys=discovery_keys,
+                    asked=asked,
                     before_io=before_io,
                     allow_host_adc=allow_host_adc,
                 )
@@ -1420,9 +1534,19 @@ class TtsCatalogueService:
                     )
                     for service, credential in zip(services, resolved_credentials, strict=True)
                 ],
+                asked,
             )
         else:
-            self._apply_health_observations(services, health_keys)
+            due = self._apply_health_observations(services, health_keys)
+            if due:
+                self._ask_again(
+                    due,
+                    workspace_id=workspace_id,
+                    settings=deepcopy(
+                        (connection_value, revision, default_value, default_revision)
+                    ),
+                    allow_host_adc=allow_host_adc,
+                )
         for service, model in settled_defaults:
             # What a project that names no model would use, or nothing if that is
             # not clear. Discovery would name the first model it found.

@@ -20,7 +20,7 @@
     WandSparkles,
     X
   } from '@lucide/svelte';
-  import { createId } from '$lib/api';
+  import { ApiError, createId } from '$lib/api';
   import { appState } from '$lib/app-state.svelte';
   import { languageLabel } from '$lib/language-registry';
   import { sessionApi, translationProjectApi } from '$lib/domain-api';
@@ -81,6 +81,8 @@
   let editingName = $state(false);
   let nameDraft = $state('');
   let nameRevision = $state(0);
+  /** The name that the person saw when they began to change it. */
+  let nameShown = '';
   let savingName = $state(false);
   let nameError = $state('');
   let nameInput = $state<HTMLInputElement>();
@@ -418,14 +420,16 @@
   function reloadPage() {
     window.location.reload();
   }
+  const revisionOfName = () =>
+    (membership
+      ? workspace.source.languages.value?.project?.revision
+      : sourceContext.session?.revision) ?? 0;
   async function editName() {
     if (!sourceContext.session) return;
     if (membership)
       await workspace.source.languages.load(true).catch(() => undefined);
-    nameDraft = projectName;
-    nameRevision = membership
-      ? (workspace.source.languages.value?.project?.revision ?? 0)
-      : sourceContext.session.revision;
+    nameDraft = nameShown = projectName;
+    nameRevision = revisionOfName();
     if (!nameRevision) {
       nameError =
         'Project metadata could not be loaded. Reload before renaming.';
@@ -437,6 +441,24 @@
     nameInput?.focus();
     nameInput?.select();
   }
+  async function sendName(name: string) {
+    if (membership) {
+      const body = { expected_revision: nameRevision, name };
+      const signature = JSON.stringify([membership.id, body]);
+      if (nameMutation?.signature !== signature)
+        nameMutation = { signature, key: createId() };
+      await translationProjectApi.updateName(
+        membership.id,
+        body,
+        nameMutation.key
+      );
+      await workspace.source.languages.load(true);
+      nameMutation = null;
+    } else
+      await sessionApi.update(sourceContext.session!.id, nameRevision, {
+        name
+      });
+  }
   async function saveName() {
     if (!sourceContext.session || savingName || !nameDraft.trim()) return;
     if (nameDraft.trim() === projectName) {
@@ -445,26 +467,28 @@
     }
     savingName = true;
     nameError = '';
+    const project = routeSessionId;
     try {
-      if (membership) {
-        const body = {
-          expected_revision: nameRevision,
-          name: nameDraft.trim()
-        };
-        const signature = JSON.stringify([membership.id, body]);
-        if (nameMutation?.signature !== signature)
-          nameMutation = { signature, key: createId() };
-        await translationProjectApi.updateName(
-          membership.id,
-          body,
-          nameMutation.key
-        );
-        await workspace.source.languages.load(true);
-        nameMutation = null;
-      } else
-        await sessionApi.update(sourceContext.session.id, nameRevision, {
-          name: nameDraft.trim()
-        });
+      try {
+        await sendName(nameDraft.trim());
+      } catch (caught) {
+        if (!(caught instanceof ApiError && caught.status === 409))
+          throw caught;
+        // The next attempt has to start from the project as it is now.
+        await (
+          membership
+            ? workspace.source.languages.load(true)
+            : sourceContext.reload()
+        ).catch(() => undefined);
+        // Another project is open by now: the name was not meant for it.
+        if (routeSessionId !== project) return;
+        nameRevision = revisionOfName();
+        const renamed = projectName !== nameShown;
+        nameShown = projectName;
+        // Where something else of the project has changed, nobody is overruled.
+        if (renamed) throw caught;
+        await sendName(nameDraft.trim());
+      }
       await sourceContext.reload();
       await appState.refreshSessions();
       editingName = false;
@@ -793,6 +817,14 @@
         {:else}
           {#key routeSessionId}{@render children()}{/key}
         {/if}
+      {:else if contextState.status === 'failed'}
+        <div class="text-sm" role="alert">
+          <p class="text-[var(--danger)]">{contextState.error}</p>
+          <button
+            class="btn btn-secondary mt-3"
+            onclick={() => void contextState.reload()}>Try again</button
+          >
+        </div>
       {:else}
         <p class="muted text-sm" role="status">Loading language controls…</p>
       {/if}

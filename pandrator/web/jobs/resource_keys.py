@@ -37,12 +37,8 @@ def canonical_resource_key(key: str) -> str:
     return value
 
 
-def tts_resource_keys(settings: dict[str, Any]) -> list[str]:
-    """Declare TTS service serialization and any local accelerator use.
-
-    The catalogue lookup is a sparse metadata projection. It does not discover
-    models or contact the selected service.
-    """
+def _service_config(settings: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
+    """The chosen service and what the catalogue knows of it, without asking it."""
     from pandrator.logic.tts_service_catalogue import get_service_config
 
     selected_service = normalize_service_id(settings.get("service") or "tts")
@@ -51,6 +47,22 @@ def tts_resource_keys(settings: dict[str, Any]) -> list[str]:
         selected_service,
         _fields=frozenset({"id", "kind"}),
     )
+    return selected_service, service
+
+
+def uses_local_service(settings: dict[str, Any]) -> bool:
+    """Whether the chosen speech service runs on this computer."""
+    _selected, service = _service_config(settings)
+    return service is not None and str(service.get("kind") or "").strip().lower() == "local"
+
+
+def tts_resource_keys(settings: dict[str, Any]) -> list[str]:
+    """Declare TTS service serialization and any local accelerator use.
+
+    The catalogue lookup is a sparse metadata projection. It does not discover
+    models or contact the selected service.
+    """
+    selected_service, service = _service_config(settings)
     service_id = normalize_service_id(
         service.get("id") if service is not None else selected_service
     )

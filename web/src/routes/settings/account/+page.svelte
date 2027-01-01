@@ -10,6 +10,7 @@
 </script>
 
 <script lang="ts">
+  import { apiTimestamp } from '$lib/run-metrics';
   import { ArrowLeft, LoaderCircle } from '@lucide/svelte';
   import { onDestroy } from 'svelte';
   import { accountApi } from '$lib/account-api';
@@ -172,7 +173,7 @@
                 {item.rights}. {item.lastUsedAt
                   ? `Last used ${timeSince(item.lastUsedAt)}.`
                   : 'Never used.'}{item.expiresAt
-                  ? ` Ends on ${new Date(item.expiresAt).toLocaleDateString()}.`
+                  ? ` Ends on ${new Date(apiTimestamp(item.expiresAt)).toLocaleDateString()}.`
                   : ''}
               </p>
             </div>

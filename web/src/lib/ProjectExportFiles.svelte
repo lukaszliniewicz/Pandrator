@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { apiTimestamp } from './run-metrics';
   import type { ApiSchema } from './api';
   import { ApiError, typedApiJson } from './api';
   import { formatBytes } from './artifact-display';
@@ -21,7 +22,8 @@
   let files = $state<File[]>([]);
   let error = $state('');
 
-  const when = (file: File) => new Date(file.created_at).toLocaleString();
+  const when = (file: File) =>
+    new Date(apiTimestamp(file.created_at)).toLocaleString();
 
   $effect(() => {
     void made;

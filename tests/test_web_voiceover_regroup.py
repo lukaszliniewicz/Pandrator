@@ -30,6 +30,7 @@ from pandrator.web.generation.generation_service import GenerationService
 from pandrator.web.sessions.sessions import SessionService
 from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
 from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
+from tests.test_performance_plans import case as case  # noqa: F401
 from tests.web_test_support import (
     place_test_sounds,
     placed_test_sounds,
@@ -41,7 +42,8 @@ SECOND = "Second short passage."
 THIRD = "Third short passage."
 FOURTH = "Fourth short passage."
 FIFTH = "Fifth short passage."
-TEXTS = (FIRST, SECOND, THIRD, FOURTH, FIFTH)
+SIXTH = "Sixth short passage."
+TEXTS = (FIRST, SECOND, THIRD, FOURTH, FIFTH, SIXTH)
 
 
 class VoiceoverRegroupTests(unittest.TestCase):
@@ -383,6 +385,48 @@ class VoiceoverRegroupTests(unittest.TestCase):
         self.assertEqual("not_applied", attempts[-1]["repair_status"])
         self.assertEqual("duration_misfit", attempts[-1]["repair_reason"])
 
+    def test_an_answer_that_does_not_fit_ends_a_row_of_unanswered_requests(self):
+        from pandrator.logic.tts_handler import TtsGenerationError
+        from pandrator.web.repair import voiceover_regroup
+
+        self.plan(passages=6, turn_ids=["a", "a", "b", "b", "c", "c"])
+        joined = [f"{FIRST} {SECOND}", f"{THIRD} {FOURTH}", f"{FIFTH} {SIXTH}"]
+        asked: list[str] = []
+
+        def synth(text, *_args, **_kwargs):
+            if text not in joined:
+                return Sine(440).to_audio_segment(duration=3000)
+            asked.append(text)
+            if text == joined[1]:
+                # Answered, but far too short for its place.
+                return Sine(440).to_audio_segment(duration=500)
+            raise TtsGenerationError("No answer.", retryable=True, reason="unreachable")
+
+        with patch.object(voiceover_regroup, "MAX_UNANSWERED_IN_A_ROW", 2):
+            result, _ = self.generate(synth)
+        self.assertEqual(joined, list(dict.fromkeys(asked)))
+        self.assertNotIn("regroup_message", result)
+
+    def test_a_reviewed_plan_tells_while_its_saved_words_are_read(self):
+        self.plan(enabled=False)
+        with self.database.session() as session:
+            run = session.get(GenerationRun, self.run_id)
+            run.settings_snapshot_json = {
+                **run.settings_snapshot_json,
+                "speech_plan_frozen": True,
+            }
+        told: list[str] = []
+        with patch(
+            "pandrator.logic.tts_handler.text_to_audio",
+            return_value=Sine(440).to_audio_segment(duration=1000),
+        ):
+            self.handlers.run_generation(
+                {"generation_run_id": self.run_id, "operation": "generate"},
+                lambda _value, detail=None: told.append(str(detail)),
+                threading.Event(),
+            )
+        self.assertTrue([item for item in told if item.startswith("Reading saved wording")])
+
     def test_generation_failure_keeps_original_plan(self):
         self.plan()
 
@@ -396,7 +440,8 @@ class VoiceoverRegroupTests(unittest.TestCase):
         self.assertEqual(0, result.get("regrouped_groups"))
         self.assertEqual(self.revision_id, self.active())
         attempts = [item for item in self.regroup_attempts() if item["reason"] == "passage_regroup"]
-        self.assertEqual("failed", attempts[-1]["repair_status"])
+        self.assertEqual("not_applied", attempts[-1]["repair_status"])
+        self.assertEqual("generation_failed", attempts[-1]["repair_reason"])
 
     def test_rejected_only_regroup_history_is_rejected_not_completed(self):
         self.plan()
@@ -539,6 +584,135 @@ class VoiceoverRegroupTests(unittest.TestCase):
         self.assertEqual("partial", repair["status"])
         self.assertFalse(repair["pass_completed"])
         self.assertEqual(1, repair["applied_count"])
+
+    def test_a_group_that_cannot_be_voiced_does_not_end_the_regroup(self):
+        self.plan(passages=5)
+
+        def synth(text, *_args, **_kwargs):
+            if text == f"{FIRST} {SECOND} {THIRD}":
+                raise RuntimeError("simulated regroup synthesis failure")
+            return Sine(440).to_audio_segment(
+                duration=6200 if text == f"{FOURTH} {FIFTH}" else 3000
+            )
+
+        result, _ = self.generate(synth)
+        self.assertEqual(1, result.get("regrouped_groups"))
+        self.assertTrue(result["regroup_completed"])
+        self.assertEqual([FIRST, SECOND, THIRD, f"{FOURTH} {FIFTH}"], self.active_texts())
+
+    def test_a_pause_during_the_regroup_is_reported_as_such_after_resume(self):
+        from pandrator.web.repair import voiceover_regroup as regroup_module
+
+        self.plan(passages=5)
+        original_mark = regroup_module.mark_output_assemblies_stale
+
+        def mark_then_pause(session, *args, **kwargs):
+            session.get(GenerationRun, self.run_id).pause_requested = True
+            return original_mark(session, *args, **kwargs)
+
+        def synth(text, *_args, **_kwargs):
+            return Sine(440).to_audio_segment(
+                duration=9200 if text == f"{FIRST} {SECOND} {THIRD}" else 3000
+            )
+
+        with patch.object(
+            regroup_module, "mark_output_assemblies_stale", side_effect=mark_then_pause
+        ):
+            paused, _ = self.generate(synth)
+        self.assertEqual("paused", paused["status"])
+        self.assertEqual(1, paused["regrouped_groups"])
+        with self.database.session() as session:
+            run = session.get(GenerationRun, self.run_id)
+            run.pause_requested = False
+            run.status = "queued"
+        messages: list[str] = []
+
+        with patch("pandrator.logic.tts_handler.text_to_audio", side_effect=synth):
+            resumed = self.handlers.run_generation(
+                {"generation_run_id": self.run_id, "operation": "resume"},
+                lambda _value, detail=None: messages.append(str(detail)),
+                threading.Event(),
+            )
+
+        self.assertEqual("already_attempted", resumed["regroup_status"])
+        self.assertFalse(resumed["regroup_completed"])
+        self.assertFalse([item for item in messages if "edited" in item])
+        repair = self.completed_receipt_history(resumed)["timing_repair"]
+        self.assertEqual("partial", repair["status"])
+        self.assertEqual("stopped_earlier", repair["reason"])
+
+    def test_a_worker_that_lost_its_lease_does_not_activate_its_group(self):
+        from pandrator.web.db.job_execution import current_job_lease
+        from pandrator.web.db.models import Job
+        from pandrator.web.repair import voiceover_regroup as regroup_module
+
+        self.plan()
+        job = self.handlers.jobs.enqueue(
+            "generation.run",
+            {"generation_run_id": self.run_id, "operation": "generate"},
+            session_id=self.record.id,
+        )
+        claimed = self.handlers.jobs.claim("old-worker")
+        with self.database.immediate_session() as session:
+            session.get(GenerationRun, self.run_id).job_id = job.id
+        lease = {
+            "job_id": job.id,
+            "owner_id": "old-worker",
+            "lease_generation": claimed.lease_generation,
+        }
+        fits = regroup_module.regenerated_group_fits
+
+        def hand_over_then_fit(*args, **kwargs):
+            with self.database.immediate_session() as session:
+                held = session.get(Job, job.id)
+                held.lease_owner = "successor"
+                held.lease_generation = lease["lease_generation"] + 1
+            return fits(*args, **kwargs)
+
+        def synth(text, *_args, **_kwargs):
+            return Sine(440).to_audio_segment(
+                duration=9200 if text == f"{FIRST} {SECOND} {THIRD}" else 3000
+            )
+
+        token = current_job_lease.set(lease)
+        try:
+            with (
+                patch.object(
+                    regroup_module, "regenerated_group_fits", side_effect=hand_over_then_fit
+                ),
+                patch("pandrator.logic.tts_handler.text_to_audio", side_effect=synth),
+            ):
+                result = self.handlers.run_generation(
+                    {
+                        "generation_run_id": self.run_id,
+                        "operation": "generate",
+                        "_job_id": job.id,
+                        "_lease_generation": claimed.lease_generation,
+                    },
+                    lambda *_args: None,
+                    threading.Event(),
+                )
+        finally:
+            current_job_lease.reset(token)
+        self.assertEqual(0, result.get("regrouped_groups"))
+        self.assertEqual(self.revision_id, self.active())
+
+    def test_a_group_with_two_saved_voices_is_skipped_and_the_next_one_tried(self):
+        from tests.test_segment_reference_topology import save_reference
+
+        self.plan(passages=5)
+        case = {"services": {"database": self.database}, "session_id": self.record.id}
+        save_reference(case, self.segment_ids[0], voice_id="voice-a")
+        save_reference(case, self.segment_ids[1], voice_id="voice-b")
+
+        def synth(text, *_args, **_kwargs):
+            lengths = {f"{FIRST} {SECOND} {THIRD}": 9200, f"{FOURTH} {FIFTH}": 6200}
+            return Sine(440).to_audio_segment(duration=lengths.get(text, 3000))
+
+        result, _ = self.generate(synth)
+        self.assertEqual(1, result.get("regrouped_groups"))
+        self.assertTrue(result["regroup_completed"])
+        self.assertEqual([FIRST, SECOND, THIRD, f"{FOURTH} {FIFTH}"], self.active_texts())
 
     def test_take_selection_during_regroup_is_not_overwritten(self):
         self.plan()
@@ -722,14 +896,90 @@ if __name__ == "__main__":
     unittest.main()
 
 
-def test_regroup_joins_japanese_passages_without_a_space():
-    from pandrator.web.repair.voiceover_regroup import _join_with_offsets
+def test_a_regroup_keeps_what_the_editors_merge_keeps(case):
+    """The same two blocks, merged by a regroup and by the editor."""
 
-    assert _join_with_offsets(["ありがとう。", "ございました！"]) == (
-        "ありがとう。ございました！",
-        [0, 6],
+    from pandrator.web.plans.generation_topology import GenerationTopologyService
+    from pandrator.web.plans.performance_plans import adopted_plan_id
+    from pandrator.web.repair.voiceover_regroup import _stage_group_revision
+    from tests.test_performance_plans import adopt, create, edit
+    from tests.test_segment_reference_topology import save_reference, saved_reference
+
+    session_id, database = case["session_id"], case["services"]["database"]
+    texts = ["ありがとう。", "ございました！", "Membership doubled soon afterwards."]
+    plan = case["services"]["generation"].create_plan(
+        session_id,
+        source_revision_id=None,
+        settings={},
+        segments=[
+            {
+                "text": text,
+                "speaker": "A",
+                "voice": "Kore",
+                "language": "ja",
+                "silence_after_ms": 0,
+                "speech_plan": {"pause_kind": "none"},
+            }
+            for text in texts
+        ],
     )
-    assert _join_with_offsets(["Thank you.", "Goodbye."]) == (
-        "Thank you. Goodbye.",
-        [0, 11],
+    case["revision_id"] = plan["active_revision_id"]
+    with database.session() as session:
+        case["segment_ids"] = ids = list(
+            session.scalars(
+                select(GenerationSegment.id)
+                .where(GenerationSegment.plan_revision_id == case["revision_id"])
+                .order_by(GenerationSegment.ordinal)
+            )
+        )
+    adopt(case, edit(case, create(case), index=1))
+    for segment_id in ids[:2]:
+        save_reference(case, segment_id)
+
+    with database.immediate_session() as session:
+        members = [
+            plan_blocks.block_in_revision(session, case["revision_id"], item) for item in ids[:2]
+        ]
+        staged_id, merged_id, lineage = _stage_group_revision(
+            session,
+            session_id,
+            case["revision_id"],
+            members,
+            group_index=0,
+            run_id="run",
+            batch_snapshot={},
+            max_chars=500,
+            topology=GenerationTopologyService(database, case["services"]["generation"].jobs),
+        )
+    edited = case["services"]["generation"].revise_topology(
+        session_id,
+        case["revision_id"],
+        {"action": "merge", "left_segment_id": ids[0], "right_segment_id": ids[1]},
     )
+
+    def kept(revision_id, block_id):
+        with database.session() as session:
+            block = plan_blocks.block_in_revision(session, revision_id, block_id)
+            speech_plan = dict(block.speech_plan_json or {})
+            reference = saved_reference(case, block_id)
+            return {
+                "text": block.text,
+                "spoken": block.optimized_text,
+                "speaker": block.speaker,
+                "voice": block.voice,
+                "language": block.language,
+                "pause": (block.silence_after_ms, speech_plan.get("silence_override_ms")),
+                "pause_kind": speech_plan.get("pause_kind"),
+                "markup": str(speech_plan.get("speech_xml") or "").replace(block.id, "ID"),
+                "cues": (block.speech_block_provenance_json or {}).get("source_cues"),
+                "reference": reference is not None and reference.binding["voice"],
+                "adopted": adopted_plan_id(session, revision_id) is not None,
+            }
+
+    merged_by_editor = edited["lineage"][ids[0]][0]
+    expected = kept(edited["plan_revision_id"], merged_by_editor)
+    assert expected["text"] == "ありがとう。ございました！"
+    assert expected["pause_kind"] == "none" and expected["reference"]
+    assert kept(staged_id, merged_id) == expected
+    assert lineage[ids[0]] == lineage[ids[1]] == [merged_id]
+    assert len(lineage[ids[2]]) == 1

@@ -299,6 +299,51 @@ def test_delivery_lane_never_overtakes_older_work_in_its_session(queue):
     assert chosen is not None and chosen.id == export.id
 
 
+def test_waveform_and_short_preview_do_not_wait_behind_another_projects_voice_run(queue):
+    from pandrator.web.jobs.job_lane_kinds import DELIVERY_LANE_JOB_KINDS
+
+    jobs, database = queue
+    sessions = SessionService(database)
+    voicing = sessions.create("Voice run in project A").id
+    exporting = sessions.create("Export in project C").id
+    editing = sessions.create("Recording editor in project B").id
+    voice = jobs.enqueue("generation.run", session_id=voicing, resource_keys=[f"session:{voicing}"])
+    export = jobs.enqueue(
+        "export.create", session_id=exporting, resource_keys=[f"session:{exporting}"]
+    )
+    waveform = jobs.enqueue(
+        "audio.waveform", session_id=editing, resource_keys=[f"session:{editing}"]
+    )
+    preview = jobs.enqueue(
+        "audio.preview", session_id=editing, resource_keys=[f"session:{editing}"]
+    )
+    running = jobs.claim("main")
+    assert running is not None and running.id == voice.id
+    # The delivery lane runs in queue order while project A's voice run is held.
+    for expected in (export, waveform, preview):
+        chosen = jobs.claim("main.delivery", kinds=DELIVERY_LANE_JOB_KINDS)
+        assert chosen is not None and chosen.id == expected.id
+        jobs.complete(chosen.id, "main.delivery", {}, lease_generation=chosen.lease_generation)
+
+
+def test_waveform_waits_for_its_own_projects_voice_run(queue):
+    from pandrator.web.jobs.job_lane_kinds import DELIVERY_LANE_JOB_KINDS
+
+    jobs, database = queue
+    editing = SessionService(database).create("Recording editor in project B").id
+    voice = jobs.enqueue("generation.run", session_id=editing, resource_keys=[f"session:{editing}"])
+    waveform = jobs.enqueue(
+        "audio.waveform", session_id=editing, resource_keys=[f"session:{editing}"]
+    )
+    running = jobs.claim("main")
+    assert running is not None and running.id == voice.id
+    # The session fence still holds it beside its own project's running job.
+    assert jobs.claim("main.delivery", kinds=DELIVERY_LANE_JOB_KINDS) is None
+    jobs.complete(voice.id, "main", {}, lease_generation=running.lease_generation)
+    chosen = jobs.claim("main.delivery", kinds=DELIVERY_LANE_JOB_KINDS)
+    assert chosen is not None and chosen.id == waveform.id
+
+
 def test_a_timing_preview_waits_only_for_its_own_project(queue):
     from pandrator.web.jobs.job_lane_kinds import DELIVERY_LANE_JOB_KINDS
 

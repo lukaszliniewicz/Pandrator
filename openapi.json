@@ -328,7 +328,7 @@
             "title": "Occurrence"
           },
           "quote": {
-            "maxLength": 2000,
+            "maxLength": 8000,
             "minLength": 1,
             "title": "Quote",
             "type": "string"
@@ -514,7 +514,7 @@
             "type": "string"
           },
           "application_version": {
-            "default": "0.23.2",
+            "default": "0.23.3",
             "title": "Application Version",
             "type": "string"
           },
@@ -5041,6 +5041,14 @@
             "title": "Expected Revision",
             "type": "integer"
           },
+          "refresh_voices": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 2505,
+            "title": "Refresh Voices",
+            "type": "array"
+          },
           "unlock_ids": {
             "items": {
               "type": "string"
@@ -7011,6 +7019,21 @@
             "title": "Mode",
             "type": "string"
           },
+          "original_artifact_id": {
+            "anyOf": [
+              {
+                "maxLength": 36,
+                "minLength": 36,
+                "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The captions shown as the original, or null when the link shows none.",
+            "title": "Original Artifact Id"
+          },
           "project_id": {
             "maxLength": 36,
             "minLength": 36,
@@ -7115,6 +7138,21 @@
               }
             ],
             "title": "Target Session Id"
+          },
+          "video_artifact_id": {
+            "anyOf": [
+              {
+                "maxLength": 36,
+                "minLength": 36,
+                "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The video that the link plays, or null when it plays none.",
+            "title": "Video Artifact Id"
           }
         },
         "required": [
@@ -7130,6 +7168,8 @@
           "target_hash",
           "target_revision_number",
           "target_composition_hash",
+          "original_artifact_id",
+          "video_artifact_id",
           "expires_at",
           "revoked_at",
           "ended"
@@ -10250,6 +10290,21 @@
             "title": "Mode",
             "type": "string"
           },
+          "original_artifact_id": {
+            "anyOf": [
+              {
+                "maxLength": 36,
+                "minLength": 36,
+                "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The captions shown as the original, or null when the link shows none.",
+            "title": "Original Artifact Id"
+          },
           "project_id": {
             "maxLength": 36,
             "minLength": 36,
@@ -10354,6 +10409,21 @@
               }
             ],
             "title": "Target Session Id"
+          },
+          "video_artifact_id": {
+            "anyOf": [
+              {
+                "maxLength": 36,
+                "minLength": 36,
+                "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The video that the link plays, or null when it plays none.",
+            "title": "Video Artifact Id"
           }
         },
         "required": [
@@ -10369,6 +10439,8 @@
           "target_hash",
           "target_revision_number",
           "target_composition_hash",
+          "original_artifact_id",
+          "video_artifact_id",
           "expires_at",
           "revoked_at"
         ],
@@ -10378,6 +10450,12 @@
       "ProjectLinkCreateRequest": {
         "additionalProperties": false,
         "properties": {
+          "allow_video": {
+            "default": false,
+            "description": "Reviewers can play the video of the project.",
+            "title": "Allow Video",
+            "type": "boolean"
+          },
           "expires_in_days": {
             "default": 7,
             "maximum": 30,
@@ -10405,6 +10483,12 @@
             "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
             "title": "Request Key",
             "type": "string"
+          },
+          "show_original": {
+            "default": false,
+            "description": "Reviewers see the original text above each passage.",
+            "title": "Show Original",
+            "type": "boolean"
           },
           "target_artifact_id": {
             "anyOf": [
@@ -10780,6 +10864,104 @@
           "warnings"
         ],
         "title": "ProjectLinkServicesResponse",
+        "type": "object"
+      },
+      "ProjectOperationLine": {
+        "additionalProperties": false,
+        "description": "One operation in the list of a project, without what its preview captured.",
+        "properties": {
+          "action": {
+            "enum": [
+              "translate",
+              "generate",
+              "export",
+              "refresh_outputs"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "completed_count": {
+            "title": "Completed Count",
+            "type": "integer"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "eligible_count": {
+            "description": "Languages it works on.",
+            "title": "Eligible Count",
+            "type": "integer"
+          },
+          "existing_count": {
+            "title": "Existing Count",
+            "type": "integer"
+          },
+          "expires_at": {
+            "description": "Until then a preview can be executed.",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "failed_count": {
+            "title": "Failed Count",
+            "type": "integer"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "skipped_count": {
+            "title": "Skipped Count",
+            "type": "integer"
+          },
+          "status": {
+            "description": "preview, running, canceling, completed, partial, failed or canceled.",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "action",
+          "status",
+          "created_at",
+          "expires_at",
+          "finished_at",
+          "eligible_count",
+          "skipped_count",
+          "existing_count",
+          "completed_count",
+          "failed_count"
+        ],
+        "title": "ProjectOperationLine",
+        "type": "object"
+      },
+      "ProjectOperationsResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectOperationLine"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "ProjectOperationsResponse",
         "type": "object"
       },
       "ProjectSizes": {
@@ -11632,6 +11814,18 @@
             "title": "Ordinal",
             "type": "integer"
           },
+          "original": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What is said during the passage, if it is shown.",
+            "title": "Original"
+          },
           "start_ms": {
             "anyOf": [
               {
@@ -11653,9 +11847,35 @@
           "ordinal",
           "start_ms",
           "end_ms",
-          "text"
+          "text",
+          "original"
         ],
         "title": "PublicReviewItem",
+        "type": "object"
+      },
+      "PublicReviewVideo": {
+        "properties": {
+          "content_url": {
+            "title": "Content Url",
+            "type": "string"
+          },
+          "mime_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mime Type"
+          }
+        },
+        "required": [
+          "content_url",
+          "mime_type"
+        ],
+        "title": "PublicReviewVideo",
         "type": "object"
       },
       "PublicSharingHosting": {
@@ -11965,6 +12185,22 @@
             "title": "Offset",
             "type": "integer"
           },
+          "original": {
+            "anyOf": [
+              {
+                "enum": [
+                  "shown",
+                  "unavailable"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null when this link does not show the original text.",
+            "title": "Original"
+          },
           "project_id": {
             "maxLength": 36,
             "minLength": 36,
@@ -11991,6 +12227,21 @@
             "minimum": 0,
             "title": "Total",
             "type": "integer"
+          },
+          "video": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublicReviewVideo"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null when this link plays no video, or when its file is no longer there."
+          },
+          "video_allowed": {
+            "title": "Video Allowed",
+            "type": "boolean"
           }
         },
         "required": [
@@ -12006,6 +12257,9 @@
           "total",
           "offset",
           "limit",
+          "original",
+          "video_allowed",
+          "video",
           "items"
         ],
         "title": "PublicTranslationReviewResponse",
@@ -24918,6 +25172,14 @@
             }
           },
           {
+            "description": "The next_cursor of the page before; older jobs follow it.",
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "Compact keeps job status and errors; full includes job inputs and results.",
             "in": "query",
             "name": "view",
@@ -24936,7 +25198,7 @@
             "description": "Jobs"
           },
           "422": {
-            "description": "Unknown view"
+            "description": "Unknown view or cursor"
           }
         },
         "security": [
@@ -25112,6 +25374,15 @@
               "default": 1000,
               "minimum": 1,
               "type": "integer"
+            }
+          },
+          {
+            "description": "Progress lines too.",
+            "in": "query",
+            "name": "include_progress",
+            "schema": {
+              "default": false,
+              "type": "boolean"
             }
           }
         ],
@@ -28178,6 +28449,14 @@
           {
             "in": "query",
             "name": "scope",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The next_cursor of the page before, to continue the list.",
+            "in": "query",
+            "name": "cursor",
             "schema": {
               "type": "string"
             }
@@ -32779,6 +33058,16 @@
             }
           },
           {
+            "description": "Name the cast slots (newer_recordings) whose voice has another recording in the library than the one kept with the project. Empty without access to the library.",
+            "in": "query",
+            "name": "include_newer",
+            "required": false,
+            "schema": {
+              "default": false,
+              "type": "boolean"
+            }
+          },
+          {
             "in": "path",
             "name": "sessionId",
             "required": true,
@@ -35371,6 +35660,15 @@
             "schema": {
               "maxLength": 80,
               "type": "string"
+            }
+          },
+          {
+            "description": "false leaves replaced plans out of the list; superseded_count still says how many there are.",
+            "in": "query",
+            "name": "include_superseded",
+            "schema": {
+              "default": true,
+              "type": "boolean"
             }
           },
           {
@@ -45497,6 +45795,67 @@
         "summary": "Delete such a ZIP; the exports in it stay",
         "x-required-scopes": [
           "app.write"
+        ]
+      }
+    },
+    "/api/v1/translation-projects/{projectId}/operations": {
+      "get": {
+        "description": "List the operations that this principal began in the project, newest first: action, state, times and counts. Previews that ran out are left out; the single read gives the details.",
+        "operationId": "listTranslationProjectOperations",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectOperationsResponse"
+                }
+              }
+            },
+            "description": "The operations, newest first"
+          },
+          "404": {
+            "description": "Project not found"
+          },
+          "422": {
+            "description": "Invalid limit"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },

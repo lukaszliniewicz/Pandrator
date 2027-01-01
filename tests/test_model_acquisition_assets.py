@@ -4,15 +4,18 @@ from __future__ import annotations
 
 import hashlib
 import io
+import os
+import threading
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from pandrator.logic import audio_cpp_assets
-from pandrator.logic.dubbing import crispasr_qwen_assets, qwen_alignment
+from pandrator.logic.dubbing import crispasr_qwen_assets, pinned_models, qwen_alignment
 from pandrator.logic.model_acquisition import (
     ModelAcquisitionDenied,
+    host_model_acquisition_scope,
     model_acquisition_scope,
 )
 
@@ -144,7 +147,6 @@ def test_qwen_alignment_denies_corrupt_miss_and_allows_local_gguf_and_cache(
     monkeypatch.setattr(qwen_alignment, "MODEL_SIZE", len(payload))
     monkeypatch.setattr(qwen_alignment, "MODEL_SHA256", hashlib.sha256(payload).hexdigest())
     monkeypatch.setattr(qwen_alignment, "MODEL_URL", "https://huggingface.co/example/aligner")
-    qwen_alignment._VERIFIED.clear()
 
     denied_settings = {"qwen_aligner_cache_dir": str(tmp_path / "denied")}
     denied_path = qwen_alignment.cache_path(denied_settings)
@@ -152,7 +154,7 @@ def test_qwen_alignment_denies_corrupt_miss_and_allows_local_gguf_and_cache(
     denied_path.write_bytes(b"preserve this corrupt file")
     with monkeypatch.context() as patcher:
         patcher.setattr(
-            qwen_alignment.shutil,
+            pinned_models.shutil,
             "disk_usage",
             lambda _path: pytest.fail("disk-space work ran before authorization"),
         )
@@ -257,3 +259,86 @@ def test_crispasr_asset_denies_corrupt_miss_and_reuses_verified_cache(
         )
     assert len(authorization_calls) == 2
     assert len(opens) == 1
+
+
+def _small_qwen_model(
+    monkeypatch: pytest.MonkeyPatch, folder: Path, content: bytes
+) -> tuple[dict[str, Any], Path]:
+    pin = crispasr_qwen_assets.PinnedAsset(
+        "example/model", "abc123", "model.gguf", len(content), hashlib.sha256(content).hexdigest()
+    )
+    monkeypatch.setitem(crispasr_qwen_assets.ASSETS, "test", pin)
+    settings = {"crispasr_cache_dir": str(folder)}
+    return settings, crispasr_qwen_assets.cache_path(pin, settings)
+
+
+def test_a_model_is_read_once_and_again_only_when_its_file_changed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    content = b"GGUF as it should be"
+    settings, model = _small_qwen_model(monkeypatch, tmp_path, content)
+    model.parent.mkdir(parents=True, exist_ok=True)
+    model.write_bytes(content)
+    read: list[Path] = []
+    open_file = Path.open
+
+    def opened(path: Path, *args: Any, **kwargs: Any) -> Any:
+        if path == model and args == ("rb",):
+            read.append(path)
+        return open_file(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", opened)
+    for _run in range(3):
+        found = crispasr_qwen_assets.ensure_asset("test", settings, opener=_unexpected_opener)
+        assert found == model
+    assert len(read) == 1
+
+    # Another file of the same size in its place is not taken for the one that was read.
+    model.write_bytes(content[::-1])
+    os.utime(model, (1, 1))
+    assert crispasr_qwen_assets.cached_path("test", settings) is None
+    assert len(read) == 2
+
+
+def test_two_runs_at_once_fetch_a_model_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    content = b"GGUF fetched once"
+    settings, model = _small_qwen_model(monkeypatch, tmp_path, content)
+    requests: list[str] = []
+    first, second = threading.Event(), threading.Event()
+    found: list[Path] = []
+
+    def opener(request: Any, **_kwargs: object) -> io.BytesIO:
+        requests.append(request.full_url)
+        if len(requests) == 1:
+            first.set()
+            # Long enough for the other run to ask as well, if nothing keeps it from that.
+            second.wait(2.0)
+        else:
+            second.set()
+        return io.BytesIO(content)
+
+    def run() -> None:
+        with host_model_acquisition_scope():
+            found.append(crispasr_qwen_assets.ensure_asset("test", settings, opener=opener))
+
+    runs = [threading.Thread(target=run) for _ in range(2)]
+    runs[0].start()
+    assert first.wait(30)
+    runs[1].start()
+    for thread in runs:
+        thread.join(30)
+    assert found == [model, model]
+    assert len(requests) == 1
+    assert model.read_bytes() == content
+
+
+def test_a_full_disk_is_named_before_anything_is_fetched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, host_model_acquisition: None
+) -> None:
+    settings, _model = _small_qwen_model(monkeypatch, tmp_path, b"GGUF")
+    full = type("Usage", (), {"free": 1000})
+    monkeypatch.setattr(pinned_models.shutil, "disk_usage", lambda _path: full)
+    with pytest.raises(ValueError, match="Not enough free space"):
+        crispasr_qwen_assets.ensure_asset("test", settings, opener=_unexpected_opener)

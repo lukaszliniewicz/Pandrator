@@ -11,6 +11,7 @@ from uuid import uuid4
 
 import pytest
 
+from pandrator.logic.source_cleaning.deterministic.footnotes import strip_note_label
 from pandrator.web.artifacts.artifacts import ArtifactService
 from pandrator.web.db.database import Database
 from pandrator.web.sessions.sessions import SessionService
@@ -411,6 +412,22 @@ def _sphinx(number: int, text: str) -> str:
     )
 
 
+def _word_marker(kind: str, number: int, file: str = "") -> str:
+    """The number in the text, as Word writes it into a page."""
+    return (
+        f'<a href="{file}#_{kind}{number}" name="_{kind}ref{number}" title="">'
+        f'<span class="MsoFootnoteReference"><span>[{number}]</span></span></a>'
+    )
+
+
+def _word_note(kind: str, number: int, text: str, file: str = "") -> str:
+    return (
+        f'<div id="{kind}{number}"><p class="MsoFootnoteText">'
+        f'<a href="{file}#_{kind}ref{number}" name="_{kind}{number}" title="">'
+        f'<span class="MsoFootnoteReference">[{number}]</span></a> {text}</p></div>'
+    )
+
+
 NOTE_BOOKS = {
     "asides in the same file": [
         (
@@ -442,6 +459,38 @@ NOTE_BOOKS = {
             'brackets" href="#id11" id="id1" role="doc-noteref">1</a> Nobody expected it to hold.'
             '<a class="footnote-reference brackets" href="#id12" id="id2">2</a></p>'
             f"<p>He drank H<sub>2</sub>O.</p>{_sphinx(1, NOTE)}{_sphinx(2, SOURCE)}",
+        )
+    ],
+    "footnotes saved by Word": [
+        (
+            "c.xhtml",
+            "<h1>Chapter 1</h1>"
+            f'<p class="MsoNormal">The treaty was signed in the spring.{_word_marker("ftn", 1)} '
+            f"Nobody expected it to hold.{_word_marker('ftn', 2)}</p><p>He drank H<sub>2</sub>O.</p>"
+            '<div><br clear="all"/><hr align="left" size="1" width="33%"/>'
+            f"{_word_note('ftn', 1, NOTE)}{_word_note('ftn', 2, SOURCE)}</div>",
+        )
+    ],
+    "endnotes saved by Word, in the next file": [
+        (
+            "part0001.xhtml",
+            "<h1>Chapter 1</h1><p>The treaty was signed in the spring."
+            f"{_word_marker('edn', 1, 'part0002.xhtml')} Nobody expected it to hold."
+            f"{_word_marker('edn', 2, 'part0002.xhtml')}</p><p>He drank H<sub>2</sub>O.</p>",
+        ),
+        (
+            "part0002.xhtml",
+            _word_note("edn", 1, NOTE, "part0001.xhtml")
+            + _word_note("edn", 2, SOURCE, "part0001.xhtml"),
+        ),
+    ],
+    "the id on the number of the note": [
+        (
+            "c.xhtml",
+            '<h1>Chapter 1</h1><p>The treaty was signed in the spring.<sup id="r1"><a href="#n1">1</a>'
+            '</sup> Nobody expected it to hold.<sup id="r2"><a href="#n2">2</a></sup></p>'
+            "<p>He drank H<sub>2</sub>O.</p>"
+            f'<p><sup id="n1">1</sup>{NOTE}</p><p><sup id="n2"><a href="#r2">2</a></sup> {SOURCE}</p>',
         )
     ],
 }
@@ -546,6 +595,35 @@ def test_notes_follow_their_sentence_without_the_number(cleaner, book, settings,
                 "Am Fluss",
                 "Siehe 2.",
                 "Hier steht ein gewöhnlicher Absatz.",
+            ],
+        ),
+        (
+            # Numbers of figures, chapters and steps, as Word and others link them.
+            "en",
+            [
+                (
+                    "a.xhtml",
+                    '<h1>Chapter 1</h1><p>The lake is drawn in figure <a href="#n3">3</a>, its depth in '
+                    '<a href="#n4">4</a>, and the way there in <a href="#_Ref51234567">5</a>.</p>'
+                    '<p>He had said so before, see chapter <a href="b.xhtml#n2">2</a>, or only '
+                    '<a href="b.xhtml#n2">2</a>.</p>'
+                    '<p id="n3">Figure 3. The lake in winter.</p><p id="n4">The depth was measured '
+                    'twice.</p><p><a name="_Ref51234567"></a>5. Walk down to the water and turn left.</p>',
+                ),
+                (
+                    "b.xhtml",
+                    '<h1><a id="n2"></a>Chapter 2</h1><p>The second chapter begins here.</p>',
+                ),
+            ],
+            [
+                "[[Chapter]]Chapter 1",
+                "The lake is drawn in figure 3, its depth in 4, and the way there in 5.",
+                "He had said so before, see chapter 2, or only 2.",
+                "Figure 3. The lake in winter.",
+                "The depth was measured twice.",
+                "5. Walk down to the water and turn left.",
+                "[[Chapter]]Chapter 2",
+                "The second chapter begins here.",
             ],
         ),
     ],
@@ -1037,6 +1115,43 @@ def test_a_note_may_have_a_capital_letter(cleaner):
         ]
     )
     assert NOTE in lines[1] and f"{TREATY}A" not in lines[1]
+
+
+def test_a_link_back_to_another_file_does_not_make_an_instruction_a_note(cleaner):
+    instruction = "1. Walk down to the water"
+    lines = cleaner(
+        [
+            (
+                "c.xhtml",
+                f'<h1>Chapter 1</h1><p id="p1">{TREATY}<a href="#n1">1</a></p>'
+                f'<p id="n1">{instruction} <a href="appendix.xhtml#p1">and look</a>.</p>',
+            ),
+            ("appendix.xhtml", '<p id="p1">The map.</p>'),
+        ],
+        settings={"remove_footnotes": True},
+    )
+    assert f"{instruction} and look." in lines
+
+
+@pytest.mark.parametrize("note", ["I’m not certain.", "NASA sent another probe."])
+def test_a_raised_number_goes_before_a_contraction_and_an_acronym(note):
+    assert strip_note_label(f"1{note}", "1") == note
+    for kept in ("3D models", "3rd", "3GHz is a frequency"):
+        assert strip_note_label(kept, "3") == kept
+
+
+def test_a_note_may_begin_with_the_number_of_its_marker(cleaner):
+    note = "3D models show the structure."
+    lines = cleaner(
+        [
+            (
+                "c.xhtml",
+                f'<h1>Chapter 1</h1><p>{TREATY}<a epub:type="noteref" href="#n3">3</a></p>'
+                f'<aside epub:type="footnote" id="n3"><p>{note}</p></aside>',
+            )
+        ]
+    )
+    assert lines[1] == f"{TREATY} [Footnote: {note}]"
 
 
 @pytest.mark.parametrize("attributes", ["", ' class="caption"'])

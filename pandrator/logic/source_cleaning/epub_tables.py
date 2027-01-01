@@ -8,6 +8,7 @@ when the markup cannot support reliable associations.
 from __future__ import annotations
 
 import copy
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from bs4 import BeautifulSoup, Tag
@@ -134,64 +135,138 @@ def _positions(rows: list[Tag], cells: list[list[Tag]]) -> list[list[_Cell]] | N
     return positioned
 
 
-def _header_labels(cell: _Cell, headers: list[_Cell], ids: dict[str, _Cell]) -> list[Tag]:
-    explicit = cell.tag.get("headers")
-    if explicit:
-        tokens = explicit if isinstance(explicit, list) else str(explicit).split()
-        return [ids[token].tag for token in tokens if token in ids and ids[token] is not cell]
+def _colgroup_spans(table: Tag | None) -> list[tuple[int, int]]:
+    """The first column and the width of each colgroup, up to the first one that cannot be read."""
+    spans: list[tuple[int, int]] = []
+    start = 0
+    for group in table.find_all("colgroup", recursive=False) if table is not None else []:
+        try:
+            columns = group.find_all("col", recursive=False)
+            width = (
+                sum(int(str(column.get("span", "1"))) for column in columns)
+                if columns
+                else int(str(group.get("span", "1")))
+            )
+        except ValueError:
+            break
+        if not 1 <= width <= _MAX_WIDTH or start + width > _MAX_WIDTH:
+            break
+        spans.append((start, width))
+        start += width
+    return spans
 
-    labels = []
-    for header in headers:
-        if header is cell:
-            continue
-        scope = str(header.tag.get("scope", "")).lower()
-        overlap = (
-            header.column < cell.column + cell.width and cell.column < header.column + header.width
-        )
-        if scope == "row":
-            matches = header.row <= cell.row < header.row + header.height
-        elif scope == "rowgroup":
-            matches = header.group == cell.group
-        elif scope == "colgroup":
-            table = header.tag.find_parent("table")
-            group_overlap = overlap
-            start = 0
-            for group in table.find_all("colgroup", recursive=False) if table is not None else []:
-                try:
-                    columns = group.find_all("col", recursive=False)
-                    width = (
-                        sum(int(str(column.get("span", "1"))) for column in columns)
-                        if columns
-                        else int(str(group.get("span", "1")))
-                    )
-                except ValueError:
-                    break
-                if not 1 <= width <= _MAX_WIDTH or start + width > _MAX_WIDTH:
-                    break
-                if start <= header.column < start + width:
-                    group_overlap = start <= cell.column < start + width
-                    break
-                start += width
-            matches = group_overlap and header.row <= cell.row
-        elif scope == "col":
-            matches = overlap and header.row <= cell.row
-        else:
-            # Only a thead/all-th source row establishes an implicit column
-            # header. A lone th next to td is an author-provided row header.
+
+@dataclass(frozen=True, slots=True)
+class _HeaderFacts:
+    """What one header cell says about itself, worked out once for its table."""
+
+    scope: str
+    header_row: bool
+    in_head: bool
+    narrated: bool
+    colgroup: tuple[int, int] | None
+
+
+def _file(index: dict[int, list[int]], keys: Sequence[int], position: int) -> None:
+    for key in keys:
+        index.setdefault(key, []).append(position)
+
+
+def _matches(header: _Cell, facts: _HeaderFacts, cell: _Cell) -> bool:
+    """Whether a header labels a cell, by its scope (the rules this table has always used)."""
+    overlap = (
+        header.column < cell.column + cell.width and cell.column < header.column + header.width
+    )
+    if facts.scope == "row":
+        return header.row <= cell.row < header.row + header.height
+    if facts.scope == "rowgroup":
+        return header.group == cell.group
+    if facts.scope == "colgroup":
+        span = facts.colgroup
+        group_overlap = overlap if span is None else span[0] <= cell.column < span[0] + span[1]
+        return group_overlap and header.row <= cell.row
+    if facts.scope == "col":
+        return overlap and header.row <= cell.row
+    # Only a thead or all-th source row establishes an implicit column header;
+    # a lone th next to td is an author-provided row header.
+    column_header = facts.header_row or facts.in_head
+    return (overlap and header.row < cell.row and column_header) or (
+        header.row <= cell.row < header.row + header.height
+        and header.column < cell.column
+        and not column_header
+    )
+
+
+class _HeaderIndex:
+    """The header cells of one table, filed so that each cell is checked against few of them.
+
+    Every cell used to be checked against every header, and each check walked
+    the document again (find_parent, find_all): a table of n rows then took n
+    squared steps. A header is now filed under the rows, columns or column
+    groups it can reach, and a cell reads only the entries for its own row,
+    columns and group.
+    """
+
+    def __init__(self, headers: list[_Cell]) -> None:
+        self._headers = headers
+        self._facts: list[_HeaderFacts] = []
+        self._by_row: dict[int, list[int]] = {}
+        self._by_column: dict[int, list[int]] = {}
+        self._by_group: dict[int, list[int]] = {}
+        self._colgroup_scoped: list[int] = []
+        spans_by_table: dict[int, list[tuple[int, int]]] = {}
+        for position, header in enumerate(headers):
+            scope = str(header.tag.get("scope", "")).lower()
             siblings = header.tag.find_parent("tr")
             header_row = siblings is not None and all(
                 item.name == "th" for item in siblings.find_all(["td", "th"], recursive=False)
             )
             in_head = header.tag.find_parent("thead") is not None
-            matches = (overlap and header.row < cell.row and (header_row or in_head)) or (
-                header.row <= cell.row < header.row + header.height
-                and header.column < cell.column
-                and not header_row
-                and not in_head
+            colgroup = None
+            if scope == "colgroup":
+                table = header.tag.find_parent("table")
+                if id(table) not in spans_by_table:
+                    spans_by_table[id(table)] = _colgroup_spans(table)
+                colgroup = next(
+                    (
+                        span
+                        for span in spans_by_table[id(table)]
+                        if span[0] <= header.column < span[0] + span[1]
+                    ),
+                    None,
+                )
+            self._facts.append(
+                _HeaderFacts(scope, header_row, in_head, bool(_text(header.tag)), colgroup)
             )
-        if matches and _text(header.tag):
+            if scope == "row":
+                _file(self._by_row, range(header.row, header.row + header.height), position)
+            elif scope == "rowgroup":
+                _file(self._by_group, [header.group], position)
+            elif scope == "colgroup":
+                self._colgroup_scoped.append(position)
+            elif scope == "col" or header_row or in_head:
+                _file(self._by_column, range(header.column, header.column + header.width), position)
+            else:
+                _file(self._by_row, range(header.row, header.row + header.height), position)
+
+    def labels(self, cell: _Cell, ids: dict[str, _Cell]) -> list[Tag]:
+        explicit = cell.tag.get("headers")
+        if explicit:
+            tokens = explicit if isinstance(explicit, list) else str(explicit).split()
+            return [ids[token].tag for token in tokens if token in ids and ids[token] is not cell]
+        reachable = set(self._by_row.get(cell.row, ()))
+        reachable.update(self._by_group.get(cell.group, ()))
+        reachable.update(self._colgroup_scoped)
+        for column in range(cell.column, cell.column + cell.width):
+            reachable.update(self._by_column.get(column, ()))
+        labels: list[Tag] = []
+        for position in sorted(reachable):
+            header = self._headers[position]
+            facts = self._facts[position]
+            if header is cell or not facts.narrated or not _matches(header, facts, cell):
+                continue
             labels.append(header.tag)
-    return labels
+        return labels
 
 
 def replace_tables(soup: BeautifulSoup, *, mode: str, labels: dict[str, str]) -> None:
@@ -261,6 +336,7 @@ def replace_tables(soup: BeautifulSoup, *, mode: str, labels: dict[str, str]) ->
             if cell.tag.name == "th" or cell.tag.find_parent("thead") is not None
         ]
         ids = {str(cell.tag["id"]): cell for cell in headers if cell.tag.get("id")}
+        header_lookup = _HeaderIndex(headers)
         body_number = 0
         for row_index, row_cells in enumerate(cells):
             if not row_cells:
@@ -290,7 +366,7 @@ def replace_tables(soup: BeautifulSoup, *, mode: str, labels: dict[str, str]) ->
                     paragraph.append(labels["separator"])
                 if structured and not is_heading and positioned is not None:
                     origin = next(item for item in positioned[row_index] if item.tag is cell)
-                    cell_headers = _header_labels(origin, headers, ids)
+                    cell_headers = header_lookup.labels(origin, ids)
                     for header_index, header in enumerate(cell_headers):
                         if header_index:
                             paragraph.append(", ")

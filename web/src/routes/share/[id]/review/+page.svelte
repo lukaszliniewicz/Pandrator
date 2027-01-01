@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { apiTimestamp } from '$lib/run-metrics';
   import { onMount, tick } from 'svelte';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
@@ -11,6 +12,7 @@
   import {
     activeProjectLink,
     clearProjectLink,
+    projectLinkUrl,
     selectProjectLink
   } from '$lib/project-link-context';
   import { guardEditorNavigation } from '$lib/editor-navigation';
@@ -32,6 +34,10 @@
     'This subtitle has changed since this link was made. Your corrections may not apply.';
 
   let preview = $state<PublicReview>();
+  // The file it began with, so that turning a page does not stop the video.
+  let video = $state<PublicReview['video']>(null);
+  let videoError = $state('');
+  let player = $state<HTMLVideoElement>();
   let drafts = $state<Record<string, string>>({});
   let originals = $state<Record<string, string>>({});
   let reviewer = $state('');
@@ -339,6 +345,19 @@
       failed(caught);
     }
   }
+  /** The program may have prepared a copy that this browser plays. */
+  async function retryVideo() {
+    error = '';
+    try {
+      const data = await publicLinkApi.preview(page.params.id!, offset);
+      videoError = '';
+      video = data.video;
+      await tick();
+      player?.load();
+    } catch (caught) {
+      failed(caught);
+    }
+  }
   async function initial() {
     await load();
     if (preview) await refreshLatestSubmission();
@@ -356,6 +375,7 @@
     try {
       const data = await publicLinkApi.preview(page.params.id!, next);
       preview = data;
+      video ??= data.video;
       offset = next;
       if (!draftInitialized) {
         draftInitialized = true;
@@ -608,7 +628,7 @@
       <p class="muted mt-1 text-sm">
         {latestSubmission.submission.change_count} passages · Status:
         {latestSubmission.submission.status} · {new Date(
-          latestSubmission.submission.created_at
+          apiTimestamp(latestSubmission.submission.created_at)
         ).toLocaleString()}
       </p>
       {#if latestSubmission.submission.status === 'rejected' && latestSubmission.submission.rejection_note}<p
@@ -645,7 +665,30 @@
         leave this review or close the window.
       </p>
     </section>{/if}
-  {#if preview && !submitted}<div
+  {#if preview && !submitted}{#if video}<div>
+        <!-- svelte-ignore a11y_media_has_caption --><video
+          class="aspect-video max-h-80 w-full rounded-xl bg-black"
+          controls
+          preload="metadata"
+          src={projectLinkUrl(video.content_url)}
+          aria-label="Video of this translation"
+          bind:this={player}
+          onerror={() =>
+            (videoError = 'Your browser could not play this video.')}
+        ></video>
+        {#if videoError}<p role="alert" class="mt-1 text-sm">
+            {videoError}
+            <button class="btn btn-sm btn-secondary" onclick={retryVideo}
+              >Try again</button
+            >
+          </p>{/if}
+      </div>{:else if preview.video_allowed}<p class="muted text-sm">
+        The video is no longer available.
+      </p>{/if}
+    {#if preview.original === 'unavailable'}<p class="muted text-sm">
+        The original text is no longer available.
+      </p>{/if}
+    <div
       class="scroll-mt-24 space-y-3 outline-none"
       role="group"
       tabindex="-1"
@@ -655,18 +698,29 @@
       {#each preview.items as item (item.id)}<article
           class="surface rounded-xl p-4"
         >
-          <label class="block text-sm font-semibold"
+          <label
+            class="block text-sm font-semibold"
+            for={`passage-${item.ordinal}`}
             >Passage {item.ordinal + 1}<span class="muted ml-3 font-normal"
               >{item.start_ms === null || item.end_ms === null
                 ? 'Untimed passage'
                 : `${(item.start_ms / 1000).toFixed(2)}–${(item.end_ms / 1000).toFixed(2)} s`}</span
-            ><textarea
-              class="input mt-2 min-h-24 w-full font-normal"
-              aria-label={`Translation passage ${item.ordinal + 1}`}
-              bind:value={drafts[item.id]}
-              disabled={saving}
-              maxlength="20000"></textarea></label
-          >
+            ></label
+          >{#if preview.original === 'shown'}<p
+              id={`original-${item.ordinal}`}
+              class="muted mt-2 whitespace-pre-wrap break-words text-sm"
+            >
+              {item.original ?? 'There is no original text at this time.'}
+            </p>{/if}<textarea
+            id={`passage-${item.ordinal}`}
+            class="input mt-2 min-h-24 w-full"
+            aria-label={`Translation passage ${item.ordinal + 1}`}
+            aria-describedby={preview.original === 'shown'
+              ? `original-${item.ordinal}`
+              : undefined}
+            bind:value={drafts[item.id]}
+            disabled={saving}
+            maxlength="20000"></textarea>
         </article>{/each}
     </div>
     <nav

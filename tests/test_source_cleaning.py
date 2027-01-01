@@ -35,6 +35,8 @@ from pandrator.logic.source_cleaning.epub_adapter import (
 from pandrator.logic.source_cleaning.pdf_text_adapter import (
     build_source_document_from_text,
 )
+from pandrator.logic.source_cleaning.selectors import blocks_matching_selector
+from pandrator.logic.source_cleaning.tools import repeated_line_groups
 
 
 class SourceCleaningTests(unittest.TestCase):
@@ -154,7 +156,7 @@ class SourceCleaningTests(unittest.TestCase):
             )
         )
         self.assertEqual(
-            configured_baselines, [[] for _ in PHASE_ORDER[:-1]] + [baseline_operations]
+            configured_baselines, [[] for _ in PHASE_ORDER[:-1]] + [baseline_operations[1:]]
         )
         self.assertTrue(
             all("Title" not in call.args[0].plain_text() for call in run_agent.call_args_list)
@@ -4108,7 +4110,7 @@ class SourceCleaningGuardTests(unittest.TestCase):
             '{"action": "finish", "operations": 5, "confidence": 0.5}',
             '{"action": "evaluate_operations", "arguments": {"operations": true}}',
         ):
-            _document, result = self._finish_after(reply, phase_name="metadata")
+            _document, result = self._finish_after(reply, phase_name="navigation")
             self.assertEqual(2, result.iterations)
             self.assertIn("not a list", result.warnings[0])
 
@@ -4128,11 +4130,69 @@ class SourceCleaningGuardTests(unittest.TestCase):
         _document, insisted = self._finish_after(inspect, large, large, phase_name="navigation")
         self.assertEqual(3, insisted.iterations)
 
+    def test_a_selector_may_mark_half_of_a_text_and_all_of_a_short_one(self):
+        def marked(text, pattern, trusted=0):
+            operation = {"op": "mark_chapters_by_selector", "selector": {"text_regex": pattern}}
+            result = apply_cleaning_operations(
+                build_source_document_from_text(text), [operation], trusted_operations=trusted
+            )
+            return result.cleaned_text.count("[[Chapter]]"), result.skipped_operations
+
+        lines = [f"{'Day' if number % 2 else 'Night'} {number}" for number in range(24)]
+        self.assertEqual((12, []), marked("\n".join(lines), "^Day"))
+        self.assertEqual((20, []), marked("\n".join(lines[:20]), "."))
+        count, skipped = marked("\n".join([*lines, "Day 25"]), "^Day")
+        self.assertEqual(0, count)
+        self.assertEqual(
+            "13 of the 25 blocks would become chapters; a selector may mark at most half of a text",
+            skipped[0]["reason"],
+        )
+
     def test_line_bounds_beyond_every_number_are_skipped(self):
         document = build_source_document_from_text("One line.\nAnother line.")
         operation = json.loads('{"op": "delete_range", "start_line": 1e999, "end_line": 2}')
         result = apply_cleaning_operations(document, [operation])
         self.assertIn("could not read operation", result.skipped_operations[0]["reason"])
+
+    def test_chapter_marks_by_selector_count_only_the_blocks_that_are_left(self):
+        texts = [f"Chapter {number}" for number in range(1, 31)] * 2
+        texts += ["The wind turned and nobody went out to sea."] * 40
+        document = SourceDocument(
+            source_type="pdf_structured",
+            source_path="book.pdf",
+            filename="book.pdf",
+            blocks=[
+                SourceBlock(f"b{index}", text, index, index, source_index=index)
+                for index, text in enumerate(texts, start=1)
+            ],
+        )
+
+        result = apply_cleaning_operations(
+            document,
+            [
+                {"op": "delete_blocks", "block_ids": [f"b{index}" for index in range(1, 31)]},
+                {"op": "mark_chapters_by_selector", "selector": {"text_regex": r"^Chapter \d+$"}},
+            ],
+        )
+
+        self.assertEqual(result.cleaned_text.count("[[Chapter]]"), 30)
+
+    def test_a_repeated_line_selector_takes_only_its_own_group(self):
+        texts = ["KIR", "KIR", "KIR", "K\u0130R", "The wind turned."]
+        document = SourceDocument(
+            source_type="pdf_structured",
+            source_path="book.pdf",
+            filename="book.pdf",
+            blocks=[
+                SourceBlock(f"b{index}", text, index, index, source_index=index)
+                for index, text in enumerate(texts, start=1)
+            ],
+        )
+        groups = repeated_line_groups(SourceCleaningTools(document).list_repeated_lines())
+
+        matched = blocks_matching_selector(document.blocks, groups["groups"][0]["selector"])
+
+        self.assertEqual([block.block_id for block in matched], ["b1", "b2", "b3"])
 
 
 class WrappedPlainTextIndexTests(unittest.TestCase):

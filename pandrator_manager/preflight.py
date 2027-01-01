@@ -86,7 +86,7 @@ class HostPreflight:
         """
 
         replaces_engine = any(
-            task.kind in {"stage_component", "stage_crispasr"}
+            task.kind in {"stage_component", "stage_crispasr", "stage_text_recognition"}
             and task.component_id is not None
             and active_component_path(self.context.layout, task.component_id) is not None
             for task in tasks
@@ -206,7 +206,10 @@ class HostPreflight:
                     details={"path": str(candidate.resolve(strict=False))},
                 )
             )
-        if any(task.kind in {"stage_component", "stage_audio_cpp"} for task in tasks):
+        if any(
+            task.kind in {"stage_component", "stage_audio_cpp", "stage_text_recognition"}
+            for task in tasks
+        ):
             try:
                 ca_bundle = select_ca_bundle(self.context.environment)
             except ManagerError as error:
@@ -503,7 +506,13 @@ class HostPreflight:
                 task
                 for task in tasks
                 if task.component_id == component_id
-                and task.kind in {"stage_component", "stage_audio_cpp", "stage_crispasr"}
+                and task.kind
+                in {
+                    "stage_component",
+                    "stage_audio_cpp",
+                    "stage_crispasr",
+                    "stage_text_recognition",
+                }
             )
             if not component_tasks:
                 continue

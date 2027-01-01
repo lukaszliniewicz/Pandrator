@@ -9,12 +9,13 @@ double or another compatible runtime.
 from __future__ import annotations
 
 import json
+import logging
 import math
 import subprocess
 import tempfile
 import threading
 import wave
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -24,10 +25,25 @@ from typing import Any
 from ..cancellable_process import ProcessCancelled
 from ..media_edit import MediaCue, MediaWord
 from . import crispasr, qwen_alignment
+from .word_letters import letters, parts_of_words, spoken_words
+
+logger = logging.getLogger(__name__)
 
 
 class CaptionAlignmentError(RuntimeError):
     """Raised when a required CTC/VAD evidence step cannot be trusted."""
+
+
+# What ends one run of the aligner, but not the others.
+_RUN_FAILURES = (
+    CaptionAlignmentError,
+    crispasr.CrispASRError,
+    qwen_alignment.QwenAlignmentError,
+    OSError,
+    ValueError,
+    TypeError,
+    subprocess.CalledProcessError,
+)
 
 
 @dataclass(frozen=True)
@@ -53,15 +69,31 @@ class AlignmentBatch:
         return sum(len(token_surfaces(cue.text)) for cue in self.cues)
 
 
+@dataclass(frozen=True)
+class AlignmentWindow:
+    """Neighbouring captions that are aligned in one run."""
+
+    targets: tuple[MediaCue, ...]
+    # The caption after them, which keeps the last target from taking the silence behind it.
+    context: tuple[MediaCue, ...]
+    start_ms: int
+    end_ms: int
+
+    @property
+    def cues(self) -> tuple[MediaCue, ...]:
+        return (*self.targets, *self.context)
+
+
 @dataclass
 class AlignmentDiagnostics:
     method: str = "ctc_cue_alignment"
-    request_strategy: str = "independent_target_with_following_context"
+    request_strategy: str = "windows_then_independent_targets"
     endpoint_strategy: str = "ctc_onsets_with_shifted_caption_duration_cap"
     timing_quality_basis: str = "vad_midpoint_support_and_temporal_checks"
     ctc_request_count: int = 0
     model_session_count: int = 0
     first_pass_batch_count: int = 0
+    windowed_cue_count: int = 0
     overlap_cluster_count: int = 0
     oversized_cue_count: int = 0
     failed_cue_ids: dict[str, list[str]] = field(default_factory=dict)
@@ -101,6 +133,7 @@ class AlignmentDiagnostics:
             "alignment_engine": self.ctc_engine,
             "alignment_model": self.ctc_model,
             "first_pass_batch_count": self.first_pass_batch_count,
+            "windowed_cue_count": self.windowed_cue_count,
             "overlap_cluster_count": self.overlap_cluster_count,
             "oversized_cue_count": self.oversized_cue_count,
             "failed_cue_ids": {key: list(value) for key, value in self.failed_cue_ids.items()},
@@ -421,6 +454,65 @@ def build_alignment_batches(
     return tuple(batches)
 
 
+def build_alignment_windows(
+    clusters: Sequence[Sequence[MediaCue]],
+    *,
+    singles: Mapping[str, AlignmentBatch],
+    duration_ms: int,
+    padding_ms: int = 2000,
+    batch_seconds: int = 30,
+    window_seconds: int = 60,
+    token_budget: int = 320,
+) -> tuple[AlignmentWindow, ...]:
+    """Put captions together that one run can align, in their order.
+
+    Nearly all the time of a run goes into loading the model. Captions that overlap stay
+    together. Only captions with a request of their own in ``singles`` are taken, so each
+    of them can still be aligned alone.
+    """
+
+    windows: list[AlignmentWindow] = []
+    selected: list[Sequence[MediaCue]] = []
+
+    def close(following: Sequence[MediaCue] = ()) -> None:
+        targets = tuple(cue for cluster in selected for cue in cluster)
+        last = selected[-1] if selected else ()
+        selected.clear()
+        if len(targets) < 2:
+            return
+        context = tuple(following[:1])
+        reach = max((cue.end_ms for cue in context), default=0) + 2 * padding_ms
+        if reach - min(cue.start_ms for cue in last) > batch_seconds * 1000:
+            context = ()
+        windows.append(
+            AlignmentWindow(
+                targets,
+                context,
+                max(0, min(cue.start_ms for cue in targets) - padding_ms),
+                min(duration_ms, max(cue.end_ms for cue in (*targets, *context)) + padding_ms),
+            )
+        )
+
+    def fits(candidate: Sequence[MediaCue]) -> bool:
+        cues = [cue for cluster in (*selected, candidate) for cue in cluster]
+        return (
+            max(cue.end_ms for cue in cues) - min(cue.start_ms for cue in cues)
+            <= window_seconds * 1000
+            and sum(len(token_surfaces(cue.text)) for cue in cues) <= token_budget
+        )
+
+    for cluster in clusters:
+        if any(cue.id not in singles for cue in cluster):
+            close()
+            continue
+        if selected and not fits(cluster):
+            close(cluster)
+        if fits(cluster):
+            selected.append(cluster)
+    close()
+    return tuple(windows)
+
+
 def _span_from_vad_item(item: dict[str, Any], sample_rate: int) -> SpeechSpan:
     if "start_sample" in item or "end_sample" in item or "start_sample_index" in item:
         start = _number(
@@ -552,7 +644,9 @@ def _midpoint_supported(
     )
 
 
-def parse_ctc_words(payload_or_path: Any) -> tuple[dict[str, Any], ...]:
+def parse_ctc_words(payload_or_path: Any, *, ordered: bool = True) -> tuple[dict[str, Any], ...]:
+    """Read the aligner's words. Without ``ordered`` impossible times are left to each cue's check."""
+
     if isinstance(payload_or_path, (str, Path)):
         try:
             payload = json.loads(Path(payload_or_path).read_text(encoding="utf-8"))
@@ -579,7 +673,7 @@ def parse_ctc_words(payload_or_path: Any) -> tuple[dict[str, Any], ...]:
             end = _number(raw.get("end"), name="word.end")
         except (TypeError, ValueError) as error:
             raise CaptionAlignmentError("CTC word timestamps are invalid") from error
-        if start < 0 or end <= start or start <= previous_start:
+        if ordered and (start < 0 or end <= start or start <= previous_start):
             raise CaptionAlignmentError("CTC word timestamps are not monotonic")
         words.append({"word": text, "start": start, "end": end})
         previous_start = start
@@ -624,7 +718,7 @@ def validate_cue_words(
             )
         surfaces = tuple(word["word"] for word in words)
     else:
-        surfaces = token_surfaces(cue.text)
+        surfaces = spoken_words(cue.text)
     if len(words) != len(surfaces):
         return (
             replace(cue, words=(), timing_confidence=0.0, timing_source="caption"),
@@ -757,6 +851,13 @@ def _record_failure(diagnostics: AlignmentDiagnostics, cue_id: str, reason: str)
         reasons.append(reason)
 
 
+def _said_within(words: Sequence[str], other: Sequence[str]) -> bool:
+    """Whether ``words`` stand, one after the other, in ``other``."""
+
+    size = len(words)
+    return any(list(other[at : at + size]) == list(words) for at in range(len(other) - size + 1))
+
+
 def map_ctc_words_to_cues(
     cues: Sequence[MediaCue],
     raw_words: Sequence[dict[str, Any]],
@@ -770,50 +871,85 @@ def map_ctc_words_to_cues(
     failure_reasons: dict[str, str] | None = None,
     qwen_units: bool = False,
 ) -> tuple[MediaCue, ...]:
-    """Map one bounded CTC output sequentially to cue token counts."""
+    """Give each cue the aligner's times of its words, found by their letters."""
 
-    output: list[MediaCue] = []
-    cursor = 0
-    for cue in cues:
-        count = len(token_surfaces(cue.text))
-        if qwen_units:
-            expected = token_key(cue.text)
-            observed = ""
-            count = 0
-            while cursor + count < len(raw_words) and len(observed) < len(expected):
-                observed += token_key(raw_words[cursor + count]["word"])
-                count += 1
+    def timed(word: str, parts: Sequence[dict[str, Any]]) -> dict[str, Any]:
+        return {
+            "word": word,
+            "start": float(parts[0]["start"]) + clip_start_ms / 1000.0,
+            "end": float(parts[-1]["end"]) + clip_start_ms / 1000.0,
+        }
+
+    segments: list[list[dict[str, Any]] | None] = []
+    if qwen_units:
+        cursor = 0
+        for cue in cues:
+            expected, observed, first = token_key(cue.text), "", cursor
+            while cursor < len(raw_words) and len(observed) < len(expected):
+                observed += token_key(raw_words[cursor]["word"])
+                cursor += 1
                 if not expected.startswith(observed):
                     raise CaptionAlignmentError(
                         "Qwen units crossed a caption boundary or changed its text"
                     )
             if observed != expected:
                 raise CaptionAlignmentError("Qwen output omitted caption content")
-        segment = []
-        for raw in raw_words[cursor : cursor + count]:
-            segment.append(
-                {
-                    "word": raw["word"],
-                    "start": float(raw["start"]) + clip_start_ms / 1000.0,
-                    "end": float(raw["end"]) + clip_start_ms / 1000.0,
-                }
+            segments.append([timed(raw["word"], [raw]) for raw in raw_words[first:cursor]])
+        if cursor != len(raw_words):
+            raise CaptionAlignmentError("CTC output word count does not match caption tokens")
+    else:
+        words = [spoken_words(cue.text) for cue in cues]
+        parts = iter(
+            parts_of_words(
+                [word for own in words for word in own], [raw["word"] for raw in raw_words]
             )
-        cursor += count
-        accepted, reason, _quality = validate_cue_words(
-            cue,
-            segment,
-            padding_ms=padding_ms,
-            vad_spans=vad_spans,
-            vad_enabled=vad_enabled,
-            min_confidence=min_confidence,
-            duration_ms=duration_ms,
-            qwen_units=qwen_units,
         )
+        for own in words:
+            spans = [(word, next(parts)) for word in own]
+            segments.append(
+                None
+                if any(span is None for _word, span in spans)
+                else [timed(word, raw_words[slice(*span)]) for word, span in spans if span]
+            )
+        # Words heard for one caption may be those of another that says the
+        # same about then and went without: which one was heard is not known.
+        spelt = [[letters(word) for word in own] for own in words]
+        lost = [
+            (own, cue.start_ms - padding_ms, cue.end_ms + padding_ms)
+            for own, cue, segment in zip(spelt, cues, segments, strict=True)
+            if segment is None
+        ]
+        segments = [
+            None
+            if segment
+            and any(
+                segment[0]["start"] * 1000 < until
+                and segment[-1]["end"] * 1000 > since
+                and _said_within(own, other)
+                for other, since, until in lost
+            )
+            else segment
+            for own, segment in zip(spelt, segments, strict=True)
+        ]
+
+    output: list[MediaCue] = []
+    for cue, segment in zip(cues, segments, strict=True):
+        if segment is None:
+            accepted, reason = _reject(cue, "wrong_surface")
+        else:
+            accepted, reason, _quality = validate_cue_words(
+                cue,
+                segment,
+                padding_ms=padding_ms,
+                vad_spans=vad_spans,
+                vad_enabled=vad_enabled,
+                min_confidence=min_confidence,
+                duration_ms=duration_ms,
+                qwen_units=qwen_units,
+            )
         if reason and failure_reasons is not None:
             failure_reasons[cue.id] = reason
         output.append(accepted)
-    if cursor != len(raw_words):
-        raise CaptionAlignmentError("CTC output word count does not match caption tokens")
     return tuple(output)
 
 
@@ -842,7 +978,7 @@ def align_caption_cues(
     cancel_event: threading.Event | None = None,
     progress: Callable[[float, str | None], None] | None = None,
 ) -> CaptionAlignmentResult:
-    """Run one bounded CTC alignment request per independently timed cue."""
+    """Time every cue by its words: many in one run, and alone where that gives nothing."""
 
     options = normalize_alignment_settings(settings)
     source_text = " ".join(cue.text for cue in cues)
@@ -872,6 +1008,10 @@ def align_caption_cues(
             **options,
             "original_language": qwen_alignment.source_language(options, source_text),
         }
+
+    def token_count(cue: MediaCue) -> int:
+        return len(token_surfaces(cue.text) if qwen else spoken_words(cue.text))
+
     duration_ms = validate_normalized_wav(normalized_wav)
     clusters, outside = build_overlap_clusters(cues, duration_ms)
     batches = build_alignment_batches(
@@ -890,13 +1030,11 @@ def align_caption_cues(
         overlap_cluster_count=len(clusters),
         oversized_cue_count=len(oversized_cues),
         ctc_request_count=0,
-        first_pass_batch_count=len(batches),
+        first_pass_batch_count=len(batches),  # Fewer with windows, which are made below.
         outside_media_count=len(outside),
         cue_count=len(cues),
-        all_token_count=sum(len(token_surfaces(cue.text)) for cue in cues),
-        eligible_token_count=sum(
-            len(token_surfaces(cue.text)) for cluster in clusters for cue in cluster
-        ),
+        all_token_count=sum(token_count(cue) for cue in cues),
+        eligible_token_count=sum(token_count(cue) for cluster in clusters for cue in cluster),
         vad_enabled=vad_spans is not None,
         timing_quality_basis=(
             "vad_midpoint_support_and_temporal_checks"
@@ -918,6 +1056,7 @@ def align_caption_cues(
     )
     if qwen:
         diagnostics.method = "qwen3_forced_alignment"
+        diagnostics.request_strategy = "independent_target_with_following_context"
         diagnostics.ctc_engine = "audio.cpp"
         diagnostics.ctc_model = qwen_alignment.MODEL_ID
         diagnostics.endpoint_strategy = "qwen_native_spans_with_temporal_validation"
@@ -954,12 +1093,56 @@ def align_caption_cues(
 
         prepared_results: dict[str, Any] = {}
 
-        def prepare(batch: AlignmentBatch, stem: str):
+        def prepare(batch: AlignmentBatch | AlignmentWindow, stem: str):
             clip, text, output = (root / f"{stem}{suffix}" for suffix in (".wav", ".txt", ".json"))
             if not clip.is_file():
                 _write_wave_clip(Path(normalized_wav), clip, batch.start_ms, batch.end_ms)
                 text.write_text(" ".join(cue.text for cue in batch.cues), encoding="utf-8")
             return clip, text, output
+
+        def timed_cues(
+            batch: AlignmentBatch | AlignmentWindow,
+            answer: Any,
+            failure_reasons: dict[str, str],
+            *,
+            ordered: bool = True,
+        ) -> tuple[MediaCue, ...]:
+            return map_ctc_words_to_cues(
+                batch.cues,
+                parse_ctc_words(answer, ordered=ordered),
+                clip_start_ms=batch.start_ms,
+                padding_ms=options["caption_alignment_padding_ms"],
+                vad_spans=vad,
+                vad_enabled=vad_spans is not None,
+                min_confidence=options["caption_alignment_min_confidence"],
+                duration_ms=duration_ms,
+                failure_reasons=failure_reasons,
+                qwen_units=qwen,
+            )
+
+        def discard(stem: str) -> None:
+            # A long recording must not keep every WAV until the whole job ends.
+            for suffix in (".wav", ".txt", ".json"):
+                (root / f"{stem}{suffix}").unlink(missing_ok=True)
+
+        def align_window(window: AlignmentWindow, stem: str) -> list[MediaCue]:
+            """The captions that get good times here. The others are tried alone."""
+            if crispasr.ctc_language_problem(options, "".join(cue.text for cue in window.cues)):
+                return []
+            clip, text, output = prepare(window, stem)
+            try:
+                diagnostics.ctc_request_count += 1
+                diagnostics.model_session_count += 1
+                raw = runner(clip, text, str(output), options, cancel_event)
+                mapped = timed_cues(window, raw if raw is not None else output, {}, ordered=False)
+            except ProcessCancelled:
+                raise
+            except _RUN_FAILURES as error:
+                logger.info("%d captions are aligned one by one: %s", len(window.targets), error)
+                return []
+            finally:
+                discard(stem)
+            return [cue for cue in mapped[: len(window.targets)] if cue.words]
 
         def execute(
             batch: AlignmentBatch,
@@ -983,33 +1166,14 @@ def align_caption_cues(
                     diagnostics.model_session_count += 1
                     raw = runner(clip, text, str(output), options, cancel_event)
                 failure_reasons: dict[str, str] = {}
-                mapped = map_ctc_words_to_cues(
-                    batch.cues,
-                    parse_ctc_words(raw if raw is not None else output),
-                    clip_start_ms=batch.start_ms,
-                    padding_ms=options["caption_alignment_padding_ms"],
-                    vad_spans=vad,
-                    vad_enabled=vad_spans is not None,
-                    min_confidence=options["caption_alignment_min_confidence"],
-                    duration_ms=duration_ms,
-                    failure_reasons=failure_reasons,
-                    qwen_units=qwen,
-                )
+                mapped = timed_cues(batch, raw if raw is not None else output, failure_reasons)
                 candidate = next(cue for cue in mapped if cue.id == batch.target_cue_id)
                 if reason := failure_reasons.get(batch.target_cue_id):
                     _record_failure(diagnostics, batch.target_cue_id, reason)
                 return candidate
             except ProcessCancelled:
                 raise
-            except (
-                CaptionAlignmentError,
-                crispasr.CrispASRError,
-                qwen_alignment.QwenAlignmentError,
-                OSError,
-                ValueError,
-                TypeError,
-                subprocess.CalledProcessError,
-            ) as error:
+            except _RUN_FAILURES as error:
                 target = next(cue for cue in batch.cues if cue.id == batch.target_cue_id)
                 _record_failure(
                     diagnostics,
@@ -1022,6 +1186,50 @@ def align_caption_cues(
                     timing_confidence=0.0,
                     timing_source="caption",
                 )
+
+        def check_cancelled() -> None:
+            if cancel_event is not None and cancel_event.is_set():
+                raise ProcessCancelled("Caption alignment was canceled.")
+
+        def tell(done: int) -> None:
+            if progress:
+                text = f"Aligning captions {min(done + 1, cue_total)} of {cue_total}"
+                progress(done / max(1, cue_total), text)
+
+        if not qwen:
+            singles = {batch.target_cue_id: batch for batch in batches}
+            for cue in cues:
+                if cue.id in singles and not spoken_words(cue.text):
+                    # A note or dots: nothing that could be heard.
+                    _record_failure(diagnostics, cue.id, "no_words")
+                    del singles[cue.id]
+            cue_total = len(singles)
+            windows = build_alignment_windows(
+                [
+                    spoken
+                    for cluster in clusters
+                    if (spoken := [cue for cue in cluster if spoken_words(cue.text)])
+                ],
+                singles=singles,
+                duration_ms=duration_ms,
+                padding_ms=options["caption_alignment_padding_ms"],
+                batch_seconds=options["caption_alignment_batch_seconds"],
+                window_seconds=min(60, 2 * options["caption_alignment_batch_seconds"]),
+            )
+            diagnostics.first_pass_batch_count = (
+                len(windows) + cue_total - sum(len(window.targets) for window in windows)
+            )
+            for number, window in enumerate(windows, start=1):
+                check_cancelled()
+                tell(cue_total - len(singles))
+                for cue in align_window(window, f"window-{number:04d}"):
+                    accepted_by_id[cue.id] = cue
+                    diagnostics.windowed_cue_count += 1
+                    del singles[cue.id]
+            batches = tuple(singles.values())
+        else:
+            cue_total = len(batches)
+        aligned_before = cue_total - len(batches)
 
         for index, batch in enumerate(batches, start=1):
             if qwen and ctc_runner is None and (index - 1) % qwen_alignment.MAX_BATCH_REQUESTS == 0:
@@ -1047,26 +1255,21 @@ def align_caption_cues(
                     (str(request[2]), result)
                     for request, result in zip(requests, results, strict=False)
                 )
-            if cancel_event is not None and cancel_event.is_set():
-                raise ProcessCancelled("Caption alignment was canceled.")
-            if progress:
-                progress(index / max(1, len(batches)), f"Aligning cue {index}/{len(batches)}")
+            check_cancelled()
+            tell(aligned_before + index - 1)
             try:
                 candidate = execute(batch, f"batch-{index:04d}")
             finally:
-                # A long recording must not retain every overlapping WAV until
-                # the whole job ends. Only the current bounded group is staged.
-                for suffix in (".wav", ".txt", ".json"):
-                    (root / f"batch-{index:04d}{suffix}").unlink(missing_ok=True)
-            if cancel_event is not None and cancel_event.is_set():
-                raise ProcessCancelled("Caption alignment was canceled.")
+                discard(f"batch-{index:04d}")
+            check_cancelled()
             accepted_by_id[batch.target_cue_id] = candidate
+        check_cancelled()
+        if progress and cue_total:
+            progress(1.0, f"Aligning captions {cue_total} of {cue_total}")
 
     diagnostics.accepted_cue_count = sum(bool(cue.words) for cue in accepted_by_id.values())
     diagnostics.accepted_token_count = sum(
-        len(token_surfaces(cue.text)) if qwen else len(cue.words)
-        for cue in accepted_by_id.values()
-        if cue.words
+        token_count(cue) if qwen else len(cue.words) for cue in accepted_by_id.values() if cue.words
     )
     diagnostics.alignment_coverage = diagnostics.accepted_token_count / max(
         1, diagnostics.all_token_count

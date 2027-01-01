@@ -264,26 +264,30 @@ class AgenticCleaningTests(unittest.TestCase):
                     session.add(
                         ProviderModel(provider_id=provider.id, model_id="test", is_default=True)
                     )
-                from pandrator.logic.source_cleaning.models import PipelineResult
-
-                pipeline = PipelineResult(
-                    llm_usage={
+                reply = {
+                    "model": "test",
+                    "choices": [
+                        {
+                            "message": {"content": '{"action": "finish", "operations": []}'},
+                            "finish_reason": "stop",
+                        }
+                    ],
+                    "usage": {
                         "prompt_tokens": 10,
                         "completion_tokens": 4,
-                        "token_details": {"cached_tokens": 3},
-                        "models": ["openai/test"],
-                        "cost_usd": 0.01,
-                        "cost_sources": ["custom_rates"],
-                    }
-                )
+                        "prompt_tokens_details": {"cached_tokens": 3},
+                    },
+                    "_hidden_params": {"response_cost": 0.01},
+                }
                 with mock.patch(
-                    "pandrator.logic.source_cleaning.run_cleaning_pipeline", return_value=pipeline
+                    "pandrator.logic.llm_handler._get_litellm_clients",
+                    return_value=(lambda **_request: reply, None),
                 ):
                     result = WorkflowHandlers(database, paths).clean_source(
                         {
                             "session_id": session_record.id,
                             "source_artifact_id": source.id,
-                            "settings": {"agentic": True, "phase_names": ["metadata"]},
+                            "settings": {"agentic": True, "phase_names": ["navigation"]},
                         },
                         lambda *_args: None,
                         threading.Event(),
@@ -299,7 +303,7 @@ class AgenticCleaningTests(unittest.TestCase):
                         (usage.workspace_id, usage.project_id),
                     )
                     self.assertEqual(usage.cached_input_tokens, 3)
-                    self.assertEqual(usage.cost_source, "custom_rates")
+                    self.assertEqual((usage.input_tokens, usage.cost_usd), (10, 0.01))
             finally:
                 database.dispose()
 

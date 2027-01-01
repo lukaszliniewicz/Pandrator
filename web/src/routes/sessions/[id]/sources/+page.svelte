@@ -11,6 +11,7 @@
   } from '@lucide/svelte';
   import { page } from '$app/state';
   import { onMount } from 'svelte';
+  import { ApiError } from '$lib/api';
   import { sessionApi } from '$lib/domain-api';
   import type { SessionSource } from '$lib/api-models';
   import type { PreviewableArtifact } from '$lib/artifact-display';
@@ -32,11 +33,21 @@
     type InvalidationBatch
   } from '$lib/invalidation';
   import { oneReading } from '$lib/one-reading';
+  import {
+    useSessionContext,
+    useSourceSessionContext
+  } from '$lib/session-context';
 
   const sessionId = String(page.params.id);
+  const contexts = [useSourceSessionContext(), useSessionContext()];
+  // The record that the header shows and changes, so both know its revision.
+  const context = $derived(
+    contexts.find((item) => item.session?.id === sessionId) ?? contexts[0]
+  );
   let sources = $state<SessionSource[]>([]);
-  let sessionRevision = $state(0);
-  let mediaEditWorkspace = $state(false);
+  const mediaEditWorkspace = $derived(
+    context.session?.workflow_kind === 'media_edit'
+  );
   let error = $state('');
   let message = $state('');
   let pdf = $state<{ id: string; filename: string } | null>(null);
@@ -45,28 +56,35 @@
   let copiedSourceId = $state('');
 
   async function load() {
-    const [sourcePage, session] = await Promise.all([
-      sessionApi.sources(sessionId),
-      sessionApi.get(sessionId)
-    ]);
-    sources = sourcePage.items;
-    sessionRevision = session.revision;
-    mediaEditWorkspace = session.workflow_kind === 'media_edit';
+    sources = (await sessionApi.sources(sessionId)).items;
+  }
+  let actions = 0;
+  /** First the project as it is now: whoever reads the message may go on at once. */
+  async function report(text: string) {
+    const action = ++actions;
+    await Promise.all([load(), context.reload()]).finally(() => {
+      // A later action has the last word.
+      if (action === actions) message = text;
+    });
   }
   async function makeCurrent(source: SessionSource) {
+    if (!context.session) return;
     error = '';
     try {
-      const attachment = await sessionApi.attachSource(
+      await sessionApi.attachSource(
         sessionId,
         source.id,
-        sessionRevision,
+        context.session.revision,
         source.attachment.role
       );
-      sessionRevision = attachment.session_revision;
-      message = `${source.display_name} is now the current ${source.attachment.role} source.`;
-      await load();
+      await report(
+        `${source.display_name} is now the current ${source.attachment.role} source.`
+      );
     } catch (caught) {
       error = errorMessage(caught);
+      // The next attempt has to start from the project as it is now.
+      if (caught instanceof ApiError && caught.status === 409)
+        await context.reload().catch(() => undefined);
     }
   }
   async function detach(source: SessionSource) {
@@ -83,15 +101,16 @@
         source.attachment.id,
         source.attachment.revision
       );
-      message = 'Source detached. Its library record and file were preserved.';
-      await load();
+      await report(
+        'Source detached. Its library record and file were preserved.'
+      );
     } catch (caught) {
       error = errorMessage(caught);
     }
   }
   async function sourceAdded(value: string) {
     message = value;
-    await load();
+    await report(value);
   }
   // `path` is the absolute managed file; older payloads may only carry the
   // original `external_path`.

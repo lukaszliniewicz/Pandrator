@@ -39,6 +39,9 @@ from .models import (
 from .preflight import HostPreflight
 from .sizes import _approximate_size, unpacked_archive_bytes
 
+# What may put an environment of Pixi into place. Its component says whether it does.
+_PIXI_STAGES = frozenset({"stage_component", "stage_text_recognition"})
+
 
 class PlannerValidationError(ValueError):
     """Expected request or selection errors raised while preparing a plan."""
@@ -495,7 +498,7 @@ class Planner:
                 inputs={"planned_checks": [check.model_dump(mode="json") for check in preflight]},
             )
             needs_pixi = any(
-                task.kind == "stage_component"
+                task.kind in _PIXI_STAGES
                 and task.component_id is not None
                 and "pixi" in self.registry.definition(task.component_id).required_runtime_tools
                 for task in tasks
@@ -536,7 +539,7 @@ class Planner:
                     dependencies.append(preflight_task.id)
                 if (
                     pixi_task is not None
-                    and task.kind == "stage_component"
+                    and task.kind in _PIXI_STAGES
                     and task.component_id is not None
                     and "pixi" in self.registry.definition(task.component_id).required_runtime_tools
                 ):

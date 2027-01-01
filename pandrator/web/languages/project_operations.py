@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import hmac
+import logging
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
+from threading import Event, Thread
 
 from sqlalchemy import select
 
@@ -41,6 +45,7 @@ from .translation_refresh import (
     capture_refresh_settings,
     public_speech_plan,
     refresh_estimate,
+    refresh_makes_speech,
     refresh_selection_view,
     refresh_settings_fingerprint,
     refresh_video_tail_state,
@@ -67,6 +72,24 @@ class OperationCancelled(ProjectOperationError):
 # A finished or terminated dispatch run no longer owns a partial translation.
 # A failed run stays resumable and must still be answered before a new one.
 _DISPATCH_RUNS_NOT_RESUMED = tuple(sorted(TERMINAL_DISPATCH_RUN_STATUSES - {"failed"}))
+
+
+# An execute goes through its languages one after the other and notes each one.
+# After this long without a note nobody is working on the rest any more.
+_SUBMISSION_SILENCE = timedelta(minutes=10)
+_HEARTBEAT_SECONDS = 60.0
+logger = logging.getLogger(__name__)
+_NOT_SUBMITTED = "Pandrator did not get to this language. Try it again with a new preview."
+
+
+def _translation_moved(db, artifact) -> ProjectOperationError:
+    return ProjectOperationError(
+        "translation_moved",
+        "The language has another translation by now than the one named. Look at the new one and "
+        "make a new preview with its ID.",
+        409,
+        details={"selected_translation": selected_translation_payload(db, artifact)},
+    )
 
 
 def _aware(value: datetime) -> datetime:
@@ -296,14 +319,7 @@ class TranslationProjectOperationService:
                     artifact = selected_translation_artifact(db, branches[branch_id])
                     expected = expected_translation_artifact_ids[branch_id]
                     if artifact is None or artifact.id != expected:
-                        raise ProjectOperationError(
-                            "translation_moved",
-                            "The branch's selected translation is not the expected artifact.",
-                            409,
-                            details={
-                                "selected_translation": selected_translation_payload(db, artifact)
-                            },
-                        )
+                        raise _translation_moved(db, artifact)
                     selected[branch_id] = artifact
                 for branch_id in selected_branch_ids:
                     holds = live_holds_for_branch(db, branch_id)
@@ -365,12 +381,7 @@ class TranslationProjectOperationService:
             raise RevisionConflict("The branch for this refresh is no longer available.")
         artifact = selected_translation_artifact(db, branch)
         if artifact is None or artifact.id != refresh_capture["translation_artifact_id"]:
-            raise ProjectOperationError(
-                "translation_moved",
-                "The branch's selected translation is not the expected artifact.",
-                409,
-                details={"selected_translation": selected_translation_payload(db, artifact)},
-            )
+            raise _translation_moved(db, artifact)
         holds = live_holds_for_branch(db, branch_id)
         if not hold_overrides_cover(
             holds,
@@ -414,6 +425,13 @@ class TranslationProjectOperationService:
                 )
         return artifact, state
 
+    @staticmethod
+    def _refresh_resource_keys(session_id, snapshot, outputs) -> list[str]:
+        """Subtitles alone need the project, and not the speech service it uses."""
+        if refresh_makes_speech(outputs):
+            return generation_resource_keys(session_id, snapshot)
+        return [f"session:{session_id}"]
+
     def _refresh_capture(
         self,
         project_id,
@@ -438,14 +456,7 @@ class TranslationProjectOperationService:
                     or artifact.id
                     != refresh_request["expected_translation_artifact_ids"][branch_id]
                 ):
-                    raise ProjectOperationError(
-                        "translation_moved",
-                        "The branch's selected translation is not the expected artifact.",
-                        409,
-                        details={
-                            "selected_translation": selected_translation_payload(db, artifact)
-                        },
-                    )
+                    raise _translation_moved(db, artifact)
                 holds = live_holds_for_branch(db, branch_id)
                 if not hold_overrides_cover(
                     holds,
@@ -499,7 +510,8 @@ class TranslationProjectOperationService:
                 resolved_snapshot=resolved_settings,
             )
             blocks_total = int(selection.get("total_count") or 0)
-            blocks_to_generate = int(selection.get("generate_count") or 0)
+            makes_speech = refresh_makes_speech(refresh_request["outputs"])
+            blocks_to_generate = int(selection.get("generate_count") or 0) if makes_speech else 0
             estimate = refresh_estimate(
                 self.services,
                 guard["session_id"],
@@ -521,11 +533,14 @@ class TranslationProjectOperationService:
                     409,
                     details=tail_state,
                 )
-            from ..jobs.generation_scheduling import generation_resource_keys
             from ..workflow.plan_disclosures import is_external, speech_service
 
-            resource_locks = generation_resource_keys(guard["session_id"], resolved_settings)
-            selected_providers = [speech_service(resolved_settings.get("tts") or {})]
+            resource_locks = self._refresh_resource_keys(
+                guard["session_id"], resolved_settings, refresh_request["outputs"]
+            )
+            selected_providers = (
+                [speech_service(resolved_settings.get("tts") or {})] if makes_speech else []
+            )
             external_services = [item for item in selected_providers if is_external(item)]
             required_confirmations = (
                 ["external_provider", "estimated_cost_unknown"]
@@ -977,7 +992,10 @@ class TranslationProjectOperationService:
         for operation in expired:
             db.delete(operation)
 
-    def _validate_operation(self, db, operation, supplied_digest, target_identity):
+    def _validate_operation(
+        self, db, operation, supplied_digest, target_identity, *, accepted=False
+    ):
+        """``accepted``: its start was admitted in time; how long it takes does not matter."""
         if int((operation.preview_json or {}).get("capture_version") or 0) < 2:
             raise ProjectOperationError("preview_digest_mismatch", "Make a new preview.")
         if not hmac.compare_digest(operation.preview_digest, str(supplied_digest or "")):
@@ -988,7 +1006,7 @@ class TranslationProjectOperationService:
             raise ProjectOperationError(
                 "preview_invalid", "The stored preview failed its integrity check."
             )
-        if _aware(operation.expires_at) <= m.utcnow():
+        if not accepted and _aware(operation.expires_at) <= m.utcnow():
             raise ProjectOperationError(
                 "preview_expired", "The preview expired; create a new preview."
             )
@@ -1010,7 +1028,9 @@ class TranslationProjectOperationService:
         operation = self._owned(db, operation_id, principal, target_identity, ProjectAction.RUN)
         if operation.cancel_requested:
             raise OperationCancelled()
-        self._validate_operation(db, operation, operation.preview_digest, target_identity)
+        self._validate_operation(
+            db, operation, operation.preview_digest, target_identity, accepted=True
+        )
         capture = operation.preview_json["captures"][branch_id]
         if self._branch_guard(db, operation.project_id, branch_id) != capture["guard"]:
             raise RevisionConflict(
@@ -1100,6 +1120,8 @@ class TranslationProjectOperationService:
                     execution_guard=lambda db: self._enqueue_guard(
                         db, operation_id, child["branch_id"], principal, target_identity
                     ),
+                    # The operation it belongs to was accepted in time.
+                    check_expiry=False,
                 )
             return {"job_id": response["id"]}
         generation_guard = capture["generation_guard"]
@@ -1246,16 +1268,17 @@ class TranslationProjectOperationService:
                 approved_fingerprint = refresh_capture.get("settings_fingerprint")
                 if approved_fingerprint and current_fingerprint != approved_fingerprint:
                     raise RevisionConflict("The refresh settings changed after preview.")
-            selection = refresh_selection_view(
-                self.services,
-                capture["guard"]["session_id"],
-                refresh_capture["speech_plan_revision_id"],
-                resolved_snapshot=resolved_settings,
-            )
-            if selection.get("selection_hash") != refresh_capture["selection_hash"]:
-                raise RevisionConflict(
-                    "The speech plan, audio selection, or settings changed after preview."
+            if refresh_makes_speech(refresh_capture["outputs"]):
+                selection = refresh_selection_view(
+                    self.services,
+                    capture["guard"]["session_id"],
+                    refresh_capture["speech_plan_revision_id"],
+                    resolved_snapshot=resolved_settings,
                 )
+                if selection.get("selection_hash") != refresh_capture["selection_hash"]:
+                    raise RevisionConflict(
+                        "The speech plan, audio selection, or settings changed after preview."
+                    )
             probed_video_target = None
             if "dub_video" in list(refresh_capture.get("outputs") or []):
                 with self.database.snapshot_session() as video_db:
@@ -1331,7 +1354,9 @@ class TranslationProjectOperationService:
                         "override_note": refresh_capture["override_note"],
                     },
                     session_id=session_id,
-                    resource_keys=generation_resource_keys(session_id, snapshot),
+                    resource_keys=self._refresh_resource_keys(
+                        session_id, snapshot, refresh_capture["outputs"]
+                    ),
                 )
                 response = {"job_id": job.id}
                 self.services.idempotency.complete(
@@ -1439,6 +1464,54 @@ class TranslationProjectOperationService:
                 )
             if not operation.cancel_requested:
                 operation.status = "running"
+                operation.updated_at = m.utcnow()
+        with self._at_work(operation_id):
+            self._start_children(
+                operation_id,
+                children,
+                captures,
+                principal,
+                target_identity,
+                accepted_confirmations,
+            )
+        return self.get(operation_id, principal=principal, target_identity=target_identity)
+
+    @contextmanager
+    def _at_work(self, operation_id: str) -> Iterator[None]:
+        """Say that a start is still at work, however long a language takes to prepare.
+
+        Others give it up for lost only after a silence, so only when it has stopped.
+        """
+        done = Event()
+
+        def beat() -> None:
+            while not done.wait(_HEARTBEAT_SECONDS):
+                try:
+                    with self.database.immediate_session() as db:
+                        operation = db.get(m.TranslationProjectOperation, operation_id)
+                        if operation is not None:
+                            operation.updated_at = m.utcnow()
+                except Exception:  # noqa: BLE001 - the next beat tries again
+                    logger.debug("A start could not be marked as at work.", exc_info=True)
+
+        thread = Thread(target=beat, name="project-operation-at-work", daemon=True)
+        thread.start()
+        try:
+            yield
+        finally:
+            done.set()
+            thread.join()
+
+    def _start_children(
+        self,
+        operation_id,
+        children,
+        captures,
+        principal,
+        target_identity,
+        accepted_confirmations,
+    ) -> None:
+        outcome: dict
         for child in children:
             if child["state"] not in {"existing", "pending"}:
                 continue
@@ -1469,8 +1542,23 @@ class TranslationProjectOperationService:
                 }
             except (RevisionConflict, WorkflowPlanError, ValueError, KeyError) as error:
                 outcome = {"state": "blocked", "reason": str(error)}
+                if isinstance(error, (ProjectOperationError, WorkflowPlanError)):
+                    outcome["error"] = {
+                        "code": error.code,
+                        "message": str(error),
+                        **({"details": error.details} if error.details else {}),
+                    }
             self._link_child(operation_id, child["branch_id"], outcome, principal, target_identity)
-        return self.get(operation_id, principal=principal, target_identity=target_identity)
+
+    @staticmethod
+    def _submission_ended(operation) -> bool:
+        """The start stopped half way, and it is too late to send the same one again."""
+        now = m.utcnow()
+        return (
+            operation.status != "preview"
+            and _aware(operation.expires_at) <= now
+            and _aware(operation.updated_at) + _SUBMISSION_SILENCE <= now
+        )
 
     def _child_view(self, db, operation, stored):
         child = deepcopy(stored)
@@ -1500,6 +1588,8 @@ class TranslationProjectOperationService:
         if not job:
             if child.get("job_id"):
                 child.update(state="failed", reason="The child job is unavailable.")
+            elif child["state"] == "pending" and self._submission_ended(operation):
+                child.update(state="blocked", reason=_NOT_SUBMITTED)
             return child
         child["progress"] = job.progress
         result = job.result_json or {}
@@ -1794,6 +1884,65 @@ class TranslationProjectOperationService:
             operation = self._owned(db, operation_id, principal, target_identity)
             response = self._operation_view_in_session(db, operation)
         return self.services.redactor.redact_value(response)
+
+    def recent(
+        self, project_id: str, *, principal: Principal, target_identity: dict, limit: int = 20
+    ) -> dict:
+        """What this person began in the project, newest first.
+
+        The same operations that ``get`` gives them one by one, without what the
+        previews captured. A preview that ran out cannot be used and is left out.
+        """
+        operations = m.TranslationProjectOperation
+        with self.database.session() as db:
+            self._authorize(db, project_id, principal)
+            rows = db.scalars(
+                select(operations)
+                .where(
+                    operations.project_id == project_id,
+                    operations.principal_subject == principal.subject,
+                    operations.target_instance_id == str(target_identity.get("instance_id") or ""),
+                    (operations.status != "preview") | (operations.expires_at > m.utcnow()),
+                )
+                .order_by(operations.created_at.desc(), operations.id.desc())
+                .limit(limit)
+            )
+            return {"items": [self._operation_line(db, operation) for operation in rows]}
+
+    def _operation_line(self, db, operation) -> dict:
+        view = self._operation_view_in_session(db, operation)
+        states = [child["state"] for child in view["children"]]
+        ended = view["status"] in {"completed", "partial", "failed", "canceled"}
+        return {
+            **{
+                key: view[key]
+                for key in (
+                    "id",
+                    "action",
+                    "status",
+                    "created_at",
+                    "expires_at",
+                    "eligible_count",
+                    "skipped_count",
+                    "existing_count",
+                )
+            },
+            "finished_at": self._ended_at(db, operation, view["children"]) if ended else None,
+            "completed_count": states.count("completed"),
+            "failed_count": states.count("failed"),
+        }
+
+    @staticmethod
+    def _ended_at(db, operation, children) -> str:
+        """When the last language was done; without any work, when that was noted."""
+        jobs = [child["job_id"] for child in children if child.get("job_id")]
+        by_hand = [child["dispatch_run_id"] for child in children if child.get("dispatch_run_id")]
+        ends = [
+            *db.scalars(select(m.Job.finished_at).where(m.Job.id.in_(jobs))),
+            *db.scalars(select(m.DispatchRun.updated_at).where(m.DispatchRun.id.in_(by_hand))),
+        ]
+        known = [_aware(value) for value in ends if value is not None]
+        return max(known, default=_aware(operation.updated_at)).isoformat()
 
     def get_export_receipts(
         self, operation_id: str, *, principal: Principal, target_identity: dict

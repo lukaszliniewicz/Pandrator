@@ -23,8 +23,6 @@
     workflowKind,
     plan = null,
     busy = false,
-    navigationManaged = false,
-    initialCastOpen = false,
     castPanel = $bindable<CastDraftController | undefined>(),
     onchanged,
     onmode
@@ -34,8 +32,6 @@
     workflowKind?: string;
     plan?: SpeechPlanState | null;
     busy?: boolean;
-    navigationManaged?: boolean;
-    initialCastOpen?: boolean;
     castPanel?: CastDraftController;
     onchanged: () => void | Promise<void>;
     onmode?: (mode: 'single_voice' | 'multi_voice') => void;
@@ -237,8 +233,7 @@
           model={setup.tts.model}
           sessionVoice={setup.tts.voice}
           standalone={true}
-          initialOpen={initialCastOpen || setup.mode === 'multi_voice'}
-          {navigationManaged}
+          initialOpen={true}
           busy={busy || pending}
           onchanged={() => void onchanged()}
         />

@@ -222,7 +222,6 @@ def test_cache_download_checks_digest_and_reuses_verified_file(
     data = b"GGUF-test-model"
     monkeypatch.setattr(qwen, "MODEL_SIZE", len(data))
     monkeypatch.setattr(qwen, "MODEL_SHA256", hashlib.sha256(data).hexdigest())
-    qwen._VERIFIED.clear()
     opener = Mock(side_effect=lambda *args, **kwargs: io.BytesIO(data))
     settings = {"qwen_aligner_cache_dir": str(tmp_path)}
     model = qwen.ensure_model(settings, opener=opener)
@@ -240,7 +239,7 @@ def test_partial_or_corrupt_download_never_replaces_cached_model(
     with pytest.raises(qwen.QwenAlignmentError, match="verification"):
         qwen.ensure_model(settings, opener=lambda *args, **kwargs: io.BytesIO(b"partial"))
     assert not qwen.cache_path(settings).exists()
-    assert not list(tmp_path.glob(".qwen-download-*"))
+    assert [path.suffix for path in tmp_path.iterdir()] == [".lock"]
 
 
 def test_caption_native_batches_are_bounded_and_coverage_does_not_exceed_one(tmp_path, monkeypatch):

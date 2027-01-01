@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { apiTimestamp } from '$lib/run-metrics';
   import { projectLinkUrl } from '$lib/project-link-context';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
@@ -281,7 +282,7 @@
                 >{/if}
             </h3>
             <p class="muted mt-1 text-xs">
-              {new Date(file.created_at).toLocaleString()} · {formatBytes(
+              {new Date(apiTimestamp(file.created_at)).toLocaleString()} · {formatBytes(
                 file.size_bytes
               )}{file.state !== 'current' ? ' · Earlier version' : ''}
             </p>

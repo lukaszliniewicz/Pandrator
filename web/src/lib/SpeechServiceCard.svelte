@@ -12,7 +12,7 @@
 
   let {
     service,
-    saved,
+    removable,
     isDefault,
     testing,
     working,
@@ -22,11 +22,12 @@
     ontest,
     onremove,
     onruntime,
-    onmode
+    onelsewhere,
+    onmanager
   }: {
     service: TtsService;
     /** Somebody has set it up; otherwise it only comes with Pandrator. */
-    saved: boolean;
+    removable: boolean;
     isDefault: boolean;
     testing: boolean;
     /** Something about the services is being saved. */
@@ -37,7 +38,9 @@
     ontest: () => void;
     onremove: () => void;
     onruntime: (action: 'start' | 'stop') => void;
-    onmode: (mode: 'external' | 'managed_local') => void;
+    /** Another address than the Manager's. */
+    onelsewhere: () => void;
+    onmanager: () => void;
   } = $props();
 
   const state = $derived(speechServiceState(service));
@@ -151,17 +154,18 @@
             ? 'Stop the local copy'
             : 'Start the local copy'}</button
         >
-        {#if managed || ['healthy', 'degraded'].includes(health)}
-          <button
-            class="btn btn-sm btn-secondary"
-            disabled={working}
-            onclick={() => onmode(managed ? 'external' : 'managed_local')}
-            >{managed ? 'Use another address' : 'Use the local copy'}</button
-          >
-        {/if}
       {/if}
     {/if}
-    {#if saved}<button
+    {#if managed}<button
+        class="btn btn-sm btn-secondary"
+        disabled={working}
+        onclick={onelsewhere}>Use another address…</button
+      >{:else if service.manager_available && localState === 'present'}<button
+        class="btn btn-sm btn-secondary"
+        disabled={working}
+        onclick={onmanager}>Use the Manager's again</button
+      >{/if}
+    {#if removable}<button
         class="btn btn-sm btn-secondary text-[var(--danger)]"
         disabled={working}
         onclick={onremove}>Remove</button

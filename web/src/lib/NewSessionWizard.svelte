@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { apiTimestamp } from './run-metrics';
   import { errorMessage } from './errors';
   import {
     ArrowLeft,
@@ -35,7 +36,7 @@
   import LanguagePicker from './LanguagePicker.svelte';
   import TranscriptionStart from './TranscriptionStart.svelte';
   import { languageLabel } from './language-registry';
-  import { ACCEPT_VIDEO, isVideoName } from './source-types';
+  import { ACCEPT_VIDEO, isAudioName, isVideoName } from './source-types';
   import {
     bringsCaptions,
     libraryFilename,
@@ -205,21 +206,31 @@
           : ''
   );
   const misfit = $derived(custom ? null : sourceMisfit(kind, sourceFilename));
-  const sourceReady = $derived(
-    sourceMode === 'later' ||
-      (sourceMode === 'url'
-        ? Boolean(sourceUrl.trim())
-        : Boolean(sourceFilename) && !misfit)
+  const takesCaptions = $derived(
+    kind === 'media_edit'
+      ? sourceMode !== 'later'
+      : kind !== 'audiobook' &&
+          ['upload', 'reuse'].includes(sourceMode) &&
+          (isVideoName(sourceFilename) || isAudioName(sourceFilename))
   );
   const captionFile = $derived(
-    kind === 'media_edit' && sourceMode !== 'later'
-      ? (captionFiles?.[0] ?? null)
-      : null
+    takesCaptions ? (captionFiles?.[0] ?? null) : null
+  );
+  const captionsMisfit = $derived(
+    kind !== 'media_edit' && captionFile && !bringsCaptions(captionFile.name)
+  );
+  const sourceReady = $derived(
+    !captionsMisfit &&
+      (sourceMode === 'later' ||
+        (sourceMode === 'url'
+          ? Boolean(sourceUrl.trim())
+          : Boolean(sourceFilename) && !misfit))
   );
   const needsTranscription = $derived(
     kind !== 'audiobook' &&
       sourceMode !== 'later' &&
-      (kind === 'media_edit' ? !captionFile : !bringsCaptions(sourceFilename))
+      !captionFile &&
+      !bringsCaptions(sourceFilename)
   );
   const pipeline = $derived([
     ...(kind === 'audiobook'
@@ -589,7 +600,8 @@
           session.id,
           captionSourceId,
           sessionRevision,
-          'transcript'
+          // Of an edit they guide the cuts, elsewhere they are the text.
+          kind === 'media_edit' ? 'transcript' : 'primary'
         );
         sessionRevision = attachment.session_revision;
       }
@@ -847,6 +859,21 @@
               you omit captions, the selected ASR backend supplies both the
               words and timing. With captions, ASR is used as timing evidence.
             </p>
+          </div>{:else if takesCaptions}<div
+            class="mt-5 border-t border-[var(--line)] pt-5"
+          >
+            <label class="text-sm font-semibold"
+              >Its subtitles <span class="muted font-normal">(optional)</span
+              ><input
+                type="file"
+                accept=".srt,.vtt,text/vtt,application/x-subrip"
+                bind:files={captionFiles}
+                class="input mt-2 block w-full"
+              /></label
+            >
+            {#if captionsMisfit}<p role="alert" class="mt-3 text-sm">
+                Choose subtitles in the SRT or WebVTT format.
+              </p>{/if}
           </div>{/if}
         {#if needsTranscription && sourceMode !== 'paste' && !misfit}
           <TranscriptionStart
@@ -1124,7 +1151,7 @@
               >
               <p class="muted mt-1 text-xs">
                 It was last updated {new Date(
-                  duplicateSession.updated_at
+                  apiTimestamp(duplicateSession.updated_at)
                 ).toLocaleString()}. Replacing it moves the older project to
                 recoverable Trash before creating this project.
               </p>

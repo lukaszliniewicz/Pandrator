@@ -1,6 +1,6 @@
 import type { TtsService } from './api-models';
 
-function serviceIdentity(value: unknown) {
+export function serviceIdentity(value: unknown) {
   const normalized = String(value ?? '')
     .trim()
     .toLowerCase()

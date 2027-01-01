@@ -36,6 +36,8 @@ export type GenerationControls = {
   characters: Character[];
   cast: Cast;
   retained_cast?: Record<string, { model: string }>;
+  /** Places in the cast whose voice has another recording in the library. */
+  newer_recordings?: string[];
 };
 
 export type CastDraftController = {

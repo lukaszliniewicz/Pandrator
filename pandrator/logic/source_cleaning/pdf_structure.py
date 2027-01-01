@@ -11,6 +11,7 @@ from typing import Any
 from .headings import STANDALONE_CHAPTER_RE, is_pdf_numbered_heading
 from .models import SourceBlock, SourceDocument
 from .pdf_native_layout import (
+    _is_bare_heading_label,
     _is_explicit_chapter_heading_text,
     _is_major_section_heading_text,
     _is_structural_heading_text,
@@ -228,21 +229,31 @@ def _annotate_structural_roles(document: SourceDocument) -> None:
         >= 3
     }
 
+    front_limit = max(5, min(30, int(page_count * 0.2) + 1))
+    toc_ids = _find_toc_block_ids(blocks_by_page, front_limit)
+
     marginal_occurrences: dict[str, list[SourceBlock]] = defaultdict(list)
     structural_marginal_occurrences: dict[str, list[SourceBlock]] = defaultdict(list)
+    large_heading_pages: dict[str, list[int]] = defaultdict(list)
     for block in document.blocks:
         bbox = block.attributes.get("bbox") or [0, 0, 0, 0]
         page_size = block.attributes.get("page_size") or [1, 1]
         y0 = float(bbox[1]) / max(1.0, float(page_size[1]))
         y1 = float(bbox[3]) / max(1.0, float(page_size[1]))
-        if y1 <= 0.16 or y0 >= 0.84:
+        marginal = y1 <= 0.16 or y0 >= 0.84
+        font_size = float(block.attributes.get("font_size") or body_font)
+        if marginal or font_size > body_font * 1.10:
             key = _normalized_marginal_key(block.text)
-            font_size = float(block.attributes.get("font_size") or body_font)
             if key and not _is_structural_heading_text(block.text):
-                marginal_occurrences[key].append(block)
-            elif key and font_size <= body_font * 1.10:
+                if marginal:
+                    marginal_occurrences[key].append(block)
+            elif key:
                 exact_key = re.sub(r"[^\w]+", "", _normalize_space(block.text).casefold())
-                if exact_key:
+                if exact_key and font_size > body_font * 1.10:
+                    # An entry of the contents is not the heading itself.
+                    if block.page not in chapter_outline_pages and block.block_id not in toc_ids:
+                        large_heading_pages[exact_key].append(block.page or 0)
+                elif exact_key:
                     structural_marginal_occurrences[exact_key].append(block)
     repeated_threshold = max(3, min(8, int(page_count * 0.15) or 3))
     repeated_ids = {
@@ -252,16 +263,18 @@ def _annotate_structural_roles(document: SourceDocument) -> None:
         for block in blocks
         if _repeats_like_a_header(block, blocks, body_font, repeated_threshold)
     }
-    for blocks in structural_marginal_occurrences.values():
+    for exact_key, blocks in structural_marginal_occurrences.items():
         previous_page = -100
         for block in sorted(blocks, key=lambda item: (item.page or 0, item.source_index)):
             page = block.page or 0
-            if page - previous_page <= 6:
+            # The first one may be the heading itself, unless the heading stands
+            # in larger type shortly before it.
+            if page - previous_page <= 6 or any(
+                0 < page - heading_page <= 6 for heading_page in large_heading_pages[exact_key]
+            ):
                 repeated_ids.add(block.block_id)
             previous_page = page
 
-    front_limit = max(5, min(30, int(page_count * 0.2) + 1))
-    toc_ids = _find_toc_block_ids(blocks_by_page, front_limit)
     boilerplate_ids = _find_front_boilerplate_ids(blocks_by_page, page_count)
     folio_ids = _folio_ids(document.blocks, body_font)
     running_header_ids = _running_header_ids(document.blocks, body_font, folio_ids)
@@ -1434,6 +1447,9 @@ def _is_title_followed_by_byline(
     """
     text = block.text.strip()
     if not text or len(text) > 180 or len(text.split()) > 16:
+        return False
+    # "Chapter One" above "The Old House" names a chapter, not a book and its author.
+    if _is_bare_heading_label(text):
         return False
     bbox = block.attributes.get("bbox") or [0, 0, 0, 0]
     page_size = block.attributes.get("page_size") or [1, 1]

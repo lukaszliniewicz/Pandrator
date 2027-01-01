@@ -188,8 +188,12 @@ job to finish, or cancel it in **Activity & logs** or with
 ## Document extraction or cleanup looks wrong
 
 - Confirm that the selected source is the intended original or derived file.
+- "Text recognition (OCR) is not installed": install **Text recognition** in the
+  Manager, under **Local components**, then clean the source again. Pandrator
+  finds it without a restart. If it is not in the list, update the Manager first.
 - For PDF, compare automatic, forced, and disabled OCR on representative pages;
-  set a concrete OCR language and keep DPI within 120–400.
+  set a concrete OCR language and keep DPI within 120–400. Pages in Cyrillic,
+  Greek, Korean, Arabic or an Indian script need the language.
 - Inspect PDF columns, page joins, repeated margins, contents removal, and
   chapter markers separately. OCR does not repair every layout decision.
 - For EPUB, confirm spine order, navigation, front/end matter, notes, image

@@ -216,3 +216,15 @@ export function invalidates(
     batch.session_ids.length === 0 || batch.session_ids.includes(sessionId)
   );
 }
+
+/** A voice was changed, or a job that may have changed one has ended. */
+export function changesVoices(batch: InvalidationBatch) {
+  return (
+    invalidates(batch, 'voices') &&
+    batch.events.some(
+      (event) =>
+        !event.job_id ||
+        ['job.succeeded', 'job.failed', 'job.canceled'].includes(event.type)
+    )
+  );
+}

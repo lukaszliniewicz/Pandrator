@@ -225,6 +225,7 @@ def store_timed_words_in_session(
         else None
     )
     assigned_speakers: dict[str, list[Any]] = {}
+    captions_with_words: set[str] = set()
     rows: list[dict[str, Any]] = []
     for ordinal, word in enumerate(words):
         owner = None
@@ -238,6 +239,8 @@ def store_timed_words_in_session(
             owner = segments_by_ordinal.get(named)
         if owner is None and captions_by_word is not None and captions_by_word[ordinal]:
             owner = segments[captions_by_word[ordinal][0]]
+        if owner is not None:
+            captions_with_words.add(owner.id)
         if owner is not None and word.speaker:
             assigned_speakers.setdefault(owner.id, []).append(word)
         rows.append(
@@ -256,14 +259,19 @@ def store_timed_words_in_session(
     if rows:
         session.execute(insert(TimedWord), rows)
 
-    transcript_speakers = SpeakerTimes([item for item in transcript.segments if item.speaker])
+    # A passage whose words could not be timed still says who speaks.
+    wordless_speakers = SpeakerTimes(
+        [item for item in transcript.segments if item.speaker and not item.words]
+    )
     for segment in segments:
         if segment.start_ms is None or segment.end_ms is None:
             continue
         if (segment.metadata_json or {}).get("speaker_source") == "model_reviewed":
             continue
         speakers = (
-            SpeakerTimes(assigned_speakers.get(segment.id, [])) if words else transcript_speakers
+            SpeakerTimes(assigned_speakers.get(segment.id, []))
+            if segment.id in captions_with_words
+            else wordless_speakers
         )
         speaker = speakers.dominant(segment.start_ms, segment.end_ms)
         if speaker:

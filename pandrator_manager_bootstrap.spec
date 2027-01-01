@@ -46,6 +46,7 @@ a = Analysis(
         (str(manager_package / "model_measurements.json"), "pandrator_manager"),
         (str(manager_package / "mecab-BSD.txt"), "pandrator_manager"),
         (str(manager_package / "espeak-ng-NOTICE.txt"), "pandrator_manager"),
+        (str(manager_package / "text_recognition"), "pandrator_manager/text_recognition"),
         (str(recovery_static), "pandrator_manager/recovery_ui/static"),
         (str(tray_icon), "pandrator_manager/tray"),
     ],

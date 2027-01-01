@@ -4,12 +4,11 @@
   import { voiceCategories, type VoiceCategory } from './generation-controls';
   import { sttLanguageProblem } from './stt-language-policy';
   import { selectableTtsServices } from './tts-provider-policy';
+  import { ApiError } from './api';
   import { errorMessage } from './errors';
   import { createAudioRecorder, openMicrophone } from './audio-recorder';
   import { page } from '$app/state';
   import {
-    ArrowLeft,
-    AudioLines,
     CheckCircle2,
     CircleAlert,
     CloudUpload,
@@ -36,12 +35,13 @@
     VoiceProviderRegistration
   } from './api-models';
   import { jobApi } from './domain-api';
+  import { changesVoices, invalidationBus } from './invalidation';
+  import { followJob } from './job-following';
+  import { oneReading } from './one-reading';
   import { onDestroy, onMount } from 'svelte';
   import DialogError from './DialogError.svelte';
   import ChoiceDialog from './ChoiceDialog.svelte';
-  import GuidedTour from './GuidedTour.svelte';
   import SettingsModal from './SettingsModal.svelte';
-  import PrebuiltVoiceLibrary from './PrebuiltVoiceLibrary.svelte';
   import VoiceDesignDialog from './VoiceDesignDialog.svelte';
   import ReferenceAudioImport from './ReferenceAudioImport.svelte';
   import { modalFocus } from './modal-focus';
@@ -60,29 +60,22 @@
   };
 
   let {
-    onback,
-    initialView,
     initialService = '',
     initialVoice = '',
-    embedded = false,
-    detailOnly = false,
     focused = false,
-    profileManaged = false,
-    referencesOnly = false,
     workspaceId,
     sessionId,
     canEdit = false,
-    onvoicepublished
+    onvoicepublished,
+    onchanged,
+    ondeleted,
+    onopen
   }: {
-    onback: () => void;
-    initialView?: 'references' | 'prebuilt';
     initialService?: string;
     initialVoice?: string;
-    embedded?: boolean;
-    detailOnly?: boolean;
+    /** A new reference, with its own list of voices. Without it the page of
+        initialVoice stands around these tools. */
     focused?: boolean;
-    profileManaged?: boolean;
-    referencesOnly?: boolean;
     workspaceId?: string;
     sessionId?: string;
     canEdit?: boolean;
@@ -90,11 +83,18 @@
       providerVoiceId: string,
       from?: { service_id: string; model?: string | null }
     ) => void;
+    /** Something about this voice has changed here. */
+    onchanged?: () => void;
+    ondeleted?: (message: string) => void;
+    /** Another voice got the sample that was designed here. */
+    onopen?: (voiceId: string, message: string) => void;
   } = $props();
-  let activeView = $state<'references' | 'prebuilt'>('references');
   const scope: SpeechCatalogueScope = $derived({ workspaceId, sessionId });
   let alive = true;
+  const life = new AbortController();
+  // Answers may overtake each other: an older one never replaces a newer one.
   let voiceRequest = 0;
+  let voicesRead = 0;
   const explicitService = $derived(
     initialService || page.url.searchParams.get('service') || ''
   );
@@ -103,6 +103,7 @@
   let selected = $state<Voice | null>(null);
   let samples = $state<Sample[]>([]);
   let sampleRequest = 0;
+  let samplesRead = 0;
   let voiceSelection = 0;
   let capabilities = $state<RuntimeCapabilities>({});
   let ttsServices = $state<TtsService[]>([]);
@@ -114,7 +115,7 @@
     const search = referenceSearch.toLowerCase();
     return voices.filter(
       (voice) =>
-        (!focused || !voice.bundled) &&
+        !voice.bundled &&
         `${voice.name} ${voice.language ?? ''}`.toLowerCase().includes(search)
     );
   });
@@ -167,10 +168,15 @@
   let pendingLeave = $state<{ action: () => void } | null>(null);
   let playbackAudio: HTMLAudioElement;
   let playingKey = $state('');
-  let tourOpen = $state(false);
   let sttSettingsOpen = $state(false);
   let transcribing = $state<Record<string, boolean>>({});
+  let transcriptionJobs = $state<Record<string, string>>({});
+  let stoppingTranscriptions = $state<Record<string, boolean>>({});
   let transcribingMissing = $state(false);
+  let stoppingMissing = $state(false);
+  let savingTranscripts = $state<Record<string, boolean>>({});
+  // Somebody else changed the voice while unsaved text is on this page.
+  let changedElsewhere = $state(false);
   let publishing = $state(false);
   let uploadingSample = $state(false);
   let removingProviders = $state<Record<string, boolean>>({});
@@ -190,23 +196,6 @@
   let referenceImportOpen = $state(false);
   let designInitialVoiceId = $state('');
 
-  const tourSteps = [
-    {
-      section: 'Voices',
-      title: 'References stay reviewable',
-      body: 'Each voice can contain multiple playable samples and an editable, explicitly reviewed transcript.'
-    },
-    {
-      section: 'Recording',
-      title: 'Record in the browser',
-      body: 'Microphone access is requested only when you enable recording. Preview locally, then save; FFmpeg normalizes the sample to mono PCM WAV.'
-    },
-    {
-      section: 'Transcription',
-      title: 'Local STT is optional',
-      body: 'CrispASR runs Whisper, Parakeet, or native-speaker MOSS and retains word timing metadata. Nothing is saved until you review it.'
-    }
-  ];
   // Browsers offer the microphone only over HTTPS and on localhost.
   const microphoneBlocked = !globalThis.isSecureContext;
   const canTranscribe = $derived(Boolean(capabilities?.stt?.crispasr));
@@ -289,7 +278,15 @@
     )
   );
   const transcribingCount = $derived(
-    Object.values(transcribing).filter(Boolean).length
+    samples.filter((sample) => transcribing[sample.id]).length
+  );
+  const withoutText = $derived(
+    samples.filter(
+      (sample) =>
+        sample.available !== false &&
+        !sample.transcript?.trim() &&
+        !transcripts[sample.id]?.trim()
+    )
   );
   const sampleLanguage = $derived(selected?.language || 'auto');
   const automaticEngine = $derived(
@@ -330,6 +327,15 @@
   function report(caught: unknown, prefix = '') {
     error = `${prefix}${errorMessage(caught)}`;
     notice = '';
+    if (caught instanceof ApiError && caught.code === 'revision_conflict') {
+      if (transcriptsUnsaved || detailsUnsaved) {
+        error = '';
+        changedElsewhere = true;
+      } else {
+        error = `${prefix}This voice was changed elsewhere in the meantime. Try again.`;
+        void readVoiceAgain();
+      }
+    }
   }
 
   const recordingUnsaved = $derived(
@@ -340,6 +346,19 @@
       (sample) =>
         transcripts[sample.id] !== undefined &&
         transcripts[sample.id] !== (sample.transcript ?? '')
+    )
+  );
+
+  const detailsUnsaved = $derived(
+    Boolean(
+      editingVoice &&
+      selected &&
+      (editName !== selected.name ||
+        editLanguage !== (selected.language ?? '') ||
+        editDescription !== (selected.description ?? '') ||
+        editCategory !==
+          ((selected.metadata_json?.voice_category as VoiceCategory) ??
+            'unspecified'))
     )
   );
 
@@ -387,15 +406,115 @@
   async function loadVoices() {
     const request = ++voiceRequest;
     const result = await voiceApi.list<Voice>(scope);
-    if (!alive || request !== voiceRequest) return;
+    if (!alive || request < voicesRead) return;
+    voicesRead = request;
     voices = result.items;
+    changedElsewhere = false;
     if (selected)
       selected = voices.find((voice) => voice.id === selected?.id) ?? null;
   }
 
+  /** After a change made here. */
+  async function voiceChanged() {
+    await loadVoices();
+    if (alive) onchanged?.();
+  }
+
+  // What is being done here reads the voice again when it is done.
+  const ownWork = $derived(
+    savingVoice ||
+      savingRecording ||
+      uploadingSample ||
+      publishing ||
+      deletingVoice ||
+      referenceImportOpen ||
+      voiceDesignOpen ||
+      [
+        savingTranscripts,
+        replacingSamples,
+        deletingSamples,
+        removingProviders
+      ].some((running) => Object.keys(running).length > 0)
+  );
+  let readingDue = $state(false);
+  $effect(() => {
+    if (ownWork || !readingDue) return;
+    readingDue = false;
+    void readVoiceAgain();
+  });
+
+  /** Changes of other tabs, other people and finished jobs. */
+  const readVoiceAgain = oneReading(async () => {
+    const request = ++voiceRequest;
+    const result = ownWork ? null : await voiceApi.list<Voice>(scope);
+    if (!alive) return;
+    if (!result || ownWork) {
+      readingDue = true;
+      return;
+    }
+    if (request < voicesRead) return;
+    const shown = selected;
+    const now = result.items.find((voice) => voice.id === shown?.id);
+    const unsaved =
+      transcriptsUnsaved || detailsUnsaved || (!now && recordingUnsaved);
+    if (shown && unsaved && now?.revision !== shown.revision) {
+      changedElsewhere = true;
+      return;
+    }
+    voicesRead = request;
+    voices = result.items;
+    if (!shown) return;
+    if (!now) {
+      voiceGone();
+      return;
+    }
+    if (detailsUnsaved) selected = now;
+    else showVoice(now);
+    await readSamples(now);
+  });
+
+  function voiceGone() {
+    stopPlayback();
+    selected = null;
+    samples = [];
+    transcripts = {};
+    editingVoice = false;
+    pickerOpen = true;
+  }
+
+  /** Asked for by the person, who gives up the text that others replaced. */
+  async function loadAgain() {
+    error = '';
+    notice = '';
+    try {
+      await loadVoices();
+      if (!alive) return;
+      if (selected) {
+        showVoice(selected);
+        await readSamples(selected, true);
+      } else {
+        voiceGone();
+        notice = 'This voice is no longer in the library.';
+        ondeleted?.(notice);
+      }
+      onchanged?.();
+    } catch (caught) {
+      changedElsewhere = true;
+      report(caught);
+    }
+  }
+
+  function showVoice(voice: Voice) {
+    selected = voice;
+    editName = voice.name;
+    editLanguage = voice.language ?? '';
+    editDescription = voice.description ?? '';
+    editCategory =
+      (voice.metadata_json?.voice_category as VoiceCategory) ?? 'unspecified';
+  }
+
   async function choose(voice: Voice) {
     const sameVoice = selected?.id === voice.id;
-    const request = ++sampleRequest;
     error = '';
     if (!sameVoice) {
       notice = '';
@@ -403,18 +522,26 @@
       stopPlayback();
       samples = [];
       transcripts = {};
+      changedElsewhere = false;
     }
-    selected = voice;
     pickerOpen = false;
     editingVoice = false;
-    editName = voice.name;
-    editLanguage = voice.language ?? '';
-    editDescription = voice.description ?? '';
-    editCategory =
-      (voice.metadata_json?.voice_category as VoiceCategory) ?? 'unspecified';
+    showVoice(voice);
+    await readSamples(voice);
+  }
+
+  async function readSamples(voice: Voice, takeChanges = false) {
+    const request = ++sampleRequest;
+    const selection = voiceSelection;
+    const current = () =>
+      alive &&
+      request > samplesRead &&
+      selection === voiceSelection &&
+      selected?.id === voice.id;
     try {
       const result = await voiceApi.samples<Sample>(voice.id, workspaceId);
-      if (request !== sampleRequest || selected?.id !== voice.id) return;
+      if (!current()) return;
+      samplesRead = request;
       const previous = new Map(samples.map((sample) => [sample.id, sample]));
       // Read drafts when the response arrives: typing during a refresh belongs
       // to the user too. A replacement artifact starts a new transcript.
@@ -422,10 +549,17 @@
         result.items.map((sample) => {
           const old = previous.get(sample.id);
           const draft = transcripts[sample.id];
+          const replaced =
+            takeChanges &&
+            (old?.transcript ?? '') !== (sample.transcript ?? '');
           const dirty =
             old?.artifact_id === sample.artifact_id &&
             draft !== undefined &&
-            draft !== (old.transcript ?? '');
+            !replaced &&
+            // Edited since its transcription began, also back to empty.
+            ((sample.id in transcribedFrom &&
+              draft !== transcribedFrom[sample.id]) ||
+              draft !== (old.transcript ?? ''));
           return [sample.id, dirty ? draft : (sample.transcript ?? '')];
         })
       );
@@ -442,7 +576,7 @@
         stopPlayback();
       samples = result.items;
     } catch (caught) {
-      if (request === sampleRequest && selected?.id === voice.id) throw caught;
+      if (current()) throw caught;
     }
   }
 
@@ -469,7 +603,7 @@
       );
       if (!alive) return;
       newName = '';
-      await loadVoices();
+      await voiceChanged();
       await choose(voice);
     } catch (caught) {
       report(caught);
@@ -478,7 +612,7 @@
     }
   }
 
-  function openVoiceDesigner(voiceId = '') {
+  function openVoiceDesigner(voiceId: string) {
     if (!canEdit || !workspaceId) return;
     designInitialVoiceId = voiceId;
     voiceDesignOpen = true;
@@ -498,10 +632,12 @@
         ? 'Designed sample saved with its reviewed transcript and linked to audio.cpp.'
         : 'Designed sample saved with its reviewed transcript.');
     try {
-      await loadVoices();
+      await voiceChanged();
       const voice = voices.find((item) => item.id === voiceId);
+      if (voice && onopen && voice.id !== selected?.id)
+        onopen(voiceId, savedNotice);
       // An unsaved recording stays with the voice it was made for.
-      if (voice && (voice.id === selected?.id || !hasUnsaved()))
+      else if (voice && (voice.id === selected?.id || !hasUnsaved()))
         await choose(voice);
       notice = savedNotice;
     } catch (caught) {
@@ -543,7 +679,7 @@
         },
         workspaceId
       );
-      await loadVoices();
+      await voiceChanged();
       if (selection !== voiceSelection || selected?.id !== voice.id) return;
       const newerEdits =
         editingVoice &&
@@ -590,6 +726,7 @@
         workspaceId
       );
       voices = voices.map((item) => (item.id === updated.id ? updated : item));
+      onchanged?.();
       if (selection !== voiceSelection || selected?.id !== voice.id) return;
       selected = updated;
       editLanguage = updated.language ?? '';
@@ -643,7 +780,7 @@
       );
       await waitJob(job.id);
       if (!current()) return false;
-      await loadVoices();
+      await voiceChanged();
       if (!current()) return false;
       if (selected) await choose(selected);
       if (!current()) return false;
@@ -718,15 +855,17 @@
       if (!selected) throw new Error('The local voice is no longer available.');
       await voiceApi.delete(voiceId, selected.revision, workspace);
       if (!current()) return;
-      stopPlayback();
-      selected = null;
-      samples = [];
+      voiceGone();
       deleteDialogOpen = false;
+      clearRecording();
       notice = 'Voice and its managed local samples were deleted.';
-      await loadVoices();
+      if (ondeleted) ondeleted(notice);
+      else await voiceChanged();
     } catch (caught) {
-      if (current())
-        deleteError = `The voice was not deleted. ${errorMessage(caught)}`;
+      if (!current()) return;
+      deleteError = `The voice was not deleted. ${errorMessage(caught)}`;
+      if (caught instanceof ApiError && caught.code === 'revision_conflict')
+        readingDue = true;
     } finally {
       deletingVoice = false;
     }
@@ -935,7 +1074,7 @@
       recordingJobId = null;
       pendingSaveVoiceId = null;
       clearRecording();
-      await loadVoices();
+      await voiceChanged();
       if (!alive) return;
       const refreshed = voices.find((voice) => voice.id === voiceId) ?? null;
       if (refreshed && selected?.id === voiceId) {
@@ -1044,7 +1183,7 @@
       );
       await waitJob(job.id);
       if (!current()) return;
-      await loadVoices();
+      await voiceChanged();
       if (!current()) return;
       if (selected) await choose(selected);
       if (!(await maybePublishRequestedVoice()))
@@ -1089,7 +1228,7 @@
       );
       await waitJob(job.id);
       if (!current()) return;
-      await loadVoices();
+      await voiceChanged();
       if (!current()) return;
       if (selected) await choose(selected);
       if (!(await maybePublishRequestedVoice()))
@@ -1126,7 +1265,7 @@
       );
       if (playingKey === sample.id) stopPlayback();
       notice = 'Reference sample deleted.';
-      await loadVoices();
+      await voiceChanged();
       if (selected) await choose(selected);
     } catch (caught) {
       report(caught);
@@ -1164,18 +1303,19 @@
     );
   }
 
-  async function transcribe(sample: Sample) {
+  /** The text of each sample when its transcription began. */
+  const transcribedFrom: Record<string, string | undefined> = {};
+
+  /** Ends with what went wrong, for the caller to say with the sample's name. */
+  async function transcribe(sample: Sample): Promise<string> {
     if (!selected || !canEdit || !workspaceId || transcribing[sample.id])
-      return;
-    if (sampleLanguageProblem) {
-      error = sampleLanguageProblem;
-      return;
-    }
-    error = '';
+      return '';
+    if (sampleLanguageProblem) return sampleLanguageProblem;
     const voiceId = selected.id;
     const workspace = workspaceId;
     const selection = voiceSelection;
     const draft = transcripts[sample.id];
+    transcribedFrom[sample.id] = draft;
     const currentSample = () =>
       alive &&
       workspaceId === workspace &&
@@ -1206,42 +1346,104 @@
         },
         workspace
       );
-      const completed = await waitJob(job.id);
-      if (!currentSample()) return;
-      if (transcripts[sample.id] === draft) {
-        transcripts[sample.id] = String(
-          completed.result_json?.transcript ?? ''
-        );
+      transcriptionJobs = { ...transcriptionJobs, [sample.id]: job.id };
+      // The job was accepted: it is followed also when it cannot be stopped.
+      if (stoppingTranscriptions[sample.id]) await cancelJob(sample, job.id);
+      // A first transcription may have a model to download.
+      const completed = await followJob(job.id, { signal: life.signal });
+      if (!currentSample()) return '';
+      if (completed.status === 'canceled') {
+        notice = 'Transcription canceled.';
+        return '';
+      }
+      if (completed.status !== 'succeeded') {
+        notice = '';
+        return completed.error_message || `Transcription ${completed.status}.`;
+      }
+      // The job has left the text with the sample, where it waits for a review.
+      await readSamples(selected);
+      if (!currentSample()) return '';
+      const text = String(completed.result_json?.transcript ?? '');
+      if ([draft, text].includes(transcripts[sample.id])) {
+        transcripts[sample.id] = text;
         notice =
           'Transcript ready for review. Save it when the text is correct.';
       } else {
         notice =
           'Transcription finished. Your newer transcript edits were kept.';
       }
+      return '';
     } catch (caught) {
-      if (currentSample()) report(caught);
+      if (!currentSample()) return '';
+      notice = '';
+      return errorMessage(caught);
     } finally {
-      const next = { ...transcribing };
+      const without = <T,>(entries: Record<string, T>) => {
+        const next = { ...entries };
+        delete next[sample.id];
+        return next;
+      };
+      delete transcribedFrom[sample.id];
+      transcribing = without(transcribing);
+      transcriptionJobs = without(transcriptionJobs);
+      stoppingTranscriptions = without(stoppingTranscriptions);
+    }
+  }
+
+  async function transcribeOne(sample: Sample) {
+    error = '';
+    const problem = await transcribe(sample);
+    if (problem) error = problem;
+  }
+
+  async function stopTranscription(sample: Sample) {
+    if (!transcribing[sample.id] || stoppingTranscriptions[sample.id]) return;
+    stoppingTranscriptions = { ...stoppingTranscriptions, [sample.id]: true };
+    const job = transcriptionJobs[sample.id];
+    // Without a job yet, it is stopped as soon as it has one.
+    if (job) await cancelJob(sample, job);
+  }
+
+  async function cancelJob(sample: Sample, job: string) {
+    try {
+      await jobApi.cancel(job);
+    } catch (caught) {
+      const next = { ...stoppingTranscriptions };
       delete next[sample.id];
-      transcribing = next;
+      stoppingTranscriptions = next;
+      if (alive) report(caught, 'The transcription was not canceled: ');
     }
   }
 
   async function transcribeMissing() {
     if (!selected || !canEdit || !workspaceId || transcribingMissing) return;
-    const voiceId = selected.id;
     const selection = voiceSelection;
+    const problems: string[] = [];
     transcribingMissing = true;
+    stoppingMissing = false;
+    error = '';
     try {
-      for (const sample of samples.filter(
-        (item) => !item.transcript_reviewed
-      )) {
-        if (selection !== voiceSelection || selected?.id !== voiceId) break;
-        await transcribe(sample);
+      for (const { id } of withoutText) {
+        if (!alive || stoppingMissing || selection !== voiceSelection) break;
+        // Text may have been written for it since the first one began.
+        const sample = withoutText.find((item) => item.id === id);
+        if (!sample) continue;
+        const problem = await transcribe(sample);
+        if (!problem || selection !== voiceSelection) continue;
+        const number = samples.findIndex((item) => item.id === id) + 1;
+        problems.push(`Sample ${number}: ${problem}`);
+        error = problems.join(' ');
       }
     } finally {
       transcribingMissing = false;
+      stoppingMissing = false;
     }
+  }
+
+  function stopMissing() {
+    stoppingMissing = true;
+    for (const sample of samples)
+      if (transcribing[sample.id]) void stopTranscription(sample);
   }
 
   async function publishVoice() {
@@ -1283,7 +1485,7 @@
       );
       if (!providerVoiceId)
         throw new Error(`${provider.name} did not return a voice ID.`);
-      await loadVoices();
+      await voiceChanged();
       if (!current()) return;
       if (selected) await choose(selected);
       if (!current()) return;
@@ -1326,12 +1528,15 @@
       !selected ||
       !canEdit ||
       !workspaceId ||
+      savingTranscripts[sample.id] ||
       !transcripts[sample.id]?.trim()
     )
       return;
     const voiceId = selected.id;
     const selection = voiceSelection;
     const draft = transcripts[sample.id];
+    error = '';
+    savingTranscripts = { ...savingTranscripts, [sample.id]: true };
     try {
       const saved = await voiceApi.reviewTranscript<Sample>(
         voiceId,
@@ -1350,7 +1555,7 @@
         transcripts[sample.id] = saved.transcript ?? '';
       samples = samples.map((item) => (item.id === sample.id ? saved : item));
       notice = 'Reviewed transcript saved.';
-      await loadVoices();
+      await voiceChanged();
       if (selection !== voiceSelection || selected?.id !== voiceId) return;
       await choose(selected);
       if (selection !== voiceSelection || selected?.id !== voiceId) return;
@@ -1358,6 +1563,10 @@
     } catch (caught) {
       if (selection === voiceSelection && selected?.id === voiceId)
         report(caught);
+    } finally {
+      const next = { ...savingTranscripts };
+      delete next[sample.id];
+      savingTranscripts = next;
     }
   }
 
@@ -1393,13 +1602,13 @@
     }
   }
 
+  onMount(() =>
+    invalidationBus.subscribe((change) => {
+      if (changesVoices(change)) void readVoiceAgain();
+    })
+  );
+
   onMount(async () => {
-    activeView = referencesOnly
-      ? 'references'
-      : (initialView ??
-        (page.url.searchParams.get('view') === 'prebuilt'
-          ? 'prebuilt'
-          : 'references'));
     try {
       const [capabilityPayload, servicesPayload] = await Promise.all([
         diagnosticsApi.capabilities(),
@@ -1419,8 +1628,7 @@
 
   onDestroy(() => {
     alive = false;
-    ++voiceRequest;
-    ++sampleRequest;
+    life.abort();
     ++voiceSelection;
     dropRecorder();
     stopPlayback();
@@ -1480,894 +1688,846 @@
 ></audio>
 
 <div class="voice-manager mx-auto flex w-full min-w-0 max-w-7xl flex-col">
-  {#if !embedded}<button
-      onclick={onback}
-      class="muted mb-6 flex shrink-0 items-center gap-2 self-start text-sm font-semibold"
-      ><ArrowLeft size={17} /> Workspace</button
+  {#if error}<div
+      role="alert"
+      class="mb-4 flex items-start gap-2 rounded-xl border border-[var(--danger)]/40 bg-[var(--danger-soft)] px-4 py-3 text-sm"
     >
-    <header
-      class="mb-5 flex shrink-0 flex-wrap items-end justify-between gap-4"
-    >
-      <div>
-        <h1 class="mt-2 text-4xl font-semibold">Voice Library</h1>
-        <p class="muted mt-2 text-sm">
-          Design, record, and manage cloning references, or compare provider
-          voices in one workspace.
-        </p>
-      </div>
-      {#if activeView === 'references'}<div class="flex gap-2">
-          <button onclick={() => openVoiceDesigner()} class="btn btn-primary"
-            ><WandSparkles size={16} /> Design voice</button
-          >
-          <button
-            onclick={() => (tourOpen = true)}
-            class="rounded-xl border border-[var(--line)] px-4 py-2 text-sm font-semibold"
-            >Tour</button
-          >
-        </div>{/if}
-    </header>
-  {/if}
-  {#if !detailOnly && !referencesOnly}<div
-      class="mb-6 flex shrink-0 flex-wrap gap-2 border-b border-[var(--line)]"
-    >
-      <button
-        onclick={() => (activeView = 'references')}
-        class:active={activeView === 'references'}
-        class="library-tab"><Library size={16} /> Reference samples</button
-      ><button
-        onclick={() => (activeView = 'prebuilt')}
-        class:active={activeView === 'prebuilt'}
-        class="library-tab"><AudioLines size={16} /> Pre-built voices</button
-      >
-      {#if embedded && activeView === 'references'}<button
-          onclick={() => openVoiceDesigner()}
-          class="btn btn-sm btn-primary mb-2 ml-auto self-center"
-          ><WandSparkles size={15} /> Design voice</button
-        >{/if}
+      <CircleAlert class="mt-0.5 shrink-0" size={16} /><span>{error}</span>
     </div>{/if}
-  {#if activeView === 'references'}
-    {#if error}<div
-        role="alert"
-        class="mb-4 flex items-start gap-2 rounded-xl border border-[var(--danger)]/40 bg-[var(--danger-soft)] px-4 py-3 text-sm"
-      >
-        <CircleAlert class="mt-0.5 shrink-0" size={16} /><span>{error}</span>
-      </div>{/if}
-    {#if notice}<div
-        role="status"
-        class="mb-4 rounded-xl border border-[var(--line)] bg-[var(--accent-soft)] px-4 py-3 text-sm"
-      >
-        {notice}
-      </div>{/if}
-
-    {#if !explicitService && cloningProviders.length}
-      <div class="mb-5 flex justify-end">
-        <label
-          class="flex w-full min-w-0 flex-col gap-2 text-xs font-semibold sm:w-auto sm:flex-row sm:items-center"
-          >Voice cloning provider<select
-            bind:value={selectedProviderService}
-            disabled={publishing}
-            class="input min-w-0 max-w-full"
-            ><option value="">Choose a provider</option
-            >{#each cloningProviders as service}<option value={service.id}
-                >{service.name}{service.available === false
-                  ? ' · unavailable'
-                  : ''}</option
-              >{/each}</select
-          ></label
-        >
-      </div>
-    {/if}
-
-    <div
-      class={`grid min-w-0 grid-cols-1 items-start gap-5 ${detailOnly || focused ? '' : 'lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]'}`}
+  {#if notice}<div
+      role="status"
+      class="mb-4 rounded-xl border border-[var(--line)] bg-[var(--accent-soft)] px-4 py-3 text-sm"
     >
-      {#if focused && selected}<div class="flex flex-wrap items-center gap-3">
-          <button
-            class="btn btn-sm"
-            disabled={starting ||
-              recording ||
-              stopping ||
-              uploadingSample ||
-              savingRecording ||
-              publishing}
-            onclick={() => (pickerOpen = !pickerOpen)}
-            >{pickerOpen
-              ? 'Hide voice selector'
-              : 'Choose another voice'}</button
-          >
-        </div>{/if}
-      {#if !detailOnly && (!focused || pickerOpen)}<aside
-          class="surface flex min-w-0 flex-col rounded-3xl p-4"
-        >
-          {#if focused}<h3 class="mb-3 text-sm font-semibold">
-              Create a reference voice
-            </h3>{/if}
-          <form
-            class="relative flex gap-2"
-            onsubmit={(event) => {
-              event.preventDefault();
-              void createVoice();
-            }}
-          >
-            <input
-              bind:this={newNameInput}
-              bind:value={newName}
-              oninput={() => (nameRequired = false)}
-              aria-label="New voice name"
-              aria-invalid={nameRequired}
-              aria-describedby={nameRequired
-                ? 'voice-name-required'
-                : undefined}
-              placeholder="New voice"
-              class="input min-w-0 flex-1"
-            /><button
-              type="submit"
-              disabled={creatingVoice || !canEdit || !workspaceId}
-              aria-label="Add voice"
-              title="Add voice"
-              class="btn btn-icon btn-primary"><Plus size={17} /></button
-            >{#if nameRequired}<div
-                id="voice-name-required"
-                role="tooltip"
-                class="absolute left-1 top-[calc(100%+.45rem)] z-10 rounded-lg bg-[var(--ink)] px-3 py-2 text-xs font-semibold text-[var(--paper-strong)] shadow-lg"
-              >
-                Enter a voice name first.<span
-                  class="absolute -top-1 left-4 size-2 rotate-45 bg-[var(--ink)]"
-                ></span>
-              </div>{/if}
-          </form>
-          <details class="mt-4" open={!focused}>
-            <summary class="cursor-pointer text-sm font-semibold"
-              >Add a sample to an existing voice</summary
-            >
-            <label class="mt-3 block"
-              ><span class="sr-only">Find a reference voice</span><input
-                class="input w-full"
-                type="search"
-                placeholder="Search saved voices…"
-                bind:value={referenceSearch}
-              /></label
-            >
-            <div class="mt-3 max-h-72 space-y-1 overflow-y-auto">
-              {#each referenceVoices as voice}<button
-                  onclick={() => {
-                    if (selected?.id === voice.id)
-                      void choose(voice).catch(report);
-                    else leaveVoice(() => void choose(voice).catch(report));
-                  }}
-                  class:active={selected?.id === voice.id}
-                  class="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left"
-                  ><Library size={17} /><span
-                    class="min-w-0 flex-1 truncate font-semibold"
-                    >{voice.name}</span
-                  ><span class="muted text-xs"
-                    >{voice.language
-                      ? voiceLanguageName(voice.language)
-                      : ''}</span
-                  ></button
-                >{:else}<p class="muted p-5 text-center text-sm">
-                  Create a voice to add samples.
-                </p>{/each}
-            </div>
-          </details>
-        </aside>{/if}
-
-      <section
-        class="surface min-w-0 rounded-3xl p-5 [overflow-wrap:anywhere] sm:p-7"
+      {notice}
+    </div>{/if}
+  {#if changedElsewhere}<div
+      role="status"
+      class="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--line)] bg-[var(--accent-soft)] px-4 py-3 text-sm"
+    >
+      <span>This voice was changed elsewhere.</span>
+      <button
+        type="button"
+        class="btn btn-sm btn-secondary"
+        onclick={() => void loadAgain()}>Load it again</button
       >
-        {#if selected}
-          <div class="mb-6 flex flex-wrap items-center justify-between gap-4">
-            {#if !profileManaged}<div>
-                <div class="flex flex-wrap items-center gap-2">
-                  <h2 class="text-2xl font-semibold">{selected.name}</h2>
-                  {#if selected.bundled}<span
-                      class="rounded-full bg-[var(--accent-soft)] px-2 py-1 text-xs font-bold text-[var(--accent)]"
-                      >Bundled</span
-                    >{/if}
-                </div>
-                <p class="muted text-sm">
-                  Review playback, transcripts, and recordings in one place.
-                </p>
-              </div>{/if}
-            <div class="flex flex-wrap items-center justify-end gap-2">
-              {#if !selected.bundled}{#if !profileManaged}<button
-                    onclick={() => (editingVoice = !editingVoice)}
-                    class="btn btn-sm btn-secondary"
-                    disabled={!canEdit}><Pencil size={15} /> Edit voice</button
-                  >{/if}<button
-                  onclick={requestDeleteVoice}
-                  disabled={deletingVoice || !canEdit}
-                  class="btn btn-sm btn-secondary text-[var(--danger)]"
-                  ><Trash2 size={15} />
-                  {deletingVoice ? 'Deleting…' : 'Delete voice'}</button
-                >{/if}
+    </div>{/if}
+
+  {#if !explicitService && cloningProviders.length}
+    <div class="mb-5 flex justify-end">
+      <label
+        class="flex w-full min-w-0 flex-col gap-2 text-xs font-semibold sm:w-auto sm:flex-row sm:items-center"
+        >Voice cloning provider<select
+          bind:value={selectedProviderService}
+          disabled={publishing}
+          class="input min-w-0 max-w-full"
+          ><option value="">Choose a provider</option
+          >{#each cloningProviders as service}<option value={service.id}
+              >{service.name}{service.available === false
+                ? ' · unavailable'
+                : ''}</option
+            >{/each}</select
+        ></label
+      >
+    </div>
+  {/if}
+
+  <div class="grid min-w-0 grid-cols-1 items-start gap-5">
+    {#if focused && selected}<div class="flex flex-wrap items-center gap-3">
+        <button
+          class="btn btn-sm"
+          disabled={starting ||
+            recording ||
+            stopping ||
+            uploadingSample ||
+            savingRecording ||
+            publishing}
+          onclick={() => (pickerOpen = !pickerOpen)}
+          >{pickerOpen ? 'Hide voice selector' : 'Choose another voice'}</button
+        >
+      </div>{/if}
+    {#if focused && pickerOpen}<aside
+        class="surface flex min-w-0 flex-col rounded-3xl p-4"
+      >
+        <h3 class="mb-3 text-sm font-semibold">Create a reference voice</h3>
+        <form
+          class="relative flex gap-2"
+          onsubmit={(event) => {
+            event.preventDefault();
+            void createVoice();
+          }}
+        >
+          <input
+            bind:this={newNameInput}
+            bind:value={newName}
+            oninput={() => (nameRequired = false)}
+            aria-label="New voice name"
+            aria-invalid={nameRequired}
+            aria-describedby={nameRequired ? 'voice-name-required' : undefined}
+            placeholder="New voice"
+            class="input min-w-0 flex-1"
+          /><button
+            type="submit"
+            disabled={creatingVoice || !canEdit || !workspaceId}
+            aria-label="Add voice"
+            title="Add voice"
+            class="btn btn-icon btn-primary"><Plus size={17} /></button
+          >{#if nameRequired}<div
+              id="voice-name-required"
+              role="tooltip"
+              class="absolute left-1 top-[calc(100%+.45rem)] z-10 rounded-lg bg-[var(--ink)] px-3 py-2 text-xs font-semibold text-[var(--paper-strong)] shadow-lg"
+            >
+              Enter a voice name first.<span
+                class="absolute -top-1 left-4 size-2 rotate-45 bg-[var(--ink)]"
+              ></span>
+            </div>{/if}
+        </form>
+        <details class="mt-4">
+          <summary class="cursor-pointer text-sm font-semibold"
+            >Add a sample to an existing voice</summary
+          >
+          <label class="mt-3 block"
+            ><span class="sr-only">Find a reference voice</span><input
+              class="input w-full"
+              type="search"
+              placeholder="Search saved voices…"
+              bind:value={referenceSearch}
+            /></label
+          >
+          <div class="mt-3 max-h-72 space-y-1 overflow-y-auto">
+            {#each referenceVoices as voice}<button
+                onclick={() => {
+                  if (selected?.id === voice.id)
+                    void choose(voice).catch(report);
+                  else leaveVoice(() => void choose(voice).catch(report));
+                }}
+                class:active={selected?.id === voice.id}
+                class="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left"
+                ><Library size={17} /><span
+                  class="min-w-0 flex-1 truncate font-semibold"
+                  >{voice.name}</span
+                ><span class="muted text-xs"
+                  >{voice.language
+                    ? voiceLanguageName(voice.language)
+                    : ''}</span
+                ></button
+              >{:else}<p class="muted p-5 text-center text-sm">
+                Create a voice to add samples.
+              </p>{/each}
+          </div>
+        </details>
+      </aside>{/if}
+
+    <section
+      class="surface min-w-0 rounded-3xl p-5 [overflow-wrap:anywhere] sm:p-7"
+    >
+      {#if selected}
+        <div class="mb-6 flex flex-wrap items-center justify-between gap-4">
+          {#if focused}<div>
+              <div class="flex flex-wrap items-center gap-2">
+                <h2 class="text-2xl font-semibold">{selected.name}</h2>
+                {#if selected.bundled}<span
+                    class="rounded-full bg-[var(--accent-soft)] px-2 py-1 text-xs font-bold text-[var(--accent)]"
+                    >Bundled</span
+                  >{/if}
+              </div>
+              <p class="muted text-sm">
+                Review playback, transcripts, and recordings in one place.
+              </p>
+            </div>{/if}
+          <div class="flex flex-wrap items-center justify-end gap-2">
+            {#if !selected.bundled}{#if focused}<button
+                  onclick={() => (editingVoice = !editingVoice)}
+                  class="btn btn-sm btn-secondary"
+                  disabled={!canEdit}><Pencil size={15} /> Edit voice</button
+                >{/if}<button
+                onclick={requestDeleteVoice}
+                disabled={deletingVoice || !canEdit}
+                class="btn btn-sm btn-secondary text-[var(--danger)]"
+                ><Trash2 size={15} />
+                {deletingVoice ? 'Deleting…' : 'Delete voice'}</button
+              >{/if}
+          </div>
+        </div>
+
+        {#if designWarning}<p
+            role="note"
+            class="mb-5 rounded-2xl border border-[var(--line)] bg-[var(--accent-soft)] p-4 text-sm"
+          >
+            {designWarning}
+          </p>{/if}
+
+        {#if editingVoice && !selected.bundled}<section
+            class="mb-5 grid gap-3 rounded-2xl border border-[var(--line)] p-4 sm:grid-cols-2"
+          >
+            <label class="text-xs font-semibold"
+              >Name<input
+                bind:value={editName}
+                class="input mt-1 w-full"
+              /></label
+            ><label class="text-xs font-semibold"
+              >Language<input
+                bind:value={editLanguage}
+                placeholder="en"
+                class="input mt-1 w-full"
+              /></label
+            ><label class="text-xs font-semibold sm:col-span-2"
+              >Voice category
+              <select class="input mt-1 w-full" bind:value={editCategory}>
+                {#each voiceCategories as category}<option value={category}
+                    >{category}</option
+                  >{/each}
+              </select>
+            </label><label class="text-xs font-semibold sm:col-span-2"
+              >Description<textarea
+                bind:value={editDescription}
+                rows="2"
+                class="input mt-1 w-full"></textarea></label
+            >
+            <div class="flex justify-end gap-2 sm:col-span-2">
+              <button onclick={() => (editingVoice = false)} class="btn"
+                >Cancel</button
+              ><button
+                onclick={saveVoice}
+                disabled={savingVoice || !editName.trim() || !canEdit}
+                class="btn btn-primary disabled:opacity-40"
+                ><Save size={15} />
+                {savingVoice ? 'Saving…' : 'Save voice'}</button
+              >
+            </div>
+          </section>{/if}
+
+        <section
+          class="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--line)] p-4"
+          aria-busy={uploadingSample}
+        >
+          <div>
+            <h3 class="font-semibold">Samples</h3>
+            <p class="muted mt-1 text-xs">
+              {selected.available_sample_count ??
+                samples.filter((sample) => sample.available !== false).length}
+              readable sample{(selected.available_sample_count ??
+                samples.length) === 1
+                ? ''
+                : 's'} · add clean speech references for reusable voices.
+            </p>
+          </div>
+          {#if !selected.bundled}<div class="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onclick={() => openVoiceDesigner(selected!.id)}
+                disabled={!canEdit || !workspaceId}
+                class="btn btn-secondary"
+                ><WandSparkles size={16} /> Design sample</button
+              ><button
+                type="button"
+                onclick={() => sampleUploadInput?.click()}
+                disabled={!canEdit || !workspaceId || uploadingSample}
+                class="btn btn-primary disabled:opacity-40"
+                ><CloudUpload size={16} />
+                {uploadingSample ? 'Uploading…' : 'Upload sample'}</button
+              >
+              <button
+                type="button"
+                onclick={() => (referenceImportOpen = true)}
+                disabled={!canEdit || !workspaceId || uploadingSample}
+                class="btn btn-secondary">Trim & import…</button
+              >
+            </div>
+            <input
+              bind:this={sampleUploadInput}
+              type="file"
+              accept="audio/*"
+              disabled={!canEdit || !workspaceId || uploadingSample}
+              onchange={uploadReference}
+              class="sr-only"
+            />{/if}
+        </section>
+
+        <div class="mb-4 flex flex-wrap items-end justify-between gap-3">
+          <label
+            class="w-full min-w-0 max-w-full text-sm font-semibold sm:w-auto"
+            >Voice language
+            {#key selected.id}
+              <select
+                value={sampleLanguage}
+                onchange={(event) =>
+                  void changeVoiceLanguage(event.currentTarget)}
+                disabled={selected.bundled ||
+                  !canEdit ||
+                  savingVoice ||
+                  transcribingCount > 0 ||
+                  recording ||
+                  savingRecording}
+                class="input mt-1 block w-full min-w-0 max-w-full sm:w-52"
+              >
+                {#if !LANGUAGE_OPTIONS.some((item) => item.value === sampleLanguage)}<option
+                    value={sampleLanguage}>{sampleLanguage}</option
+                  >{/if}
+                {#each LANGUAGE_OPTIONS as item}<option value={item.value}
+                    >{item.label}</option
+                  >{/each}
+              </select>
+            {/key}
+          </label>
+          <button
+            onclick={transcribeMissing}
+            disabled={!canEdit ||
+              !workspaceId ||
+              !canTranscribe ||
+              transcribingMissing ||
+              transcribingCount > 0 ||
+              Boolean(sampleLanguageProblem) ||
+              !withoutText.length}
+            class="btn btn-secondary"
+            ><WandSparkles size={16} />{transcribingMissing
+              ? 'Transcribing…'
+              : 'Transcribe missing'}</button
+          >
+          {#if transcribingMissing}<button
+              onclick={stopMissing}
+              disabled={stoppingMissing}
+              aria-label="Cancel transcribing the samples without text"
+              class="btn btn-secondary"
+              >{stoppingMissing ? 'Canceling…' : 'Cancel'}</button
+            >{/if}
+        </div>
+        <details class="mb-5 rounded-2xl border border-[var(--line)] p-4">
+          <summary class="cursor-pointer text-sm font-semibold"
+            >Transcription settings <span class="muted font-normal"
+              >· {sttEngineName()}{enginePreference === 'auto'
+                ? ' · automatic'
+                : ''}</span
+            ></summary
+          >
+          <p class="muted mb-3 mt-2 text-xs">
+            Automatic uses Parakeet for supported languages and Whisper
+            otherwise. Each transcript remains editable before you save it.
+          </p>
+          {#if sampleLanguageProblem}<p
+              class="mb-3 text-sm text-[var(--danger)]"
+              role="alert"
+            >
+              {sampleLanguageProblem}
+            </p>{/if}
+          <div class="mb-5 flex flex-wrap items-center justify-end gap-3">
+            <div class="stt-toolbar">
+              <select
+                class="input input-sm"
+                bind:value={enginePreference}
+                disabled={!canTranscribe || transcribingCount > 0}
+                aria-label="Transcription model"
+                ><option value="auto"
+                  >Automatic · {automaticEngine === 'parakeet'
+                    ? 'Parakeet'
+                    : 'Whisper'}</option
+                ><option
+                  value="whisper"
+                  disabled={Boolean(
+                    sttLanguageProblem(capabilities, 'whisper', sampleLanguage)
+                  )}>{sttModelLabel('whisper', 'Whisper large-v3')}</option
+                ><option
+                  value="parakeet"
+                  disabled={Boolean(
+                    sttLanguageProblem(capabilities, 'parakeet', sampleLanguage)
+                  )}>{sttModelLabel('parakeet', 'Parakeet 0.6B v3')}</option
+                ><option
+                  value="moss"
+                  disabled={Boolean(
+                    sttLanguageProblem(capabilities, 'moss', sampleLanguage)
+                  )}>{sttModelLabel('moss', 'MOSS Diarize 0.9B')}</option
+                ></select
+              ><select
+                class="input input-sm"
+                bind:value={modelQuantization}
+                disabled={!canTranscribe || transcribingCount > 0}
+                aria-label="Transcription model precision"
+                ><option value="f16">FP16</option
+                >{#if engine === 'whisper'}<option value="q5_0">Q5_0</option
+                  >{:else if engine === 'parakeet'}<option value="q8_0"
+                    >Q8_0</option
+                  ><option value="q5_0">Q5_0</option><option value="q4_k"
+                    >Q4_K</option
+                  >{:else}<option value="q8_0">Q8_0 · recommended</option
+                  ><option value="q4_k">Q4_K</option>{/if}</select
+              ><select
+                class="input input-sm"
+                bind:value={computeBackend}
+                disabled={!canTranscribe || transcribingCount > 0}
+                aria-label="Transcription compute backend"
+                ><option value="auto">Automatic compute</option><option
+                  value="cpu">CPU</option
+                ><option value="cuda">CUDA</option><option value="vulkan"
+                  >Vulkan</option
+                ><option value="metal">Metal</option></select
+              ><label class="stt-control"
+                ><input
+                  bind:checked={vadEnabled}
+                  disabled={transcribingCount > 0}
+                  type="checkbox"
+                  class="accent-[var(--accent)]"
+                /><span>VAD</span></label
+              ><label
+                class:opacity-45={!vadEnabled}
+                class="stt-control vad-threshold"
+                ><span>VAD threshold</span><input
+                  bind:value={vadThreshold}
+                  aria-label="VAD threshold"
+                  type="range"
+                  min="0"
+                  max="1"
+                  step="0.05"
+                  disabled={!vadEnabled || transcribingCount > 0}
+                /><output>{Number(vadThreshold).toFixed(2)}</output></label
+              >
             </div>
           </div>
 
-          {#if designWarning}<p
-              role="note"
-              class="mb-5 rounded-2xl border border-[var(--line)] bg-[var(--accent-soft)] p-4 text-sm"
-            >
-              {designWarning}
-            </p>{/if}
-
-          {#if editingVoice && !selected.bundled}<section
-              class="mb-5 grid gap-3 rounded-2xl border border-[var(--line)] p-4 sm:grid-cols-2"
-            >
-              <label class="text-xs font-semibold"
-                >Name<input
-                  bind:value={editName}
-                  class="input mt-1 w-full"
-                /></label
-              ><label class="text-xs font-semibold"
-                >Language<input
-                  bind:value={editLanguage}
-                  placeholder="en"
-                  class="input mt-1 w-full"
-                /></label
-              ><label class="text-xs font-semibold sm:col-span-2"
-                >Voice category
-                <select class="input mt-1 w-full" bind:value={editCategory}>
-                  {#each voiceCategories as category}<option value={category}
-                      >{category}</option
-                    >{/each}
-                </select>
-              </label><label class="text-xs font-semibold sm:col-span-2"
-                >Description<textarea
-                  bind:value={editDescription}
-                  rows="2"
-                  class="input mt-1 w-full"></textarea></label
-              >
-              <div class="flex justify-end gap-2 sm:col-span-2">
-                <button onclick={() => (editingVoice = false)} class="btn"
-                  >Cancel</button
-                ><button
-                  onclick={saveVoice}
-                  disabled={savingVoice || !editName.trim() || !canEdit}
-                  class="btn btn-primary disabled:opacity-40"
-                  ><Save size={15} />
-                  {savingVoice ? 'Saving…' : 'Save voice'}</button
-                >
-              </div>
-            </section>{/if}
-
-          <section
-            class="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--line)] p-4"
-            aria-busy={uploadingSample}
-          >
-            <div>
-              <h3 class="font-semibold">Samples</h3>
-              <p class="muted mt-1 text-xs">
-                {selected.available_sample_count ??
-                  samples.filter((sample) => sample.available !== false).length}
-                readable sample{(selected.available_sample_count ??
-                  samples.length) === 1
-                  ? ''
-                  : 's'} · add clean speech references for reusable voices.
-              </p>
-            </div>
-            {#if !selected.bundled}<div class="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onclick={() => openVoiceDesigner(selected?.id)}
-                  disabled={!canEdit || !workspaceId}
-                  class="btn btn-secondary"
-                  ><WandSparkles size={16} /> Design sample</button
-                ><button
-                  type="button"
-                  onclick={() => sampleUploadInput?.click()}
-                  disabled={!canEdit || !workspaceId || uploadingSample}
-                  class="btn btn-primary disabled:opacity-40"
-                  ><CloudUpload size={16} />
-                  {uploadingSample ? 'Uploading…' : 'Upload sample'}</button
-                >
-                <button
-                  type="button"
-                  onclick={() => (referenceImportOpen = true)}
-                  disabled={!canEdit || !workspaceId || uploadingSample}
-                  class="btn btn-secondary">Trim & import…</button
-                >
-              </div>
-              <input
-                bind:this={sampleUploadInput}
-                type="file"
-                accept="audio/*"
-                disabled={!canEdit || !workspaceId || uploadingSample}
-                onchange={uploadReference}
-                class="sr-only"
-              />{/if}
-          </section>
-
-          <div class="mb-4 flex flex-wrap items-end justify-between gap-3">
-            <label
-              class="w-full min-w-0 max-w-full text-sm font-semibold sm:w-auto"
-              >Voice language
-              {#key selected.id}
-                <select
-                  value={sampleLanguage}
-                  onchange={(event) =>
-                    void changeVoiceLanguage(event.currentTarget)}
-                  disabled={selected.bundled ||
-                    !canEdit ||
-                    savingVoice ||
-                    transcribingCount > 0 ||
-                    recording ||
-                    savingRecording}
-                  class="input mt-1 block w-full min-w-0 max-w-full sm:w-52"
-                >
-                  {#if !LANGUAGE_OPTIONS.some((item) => item.value === sampleLanguage)}<option
-                      value={sampleLanguage}>{sampleLanguage}</option
-                    >{/if}
-                  {#each LANGUAGE_OPTIONS as item}<option value={item.value}
-                      >{item.label}</option
-                    >{/each}
-                </select>
-              {/key}
-            </label>
+          <div class="mb-4 flex justify-end">
             <button
-              onclick={transcribeMissing}
+              onclick={() => (sttSettingsOpen = true)}
+              class="flex items-center gap-2 rounded-xl border border-[var(--line)] px-3 py-2 text-xs font-semibold"
+              ><Settings2 size={15} /> All speech recognition and VAD defaults</button
+            >
+          </div>
+        </details>
+        {#if providerTarget}
+          <section
+            class="mb-5 flex flex-wrap items-center gap-4 rounded-2xl border border-[var(--accent)]/35 bg-[var(--accent-soft)] p-4"
+          >
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-2 font-semibold">
+                {#if providerRegistration?.status === 'ready'}<CheckCircle2
+                    size={17}
+                  />{:else if providerUsesLinkedReferences}<Link2
+                    size={17}
+                  />{:else}<CloudUpload size={17} />{/if} Use with {providerTarget.name}
+              </div>
+              {#if providerUsesLinkedReferences && tooLong}{@render cropAdvice()}{:else}<p
+                  class="muted mt-1 text-xs"
+                >
+                  {#if providerRegistration?.status === 'ready' && providerUsesLinkedReferences}Linked
+                    to the newest readable local sample. Replacing the sample
+                    automatically updates what audio.cpp uses; the audio is
+                    encoded only when synthesis starts.{:else if providerRegistration?.status === 'ready'}Uploaded
+                    as “{providerRegistration.voice_id}”. The provider copy
+                    matches the current reference.{:else if providerRegistration?.status === 'stale'}Uploaded
+                    as “{providerRegistration.voice_id}”, but the local
+                    reference changed. Upload again to refresh it.{:else if providerNeedsReviewedTranscript}This
+                    provider needs an accurate reviewed transcript for the
+                    newest sample. Transcribe or enter it below, then save the
+                    review.{:else if providerUsesLinkedReferences && samples.some((sample) => sample.available !== false)}Links
+                    this voice to its newest normalized local sample. Save a
+                    reviewed transcript too: some models, such as Breeze, F5-TTS
+                    and OmniVoice, refuse a voice without one, and it helps
+                    others match the voice.{:else if samples.some((sample) => sample.available !== false)}Uploads
+                    the newest normalized sample and stores the exact provider
+                    voice ID returned by the API.{:else}Add, replace, or record
+                    a readable sample first; local library names are not sent to
+                    synthesis until the provider accepts them.{/if}
+                </p>{/if}
+              {#if providerTarget.available === false}<p
+                  class="mt-1 text-xs text-[var(--warning)]"
+                >
+                  {providerUsesLinkedReferences
+                    ? 'You can create the local link now; start audio.cpp before synthesis.'
+                    : providerTarget.availability_reason ||
+                      'Start this service before uploading.'}
+                </p>{/if}
+            </div>
+            <button
+              onclick={publishVoice}
               disabled={!canEdit ||
                 !workspaceId ||
-                !canTranscribe ||
-                transcribingMissing ||
-                transcribingCount > 0 ||
-                Boolean(sampleLanguageProblem) ||
-                !samples.some((item) => !item.transcript_reviewed)}
-              class="btn btn-secondary"
-              ><WandSparkles size={16} />{transcribingMissing
-                ? 'Transcribing…'
-                : 'Transcribe missing'}</button
-            >
-          </div>
-          <details class="mb-5 rounded-2xl border border-[var(--line)] p-4">
-            <summary class="cursor-pointer text-sm font-semibold"
-              >Transcription settings <span class="muted font-normal"
-                >· {sttEngineName()}{enginePreference === 'auto'
-                  ? ' · automatic'
-                  : ''}</span
-              ></summary
-            >
-            <p class="muted mb-3 mt-2 text-xs">
-              Automatic uses Parakeet for supported languages and Whisper
-              otherwise. Each transcript remains editable before you save it.
-            </p>
-            {#if sampleLanguageProblem}<p
-                class="mb-3 text-sm text-[var(--danger)]"
-                role="alert"
-              >
-                {sampleLanguageProblem}
-              </p>{/if}
-            <div class="mb-5 flex flex-wrap items-center justify-end gap-3">
-              <div class="stt-toolbar">
-                <select
-                  class="input input-sm"
-                  bind:value={enginePreference}
-                  disabled={!canTranscribe || transcribingCount > 0}
-                  aria-label="Transcription model"
-                  ><option value="auto"
-                    >Automatic · {automaticEngine === 'parakeet'
-                      ? 'Parakeet'
-                      : 'Whisper'}</option
-                  ><option
-                    value="whisper"
-                    disabled={Boolean(
-                      sttLanguageProblem(
-                        capabilities,
-                        'whisper',
-                        sampleLanguage
-                      )
-                    )}>{sttModelLabel('whisper', 'Whisper large-v3')}</option
-                  ><option
-                    value="parakeet"
-                    disabled={Boolean(
-                      sttLanguageProblem(
-                        capabilities,
-                        'parakeet',
-                        sampleLanguage
-                      )
-                    )}>{sttModelLabel('parakeet', 'Parakeet 0.6B v3')}</option
-                  ><option
-                    value="moss"
-                    disabled={Boolean(
-                      sttLanguageProblem(capabilities, 'moss', sampleLanguage)
-                    )}>{sttModelLabel('moss', 'MOSS Diarize 0.9B')}</option
-                  ></select
-                ><select
-                  class="input input-sm"
-                  bind:value={modelQuantization}
-                  disabled={!canTranscribe || transcribingCount > 0}
-                  aria-label="Transcription model precision"
-                  ><option value="f16">FP16</option
-                  >{#if engine === 'whisper'}<option value="q5_0">Q5_0</option
-                    >{:else if engine === 'parakeet'}<option value="q8_0"
-                      >Q8_0</option
-                    ><option value="q5_0">Q5_0</option><option value="q4_k"
-                      >Q4_K</option
-                    >{:else}<option value="q8_0">Q8_0 · recommended</option
-                    ><option value="q4_k">Q4_K</option>{/if}</select
-                ><select
-                  class="input input-sm"
-                  bind:value={computeBackend}
-                  disabled={!canTranscribe || transcribingCount > 0}
-                  aria-label="Transcription compute backend"
-                  ><option value="auto">Automatic compute</option><option
-                    value="cpu">CPU</option
-                  ><option value="cuda">CUDA</option><option value="vulkan"
-                    >Vulkan</option
-                  ><option value="metal">Metal</option></select
-                ><label class="stt-control"
-                  ><input
-                    bind:checked={vadEnabled}
-                    disabled={transcribingCount > 0}
-                    type="checkbox"
-                    class="accent-[var(--accent)]"
-                  /><span>VAD</span></label
-                ><label
-                  class:opacity-45={!vadEnabled}
-                  class="stt-control vad-threshold"
-                  ><span>VAD threshold</span><input
-                    bind:value={vadThreshold}
-                    aria-label="VAD threshold"
-                    type="range"
-                    min="0"
-                    max="1"
-                    step="0.05"
-                    disabled={!vadEnabled || transcribingCount > 0}
-                  /><output>{Number(vadThreshold).toFixed(2)}</output></label
-                >
-              </div>
-            </div>
-
-            <div class="mb-4 flex justify-end">
-              <button
-                onclick={() => (sttSettingsOpen = true)}
-                class="flex items-center gap-2 rounded-xl border border-[var(--line)] px-3 py-2 text-xs font-semibold"
-                ><Settings2 size={15} /> All speech recognition and VAD defaults</button
-              >
-            </div>
-          </details>
-          {#if providerTarget}
-            <section
-              class="mb-5 flex flex-wrap items-center gap-4 rounded-2xl border border-[var(--accent)]/35 bg-[var(--accent-soft)] p-4"
-            >
-              <div class="min-w-0 flex-1">
-                <div class="flex items-center gap-2 font-semibold">
-                  {#if providerRegistration?.status === 'ready'}<CheckCircle2
-                      size={17}
-                    />{:else if providerUsesLinkedReferences}<Link2
-                      size={17}
-                    />{:else}<CloudUpload size={17} />{/if} Use with {providerTarget.name}
-                </div>
-                {#if providerUsesLinkedReferences && tooLong}{@render cropAdvice()}{:else}<p
-                    class="muted mt-1 text-xs"
-                  >
-                    {#if providerRegistration?.status === 'ready' && providerUsesLinkedReferences}Linked
-                      to the newest readable local sample. Replacing the sample
-                      automatically updates what audio.cpp uses; the audio is
-                      encoded only when synthesis starts.{:else if providerRegistration?.status === 'ready'}Uploaded
-                      as “{providerRegistration.voice_id}”. The provider copy
-                      matches the current reference.{:else if providerRegistration?.status === 'stale'}Uploaded
-                      as “{providerRegistration.voice_id}”, but the local
-                      reference changed. Upload again to refresh it.{:else if providerNeedsReviewedTranscript}This
-                      provider needs an accurate reviewed transcript for the
-                      newest sample. Transcribe or enter it below, then save the
-                      review.{:else if providerUsesLinkedReferences && samples.some((sample) => sample.available !== false)}Links
-                      this voice to its newest normalized local sample. Save a
-                      reviewed transcript too: some models, such as Breeze,
-                      F5-TTS and OmniVoice, refuse a voice without one, and it
-                      helps others match the voice.{:else if samples.some((sample) => sample.available !== false)}Uploads
-                      the newest normalized sample and stores the exact provider
-                      voice ID returned by the API.{:else}Add, replace, or
-                      record a readable sample first; local library names are
-                      not sent to synthesis until the provider accepts them.{/if}
-                  </p>{/if}
-                {#if providerTarget.available === false}<p
-                    class="mt-1 text-xs text-[var(--warning)]"
-                  >
-                    {providerUsesLinkedReferences
-                      ? 'You can create the local link now; start audio.cpp before synthesis.'
-                      : providerTarget.availability_reason ||
-                        'Start this service before uploading.'}
-                  </p>{/if}
-              </div>
-              <button
-                onclick={publishVoice}
-                disabled={!canEdit ||
-                  !workspaceId ||
-                  !samples.some((sample) => sample.available !== false) ||
-                  publishing ||
-                  providerNeedsReviewedTranscript ||
-                  (providerUsesLinkedReferences && Boolean(tooLong)) ||
-                  (providerTarget.available === false &&
-                    !providerUsesLinkedReferences)}
-                class="btn btn-primary disabled:opacity-40"
-                >{#if publishing}<LoaderCircle
-                    class="animate-spin"
-                    size={16}
-                  />{:else if providerUsesLinkedReferences}<Link2
-                    size={16}
-                  />{:else}<CloudUpload size={16} />{/if}
-                {publishing
+                !samples.some((sample) => sample.available !== false) ||
+                publishing ||
+                providerNeedsReviewedTranscript ||
+                (providerUsesLinkedReferences && Boolean(tooLong)) ||
+                (providerTarget.available === false &&
+                  !providerUsesLinkedReferences)}
+              class="btn btn-primary disabled:opacity-40"
+              >{#if publishing}<LoaderCircle
+                  class="animate-spin"
+                  size={16}
+                />{:else if providerUsesLinkedReferences}<Link2
+                  size={16}
+                />{:else}<CloudUpload size={16} />{/if}
+              {publishing
+                ? providerUsesLinkedReferences
+                  ? 'Linking…'
+                  : 'Uploading…'
+                : providerRegistration?.status === 'ready'
                   ? providerUsesLinkedReferences
-                    ? 'Linking…'
-                    : 'Uploading…'
-                  : providerRegistration?.status === 'ready'
-                    ? providerUsesLinkedReferences
-                      ? 'Refresh link'
-                      : 'Update provider voice'
-                    : providerUsesLinkedReferences
-                      ? `Link to ${providerTarget.name}`
-                      : `Upload to ${providerTarget.name}`}</button
-              >
-            </section>
-          {/if}
-          {#if providerRegistrations.length}
-            <section class="mb-5 rounded-2xl border border-[var(--line)] p-4">
-              <h3 class="font-semibold">Provider links and copies</h3>
-              <p class="muted mt-1 text-xs">
-                Links keep using your newest local sample; copies live in the
-                provider. Removing either does not delete the local voice or
-                previously generated audio.
-              </p>
-              <div class="mt-3 space-y-2">
-                {#each providerRegistrations as item}
-                  <div
-                    class="flex flex-wrap items-center gap-3 rounded-xl bg-[var(--paper)] px-3 py-3"
-                  >
-                    <div class="min-w-0 flex-1">
-                      <div
-                        class="flex flex-wrap items-center gap-2 text-sm font-semibold"
-                      >
-                        <span>{item.service?.name ?? item.serviceId}</span>
-                        <span
-                          class="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-xs"
-                          >{item.registration.status ?? 'registered'}</span
-                        >
-                      </div>
-                      <p
-                        class="muted mt-1 truncate text-xs"
-                        title={item.registration.voice_id}
-                      >
-                        {isLinkedRegistration(item.registration, item.service)
-                          ? `Local reference link: ${item.registration.voice_id ?? 'unknown'}`
-                          : `Provider ID: ${item.registration.voice_id ?? 'unknown'}`}
-                      </p>
-                    </div>
-                    {#if item.registration.managed_by === 'pandrator' && (item.service?.supports_voice_deletion || isLinkedRegistration(item.registration, item.service))}
-                      <button
-                        type="button"
-                        onclick={() => removeProvider(item.serviceId)}
-                        disabled={!canEdit ||
-                          !workspaceId ||
-                          Boolean(removingProviders[item.serviceId])}
-                        class="flex items-center gap-2 rounded-xl border border-[var(--danger)]/40 px-3 py-2 text-xs font-semibold text-[var(--danger)] disabled:opacity-40"
-                      >
-                        {#if removingProviders[item.serviceId]}<LoaderCircle
-                            size={14}
-                            class="animate-spin"
-                          />{:else if isLinkedRegistration(item.registration, item.service)}<Unlink
-                            size={14}
-                          />{:else}<Trash2 size={14} />{/if}
-                        {removingProviders[item.serviceId]
-                          ? 'Removing…'
-                          : isLinkedRegistration(
-                                item.registration,
-                                item.service
-                              )
-                            ? 'Unlink'
-                            : 'Remove from provider'}
-                      </button>
-                    {:else}
-                      <span class="muted max-w-52 text-right text-xs">
-                        {item.registration.managed_by !== 'pandrator'
-                          ? 'Legacy copy—remove it in the provider.'
-                          : 'This provider cannot remove voices remotely.'}
-                      </span>
-                    {/if}
-                  </div>
-                {/each}
-              </div>
-            </section>
-          {/if}
-          <section class="mb-7 rounded-2xl border border-[var(--line)] p-4">
-            <div class="mb-3">
-              <h3 class="font-semibold">Record a reference</h3>
-              <p class="muted mt-1 text-xs">
-                Permission is requested only when you enable the microphone. The
-                recording remains local until you save it.
-              </p>
-            </div>
-            <div class="flex flex-wrap items-center gap-3">
-              {#if !microphoneReady}<button
-                  onclick={() => refreshMicrophones(true)}
-                  disabled={selected.bundled ||
-                    microphoneBlocked ||
-                    !canRecord ||
-                    checkingMicrophone}
-                  class="flex items-center gap-2 rounded-xl border border-[var(--line)] px-4 py-2 text-sm font-semibold disabled:opacity-40"
-                  ><Mic size={16} />
-                  {checkingMicrophone
-                    ? 'Checking…'
-                    : 'Enable microphone'}</button
-                >{/if}
-              <select
-                bind:value={deviceId}
-                aria-label="Microphone"
-                disabled={!microphoneReady ||
-                  !devices.length ||
-                  starting ||
-                  recording ||
-                  stopping}
-                class="input min-w-48"
-                ><option value="">Default microphone</option
-                >{#each devices as device}<option value={device.deviceId}
-                    >{device.label ||
-                      `Microphone ${devices.indexOf(device) + 1}`}</option
-                  >{/each}</select
-              >
-              {#if !recording && !stopping}<button
-                  onclick={startRecording}
-                  disabled={selected.bundled ||
-                    !microphoneReady ||
-                    !devices.length ||
-                    starting ||
-                    !canRecord}
-                  class="btn btn-danger"
-                  ><Mic size={16} />
-                  {starting ? 'Connecting…' : 'Record'}</button
-                >{:else}<button
-                  onclick={stopRecording}
-                  disabled={stopping}
-                  class="btn btn-danger"
-                  ><Square size={15} />
-                  {stopping ? 'Finishing…' : `Stop · ${seconds}s`}</button
-                >{/if}
-              {#if recordingUrl}
-                <button
-                  aria-label={playingKey === 'recording'
-                    ? 'Stop recording playback'
-                    : 'Play recording'}
-                  onclick={() => togglePlayback('recording', recordingUrl)}
-                  class="flex items-center gap-2 rounded-xl border border-[var(--line)] px-3 py-2 text-sm font-semibold"
-                  >{#if playingKey === 'recording'}<Square size={15} /> Stop{:else}<Play
-                      size={16}
-                    /> Preview{/if}</button
-                >
-                <button
-                  onclick={discard}
-                  aria-label="Discard recording"
-                  class="rounded-xl border border-[var(--line)] p-2"
-                  ><Trash2 size={16} /></button
-                >
-                <button
-                  onclick={saveRecording}
-                  disabled={!canEdit ||
-                    !workspaceId ||
-                    selected.bundled ||
-                    savingRecording}
-                  class="flex items-center gap-2 rounded-xl bg-[var(--action-bg)] px-4 py-2 font-semibold text-white disabled:opacity-50"
-                  ><Save size={16} />
-                  {savingRecording
-                    ? cleanupNoise
-                      ? 'Cleaning…'
-                      : 'Normalizing…'
-                    : 'Save sample'}</button
-                >
-                {#if savingRecording}<button
-                    onclick={cancelSavingRecording}
-                    disabled={cancelingRecording}
-                    class="flex items-center gap-2 rounded-xl border border-[var(--line)] px-3 py-2 text-sm font-semibold disabled:opacity-50"
-                    >{cancelingRecording ? 'Canceling…' : 'Cancel save'}</button
-                  >{/if}
-              {/if}
-            </div>
-            {#if recordingError}<p
-                role="alert"
-                class="mt-3 text-sm text-[var(--danger)]"
-              >
-                {recordingError}
-              </p>{/if}
-            {#if recordingUrl}<div class="mt-3 max-w-xl">
-                <label
-                  class="flex cursor-pointer items-start gap-2 rounded-xl border border-[var(--line)] px-3 py-2 text-xs font-semibold"
-                  ><input
-                    type="checkbox"
-                    bind:checked={cleanupNoise}
-                    disabled={savingRecording}
-                    class="mt-0.5 accent-[var(--accent)]"
-                  /><span
-                    >Clean background noise with DeepFilterNet2<span
-                      class="muted mt-0.5 block font-normal"
-                      >Optional and off by default. The model downloads once on
-                      first use and stays on this machine. Cleanup runs as a
-                      server job, not live in the browser: preview the raw
-                      recording above, then compare it with the saved sample
-                      below.</span
-                    ></span
-                  ></label
-                >
-              </div>{/if}
-            {#if microphoneBlocked}<p
-                class="mt-2 text-xs text-[var(--warning)]"
-              >
-                Recording needs HTTPS or localhost. Over plain HTTP the browser
-                keeps the microphone closed. You can upload a sample instead.
-              </p>{/if}
-            {#if !capabilities?.ffmpeg?.available}<p
-                class="mt-2 text-xs text-[var(--warning)]"
-              >
-                Recording is disabled until FFmpeg is available.
-              </p>{/if}
+                    ? 'Refresh link'
+                    : 'Update provider voice'
+                  : providerUsesLinkedReferences
+                    ? `Link to ${providerTarget.name}`
+                    : `Upload to ${providerTarget.name}`}</button
+            >
           </section>
-
-          <div class="space-y-4">
-            {#each samples as sample, sampleIndex (sample.id)}
-              <article class="rounded-2xl border border-[var(--line)] p-4">
-                <div class="mb-3 flex flex-wrap items-center gap-2">
-                  <h4 class="font-semibold">Sample {sampleIndex + 1}</h4>
-                  <span
-                    class="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-xs font-semibold"
-                    >{sample.available === false
-                      ? 'Missing audio'
-                      : 'Ready'}</span
-                  >
-                  {#if selected.preferred_sample_id === sample.id}<span
-                      class="muted text-xs"
-                      >Used for the next provider upload</span
-                    >{/if}
-                </div>
-                {#if selected.preferred_sample_id === sample.id && tooLong}{@render cropAdvice()}{/if}
-                <div class="flex flex-wrap items-center gap-3">
-                  <button
-                    aria-label={playingKey === sample.id
-                      ? 'Stop sample playback'
-                      : sample.available === false
-                        ? 'Sample file missing'
-                        : 'Play sample'}
-                    disabled={sample.available === false}
-                    onclick={() =>
-                      togglePlayback(
-                        sample.id,
-                        `/api/v1/artifacts/${sample.artifact_id}/content`
-                      )}
-                    class="flex items-center gap-2 rounded-xl border border-[var(--line)] px-3 py-2 text-sm font-semibold disabled:opacity-40"
-                    >{#if playingKey === sample.id}<Square size={15} /> Stop{:else}<Volume2
-                        size={16}
-                      /> Play sample{/if}</button
-                  >
-                  <button
-                    onclick={() => transcribe(sample)}
-                    disabled={!canEdit ||
-                      !workspaceId ||
-                      !canTranscribe ||
-                      sample.available === false ||
-                      Boolean(transcribing[sample.id]) ||
-                      transcribingMissing}
-                    aria-busy={Boolean(transcribing[sample.id])}
-                    class="flex items-center gap-2 rounded-xl border border-[var(--line)] px-3 py-2 text-sm font-semibold disabled:opacity-40"
-                    >{#if transcribing[sample.id]}<LoaderCircle
-                        class="animate-spin"
-                        size={15}
-                      />{:else}<WandSparkles size={15} />{/if}
-                    {transcribing[sample.id]
-                      ? 'Transcribing…'
-                      : 'Transcribe'}</button
-                  >
-                  <span class="muted text-xs" aria-live="polite"
-                    >{sample.available === false
-                      ? 'Audio file missing · replace or remove this entry'
-                      : transcribing[sample.id]
-                        ? 'Speech recognition is running'
-                        : sample.transcript_reviewed
-                          ? 'Transcript reviewed'
-                          : 'Transcript not reviewed'}</span
-                  >
-                  {#if !selected.bundled}<span
-                      class="ml-auto flex items-center gap-2"
-                      ><label
-                        class:pointer-events-none={!canEdit ||
-                          !workspaceId ||
-                          Boolean(replacingSamples[sample.id])}
-                        class="cursor-pointer rounded-xl border border-[var(--line)] px-3 py-2 text-xs font-semibold"
-                        >{replacingSamples[sample.id]
-                          ? 'Replacing…'
-                          : 'Replace audio'}<input
-                          type="file"
-                          accept="audio/*"
-                          onchange={(event) => replaceReference(sample, event)}
-                          disabled={!canEdit ||
-                            !workspaceId ||
-                            Boolean(replacingSamples[sample.id])}
-                          class="sr-only"
-                        /></label
-                      ><button
-                        onclick={() => deleteSample(sample)}
-                        disabled={Boolean(deletingSamples[sample.id]) ||
-                          !canEdit}
-                        aria-label="Delete voice sample"
-                        class="flex items-center gap-1.5 rounded-xl border border-[var(--line)] px-3 py-2 text-xs font-semibold text-[var(--danger)] disabled:opacity-40"
-                        ><Trash2 size={15} />
-                        {deletingSamples[sample.id]
-                          ? 'Removing…'
-                          : 'Remove'}</button
-                      ></span
-                    >{/if}
-                </div>
-                <details
-                  class="mt-3 rounded-xl border border-[var(--line)] px-3 py-2"
+        {/if}
+        {#if providerRegistrations.length}
+          <section class="mb-5 rounded-2xl border border-[var(--line)] p-4">
+            <h3 class="font-semibold">Provider links and copies</h3>
+            <p class="muted mt-1 text-xs">
+              Links keep using your newest local sample; copies live in the
+              provider. Removing either does not delete the local voice or
+              previously generated audio.
+            </p>
+            <div class="mt-3 space-y-2">
+              {#each providerRegistrations as item}
+                <div
+                  class="flex flex-wrap items-center gap-3 rounded-xl bg-[var(--paper)] px-3 py-3"
                 >
-                  <summary class="cursor-pointer text-sm font-semibold">
-                    Transcript and recognition · {sample.transcript_reviewed
-                      ? 'reviewed'
-                      : 'needs review'}
-                  </summary>
-                  <textarea
-                    bind:value={transcripts[sample.id]}
-                    disabled={selected.bundled}
-                    rows="3"
-                    placeholder="Transcript will remain unsaved until you review it."
-                    class="input mt-3 w-full"></textarea>
-                  <div class="mt-2 flex justify-end">
+                  <div class="min-w-0 flex-1">
+                    <div
+                      class="flex flex-wrap items-center gap-2 text-sm font-semibold"
+                    >
+                      <span>{item.service?.name ?? item.serviceId}</span>
+                      <span
+                        class="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-xs"
+                        >{item.registration.status ?? 'registered'}</span
+                      >
+                    </div>
+                    <p
+                      class="muted mt-1 truncate text-xs"
+                      title={item.registration.voice_id}
+                    >
+                      {isLinkedRegistration(item.registration, item.service)
+                        ? `Local reference link: ${item.registration.voice_id ?? 'unknown'}`
+                        : `Provider ID: ${item.registration.voice_id ?? 'unknown'}`}
+                    </p>
+                  </div>
+                  {#if item.registration.managed_by === 'pandrator' && (item.service?.supports_voice_deletion || isLinkedRegistration(item.registration, item.service))}
                     <button
-                      onclick={() => saveTranscript(sample)}
+                      type="button"
+                      onclick={() => removeProvider(item.serviceId)}
                       disabled={!canEdit ||
                         !workspaceId ||
-                        selected.bundled ||
-                        !transcripts[sample.id]?.trim()}
-                      class="flex items-center gap-2 rounded-lg bg-[var(--action-bg)] px-3 py-2 text-xs font-semibold text-white disabled:opacity-40"
-                      ><Save size={14} /> Save reviewed transcript</button
+                        Boolean(removingProviders[item.serviceId])}
+                      class="flex items-center gap-2 rounded-xl border border-[var(--danger)]/40 px-3 py-2 text-xs font-semibold text-[var(--danger)] disabled:opacity-40"
                     >
-                  </div>
-                </details>
-              </article>
-            {:else}
-              <div
-                class="muted rounded-2xl border border-dashed border-[var(--line)] p-10 text-center"
-              >
-                <Play class="mx-auto mb-2" size={22} /> Add the first clean voice
-                sample by recording, designing, or uploading one.
-                {#if !selected.bundled}<div
-                    class="mx-auto mt-4 flex w-fit flex-wrap justify-center gap-2"
-                  >
-                    <button
-                      type="button"
-                      onclick={() => openVoiceDesigner(selected?.id)}
-                      class="btn btn-secondary"
-                      ><WandSparkles size={16} /> Design sample</button
-                    ><button
-                      type="button"
-                      onclick={() => sampleUploadInput?.click()}
-                      disabled={!canEdit || !workspaceId || uploadingSample}
-                      class="btn btn-primary disabled:opacity-40"
-                      ><CloudUpload size={16} />
-                      {uploadingSample ? 'Uploading…' : 'Upload sample'}</button
-                    >
-                  </div>{/if}
-              </div>
-            {/each}
-          </div>
-        {:else}
-          <div class="grid h-full min-h-96 place-items-center text-center">
-            <div>
-              <Library class="mx-auto text-[var(--accent)]" size={30} />
-              <h2 class="mt-3 text-xl font-semibold">Select a voice</h2>
-              <p class="muted mt-1">
-                Create a voice or select one from the list.
-              </p>
+                      {#if removingProviders[item.serviceId]}<LoaderCircle
+                          size={14}
+                          class="animate-spin"
+                        />{:else if isLinkedRegistration(item.registration, item.service)}<Unlink
+                          size={14}
+                        />{:else}<Trash2 size={14} />{/if}
+                      {removingProviders[item.serviceId]
+                        ? 'Removing…'
+                        : isLinkedRegistration(item.registration, item.service)
+                          ? 'Unlink'
+                          : 'Remove from provider'}
+                    </button>
+                  {:else}
+                    <span class="muted max-w-52 text-right text-xs">
+                      {item.registration.managed_by !== 'pandrator'
+                        ? 'Legacy copy—remove it in the provider.'
+                        : 'This provider cannot remove voices remotely.'}
+                    </span>
+                  {/if}
+                </div>
+              {/each}
             </div>
-          </div>
+          </section>
         {/if}
-      </section>
-    </div>
-  {:else}
-    <div>
-      {#if workspaceId}{#key workspaceId}<PrebuiltVoiceLibrary
-            initialService={requestedService}
-            {workspaceId}
-            {canEdit}
-          />{/key}{/if}
-    </div>
-  {/if}
+        <section class="mb-7 rounded-2xl border border-[var(--line)] p-4">
+          <div class="mb-3">
+            <h3 class="font-semibold">Record a reference</h3>
+            <p class="muted mt-1 text-xs">
+              Permission is requested only when you enable the microphone. The
+              recording remains local until you save it.
+            </p>
+          </div>
+          <div class="flex flex-wrap items-center gap-3">
+            {#if !microphoneReady}<button
+                onclick={() => refreshMicrophones(true)}
+                disabled={selected.bundled ||
+                  microphoneBlocked ||
+                  !canRecord ||
+                  checkingMicrophone}
+                class="flex items-center gap-2 rounded-xl border border-[var(--line)] px-4 py-2 text-sm font-semibold disabled:opacity-40"
+                ><Mic size={16} />
+                {checkingMicrophone ? 'Checking…' : 'Enable microphone'}</button
+              >{/if}
+            <select
+              bind:value={deviceId}
+              aria-label="Microphone"
+              disabled={!microphoneReady ||
+                !devices.length ||
+                starting ||
+                recording ||
+                stopping}
+              class="input min-w-48"
+              ><option value="">Default microphone</option
+              >{#each devices as device}<option value={device.deviceId}
+                  >{device.label ||
+                    `Microphone ${devices.indexOf(device) + 1}`}</option
+                >{/each}</select
+            >
+            {#if !recording && !stopping}<button
+                onclick={startRecording}
+                disabled={selected.bundled ||
+                  !microphoneReady ||
+                  !devices.length ||
+                  starting ||
+                  !canRecord}
+                class="btn btn-danger"
+                ><Mic size={16} />
+                {starting ? 'Connecting…' : 'Record'}</button
+              >{:else}<button
+                onclick={stopRecording}
+                disabled={stopping}
+                class="btn btn-danger"
+                ><Square size={15} />
+                {stopping ? 'Finishing…' : `Stop · ${seconds}s`}</button
+              >{/if}
+            {#if recordingUrl}
+              <button
+                aria-label={playingKey === 'recording'
+                  ? 'Stop recording playback'
+                  : 'Play recording'}
+                onclick={() => togglePlayback('recording', recordingUrl)}
+                class="flex items-center gap-2 rounded-xl border border-[var(--line)] px-3 py-2 text-sm font-semibold"
+                >{#if playingKey === 'recording'}<Square size={15} /> Stop{:else}<Play
+                    size={16}
+                  /> Preview{/if}</button
+              >
+              <button
+                onclick={discard}
+                aria-label="Discard recording"
+                class="rounded-xl border border-[var(--line)] p-2"
+                ><Trash2 size={16} /></button
+              >
+              <button
+                onclick={saveRecording}
+                disabled={!canEdit ||
+                  !workspaceId ||
+                  selected.bundled ||
+                  savingRecording}
+                class="flex items-center gap-2 rounded-xl bg-[var(--action-bg)] px-4 py-2 font-semibold text-white disabled:opacity-50"
+                ><Save size={16} />
+                {savingRecording
+                  ? cleanupNoise
+                    ? 'Cleaning…'
+                    : 'Normalizing…'
+                  : 'Save sample'}</button
+              >
+              {#if savingRecording}<button
+                  onclick={cancelSavingRecording}
+                  disabled={cancelingRecording}
+                  class="flex items-center gap-2 rounded-xl border border-[var(--line)] px-3 py-2 text-sm font-semibold disabled:opacity-50"
+                  >{cancelingRecording ? 'Canceling…' : 'Cancel save'}</button
+                >{/if}
+            {/if}
+          </div>
+          {#if recordingError}<p
+              role="alert"
+              class="mt-3 text-sm text-[var(--danger)]"
+            >
+              {recordingError}
+            </p>{/if}
+          {#if recordingUrl}<div class="mt-3 max-w-xl">
+              <label
+                class="flex cursor-pointer items-start gap-2 rounded-xl border border-[var(--line)] px-3 py-2 text-xs font-semibold"
+                ><input
+                  type="checkbox"
+                  bind:checked={cleanupNoise}
+                  disabled={savingRecording}
+                  class="mt-0.5 accent-[var(--accent)]"
+                /><span
+                  >Clean background noise with DeepFilterNet2<span
+                    class="muted mt-0.5 block font-normal"
+                    >Optional and off by default. The model downloads once on
+                    first use and stays on this machine. Cleanup runs as a
+                    server job, not live in the browser: preview the raw
+                    recording above, then compare it with the saved sample
+                    below.</span
+                  ></span
+                ></label
+              >
+            </div>{/if}
+          {#if microphoneBlocked}<p class="mt-2 text-xs text-[var(--warning)]">
+              Recording needs HTTPS or localhost. Over plain HTTP the browser
+              keeps the microphone closed. You can upload a sample instead.
+            </p>{/if}
+          {#if !capabilities?.ffmpeg?.available}<p
+              class="mt-2 text-xs text-[var(--warning)]"
+            >
+              Recording is disabled until FFmpeg is available.
+            </p>{/if}
+        </section>
+
+        <div class="space-y-4">
+          {#each samples as sample, sampleIndex (sample.id)}
+            <article class="rounded-2xl border border-[var(--line)] p-4">
+              <div class="mb-3 flex flex-wrap items-center gap-2">
+                <h4 class="font-semibold">Sample {sampleIndex + 1}</h4>
+                <span
+                  class="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-xs font-semibold"
+                  >{sample.available === false
+                    ? 'Missing audio'
+                    : 'Ready'}</span
+                >
+                {#if selected.preferred_sample_id === sample.id}<span
+                    class="muted text-xs"
+                    >Used for the next provider upload</span
+                  >{/if}
+              </div>
+              {#if selected.preferred_sample_id === sample.id && tooLong}{@render cropAdvice()}{/if}
+              <div class="flex flex-wrap items-center gap-3">
+                <button
+                  aria-label={playingKey === sample.id
+                    ? 'Stop sample playback'
+                    : sample.available === false
+                      ? 'Sample file missing'
+                      : 'Play sample'}
+                  disabled={sample.available === false}
+                  onclick={() =>
+                    togglePlayback(
+                      sample.id,
+                      `/api/v1/artifacts/${sample.artifact_id}/content`
+                    )}
+                  class="flex items-center gap-2 rounded-xl border border-[var(--line)] px-3 py-2 text-sm font-semibold disabled:opacity-40"
+                  >{#if playingKey === sample.id}<Square size={15} /> Stop{:else}<Volume2
+                      size={16}
+                    /> Play sample{/if}</button
+                >
+                <button
+                  onclick={() => void transcribeOne(sample)}
+                  disabled={!canEdit ||
+                    !workspaceId ||
+                    !canTranscribe ||
+                    sample.available === false ||
+                    Boolean(transcribing[sample.id]) ||
+                    transcribingMissing}
+                  aria-busy={Boolean(transcribing[sample.id])}
+                  class="flex items-center gap-2 rounded-xl border border-[var(--line)] px-3 py-2 text-sm font-semibold disabled:opacity-40"
+                  >{#if transcribing[sample.id]}<LoaderCircle
+                      class="animate-spin"
+                      size={15}
+                    />{:else}<WandSparkles size={15} />{/if}
+                  {transcribing[sample.id]
+                    ? 'Transcribing…'
+                    : 'Transcribe'}</button
+                >
+                {#if transcribing[sample.id]}<button
+                    onclick={() => void stopTranscription(sample)}
+                    disabled={Boolean(stoppingTranscriptions[sample.id])}
+                    aria-label={`Cancel transcribing sample ${sampleIndex + 1}`}
+                    class="flex items-center gap-2 rounded-xl border border-[var(--line)] px-3 py-2 text-sm font-semibold disabled:opacity-40"
+                    >{stoppingTranscriptions[sample.id]
+                      ? 'Canceling…'
+                      : 'Cancel'}</button
+                  >{/if}
+                <span class="muted text-xs" aria-live="polite"
+                  >{sample.available === false
+                    ? 'Audio file missing · replace or remove this entry'
+                    : transcribing[sample.id]
+                      ? 'Speech recognition is running'
+                      : sample.transcript_reviewed
+                        ? 'Transcript reviewed'
+                        : 'Transcript not reviewed'}</span
+                >
+                {#if !selected.bundled}<span
+                    class="ml-auto flex items-center gap-2"
+                    ><label
+                      class:pointer-events-none={!canEdit ||
+                        !workspaceId ||
+                        Boolean(replacingSamples[sample.id])}
+                      class="cursor-pointer rounded-xl border border-[var(--line)] px-3 py-2 text-xs font-semibold"
+                      >{replacingSamples[sample.id]
+                        ? 'Replacing…'
+                        : 'Replace audio'}<input
+                        type="file"
+                        accept="audio/*"
+                        onchange={(event) => replaceReference(sample, event)}
+                        disabled={!canEdit ||
+                          !workspaceId ||
+                          Boolean(replacingSamples[sample.id])}
+                        class="sr-only"
+                      /></label
+                    ><button
+                      onclick={() => deleteSample(sample)}
+                      disabled={Boolean(deletingSamples[sample.id]) || !canEdit}
+                      aria-label="Delete voice sample"
+                      class="flex items-center gap-1.5 rounded-xl border border-[var(--line)] px-3 py-2 text-xs font-semibold text-[var(--danger)] disabled:opacity-40"
+                      ><Trash2 size={15} />
+                      {deletingSamples[sample.id]
+                        ? 'Removing…'
+                        : 'Remove'}</button
+                    ></span
+                  >{/if}
+              </div>
+              <details
+                class="mt-3 rounded-xl border border-[var(--line)] px-3 py-2"
+              >
+                <summary class="cursor-pointer text-sm font-semibold">
+                  Transcript and recognition · {sample.transcript_reviewed
+                    ? 'reviewed'
+                    : 'needs review'}
+                </summary>
+                <textarea
+                  bind:value={transcripts[sample.id]}
+                  disabled={selected.bundled}
+                  rows="3"
+                  placeholder="What is said in this sample."
+                  class="input mt-3 w-full"></textarea>
+                <div class="mt-2 flex justify-end">
+                  <button
+                    onclick={() => saveTranscript(sample)}
+                    disabled={!canEdit ||
+                      !workspaceId ||
+                      selected.bundled ||
+                      Boolean(savingTranscripts[sample.id]) ||
+                      !transcripts[sample.id]?.trim()}
+                    class="flex items-center gap-2 rounded-lg bg-[var(--action-bg)] px-3 py-2 text-xs font-semibold text-white disabled:opacity-40"
+                    ><Save size={14} />
+                    {savingTranscripts[sample.id]
+                      ? 'Saving…'
+                      : 'Save reviewed transcript'}</button
+                  >
+                </div>
+              </details>
+            </article>
+          {:else}
+            <div
+              class="muted rounded-2xl border border-dashed border-[var(--line)] p-10 text-center"
+            >
+              <Play class="mx-auto mb-2" size={22} /> Add the first clean voice sample
+              by recording, designing, or uploading one.
+              {#if !selected.bundled}<div
+                  class="mx-auto mt-4 flex w-fit flex-wrap justify-center gap-2"
+                >
+                  <button
+                    type="button"
+                    onclick={() => openVoiceDesigner(selected!.id)}
+                    class="btn btn-secondary"
+                    ><WandSparkles size={16} /> Design sample</button
+                  ><button
+                    type="button"
+                    onclick={() => sampleUploadInput?.click()}
+                    disabled={!canEdit || !workspaceId || uploadingSample}
+                    class="btn btn-primary disabled:opacity-40"
+                    ><CloudUpload size={16} />
+                    {uploadingSample ? 'Uploading…' : 'Upload sample'}</button
+                  >
+                </div>{/if}
+            </div>
+          {/each}
+        </div>
+      {:else}
+        <div class="grid h-full min-h-96 place-items-center text-center">
+          <div>
+            <Library class="mx-auto text-[var(--accent)]" size={30} />
+            <h2 class="mt-3 text-xl font-semibold">Select a voice</h2>
+            <p class="muted mt-1">
+              Create a voice or select one from the list.
+            </p>
+          </div>
+        </div>
+      {/if}
+    </section>
+  </div>
 </div>
 {#if voiceDesignOpen && canEdit && workspaceId}{#key workspaceId}<VoiceDesignDialog
       services={ttsServices}
@@ -2391,7 +2551,7 @@
       maxSeconds={tooLong ? Math.floor(tooLong.limit) : undefined}
       onclose={() => (referenceImportOpen = false)}
       onchanged={async () => {
-        await loadVoices();
+        await voiceChanged();
         if (selected) await choose(selected);
         notice =
           'New sample saved. Review or transcribe its excerpt before using it.';
@@ -2488,7 +2648,6 @@
       </div>
     </div>
   </div>{/if}
-<GuidedTour tourId="voices" steps={tourSteps} bind:open={tourOpen} />
 {#if sttSettingsOpen}<SettingsModal
     section="stt"
     title="Speech recognition and VAD defaults"
@@ -2500,20 +2659,6 @@
   aside button.active {
     background: var(--accent-soft);
     color: var(--accent);
-  }
-  .library-tab {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.45rem;
-    border-bottom: 2px solid transparent;
-    padding: 0.75rem 1rem;
-    color: var(--muted);
-    font-size: 0.82rem;
-    font-weight: 700;
-  }
-  .library-tab.active {
-    border-color: var(--accent);
-    color: var(--ink);
   }
   .stt-toolbar {
     display: flex;

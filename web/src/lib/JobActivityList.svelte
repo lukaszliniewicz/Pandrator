@@ -17,14 +17,22 @@
   import { appState } from './app-state.svelte';
   import { generationApi, jobApi } from './domain-api';
   import { projectCopyApi } from './project-copy-api';
+  import { jobKindLabel, jobStatusLabel } from './job-labels';
   import { jobProgressDetail } from './job-progress';
   import { isStorageWait } from './job-status';
   import GenerationStartDialog from './GenerationStartDialog.svelte';
 
   let {
     jobs,
-    allowCancel = true
-  }: { jobs: JobRecord[]; allowCancel?: boolean } = $props();
+    allowCancel = true,
+    onchanged
+  }: {
+    jobs: JobRecord[];
+    allowCancel?: boolean;
+    /** A job was stopped: the page reads its list again. */
+    onchanged?: () => void;
+  } = $props();
+  let truncated = $state<Record<string, boolean>>({});
   let expanded = $state<Record<string, boolean>>({});
   let logs = $state<Record<string, JobLog[]>>({});
   let providerEffects = $state<Record<string, JobRecord['external_effect']>>(
@@ -193,6 +201,11 @@
   // dropped; an expanded job loads again and a collapsed one drops its logs
   // too, so opening it later loads afresh.
   const reloadAfter: Record<string, boolean> = {};
+  /** Full loads begun per job, so that a quiet reading knows it is late. */
+  const loadCount: Record<string, number> = {};
+  const following: Record<string, boolean> = {};
+  /** What a full load failed with, so that a later reading can take it back. */
+  const loadError: Record<string, string> = {};
 
   async function loadLogs(id: string, force = false) {
     if (loading[id]) {
@@ -201,6 +214,7 @@
     }
     if (logs[id] && !force) return;
     loading[id] = true;
+    loadCount[id] = (loadCount[id] ?? 0) + 1;
     errors[id] = '';
     try {
       const job = jobs.find((item) => item.id === id);
@@ -213,9 +227,10 @@
         inspectProvider ? jobApi.get(id) : Promise.resolve(null)
       ]);
       logs[id] = result.items;
+      truncated[id] = Boolean(result.truncated);
       if (inspectProvider) providerEffects[id] = details?.external_effect;
     } catch (caught) {
-      errors[id] = errorMessage(caught);
+      errors[id] = loadError[id] = errorMessage(caught);
     } finally {
       loading[id] = false;
       if (reloadAfter[id]) {
@@ -226,6 +241,45 @@
       }
     }
   }
+
+  // While a job runs, its open log is read again now and then. It stays as it
+  // is when that fails, and an answer overtaken by a full load is dropped.
+  const FOLLOW_MS = 4_000;
+  async function followLog(id: string) {
+    if (loading[id] || following[id]) return;
+    following[id] = true;
+    const before = loadCount[id];
+    try {
+      const result = await jobApi.logs(id);
+      if (loadCount[id] !== before || !expanded[id]) return;
+      logs[id] = result.items;
+      truncated[id] = Boolean(result.truncated);
+      if (errors[id] && errors[id] === loadError[id]) errors[id] = '';
+    } catch {
+      // The next turn tries again; the status change loads it in full.
+    } finally {
+      following[id] = false;
+    }
+  }
+  const followed = $derived(
+    jobs
+      .filter(
+        (job) =>
+          expanded[job.id] &&
+          ['running', 'cancel_requested'].includes(job.status)
+      )
+      .map((job) => job.id)
+      .join(' ')
+  );
+  $effect(() => {
+    if (!followed) return;
+    const ids = followed.split(' ');
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible')
+        for (const id of ids) void followLog(id);
+    }, FOLLOW_MS);
+    return () => clearInterval(timer);
+  });
 
   // The list holds compact records without a job's details, so an expanded
   // job reloads its logs and provider receipt whenever its status changes:
@@ -260,12 +314,15 @@
     try {
       const updated = await jobApi.cancel(job.id);
       Object.assign(job, updated);
+      onchanged?.();
       await Promise.all([
         appState.refresh(),
         expanded[job.id] ? loadLogs(job.id, true) : Promise.resolve()
       ]);
     } catch (caught) {
       errors[job.id] = errorMessage(caught);
+      // No longer what the log failed with: reading it does not take this back.
+      delete loadError[job.id];
       expanded[job.id] = true;
     } finally {
       canceling[job.id] = false;
@@ -281,64 +338,58 @@
     {@const storageWait = isStorageWait(job)}
     <article class="border-b border-[var(--line)] last:border-0">
       <div class="flex flex-wrap items-start gap-4 p-4 lg:items-center">
-        {#if ['running', 'queued', 'cancel_requested'].includes(job.status)}
-          <LoaderCircle
-            class={storageWait ? 'muted' : 'animate-spin text-[var(--accent)]'}
-            size={19}
-          />
+        {#if job.status === 'queued'}
+          <LoaderCircle class="muted" size={19} />
+        {:else if ['running', 'cancel_requested'].includes(job.status)}
+          <LoaderCircle class="animate-spin text-[var(--accent)]" size={19} />
         {:else if job.status === 'succeeded'}
           <CheckCircle2 class="text-[var(--success)]" size={19} />
+        {:else if job.status === 'canceled'}
+          <Ban class="muted" size={19} />
         {:else}
           <CircleAlert class="text-[var(--danger)]" size={19} />
         {/if}
         <div class="min-w-0 flex-1">
           <button
             onclick={() => toggle(job.id)}
-            class="w-full text-left"
+            class="flex w-full items-center gap-2 text-left"
             aria-expanded={Boolean(expanded[job.id])}
+            aria-describedby={`job-state-${job.id}`}
           >
-            <div class="flex items-center gap-2">
-              <span class="truncate font-semibold"
-                >{job.kind === 'project.copy.current'
-                  ? 'Project copy'
-                  : job.kind === 'generation.run'
-                    ? 'Audio generation'
-                    : job.kind}</span
-              ><ChevronDown
-                class={`muted transition-transform ${expanded[job.id] ? 'rotate-180' : ''}`}
-                size={15}
-              />
-            </div>
-            <div class="muted mt-1 text-xs">
-              {storageWait ? 'Waiting for storage' : job.status} - {new Date(
-                apiTimestamp(job.created_at)
-              ).toLocaleString()}
-            </div>
-            {#if currentDetail(job) && !storageWait}<p
-                class="muted mt-1 truncate text-xs"
-                title={currentDetail(job)}
-              >
-                {currentDetail(job)}
-              </p>{/if}
-            {#if job.error_message}<p
-                class="mt-1 whitespace-pre-line text-xs [overflow-wrap:anywhere]"
-                class:line-clamp-4={!expanded[job.id]}
-                class:text-[var(--danger)]={!storageWait}
-                class:muted={storageWait}
-                role={storageWait ? 'status' : undefined}
-              >
-                {job.error_message}
-              </p>{/if}
-            {#if storageWait && job.available_at}
-              <p class="muted mt-2 text-xs">
-                Next check <time datetime={job.available_at}
-                  >{new Date(
-                    apiTimestamp(job.available_at)
-                  ).toLocaleString()}</time
-                >
-              </p>
-            {/if}
+            <span class="truncate font-semibold">{jobKindLabel(job.kind)}</span
+            ><ChevronDown
+              class={`muted transition-transform ${expanded[job.id] ? 'rotate-180' : ''}`}
+              size={15}
+            />
           </button>
+          <div id={`job-state-${job.id}`} class="muted mt-1 text-xs">
+            {storageWait ? 'Waiting for storage' : jobStatusLabel(job.status)} -
+            {new Date(apiTimestamp(job.created_at)).toLocaleString()}
+          </div>
+          {#if currentDetail(job) && !storageWait}<p
+              class="muted mt-1 truncate text-xs"
+              title={currentDetail(job)}
+            >
+              {currentDetail(job)}
+            </p>{/if}
+          {#if job.error_message}<p
+              class="mt-1 whitespace-pre-line text-xs [overflow-wrap:anywhere]"
+              class:line-clamp-4={!expanded[job.id]}
+              class:text-[var(--danger)]={!storageWait}
+              class:muted={storageWait}
+              role={storageWait ? 'status' : undefined}
+            >
+              {job.error_message}
+            </p>{/if}
+          {#if storageWait && job.available_at}
+            <p class="muted mt-2 text-xs">
+              Next check <time datetime={job.available_at}
+                >{new Date(
+                  apiTimestamp(job.available_at)
+                ).toLocaleString()}</time
+              >
+            </p>
+          {/if}
           {#if project}
             <div
               class="muted mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs"
@@ -370,7 +421,7 @@
           <div
             class="w-full"
             role="progressbar"
-            aria-label={`${job.kind} progress`}
+            aria-label={`${jobKindLabel(job.kind)} progress`}
             aria-valuemin="0"
             aria-valuemax="100"
             aria-valuenow={progressPercent(job)}
@@ -395,6 +446,7 @@
                 loadLogs(job.id, true);
               }}
               class="btn btn-sm btn-secondary"
+              aria-describedby={`job-state-${job.id}`}
               ><FileText size={14} /> Logs</button
             >
             {#if job.kind === 'project.copy.current' && job.status === 'succeeded'}
@@ -423,6 +475,7 @@
                 disabled={canceling[job.id] ||
                   job.status === 'cancel_requested'}
                 class="btn btn-sm border-[var(--danger)]/40 text-[var(--danger)]"
+                aria-describedby={`job-state-${job.id}`}
                 ><Ban size={14} />
                 {canceling[job.id] || job.status === 'cancel_requested'
                   ? 'Canceling...'
@@ -489,6 +542,10 @@
               Loading log...
             </p>
           {:else if logs[job.id]?.length}
+            {#if truncated[job.id]}<p class="muted mb-2 text-xs">
+                Only the last {logs[job.id].length.toLocaleString('en-GB')} lines
+                are shown.
+              </p>{/if}
             <div
               class="max-h-96 overflow-auto rounded-xl border border-[var(--line)] bg-[var(--paper-strong)] font-mono text-xs leading-5"
             >
@@ -499,7 +556,9 @@
                   class="log-line grid gap-x-3 border-b border-[var(--line)] px-3 py-2 last:border-0 sm:grid-cols-[10rem_4.5rem_1fr]"
                 >
                   <time class="muted"
-                    >{new Date(event.created_at).toLocaleString()}</time
+                    >{new Date(
+                      apiTimestamp(event.created_at)
+                    ).toLocaleString()}</time
                   ><span class="font-bold">{eventLevel(event)}</span><span
                     class="whitespace-pre-wrap break-words"
                     >{eventLabel(event)}{#if event.payload_json.trace}<span

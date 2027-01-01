@@ -117,9 +117,9 @@ test('a project names itself and its section in the title', async ({
   });
   const id = (await created.json()).id as string;
   await page.goto(`/sessions/${id}/sources`);
-  await expect(page).toHaveTitle('Sources · Named project · Pandrator');
+  await expect(page).toHaveTitle('Named project · Sources · Pandrator');
   await page.goto(`/sessions/${id}`);
-  await expect(page).toHaveTitle('Overview · Named project · Pandrator');
+  await expect(page).toHaveTitle('Named project · Overview · Pandrator');
   await page.goto('/settings/workspaces');
   await expect(page).toHaveTitle('Workspaces & invitations · Pandrator');
 });

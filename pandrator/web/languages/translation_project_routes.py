@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import shutil
 from collections.abc import Callable
 from datetime import datetime
@@ -9,7 +10,7 @@ from pathlib import Path
 from typing import Literal
 from uuid import UUID
 
-from flask import jsonify, request
+from flask import current_app, jsonify, request
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -882,12 +883,37 @@ def register_translation_project_routes(
                 TranslationProjectConflict,
                 IdempotencyConflict,
                 IdempotencyInProgress,
-                IntegrityError,
             ),
         ):
             return error_response("revision_conflict", str(error), 409)
-        if isinstance(error, (FileNotFoundError, OSError)):
-            return error_response("checkpoint_missing", str(error), 409)
+        # The text of these names statements, values and folders of the server.
+        if isinstance(error, IntegrityError):
+            current_app.logger.warning("Languages not saved: %s", services.redactor.redact(error))
+            return error_response(
+                "revision_conflict",
+                "Something else changed this project at the same moment. Load it again and "
+                "repeat the change.",
+                409,
+            )
+        if isinstance(error, FileNotFoundError):
+            current_app.logger.warning("Languages not saved: %s", services.redactor.redact(error))
+            return error_response(
+                "checkpoint_missing",
+                "A file that the languages are copied from is missing: the corrected subtitles "
+                "or the recording. Restore it, or choose another corrected version.",
+                409,
+            )
+        if isinstance(error, OSError):
+            if error.errno == errno.ENOSPC:
+                # Every full disk is answered in the same words.
+                raise error
+            current_app.logger.error("Languages not saved: %s", services.redactor.redact(error))
+            return error_response(
+                "storage_error",
+                "Pandrator could not write the files of this project. Check the disk and the "
+                "folder of its data, then try again.",
+                500,
+            )
         return error_response("validation_error", error_message(error), 422)
 
     def parsed(model):

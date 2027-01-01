@@ -48,14 +48,39 @@ def _public_entry(payload: Mapping[str, Any]) -> dict[str, Any]:
     return {field: payload[field] for field in _PUBLIC_ENTRY_FIELDS if field in payload}
 
 
-def list_pronunciations(runtime: McpRuntime, arguments: ListPronunciationsInput) -> ToolOutcome:
-    request = arguments.model_dump(mode="json", exclude_none=True)
-    # One more than asked for tells whether there are more.
-    request["limit"] = arguments.limit + 1
-    payload = runtime.require_application().pronunciation_request("list", request)
+def _list_items(payload: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     items = payload.get("items")
     if not isinstance(items, list) or any(not isinstance(item, Mapping) for item in items):
         raise ValueError("The pronunciation API returned an invalid list response.")
+    return items
+
+
+def list_pronunciations(runtime: McpRuntime, arguments: ListPronunciationsInput) -> ToolOutcome:
+    request = arguments.model_dump(mode="json", exclude_none=True)
+    application = runtime.require_application()
+    payload = application.pronunciation_request("list", {**request, "limit": arguments.limit})
+    if "next_cursor" in payload:
+        # A Pandrator that pages says where the next page starts; null means the list is done.
+        next_cursor = payload["next_cursor"]
+        if next_cursor is not None and not isinstance(next_cursor, str):
+            raise ValueError("The pronunciation API returned an invalid cursor.")
+        return ToolOutcome(
+            result={
+                "items": [_public_entry(item) for item in _list_items(payload)],
+                "truncated": next_cursor is not None,
+                "next_cursor": next_cursor,
+            }
+        )
+    if arguments.cursor is not None:
+        raise ValueError(
+            "This Pandrator version cannot page pronunciations with a cursor; "
+            "leave out the cursor or update Pandrator."
+        )
+    # A Pandrator from before cursors answers at most the limit, so one more than asked for
+    # tells whether there are more.
+    items = _list_items(
+        application.pronunciation_request("list", {**request, "limit": arguments.limit + 1})
+    )
     return ToolOutcome(
         result={
             "items": [_public_entry(item) for item in items[: arguments.limit]],

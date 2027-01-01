@@ -9,7 +9,7 @@ from sqlalchemy.sql.elements import ColumnElement
 from ..accounts.credential_resources import credential_project_clause
 from ..accounts.execution_actor import UserActor
 from ..accounts.models import Workspace
-from ..db.models import Artifact, SessionRecord, SessionSource, SourceAsset
+from ..db.models import Artifact, ArtifactEdge, SessionRecord, SessionSource, SourceAsset
 from ..projects.models import Project
 from .artifact_visibility import artifact_roots_clause
 from .contracts import ProjectAction
@@ -21,6 +21,7 @@ def current_source_dependency_clause(
     *,
     project_id: str | None = None,
     session_id: str | None = None,
+    resource: type[Artifact] = Artifact,
 ) -> ColumnElement[bool]:
     """Require a current selected source and current target-project authority.
 
@@ -40,8 +41,8 @@ def current_source_dependency_clause(
         target_filters.append(SessionRecord.id == session_id)
 
     return and_(
-        Artifact.state != "deleted",
-        artifact_roots_clause(Artifact),
+        resource.state != "deleted",
+        artifact_roots_clause(resource),
         exists(
             select(SessionSource.id)
             .join(SourceAsset, SourceAsset.id == SessionSource.source_asset_id)
@@ -49,10 +50,10 @@ def current_source_dependency_clause(
             .join(Project, Project.id == SessionRecord.project_id)
             .join(Workspace, Workspace.id == Project.workspace_id)
             .where(
-                SourceAsset.artifact_id == Artifact.id,
+                SourceAsset.artifact_id == resource.id,
                 SourceAsset.state == "current",
                 SessionSource.is_current.is_(True),
-                SourceAsset.workspace_id == Artifact.workspace_id,
+                SourceAsset.workspace_id == resource.workspace_id,
                 SourceAsset.workspace_id == Project.workspace_id,
                 Workspace.state == "active",
                 SessionRecord.trashed_at.is_(None),
@@ -68,9 +69,29 @@ def current_source_dependency_clause(
                     .correlate(Project)
                 ),
             )
+            .correlate(resource)
+        ),
+    )
+
+
+def current_source_copy_clause(actor: UserActor) -> ColumnElement[bool]:
+    """A copy for browsers of a recording that ``actor`` may play as a source."""
+    recording = aliased(Artifact)
+    return and_(
+        Artifact.role == "source_video_preview",
+        Artifact.state == "current",
+        exists(
+            select(ArtifactEdge.child_artifact_id)
+            .join(recording, recording.id == ArtifactEdge.parent_artifact_id)
+            .where(
+                ArtifactEdge.child_artifact_id == Artifact.id,
+                recording.workspace_id == Artifact.workspace_id,
+                recording.project_id == Artifact.project_id,
+                current_source_dependency_clause(actor, resource=recording),
+            )
             .correlate(Artifact)
         ),
     )
 
 
-__all__ = ["current_source_dependency_clause"]
+__all__ = ["current_source_copy_clause", "current_source_dependency_clause"]

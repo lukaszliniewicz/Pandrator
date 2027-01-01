@@ -1,3 +1,4 @@
+import { apiTimestamp } from './run-metrics';
 /** What may use this account beside the person: assistants and tokens. */
 
 export type ApiTokenRow = {
@@ -61,7 +62,7 @@ function rightsInWords(scopes: string[]): string {
 }
 
 const isOver = (expiry: string | null | undefined, now: number) =>
-  Boolean(expiry) && Date.parse(String(expiry)) <= now;
+  Boolean(expiry) && apiTimestamp(String(expiry)) <= now;
 
 /**
  * One entry for each connection. An assistant has a client and the token it was

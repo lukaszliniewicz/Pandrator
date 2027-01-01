@@ -107,7 +107,7 @@ class PDFIngestionTests(unittest.TestCase):
             )
             self.assertTrue(
                 any(
-                    "retained native extraction" in warning and "paddleocr" in warning
+                    "left as they are: 1." in warning and "Install Text recognition" in warning
                     for warning in document.warnings
                 )
             )
@@ -1805,6 +1805,44 @@ class PDFIngestionTests(unittest.TestCase):
             all(block.role_score("deterministic_chapter") < 0.85 for block in outline_entries)
         )
 
+    def test_large_contents_entries_do_not_make_the_heading_a_running_head(self):
+        document = SourceDocument(
+            source_type="pdf_structured",
+            source_path="book.pdf",
+            filename="book.pdf",
+        )
+        prose = "The wind turned in the night, and nobody in the harbour went out to sea."
+        lines = [
+            (1, "Contents", 90, 18),
+            (1, "Chapter 1", 150, 16),
+            (1, "Chapter 2", 190, 16),
+            (2, "Chapter 1", 40, 11),
+            *[(2, prose, 140 + row * 40, 11) for row in range(8)],
+        ]
+        for index, (page, text, y, size) in enumerate(lines, start=1):
+            document.blocks.append(
+                SourceBlock(
+                    block_id=f"line:{index}",
+                    text=text,
+                    line_start=index,
+                    line_end=index,
+                    source_index=index,
+                    page=page,
+                    tag="p",
+                    attributes={
+                        "bbox": [72, y, 430, y + 20],
+                        "page_size": [500, 700],
+                        "font_size": size,
+                        "source_lines": 1,
+                        "role_evidence": {},
+                    },
+                )
+            )
+
+        _annotate_structural_roles(document)
+
+        self.assertLess(document.blocks[3].role_score("repeated_marginal"), 0.95)
+
     def test_pdf_toc_boilerplate_and_roman_footnotes_are_safe_to_remove(self):
         with tempfile.TemporaryDirectory() as directory:
             path = os.path.join(directory, "front-matter.pdf")
@@ -2109,6 +2147,55 @@ class PDFKeepsTextTests(unittest.TestCase):
             self._write(page, 570, numerals[index], x=200)
 
         self.assertEqual(self._clean(draw, pages=5), [" ".join(self.TOP)] * 5)
+
+    def test_the_first_running_head_after_a_chapter_heading_goes_like_the_others(self):
+        def draw(page, index):
+            if index in (0, 5):
+                self._write(page, 120, "STAVE ONE" if index == 0 else "STAVE TWO", x=120, size=17)
+                self._write(
+                    page, 150, "MARLEY'S GHOST" if index == 0 else "The First Visitor", x=120
+                )
+                self._write(page, 200, *self.TOP)
+                return
+            if index % 2 == 0:
+                self._write(page, 36, "STAVE ONE" if index < 5 else "STAVE TWO", x=150, size=8.5)
+            self._write(page, 80, *self.TOP)
+
+        cleaned = self._clean(draw, pages=10)
+        titles = [line for line in cleaned if "STAVE" in line]
+        self.assertEqual(titles, ["[[Chapter]]STAVE ONE", "[[Chapter]]STAVE TWO"])
+        self.assertEqual(cleaned[:2], ["[[Chapter]]STAVE ONE", "MARLEY'S GHOST"])
+
+    def test_only_a_bare_label_above_a_smaller_line_opens_a_chapter(self):
+        for title, opens in (
+            ("Chapter One", True),
+            ("STAVE II.", True),
+            ("Conclusion", True),
+            ("Inhoud", False),
+            ("Appendix A - Work Log 03 / 24", False),
+            ("The Last Boat", False),
+        ):
+
+            def draw(page, _index, title=title):
+                self._write(page, 90, title, size=17)
+                self._write(page, 118, "The Old House", size=12)
+                self._write(page, 170, *self.TOP)
+
+            with self.subTest(title=title):
+                self.assertEqual(self._clean(draw)[0].startswith("[[Chapter]]"), opens)
+
+    def test_a_small_chapter_heading_after_a_list_of_chapters_stays(self):
+        def draw(page, index):
+            if index == 0:
+                for number in range(1, 4):
+                    self._write(page, 80 + number * 60, f"Chapter {number}", x=150, size=16)
+                return
+            self._write(page, 60, f"Chapter {index}", x=150, size=11)
+            self._write(page, 120, *self.TOP)
+
+        cleaned = self._clean(draw, pages=4)
+        for number in range(1, 4):
+            self.assertIn(f"[[Chapter]]Chapter {number}", cleaned)
 
     def test_a_centred_rule_between_two_scenes_starts_no_footnotes(self):
         second = "The second scene begins in the morning when the post came."
@@ -2604,7 +2691,9 @@ class SourceWithoutTextTests(unittest.TestCase):
         with (
             self._without_ocr(),
             self.assertRaisesRegex(
-                ValueError, r"text recognition \(OCR\) is not installed\. Install PaddleOCR"
+                ValueError,
+                r"text recognition \(OCR\) is not installed\. Install Text recognition in the Manager, "
+                "under Local components",
             ),
         ):
             self._clean(source)
@@ -2615,6 +2704,26 @@ class SourceWithoutTextTests(unittest.TestCase):
             # What worked is remembered.
             self._clean(source)
             recognize.assert_called_once()
+
+    def test_pages_that_were_not_read_stay_known_with_the_text(self):
+        from pandrator.web.db.models import Artifact
+
+        def told():
+            with self.database.session() as session:
+                texts = session.query(Artifact).filter_by(role="clean_text")
+                newest = texts.order_by(Artifact.created_at.desc()).first()
+                return newest.metadata_json.get("source_warnings")
+
+        source = self._scan(text_page=True)
+        with self._without_ocr():
+            text, report = self._clean(source)
+        self.assertIn("A printed page", text)
+        (warning,) = told()
+        self.assertIn("left as they are: 1. Install Text recognition", warning)
+        self.assertIn(warning, report["warnings"])
+        with self._with_ocr():
+            self._clean(source)
+        self.assertIsNone(told())
 
     def test_a_failed_recognition_is_named_and_tried_again(self):
         source = self._scan()
@@ -2628,6 +2737,22 @@ class SourceWithoutTextTests(unittest.TestCase):
             self._clean(source)
         with self._with_ocr():
             self.assertIn("OCR narration begins here.", self._clean(source)[0])
+
+    def test_running_heads_and_page_numbers_are_listed_apart(self):
+        path = self.paths.uploads / "heads.pdf"
+        document = fitz.open()
+        for number in range(1, 9):
+            page = document.new_page(width=420, height=595)
+            page.insert_text((150, 30), "THE LAST BOAT", fontsize=8)
+            for row in range(8):
+                page.insert_text(
+                    (50, 90 + row * 15), f"On day {number}{row} the boat was late.", fontsize=11
+                )
+            page.insert_text((205, 575), str(number), fontsize=9)
+        document.save(path)
+        document.close()
+        _text, report = self._clean(self._register(path))
+        self.assertEqual(report["left_out_counts"], {"running_head": 8, "page_number": 8})
 
     def test_a_switched_off_recognition_is_named(self):
         with self.assertRaisesRegex(ValueError, "switched off"):
@@ -2674,6 +2799,10 @@ class SourceWithoutTextTests(unittest.TestCase):
         self.assertEqual(len(report["warnings"]), 1)
         self.assertIn("not installed", report["warnings"][0])
         self.assertIn("1, 2, 3", report["warnings"][0])
+        self.assertIn(
+            "Install Text recognition in the Manager, under Local components.",
+            report["warnings"][0],
+        )
 
     def test_a_printed_book_with_blank_and_short_pages_asks_for_no_ocr(self):
         path = self.paths.uploads / "book.pdf"

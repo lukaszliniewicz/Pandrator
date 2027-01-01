@@ -268,6 +268,8 @@ export const soundTags = (text: string) => [
       .filter(Boolean)
   )
 ];
-export const soundPending = (candidate: SoundCandidate | null) =>
+export const soundPending = (candidate: { status: string } | null) =>
   candidate !== null &&
-  ['queued', 'running', 'pending', 'retrying'].includes(candidate.status);
+  ['queued', 'running', 'pending', 'retrying', 'cancel_requested'].includes(
+    candidate.status
+  );

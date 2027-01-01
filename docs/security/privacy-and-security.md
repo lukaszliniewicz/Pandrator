@@ -157,9 +157,13 @@ time-limited link for project management or translation review. Treat the full
 URL as a credential and send it privately.
 
 A management link allows processing with the project's configured resources,
-which can incur provider charges. A translation-review link exposes only its
-pinned translation and saves proposed corrections; an authorized project editor
-must inspect and accept them before they become the selected translation.
+which can incur provider charges. A translation-review link exposes its pinned
+translation, and saves proposed corrections; an authorized project editor must
+inspect and accept them before they become the selected translation. Whoever
+makes the link decides whether it also shows the original text (ticked at first)
+and plays the video (not ticked). Anyone who can play the video can also save
+it. Both are checked at every request, and no other recording, file or language
+can be opened with the link.
 Visitors use separate browser credentials and do not sign in as the owner.
 See [project links and translation review](../guides/project-links.md) for exact
 permissions, revocation and draft recovery.

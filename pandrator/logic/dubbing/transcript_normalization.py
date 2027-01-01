@@ -421,7 +421,14 @@ def _parse_crispasr(payload: dict[str, Any]) -> NormalizedTranscript:
     }
     supplied_metadata = payload.get("metadata")
     if isinstance(supplied_metadata, dict):
-        for key in ("stt_routing", "vocal_isolation", "requested_language", "diarization_method"):
+        for key in (
+            "stt_routing",
+            "vocal_isolation",
+            "requested_language",
+            "diarization_method",
+            "diarization_program",
+            "diarization_fallback_reason",
+        ):
             if key in supplied_metadata:
                 metadata[key] = deepcopy(supplied_metadata[key])
     return NormalizedTranscript(

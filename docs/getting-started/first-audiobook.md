@@ -23,7 +23,8 @@ local or cloud-hosted and which document text it will receive.
 
 Create an **Audiobook** project and provide TXT, PDF, EPUB, DOCX, MOBI, pasted
 text, or a reusable document from the source library. PDF quality varies:
-text-native PDFs are easier than scans, and OCR should be reviewed carefully.
+text-native PDFs are easier than scans. For a scan, install **Text recognition**
+in the Manager, under **Local components**, and review what it has read carefully.
 The public-URL importer is for audio/video transcription workflows, not general
 PDF or EPUB downloads.
 

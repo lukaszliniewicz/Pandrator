@@ -1,5 +1,6 @@
 """Native discovery retention and opt-in generation response projections."""
 
+import threading
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -13,6 +14,7 @@ from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
 from pandrator.web.db.models import Artifact, GenerationRun, WorkspaceSetting
+from pandrator.web.providers.tts_catalogue_service import TtsCatalogueService
 from pandrator.web.providers.tts_provider_contracts import TtsHealth, TtsProviderError
 from pandrator.web.voices.voice_catalog import (
     VoiceCatalogQuery,
@@ -189,6 +191,166 @@ def test_native_discovery_survives_read_failure_expiry_and_config_changes(app_ca
             str(index), {"models": [BREEZE], "model_catalog": [{"id": BREEZE}]}
         )
     assert len(catalogue._native_discovery) == 64
+
+
+@pytest.fixture
+def answering(app_case, monkeypatch):
+    """A connected speech service with a voice, asked once at the clock's 100."""
+    client, headers, services = app_case
+    configure_old_native(services, voices=["narrator"])
+    catalogue = services["tts_catalogue"]
+    clock = [100.0]
+    monkeypatch.setattr("pandrator.web.providers.tts_catalogue_service.monotonic", lambda: clock[0])
+    state = SimpleNamespace(
+        answer=TtsHealth(True, True), held=threading.Event(), asked=threading.Event(), calls=0
+    )
+    state.held.set()
+
+    def health(_service):
+        state.calls += 1
+        state.asked.set()
+        assert state.held.wait(30)
+        return state.answer
+
+    monkeypatch.setattr(catalogue.providers, "health", health)
+    monkeypatch.setattr(
+        catalogue.providers,
+        "enrich_catalog",
+        lambda _service, **_kwargs: {
+            "models": [BREEZE],
+            "model_catalog": [{"id": BREEZE, "voice_mode": "prebuilt"}],
+            "voice_catalogues": {BREEZE: ["discovered"]},
+        },
+    )
+
+    def save(**changes):
+        setting = client.get("/api/v1/settings/services.tts").get_json()
+        value = deepcopy(setting["value"])
+        value["provider_configs"][0].update(changes)
+        saved = client.put(
+            "/api/v1/settings/services.tts",
+            json={"value": value},
+            headers={**headers, "If-Match": f'"{setting["revision"]}"'},
+        )
+        assert saved.status_code == 200, saved.get_json()
+
+    save()
+    answer = client.post("/api/v1/services/tts/audio_cpp/refresh", headers=headers)
+    assert answer.status_code == 200, answer.get_json()
+    state.asked.clear()
+
+    def listed(**query):
+        page = client.get(
+            "/api/v1/voice-catalog",
+            query_string={"kind": "provider", "service_id": "audio_cpp", **query},
+        )
+        assert page.status_code == 200, page.get_json()
+        return {item["id"]: item["compatibility"][0] for item in page.get_json()["items"]}
+
+    def settled():
+        for thread in list(getattr(catalogue, "_asking", {}).values()):
+            thread.join(30)
+            assert not thread.is_alive()
+
+    state.__dict__.update(
+        listed=listed, settled=settled, save=save, clock=clock, catalogue=catalogue
+    )
+    yield state
+    state.held.set()
+    settled()
+
+
+def test_a_voice_that_is_ready_stays_ready_while_its_service_is_asked_again(answering):
+    assert set(answering.listed(ready_only="true")) == {"discovered"}
+    checked_at = answering.listed()["discovered"]["health_checked_at"]
+    answering.clock[0] = 220.0
+    assert set(answering.listed(ready_only="true")) == {"discovered"}
+    assert answering.calls == 1
+
+    # Older than five minutes: the list answers at once, and the service is asked meanwhile.
+    answering.held.clear()
+    answering.answer = TtsHealth(False, False, "The service was stopped.")
+    answering.clock[0] = 400.0
+    assert answering.listed(ready_only="true")["discovered"]["health_checked_at"] == checked_at
+    assert answering.asked.wait(30)
+    assert set(answering.listed(ready_only="true")) == {"discovered"}
+    assert answering.calls == 2, "one list after the other asks only once"
+
+    answering.held.set()
+    answering.settled()
+    assert answering.listed(ready_only="true") == {}
+    # That it is not ready is an answer too, and stays known with its reason.
+    answering.clock[0] = 699.0
+    payload, _revision = answering.catalogue.snapshot(service_ids=["audio_cpp"])
+    (service,) = payload["services"]
+    assert service["available"] is False
+    assert service["availability_reason"] == "The service was stopped."
+    assert service["health_checked_at"] > checked_at
+    assert answering.calls == 2
+
+
+def test_a_voice_is_ready_again_after_its_service_is(answering, app_case):
+    client, headers, _services = app_case
+    answering.answer = TtsHealth(False, False, "The service was stopped.")
+    assert client.post("/api/v1/services/tts/audio_cpp/refresh", headers=headers).status_code == 200
+    answering.clock[0] = 399.0
+    assert answering.listed()["discovered"]["status"] == "unavailable"
+    answering.answer = TtsHealth(True, True)
+    answering.clock[0] = 400.0
+    answering.listed()
+    answering.settled()
+    assert answering.listed()["discovered"]["status"] == "ready"
+
+
+def test_a_connection_that_changed_is_neither_ready_nor_asked_again(answering):
+    # Which voice speaks a language by default is no part of the connection.
+    answering.save(default_voices_by_language={BREEZE: {"en": "discovered"}})
+    assert set(answering.listed(ready_only="true")) == {"discovered"}
+
+    answering.held.clear()
+    answering.clock[0] = 400.0
+    answering.listed()
+    assert answering.asked.wait(30)
+    answering.save(api_base="http://elsewhere.invalid:8060")
+    assert answering.listed(ready_only="true") == {}
+    answering.held.set()
+    answering.settled()
+    assert answering.listed(ready_only="true") == {}
+    assert answering.calls == 2
+
+
+def test_closing_ends_what_is_still_being_asked(answering):
+    answering.clock[0] = 400.0
+    answering.held.clear()
+    answering.listed()
+    assert answering.asked.wait(30)
+    (asking,) = answering.catalogue._asking.values()
+    answering.held.set()
+    answering.catalogue.close()
+    assert not asking.is_alive()
+    answering.clock[0] = 900.0
+    answering.listed()
+    assert answering.calls == 2
+
+
+def test_what_the_manager_starts_or_stops_has_to_answer_anew():
+    catalogue = TtsCatalogueService
+    service = {
+        "id": "audio_cpp",
+        "adapter": "audio_cpp",
+        "api_base": "http://127.0.0.1:1",
+        "connection_mode": "managed_local",
+        "manager_service": {"process": {"pid": 1}, "health": {"state": "healthy"}},
+    }
+    running = catalogue._health_observation_key(service, {})
+    assert catalogue._native_discovery_key(service, {}) == running
+    stopped = {**service, "manager_service": {"process": None, "health": None}}
+    starting = {
+        **service,
+        "manager_service": {"process": {"pid": 2}, "health": {"state": "starting"}},
+    }
+    keys = {catalogue._health_observation_key(item, {}) for item in (service, stopped, starting)}
+    assert len(keys) == 3
 
 
 @pytest.mark.parametrize("first_view,second_view", [("full", "compact"), ("compact", "full")])

@@ -39,8 +39,10 @@ from ..cast.speech_annotation_records import (
 )
 from ..db import models as m
 from ..db.frozen_scope import OUTSIDE_FROZEN_SCOPE, outside_frozen_scope
+from ..jobs.job_lease_fence import require_job_lease
 from ..settings.settings_policy import RevisionConflict
 from . import performance_entries
+from .performance_annotations import BatchSummary, batch_counts, batch_summaries
 from .performance_annotations import performance_batches as _batches
 from .performance_read_projections import (
     PERFORMANCE_PLAN_VIEWS,
@@ -956,6 +958,68 @@ def create_plan(
     return plan
 
 
+@dataclass(frozen=True, slots=True)
+class PlanFacts:
+    """What a description of a plan reads beside the plan itself."""
+
+    selected_plan: m.GenerationPlan | None
+    # Of the plan's revision, where that is the selected one.
+    signature: str | None
+    total: int
+    counts: performance_entries.RecordCounts
+    batches: list[BatchSummary]
+    job_status: str | None
+
+
+def read_plan_facts(session, rows: list[m.PerformancePlan]) -> dict[str, PlanFacts]:
+    """Read what these plans' descriptions need, once for all of them.
+
+    A long book collects a plan with every edit of its speakers, so a list of
+    them must not read the revision, or anything else, once for each.
+    """
+
+    if not rows:
+        return {}
+    selected = {
+        item.session_id: item
+        for item in session.scalars(
+            select(m.GenerationPlan).where(
+                m.GenerationPlan.session_id.in_({plan.session_id for plan in rows})
+            )
+        )
+    }
+    on_revision = {
+        plan.plan_revision_id
+        for plan in rows
+        if plan.session_id in selected
+        and selected[plan.session_id].active_revision_id == plan.plan_revision_id
+    }
+    signatures = {revision: plan_signature(session, revision) for revision in on_revision}
+    ids = [plan.id for plan in rows]
+    counts = performance_entries.plan_counts(session, ids)
+    batches = batch_summaries(session, ids)
+    job_ids = [plan.job_id for plan in rows if plan.job_id]
+    jobs: dict[str, str] = {}
+    if job_ids:
+        jobs = {
+            job_id: status
+            for job_id, status in session.execute(
+                select(m.Job.id, m.Job.status).where(m.Job.id.in_(job_ids))
+            )
+        }
+    return {
+        plan.id: PlanFacts(
+            selected_plan=selected.get(plan.session_id),
+            signature=signatures.get(plan.plan_revision_id),
+            total=counts[plan.id][0],
+            counts=counts[plan.id][1],
+            batches=batches.get(plan.id, []),
+            job_status=jobs.get(plan.job_id) if plan.job_id else None,
+        )
+        for plan in rows
+    }
+
+
 def describe_plan(
     session,
     plan: m.PerformancePlan,
@@ -966,6 +1030,7 @@ def describe_plan(
     filter: str = "all",
     view: str = "full",
     segment_ids: list[str] | None = None,
+    facts: PlanFacts | None = None,
 ) -> dict[str, Any]:
     if not 0 <= offset or not 1 <= limit <= 100:
         raise ValueError("Offset must be nonnegative and limit 1–100.")
@@ -989,18 +1054,14 @@ def describe_plan(
             )
         selected_ids = set(segment_ids)
 
-    # Counts come from the entries' columns and the batches are read once for
-    # the public batch summary: neither needs a unit or a record decoded.
-    counts = performance_entries.record_counts(session, plan)
-    total = performance_entries.unit_count(session, plan)
-    batches = _batches(session, plan.id)
-    selected_plan = session.scalar(
-        select(m.GenerationPlan).where(m.GenerationPlan.session_id == plan.session_id)
-    )
+    # Counts come from the entries' columns and the batches from theirs:
+    # neither needs a unit or a record decoded.
+    facts = facts or read_plan_facts(session, [plan])[plan.id]
+    counts, total, batches = facts.counts, facts.total, facts.batches
+    selected_plan, signature = facts.selected_plan, facts.signature
     on_revision = (
         selected_plan is not None and selected_plan.active_revision_id == plan.plan_revision_id
     )
-    signature = plan_signature(session, plan.plan_revision_id) if on_revision else None
     try:
         _assert_current(session, plan, selected_plan=selected_plan, base_signature=signature)
         stale = False
@@ -1027,7 +1088,6 @@ def describe_plan(
                 {"ordinal": ordinal, "id": segment_id}
                 for ordinal, segment_id in validity.review[:20]
             ]
-    job = session.get(m.Job, plan.job_id) if plan.job_id else None
     build_units = include_units and view in {"annotations", "full"}
     structural_filter = filter in {"dialogue", "unresolved"}
     structures: dict[str, dict[str, Any] | None] = {}
@@ -1056,6 +1116,10 @@ def describe_plan(
         filtered_total = len(filtered_units)
         page_units = filtered_units[offset : offset + limit] if build_units else []
         page_records = annotations
+    elif filter == "all" and selected_ids is None and not build_units:
+        # The count of all units is read already, for a list once for all plans.
+        filtered_total, page_units = total, []
+        page_records = {}
     else:
         filtered_total, page_units = performance_entries.unit_page(
             session,
@@ -1097,7 +1161,7 @@ def describe_plan(
         "status": plan.status,
         "version": plan.version,
         "job_id": plan.job_id,
-        "job_status": job.status if job else None,
+        "job_status": facts.job_status,
         "settings": deepcopy(plan.settings_json)
         if is_full
         else summary_settings(plan.settings_json),
@@ -1131,7 +1195,7 @@ def describe_plan(
                 "id": b.id,
                 "ordinal": b.ordinal,
                 "status": b.status,
-                "unit_count": len(b.segment_ids_json),
+                "unit_count": b.unit_count,
             }
             for b in batches
         ],
@@ -1174,10 +1238,14 @@ def _context_settings(plan: m.PerformancePlan) -> dict[str, Any]:
 
 def batch_prompt(session, plan: m.PerformancePlan, batch: m.PerformanceBatch) -> dict[str, Any]:
     units = _unit_map(session, plan, list(batch.segment_ids_json))
+    # Only the blocks and their neighbours: a claim holds the database's write
+    # lock, and a long book's whole list of units takes long to decode.
+    targets = set(batch.segment_ids_json)
+    context_settings = _context_settings(plan)
     contexts = semantic_context_window(
-        _units(session, plan),
-        _context_settings(plan),
-        target_ids=set(batch.segment_ids_json),
+        _context_units(session, plan, targets, context_settings),
+        context_settings,
+        target_ids=targets,
     )
     xml_mode = _annotation_format(plan) == "xml"
     items = []
@@ -2880,6 +2948,31 @@ def preview_segment(
     }
 
 
+# On a batch: the token with which a job of analysis last took it.
+_ANALYSIS_LEASE = "analysis_lease"
+
+
+def _give_back(batch: m.PerformanceBatch) -> None:
+    batch.status, batch.lease_token, batch.lease_expires_at = "pending", None, None
+
+
+def _release_analysis_leases(session, plan_id: str) -> None:
+    """Give back what an earlier job of this plan still holds.
+
+    A job that was killed never released its batch. Only one job of a plan runs
+    at a time, so such a lease has no owner. A batch an assistant claimed has
+    another token than the one noted here, and stays.
+    """
+
+    for batch in _batches(session, plan_id):
+        if (
+            batch.status == "leased"
+            and batch.lease_token
+            and (batch.usage_json or {}).get(_ANALYSIS_LEASE) == batch.lease_token
+        ):
+            _give_back(batch)
+
+
 def run_analysis(handlers, payload, progress, cancel_event) -> dict[str, Any]:
     """Checkpoint each validated batch. No database transaction spans an LLM call."""
     from pandrator.logic.llm_handler import (
@@ -2896,6 +2989,9 @@ def run_analysis(handlers, payload, progress, cancel_event) -> dict[str, Any]:
         str(payload["performance_plan_id"]),
     )
     with handlers.database.immediate_session() as session:
+        # A job taken over while this one waited gives back nothing: the
+        # batches and the plan belong to whoever runs it now.
+        require_job_lease(session)
         plan = get_plan(session, session_id, plan_id)
         requested_model = (
             plan.settings_json.get("effective_model_name")
@@ -2916,12 +3012,18 @@ def run_analysis(handlers, payload, progress, cancel_event) -> dict[str, Any]:
             raise RevisionConflict("The frozen performance analysis model is unavailable.")
         if not plan.settings_json.get("effective_model_name"):
             plan.settings_json = {**plan.settings_json, "effective_model_name": model_name}
+        _release_analysis_leases(session, plan.id)
     while not cancel_event.is_set():
         with handlers.database.immediate_session() as session:
             plan = get_plan(session, session_id, plan_id)
             claimed = claim_batch(session, plan, lease_seconds=3600)
-            total = len(_batches(session, plan.id))
-            complete = sum(b.status == "completed" for b in _batches(session, plan.id))
+            if claimed.get("batch") is not None:
+                batch = _get_batch(session, plan, claimed["batch_id"])
+                batch.usage_json = {
+                    **(batch.usage_json or {}),
+                    _ANALYSIS_LEASE: claimed["lease_token"],
+                }
+            total, complete = batch_counts(session, plan.id)
         progress_args = (
             complete / max(1, total),
             f"Analysed delivery for {complete} of {total} batches",
@@ -2941,23 +3043,19 @@ def run_analysis(handlers, payload, progress, cancel_event) -> dict[str, Any]:
         try:
             progress(*progress_args)
             usage = OptimizationUsage()
+            messages = [
+                {
+                    "role": "system",
+                    "content": claimed["batch"].get("instructions", PLANNER_INSTRUCTIONS),
+                },
+                {"role": "user", "content": json.dumps(claimed["batch"], ensure_ascii=False)},
+            ]
             for attempt in range(2):
                 if cancel_event.is_set():
                     return {"performance_plan_id": plan_id, "cancelled": True}
                 try:
                     response = chat_completion_with_metadata(
-                        messages=[
-                            {
-                                "role": "system",
-                                "content": claimed["batch"].get(
-                                    "instructions", PLANNER_INSTRUCTIONS
-                                ),
-                            },
-                            {
-                                "role": "user",
-                                "content": json.dumps(claimed["batch"], ensure_ascii=False),
-                            },
-                        ],
+                        messages=list(messages),
                         model_name=model_name,
                         llm_settings=llm_settings,
                         cancel_event=cancel_event,
@@ -2969,8 +3067,8 @@ def run_analysis(handlers, payload, progress, cancel_event) -> dict[str, Any]:
                     raise
                 usage.add(response)
                 raw = response if isinstance(response, str) else getattr(response, "content", "")
-                parsed, _ = _extract_json(raw)
                 try:
+                    parsed, _ = _extract_json(raw)
                     result = PerformanceResult.model_validate(parsed)
                     with handlers.database.immediate_session() as session:
                         plan = get_plan(session, session_id, plan_id)
@@ -2983,9 +3081,22 @@ def run_analysis(handlers, payload, progress, cancel_event) -> dict[str, Any]:
                             character_proposals=result.character_proposals,
                         )
                     break
-                except ValueError:
+                except RevisionConflict:
+                    # The words or the lease changed: the same answer would be
+                    # paid for again and refused again.
+                    raise
+                except ValueError as error:
                     if attempt:
                         raise
+                    if raw:
+                        messages.append({"role": "assistant", "content": raw})
+                    messages.append(
+                        {
+                            "role": "user",
+                            "content": "That reply was not accepted: "
+                            f"{str(error)[:2000]}\nReturn the whole corrected JSON only.",
+                        }
+                    )
         finally:
             try:
                 if usage is not None:
@@ -3008,9 +3119,5 @@ def run_analysis(handlers, payload, progress, cancel_event) -> dict[str, Any]:
                         and batch.status == "leased"
                         and batch.lease_token == claimed["lease_token"]
                     ):
-                        batch.status, batch.lease_token, batch.lease_expires_at = (
-                            "pending",
-                            None,
-                            None,
-                        )
+                        _give_back(batch)
     return {"performance_plan_id": plan_id, "cancelled": True}

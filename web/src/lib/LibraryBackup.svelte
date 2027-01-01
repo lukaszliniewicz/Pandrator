@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { apiTimestamp } from './run-metrics';
   import { onMount } from 'svelte';
   import { apiJson, type ApiSchema } from './api';
   import { formatBytes } from './artifact-display';
@@ -27,7 +28,7 @@
   const waiting = $derived(library?.waiting_restore ?? null);
   const last = $derived(library?.last_backup ?? null);
 
-  const when = (time: string) => new Date(time).toLocaleString();
+  const when = (time: string) => new Date(apiTimestamp(time)).toLocaleString();
 
   /** Every call answers with how things stand, or with a reason why not. */
   async function ask(path: string, method = 'POST', body?: object) {

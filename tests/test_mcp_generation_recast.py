@@ -160,6 +160,7 @@ def test_previews_keep_compact_metadata_and_bound_segments():
         "selected_keys": ["narrator"],
         "generate_count": 2,
         "keep_count": 4,
+        "kept_with_other_words": 2,
         "missing_count": 1,
         "shared_segment_count": 1,
         "blocked_reason": None,
@@ -168,6 +169,7 @@ def test_previews_keep_compact_metadata_and_bound_segments():
     }
     runtime, application = _runtime(preview)
     outcome = preview_recast(runtime, PreviewRecastInput(session_id="session-1"))
+    assert outcome.result["kept_with_other_words"] == 2
     assert outcome.result == {
         "schema_version": "1",
         **{

@@ -847,7 +847,7 @@ def test_cancel_before_publish_removes_attempt_but_cannot_reverse_sealed_success
         assert session.get(m.Project, done.result_json["project_id"]) is not None
 
 
-def _recording(case, name):
+def _recording(case, name, role="media"):
     path = case.services.paths.uploads / name
     with wave.open(str(path), "wb") as recording:
         recording.setnchannels(1)
@@ -870,7 +870,7 @@ def _recording(case, name):
         session.add(asset)
         session.flush()
         asset_id = asset.id
-    case.services.source_library.attach(case.source.id, asset_id, role="media")
+    case.services.source_library.attach(case.source.id, asset_id, role=role)
     return artifact.id
 
 
@@ -878,6 +878,38 @@ def _timing_review(case, session_id):
     with case.database.snapshot_session() as session:
         row = session.get(m.SessionSetting, (session_id, "_recording_timing_review"))
         return None if row is None else dict(row.value_json)
+
+
+def test_a_recording_kept_beside_its_captions_does_not_stop_a_copy(job_case):
+    case = job_case
+    _recording(case, "talk.wav", role="primary")
+    path = case.services.paths.uploads / "talk.srt"
+    path.write_text("1\n00:00:00,000 --> 00:00:01,000\nHello.\n", encoding="utf-8")
+    captions = case.services.artifacts.register(
+        path, kind="srt", role="upload", workspace_id=case.source_workspace
+    )
+    with case.database.immediate_session() as session:
+        asset = m.SourceAsset(
+            workspace_id=case.source_workspace,
+            artifact_id=captions.id,
+            display_name="talk.srt",
+            kind="srt",
+            mime_type="application/x-subrip",
+            content_hash=captions.content_hash,
+            size_bytes=captions.size_bytes,
+        )
+        session.add(asset)
+        session.flush()
+        asset_id = asset.id
+    case.services.source_library.attach(case.source.id, asset_id, role="primary")
+    with case.database.snapshot_session() as session:
+        assert session.get(m.SessionSetting, (case.source.id, "_kept_recording")) is not None
+
+    preview = preview_with_connections(
+        case, _context(case.principal), case.source.project_id, case.destination
+    )
+
+    assert "unsupported_state" not in str(preview["blockers"])
 
 
 def test_a_changed_recording_still_asks_for_its_timing_in_the_copy(job_case):

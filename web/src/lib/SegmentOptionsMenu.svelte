@@ -11,12 +11,18 @@
   let panel: HTMLDivElement;
   let expanded = $state(false);
   let contentReady = $state(false);
+  // A press on the button closes the panel before the click arrives, so the
+  // click has to know how it stood when it was pressed.
+  let openAtPress = false;
   async function toggle(event: MouseEvent) {
     event.stopPropagation();
+    const pressedOpen = openAtPress && event.detail > 0;
+    openAtPress = false;
     if (panel.matches(':popover-open')) {
       panel.hidePopover();
       return;
     }
+    if (pressedOpen) return;
     contentReady = true;
     await tick();
     if (!panel.isConnected || !trigger.isConnected) return;
@@ -40,6 +46,7 @@
   aria-haspopup="dialog"
   aria-controls={id}
   aria-expanded={expanded}
+  onpointerdown={() => (openAtPress = panel.matches(':popover-open'))}
   onclick={toggle}
 >
   <EllipsisVertical size={16} />

@@ -98,8 +98,10 @@ since each step fixes the one before it.
    `translate`, `generate`, `export` or `refresh_outputs`, then
    `pandrator_execute_translation_project_operation` with its `preview_digest`.
    `pandrator_get_translation_project_operation` shows every language; a part that waits for you
-   needs its batches done by hand. What failed goes into
-   `pandrator_retry_translation_project_operation_preview`;
+   needs its batches done by hand. With `project_id` instead of `operation_id` it lists what you
+   began there before. `refresh_outputs` with `subtitles` alone makes no speech. What failed goes
+   into `pandrator_retry_translation_project_operation_preview`, after `translation_moved` a new
+   preview with the current translation IDs;
    `pandrator_cancel_translation_project_operation` stops the rest. A branch is also a project of
    its own: correct its text and voices there, or import an approved translation into it.
 6. **Files.** `pandrator_list_translation_branch_outputs` lists them for each branch. For one ZIP

@@ -18,6 +18,7 @@ from typing import Any
 from sqlalchemy import select
 
 from pandrator.logic.cancellable_process import ProcessCancelled, run_cancellable
+from pandrator.logic.dubbing.cloud_stt import CloudSTTConfigurationError, CloudSTTFileError
 from pandrator.logic.dubbing.crispasr import (
     MODELS,
     normalize_compute_backend,
@@ -377,7 +378,9 @@ _SAFE_FAILURES: dict[str, str] = {
         "The speech service refused the request. Check the provider's settings or try again later."
     ),
 }
-_TOLD_FAILURES = _BASE_TOLD_CODES | frozenset(_SAFE_FAILURES)
+# Its sentence is the error's own: it names settings and their limits, nothing else.
+_SERVICE_SETUP = "service_setup"
+_TOLD_FAILURES = _BASE_TOLD_CODES | frozenset(_SAFE_FAILURES) | {_SERVICE_SETUP}
 _GENERIC_FAILURE_MESSAGE = "Transcription failed. Check that the media is readable and the selected STT service is available."
 _BASE_GENERIC_FAILURE = "Transcription failed. Check the media and configured STT service."
 _MEDIA_SUFFIXES = frozenset(
@@ -423,6 +426,8 @@ def _classify_failure(error: Exception) -> str | None:
 def _told_failure(error: Exception) -> Exception:
     if isinstance(error, TranscriptionError):
         return error
+    if isinstance(error, CloudSTTConfigurationError) and not isinstance(error, CloudSTTFileError):
+        return TranscriptionError(_SERVICE_SETUP, str(error))
     known = explain_job_failure(error)
     if known is not None and known.code in _BASE_TOLD_CODES:
         message = (

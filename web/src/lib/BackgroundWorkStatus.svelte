@@ -2,13 +2,20 @@
   import { managerApi } from './admin-api';
   import { appState } from './app-state.svelte';
   import type { JobRecord } from './api-models';
+  import { jobKindLabel } from './job-labels';
   import WorkNoticesButton from './WorkNoticesButton.svelte';
 
   let {
     jobs,
+    /** The server's count, when the list given is only part of the jobs. */
+    counts = null,
     /** Only what asks for attention: work under way, or a worker that is gone. */
     brief = false
-  }: { jobs: JobRecord[]; brief?: boolean } = $props();
+  }: {
+    jobs: JobRecord[];
+    counts?: { running: number; queued: number } | null;
+    brief?: boolean;
+  } = $props();
   type WorkerService = {
     id: string;
     process?: { pid?: number } | null;
@@ -23,14 +30,10 @@
     jobs.filter((job) => ['running', 'cancel_requested'].includes(job.status))
   );
   const queued = $derived(jobs.filter((job) => job.status === 'queued'));
+  const runningCount = $derived(counts?.running ?? running.length);
+  const queuedCount = $derived(counts?.queued ?? queued.length);
   const runningKinds = $derived(
-    Array.from(new Set(running.map((job) => job.kind))).map((kind) =>
-      kind === 'project.copy.current'
-        ? 'Project copy'
-        : ['dubbing.transcribe', 'transcription.quick'].includes(kind)
-          ? 'Transcription'
-          : kind.replaceAll('.', ' ').replaceAll('_', ' ')
-    )
+    Array.from(new Set(running.map((job) => jobKindLabel(job.kind))))
   );
   const workerState = $derived(
     !worker
@@ -96,17 +99,17 @@
         >See activity and logs</a
       >
     </p>{/if}
-  {#if running.length || queued.length}<div
+  {#if runningCount || queuedCount}<div
       class="mb-4 flex flex-wrap items-center gap-3 text-sm"
     >
       <a href="/activity" class="font-semibold text-[var(--accent)]"
-        >{running.length} running, {queued.length} waiting</a
+        >{runningCount} running, {queuedCount} waiting</a
       >
       <WorkNoticesButton />
     </div>{/if}
 {:else}
   <div aria-label="Background work status" class="space-y-1 text-sm">
-    <p>{running.length} running · {queued.length} queued</p>
+    <p>{runningCount} running · {queuedCount} queued</p>
     {#if runningKinds.length}<p class="muted text-xs">
         Running: {runningKinds.join(', ')}. Queued jobs may wait for this work.
       </p>{/if}

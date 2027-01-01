@@ -25,7 +25,14 @@ def validate_cleaning_result(
     document: SourceDocument,
     result: CleaningResult,
     remove_footnotes: bool = False,
+    *,
+    marks_only: bool = False,
 ) -> SourceCleaningValidationReport:
+    """Say what looks wrong in a cleaned text.
+
+    ``marks_only`` is for the pass that only marks chapters: what a deletion would
+    have to mend, or has done wrong, is told but does not send its answer back.
+    """
     report = SourceCleaningValidationReport()
 
     def add_warning(message: str, *, blocking: bool = False):
@@ -149,7 +156,7 @@ def validate_cleaning_result(
             add_warning(
                 "All substantive extracted text was removed from PDF page(s): "
                 f"{substantive_fully_deleted_pages[:12]}.",
-                blocking=len(substantive_fully_deleted_pages) >= 2,
+                blocking=len(substantive_fully_deleted_pages) >= 2 and not marks_only,
             )
         if low_confidence_ocr_pages:
             add_warning(
@@ -196,37 +203,39 @@ def validate_cleaning_result(
     ):
         add_warning(
             "Cleaned text may still contain a table-of-contents-like section.",
-            blocking=True,
+            blocking=not marks_only,
         )
 
     if remaining_toc_blocks >= 4:
         add_warning(
             f"Cleaned text still contains {remaining_toc_blocks} structured TOC/navigation block(s).",
-            blocking=True,
+            blocking=not marks_only,
         )
 
     if remaining_boilerplate_blocks >= 3:
         add_warning(
             f"Cleaned text still contains {remaining_boilerplate_blocks} likely boilerplate/license block(s).",
-            blocking=True,
+            blocking=not marks_only,
         )
 
     if _contains_boilerplate_like_section(result.cleaned_text):
         add_warning(
             "Cleaned text may still contain Project Gutenberg or license boilerplate.",
-            blocking=True,
+            blocking=not marks_only,
         )
 
     if title_heading_blocks and not retained_title_heading_count:
-        add_warning("The book title heading appears to have been removed.", blocking=True)
+        add_warning("The book title heading appears to have been removed.", blocking=not marks_only)
 
     if closing_marker_blocks and not retained_closing_marker_count:
-        add_warning("The narrative closing marker appears to have been removed.", blocking=True)
+        add_warning(
+            "The narrative closing marker appears to have been removed.", blocking=not marks_only
+        )
 
     if remove_footnotes and _contains_footnote_like_lines(result.cleaned_text):
         add_warning(
             "Footnote-like lines may remain even though footnote removal was requested.",
-            blocking=True,
+            blocking=not marks_only,
         )
 
     if result.skipped_operations:

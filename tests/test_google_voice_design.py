@@ -35,7 +35,15 @@ from pandrator.web.credentials.credentials import (
     tts_service_credential_key,
 )
 from pandrator.web.db.database import Database
-from pandrator.web.db.models import Artifact, Job, Voice, VoiceSample, WorkspaceSetting
+from pandrator.web.db.models import (
+    Artifact,
+    Job,
+    Voice,
+    VoiceCollectionMember,
+    VoiceSample,
+    WorkspaceSetting,
+)
+from pandrator.web.jobs.jobs import Worker
 from pandrator.web.providers.tts_providers import TtsProviderRegistry
 from pandrator.web.voices import google_voice_design
 from pandrator.web.voices.google_voice_design import (
@@ -563,6 +571,79 @@ def test_route_rejects_duplicate_local_voice_name_with_conflict(
     assert response.get_json()["error"]["code"] == "already_exists"
     with database.session() as session:
         assert session.scalar(select(Job.id).where(Job.kind == "voice.google_design")) is None
+
+
+def test_a_design_that_never_reached_google_gives_its_name_back(
+    api_fixture: ApiFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    services = api_fixture.extension["services"]
+    database = api_fixture.extension["database"]
+    _config, key_env, credential = _configure_service(database, "gemini")
+    monkeypatch.setenv(key_env, credential)
+
+    def ask(key: str):
+        return api_fixture.client.post(
+            "/api/v1/voices/design/google",
+            json=_request_body(),
+            headers=_api_headers(api_fixture, key),
+        )
+
+    first = ask("design-first-attempt")
+    assert first.status_code == 202, first.get_json()
+    # Queued work keeps its name.
+    assert ask("design-while-queued").status_code == 409
+    # The key changes under the queued work, which therefore ends before Google is asked.
+    monkeypatch.setenv(key_env, "another-fixture-key")
+    handlers = services.workflow_handlers.handlers()
+    assert Worker(services.jobs, "design-worker", handlers).run_once()
+    assert services.jobs.get(first.get_json()["id"]).status == "failed"
+    kept = first.get_json()["voice_id"]
+    collection = api_fixture.client.post(
+        "/api/v1/voice-collections",
+        json={"name": "Stories"},
+        headers=_api_headers(api_fixture, "design-collection"),
+    ).get_json()
+    member = {"kind": "managed", "voice_id": kept}
+    added = api_fixture.client.patch(
+        f"/api/v1/voice-collections/{collection['id']}",
+        json={"expected_revision": collection["revision"], "add_members": [member]},
+        headers=_api_headers(api_fixture, "design-member"),
+    )
+    assert added.status_code == 200, added.get_json()
+
+    again = ask("design-second-attempt")
+
+    assert again.status_code == 202, again.get_json()
+    with database.session() as session:
+        (voice,) = session.scalars(select(Voice).where(Voice.name == "New Google voice"))
+        # The same voice, so the collection still has it; the new work owns it.
+        assert voice.id == again.get_json()["voice_id"] == kept
+        assert session.scalar(select(VoiceCollectionMember.managed_voice_id)) == kept
+        assert voice.metadata_json["google_voice_design"]["job_id"] == again.get_json()["id"]
+
+    # Google refuses, then the work is cancelled: the voice stays, for another attempt.
+    refused = google_voice_design.google_tts_catalogue_http.GoogleVoiceCreationStatusError(429)
+
+    def refuse(*_args: object, before_io: Any, **_options: object):
+        before_io()
+        raise refused
+
+    monkeypatch.setattr(
+        google_voice_design.google_tts_catalogue_http, "create_google_voice", refuse
+    )
+    worker = Worker(services.jobs, "design-worker", handlers)
+    assert worker.run_once()
+    job = services.jobs.get(again.get_json()["id"])
+    assert (job.status, job.external_effect_json["state"]) == ("failed", "rejected")
+    third = ask("design-third-attempt")
+    assert third.status_code == 202, third.get_json()
+    services.jobs.request_cancel(third.get_json()["id"])
+    worker.run_once()
+    fourth = ask("design-fourth-attempt")
+    assert fourth.status_code == 202, fourth.get_json()
+    assert third.get_json()["voice_id"] == fourth.get_json()["voice_id"] == kept
+    with database.session() as session:
+        assert session.scalar(select(VoiceCollectionMember.managed_voice_id)) == kept
 
 
 def test_openapi_registers_google_voice_design_schema_and_required_header() -> None:

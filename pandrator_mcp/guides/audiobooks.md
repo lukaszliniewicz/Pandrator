@@ -46,9 +46,10 @@ the like. `pandrator_source_left_out(action="list", session_id, artifact_id)` sh
 and what becomes of tables and pictures. Set it before the text is cleaned, or plan again with
 `rerun_stages=["clean_source"]`.
 
-**The book is a plain text:** it gets no chapters by itself. Put a line that begins with
-`[[Chapter]]`, followed by the title, where each one starts (`pandrator_create_text_source` takes
-them too).
+**The book is a plain text:** titles like "Chapter 3", "Kapitel 1: Der See" or "Epilogue" on a line
+of their own become chapters; the cleaning lists them as `chapters` in its report. For others put a
+line that begins with `[[Chapter]]`, followed by the title, where each one starts
+(`pandrator_create_text_source` takes them too); a text with such lines gets no others.
 
 **The chapters are cut wrongly, or a PDF needs an editor's eye:** clean it yourself with
 `pandrator_create_source_cleaning_dispatch_run`; in the phase `chapter_marking` you mark and unmark

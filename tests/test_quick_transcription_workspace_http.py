@@ -21,7 +21,11 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import func, select, text
 
-from pandrator.logic.dubbing.cloud_stt import CloudSTTRequestError
+from pandrator.logic.dubbing.cloud_stt import (
+    CloudSTTConfigurationError,
+    CloudSTTFileError,
+    CloudSTTRequestError,
+)
 from pandrator.logic.model_acquisition import ModelAcquisitionDenied
 from pandrator.web.accounts.administration import AdministratorRequired
 from pandrator.web.accounts.execution_actor import UserActor, current_execution_actor
@@ -456,6 +460,16 @@ def test_a_failed_transcription_still_reports_failure_after_cleanup(case, monkey
             ),
             "service_unreachable",
             "does not answer",
+        ),
+        (
+            CloudSTTConfigurationError("Azure Speech does not support the language 'xx'."),
+            "service_setup",
+            "does not support the language 'xx'",
+        ),
+        (
+            CloudSTTFileError("Cloud STT requires a readable PCM WAV file: /private/a.wav"),
+            "transcription_failed",
+            "Check that the media is readable",
         ),
     ],
 )

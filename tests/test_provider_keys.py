@@ -651,5 +651,9 @@ def test_the_key_of_the_service_cannot_be_named_for_another_server(web, endpoint
 
 
 def test_an_address_that_cannot_be_read_does_not_hide_the_other_providers(web):
-    web.provider(label="Broken", base_url="http://[")
+    # Refused when it is entered now; older libraries may still hold one.
+    created = web.provider(label="Broken", base_url="http://localhost:8000/v1")
+    with web.database.session() as session:
+        session.get(Provider, created["id"]).base_url = "http://["
+        session.commit()
     assert [item["label"] for item in web.get("/providers")["items"]] == ["Broken"]

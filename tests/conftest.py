@@ -65,6 +65,13 @@ def pytest_configure(config: pytest.Config) -> None:
         config.add_cleanup(functools.partial(os.close, run.lock_fd))
 
 
+def pytest_runtest_teardown(item: pytest.Item) -> None:
+    """Leave no timer behind that would act during a later test."""
+    segmenter = sys.modules.get("pandrator.logic.sentence_segmenter")
+    if segmenter is not None:
+        segmenter.cancel_idle_release()
+
+
 @pytest.hookimpl(tryfirst=True)
 def pytest_runtest_setup(item: pytest.Item) -> None:
     """Give the test a copy of a finished database where it would build a new one.
@@ -98,6 +105,14 @@ def _forget_service_catalogue_builds() -> None:
     module = sys.modules.get("pandrator.logic.tts_service_catalogue")
     if module is not None:
         module.clear_service_catalogue_memo()
+
+
+@pytest.fixture(autouse=True)
+def _forget_google_credentials() -> None:
+    """Tests use the same made-up key, so no kept token may outlive its test."""
+    module = sys.modules.get("pandrator.logic.tts_handler")
+    if module is not None:
+        module._vertex_credentials.clear()
 
 
 @pytest.fixture

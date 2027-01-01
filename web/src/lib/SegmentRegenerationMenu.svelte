@@ -19,6 +19,9 @@
   let trigger: HTMLButtonElement;
   let menu: HTMLSpanElement;
   let expanded = $state(false);
+  // A press on the button closes the menu before the click arrives, so the
+  // click has to know how the menu stood when it was pressed.
+  let openAtPress = false;
 
   function close() {
     menu.hidePopover();
@@ -27,10 +30,13 @@
 
   function toggle(event: MouseEvent | KeyboardEvent) {
     event.stopPropagation();
+    const pressedOpen = openAtPress && event instanceof MouseEvent;
+    openAtPress = false;
     if (menu.matches(':popover-open')) {
       close();
       return;
     }
+    if (pressedOpen && event.detail > 0) return;
     const rect = trigger.getBoundingClientRect();
     const width = Math.min(248, window.innerWidth - 16);
     menu.style.left = `${Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8))}px`;
@@ -75,6 +81,7 @@
   aria-haspopup="menu"
   aria-controls={id}
   aria-expanded={expanded}
+  onpointerdown={() => (openAtPress = menu.matches(':popover-open'))}
   onclick={toggle}
   onkeydown={(event) => {
     if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return;

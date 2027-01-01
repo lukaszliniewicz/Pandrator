@@ -3,7 +3,8 @@ from __future__ import annotations
 import collections
 import os
 import re
-from typing import TypedDict
+from collections.abc import Callable
+from typing import Any, TypedDict
 from urllib.parse import unquote
 
 from ..left_out import LeftOut
@@ -644,6 +645,13 @@ _NOTE_MARKER_RE = re.compile(
 _PAGE_TARGET_RE = re.compile(r"^(?:pages?|pag|pg|p|seite|strona|str|s)[-_.]?\d+$", re.IGNORECASE)
 
 
+# Word names a note _ftn1 or _edn1, its number in the text _ftnref1, and any other
+# passage that the text refers to _Ref51234567.
+_WORD_NOTE_RE = re.compile(r"_?(?:ftn|edn)\d+", re.IGNORECASE)
+_WORD_REFERENCE_RE = re.compile(r"_ref\d{5,}", re.IGNORECASE)
+# "n1" may be a note, a figure or a chapter.
+_SHORT_NOTE_RE = re.compile(r"n\d{1,4}", re.IGNORECASE)
+
 # Names of files that hold notes: footnotes.xhtml, fn.html, przypisy.html.
 NOTES_FILE_PATTERN = r"note|fn|przypis|anm|jegy|prim|сноск"
 
@@ -727,6 +735,11 @@ def is_footnote_ref(anchor: dict, lang: str = "en") -> bool:
             and re.findall(r"\d+", str(anchor.get("content") or "")) != re.findall(r"\d+", frag)
         )
 
+    if _WORD_REFERENCE_RE.fullmatch(frag):
+        return False
+    if _WORD_NOTE_RE.fullmatch(frag):
+        return True
+
     en_pattern = LANGUAGE_REGISTRY["en"]["footnote_anchors"]
     if lang != "en" and lang in LANGUAGE_REGISTRY:
         lang_pattern = LANGUAGE_REGISTRY[lang]["footnote_anchors"]
@@ -757,6 +770,40 @@ def is_footnote_ref(anchor: dict, lang: str = "en") -> bool:
     return False
 
 
+def _may_lead_to_short_note(anchor: dict) -> bool:
+    """Whether a link like "#n1" has the looks of a note's number."""
+    fragment = str(anchor.get("href") or "").partition("#")[2]
+    return bool(
+        _SHORT_NOTE_RE.fullmatch(fragment) and is_note_marker(str(anchor.get("content") or ""))
+    )
+
+
+def _is_short_note(
+    block: dict,
+    anchor: dict,
+    note_text: str,
+    target: list[dict],
+    leads_back_here: Callable[[str], bool],
+) -> bool:
+    """Whether what "#n1" leads to is a note and no figure, step or chapter.
+
+    A note repeats its number, and its number in the text is raised, in brackets
+    or the place to which the note leads back.
+    """
+    marker = str(anchor.get("content") or "").strip()
+    if strip_note_label(note_text, marker) == note_text:
+        return False
+    if anchor.get("raised") or marker[:1] in _MARKER_OPENING:
+        return True
+    places = {str(block.get("id") or ""), *map(str, block.get("nested_ids") or [])} - {""}
+    for other in target:
+        for part in other.get("parts", []):
+            target_file, _, fragment = str(part.get("href") or "").partition("#")
+            if unquote(fragment) in places and leads_back_here(target_file):
+                return True
+    return False
+
+
 def clean_footnote_text(text: str, marker: str = "") -> str:
     """
     Cleans leading markers (e.g. [1], 1., *, etc.) from footnote text for natural TTS flow.
@@ -781,6 +828,17 @@ def strip_note_label(note_text: str, marker: str) -> str:
     bracketed = rf"[(\[（［〔]\s*{re.escape(label)}\s*[)\]）］〕][.:]?"
     plain = rf"|{re.escape(label)}(?:[.):]|(?=\s))" if any(char.isdigit() for char in label) else ""
     stripped = re.sub(rf"^(?:{bracketed}{plain})\s*", "", note_text)
+    if stripped == note_text and label.isdecimal() and note_text.startswith(label):
+        # A raised number may stand close to its text, "1See ...", "1A man",
+        # "1I'm", "1NASA"; "1st", "3 men", "3D models" and "5GHz" are words.
+        rest = note_text[len(label) :]
+        word = rest[:1].isupper() and (
+            rest[1:2].islower()
+            or (rest[:1] in "AI" and rest[1:2] in tuple(" '’"))
+            or (rest[:3].isalpha() and rest[:3].isupper() and len(rest) > 3)
+        )
+        if word or rest[:1] in tuple("“„«\"'(["):
+            return rest
     return stripped or note_text
 
 
@@ -850,30 +908,60 @@ def _resolve_target_document(
     return index.resolve(referencing_href, target_file)
 
 
-def _resolve_fragment_index(target_doc: dict, fragment: str) -> int | None:
-    decoded = unquote(str(fragment or ""))
-    ids = dict(target_doc.get("ids") or {})
-    casefolded = decoded.casefold()
-    candidates = {int(value) for key, value in ids.items() if str(key).casefold() == casefolded}
-    blocks = target_doc.get("blocks") or []
-    for block in blocks:
-        block_ids = [block.get("id", ""), *(block.get("nested_ids") or [])]
-        if any(str(value).casefold() == casefolded for value in block_ids if value):
-            candidates.add(int(block.get("block_index", -1)))
+class _NoteTargets:
+    """The notes of one target document, indexed so that each note finds its block quickly.
 
-    candidates = {idx for idx in candidates if 0 <= idx < len(blocks)}
-    if not candidates:
-        return None
+    A note names a fragment, and the blocks that carry that ID (as their own,
+    as a nested ID, or in the document's ID map) are collected in one walk of
+    the document. Each call that reads notes makes its own index, so a change
+    made between two calls is seen by the second.
+    """
 
-    def candidate_score(index: int) -> tuple[int, int, int]:
-        # The arrow behind a note carries the ID of the note as well.
-        direct_text = str(blocks[index].get("text") or "").strip() and not is_marker_only(
-            blocks[index]
-        )
-        resolved_text, _ = get_footnote_text_multi_block(blocks, index)
-        return (bool(direct_text), bool(resolved_text.strip()), -index)
+    def __init__(self, target_doc: dict) -> None:
+        self._doc = target_doc
+        self._blocks = target_doc.get("blocks") or []
+        self._by_fragment: dict[str, list[Any]] | None = None
+        self._unfragmented: int | None = None
+        self._unfragmented_read = False
 
-    return max(candidates, key=candidate_score)
+    def _fragments(self) -> dict[str, list[Any]]:
+        if self._by_fragment is None:
+            by_fragment: dict[str, list[Any]] = {}
+            for key, value in dict(self._doc.get("ids") or {}).items():
+                by_fragment.setdefault(str(key).casefold(), []).append(value)
+            for block in self._blocks:
+                block_ids = [block.get("id", ""), *(block.get("nested_ids") or [])]
+                for value in block_ids:
+                    if value:
+                        by_fragment.setdefault(str(value).casefold(), []).append(
+                            block.get("block_index", -1)
+                        )
+            self._by_fragment = by_fragment
+        return self._by_fragment
+
+    def resolve(self, fragment: str) -> int | None:
+        casefolded = unquote(str(fragment or "")).casefold()
+        blocks = self._blocks
+        candidates = {int(value) for value in self._fragments().get(casefolded, ())}
+        candidates = {idx for idx in candidates if 0 <= idx < len(blocks)}
+        if not candidates:
+            return None
+
+        def candidate_score(index: int) -> tuple[int, int, int]:
+            # The arrow behind a note carries the ID of the note as well.
+            direct_text = str(blocks[index].get("text") or "").strip() and not is_marker_only(
+                blocks[index]
+            )
+            resolved_text, _ = get_footnote_text_multi_block(blocks, index)
+            return (bool(direct_text), bool(resolved_text.strip()), -index)
+
+        return max(candidates, key=candidate_score)
+
+    def unfragmented(self) -> int | None:
+        if not self._unfragmented_read:
+            self._unfragmented = _resolve_unfragmented_footnote_index(self._doc)
+            self._unfragmented_read = True
+        return self._unfragmented
 
 
 def _resolve_unfragmented_footnote_index(target_doc: dict) -> int | None:
@@ -1164,7 +1252,10 @@ def classify_footnote_improved(text: str, lang: str) -> dict:
 
 def is_backlink_fragment(frag: str) -> bool:
     frag = frag.lower()
-    if any(k in frag for k in ["backlink", "back", "fnanchor", "refanchor", "fnref"]):
+    if any(
+        k in frag
+        for k in ["backlink", "back", "fnanchor", "refanchor", "fnref", "ftnref", "ednref"]
+    ):
         return True
     if frag.endswith("-ref") or frag.endswith("_ref") or frag.endswith("ref"):
         if re.search(r"\w+-ref\d*$", frag) or re.search(r"\w+_ref\d*$", frag):
@@ -1456,6 +1547,7 @@ def reposition_footnotes_in_document(
     lines_by_href = lines_by_href if lines_by_href is not None else {}
     line_of_index = lines_by_href.setdefault(doc_href, {})
 
+    note_targets: dict[str, _NoteTargets] = {}
     for position, block in enumerate(blocks):
         block_idx = block["block_index"]
         if (doc_href, block_idx) in repositioned_block_ids:
@@ -1467,7 +1559,9 @@ def reposition_footnotes_in_document(
         # Filter anchors to reject backlinks and cross-references (xref)
         anchors = []
         for p in parts:
-            if p["type"] == "anchor" and is_footnote_ref(p, detected_lang):
+            if p["type"] == "anchor" and (
+                is_footnote_ref(p, detected_lang) or _may_lead_to_short_note(p)
+            ):
                 if _is_cross_reference(p):
                     continue
                 href_val = p.get("href", "")
@@ -1505,11 +1599,10 @@ def reposition_footnotes_in_document(
 
             if matched_doc_key:
                 target_doc = parsed_documents[matched_doc_key]
-                block_idx_target = (
-                    _resolve_fragment_index(target_doc, frag_id)
-                    if frag_id
-                    else _resolve_unfragmented_footnote_index(target_doc)
-                )
+                targets = note_targets.get(matched_doc_key)
+                if targets is None:
+                    targets = note_targets[matched_doc_key] = _NoteTargets(target_doc)
+                block_idx_target = targets.resolve(frag_id) if frag_id else targets.unfragmented()
                 if block_idx_target is not None:
                     target_block_text, consumed_idxs = get_footnote_text_multi_block(
                         target_doc["blocks"],
@@ -1562,6 +1655,21 @@ def reposition_footnotes_in_document(
                 continue
             marker = str(anchor.get("content") or "").strip()
             note_text = str(target_block["text"])
+            if not is_footnote_ref(anchor, detected_lang) and (
+                not _is_short_note(
+                    block,
+                    anchor,
+                    note_text,
+                    note_blocks,
+                    lambda back, note_file=target_doc_key_resolved: (
+                        _resolve_target_document(note_file, back, parsed_documents, index)
+                        == doc_href
+                    ),
+                )
+                # It was read with the file before this one.
+                or target_block["block_index"] in lines_by_href.get(target_doc_key_resolved, {})
+            ):
+                continue
             headings = []
             for note_block in note_blocks:
                 heading = str(note_block.get("text") or "").strip()
@@ -1716,7 +1824,7 @@ def _looks_like_dedicated_note_document(parsed_doc: dict | None) -> bool:
 
     evidence = 0
     note_id_re = re.compile(
-        r"(?:^|[-_:.])(?:fn|footnote|endnote|note|noteref|przypis|nts)[-_:.]?\d*\b",
+        r"(?:^|[-_:.])(?:fn|ftn|edn|footnote|endnote|note|noteref|przypis|nts)[-_:.]?\d*\b",
         re.IGNORECASE,
     )
     for block in parsed_doc.get("blocks", []):

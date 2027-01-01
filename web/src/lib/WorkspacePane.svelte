@@ -9,6 +9,7 @@
     modal = $bindable(false),
     title = 'Tools',
     side = 'right',
+    active = true,
     children,
     tools
   }: {
@@ -16,6 +17,8 @@
     modal?: boolean;
     title?: string;
     side?: 'left' | 'right';
+    /** A pane that is kept but not shown must not open as a dialog. */
+    active?: boolean;
     children: Snippet;
     tools: Snippet;
   } = $props();
@@ -31,11 +34,12 @@
     return () => query.removeEventListener('change', update);
   });
   $effect(() => {
-    modal = narrow && open;
+    modal = narrow && open && active;
   });
   $effect(() => {
     if (!open || !panel) return;
     if (narrow) {
+      if (!active) return;
       const focus = modalDialog(panel, { onclose: () => (open = false) });
       return () => focus?.destroy?.();
     }
@@ -114,6 +118,10 @@
     border-left: 1px solid var(--line);
     background: var(--paper-strong);
     height: 100%;
+  }
+  /* Takes the focus when it opens, so that Tab goes on inside; it is no control. */
+  .workspace-inspector:focus {
+    outline: none;
   }
   .workspace-inspector.left {
     order: -1;

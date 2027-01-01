@@ -1420,7 +1420,7 @@ class RegistryAndPlanningTests(unittest.TestCase):
 
     def test_builtin_registry_has_stable_components_and_unique_runtime_ownership(self):
         definitions = builtin_registry().definitions()
-        self.assertEqual(len(definitions), 14)
+        self.assertEqual(len(definitions), 15)
         self.assertIn("audio_cpp", {definition.id for definition in definitions})
         self.assertIn("fish_speech", {definition.id for definition in definitions})
         ports = [definition.default_port for definition in definitions if definition.default_port]

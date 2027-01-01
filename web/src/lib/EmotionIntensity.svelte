@@ -31,7 +31,7 @@
       ><input
         type="checkbox"
         checked={active}
-        disabled={disabled || !applicable}
+        disabled={disabled || (!applicable && !active)}
         onchange={(event) =>
           onchange?.(event.currentTarget.checked ? native!.default : null)}
       />{native?.label ?? 'Saved emotion intensity'}{#if active}<output
