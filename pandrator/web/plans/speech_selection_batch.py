@@ -521,7 +521,9 @@ def apply_speech_selection_batch(
         "source_performance_plan_id": state.adopted.id if state.adopted else None,
         "current_plan_revision_id": state.revision_id,
         "affected_segment_ids": list(state.candidates),
-        "speech_changed_segment_ids": speech_ids,
+        # What is switched on here holds for all blocks: directions that another of the
+        # chosen ones has had all along are heard from now on.
+        "speech_changed_segment_ids": list(state.candidates) if patch else speech_ids,
         "sound_plan_revision": sound_revision,
         "sound_changes": state.sound_changes,
         "current_flags": {

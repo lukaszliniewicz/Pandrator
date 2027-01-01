@@ -791,6 +791,7 @@
       workspaceId
     );
     completed.push(`${sectionDisplay(section)} defaults`);
+    if ('diarization_method' in value) draft.speakerMethodSaved = true;
     const cleaned = { ...(stored.override ?? {}) };
     for (const key of Object.keys(value)) delete cleaned[key];
     if (section === 'tts' && sourceProviderId) {

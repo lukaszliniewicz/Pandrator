@@ -337,6 +337,10 @@ def test_a_record_only_names_a_live_server_of_its_own(tmp_path: Path) -> None:
     finally:
         child.kill()
         child.wait(timeout=60)
+    # Windows keeps an ended process in its list for a moment.
+    gone_by = time.monotonic() + 30
+    while psutil.pid_exists(child.pid) and time.monotonic() < gone_by:
+        time.sleep(0.05)
     assert not psutil.pid_exists(child.pid)
     write_record(paths, pid=child.pid, process_created_at=dead_created_at)
     assert startup_status.server_preparing(paths) is None

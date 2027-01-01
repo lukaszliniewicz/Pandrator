@@ -8,7 +8,10 @@ from pandrator.web.db.models import SessionSetting
 from pandrator.web.settings.parameter_definitions import PARAMETER_DEFINITIONS
 from pandrator.web.settings.setting_values import check_setting_values
 from pandrator.web.settings.settings_policy import SETTING_SECTIONS
+from pandrator_mcp.context import build_runtime
 from pandrator_mcp.schemas import sessions as mcp_sessions
+from pandrator_mcp.server import build_server
+from pandrator_mcp.settings import McpSettings
 from tests.test_project_space import client as client  # noqa: F401
 from tests.test_project_space import library as library  # noqa: F401
 
@@ -16,7 +19,8 @@ WRONG = [
     ("audio", {"sentence_silence_ms": "long"}, "0 to 10000"),
     ("audio", {"fade_enabled": "no"}, "true or false"),
     ("subtitles", {"max_lines": 9}, "at most 3"),
-    ("output", {"subtitle_selection": "both"}, "one of auto, source"),
+    ("output", {"subtitle_selection": "either"}, "must be auto, source"),
+    ("translation", {"glossary": 7}, "text"),
     ("correction", {"model_name": 7}, "text"),
 ]
 
@@ -95,8 +99,28 @@ def test_a_name_nobody_described_is_stored_and_named(library, client):  # noqa: 
     ]
 
 
-def test_assistants_reach_every_section():
-    assert set(get_args(mcp_sessions._SETTING_SECTIONS)) == set(SETTING_SECTIONS)
+@pytest.mark.parametrize(
+    ("section", "value"),
+    [
+        ("output", {"subtitle_selection": "both"}),
+        ("translation", {"glossary": {"Nautilus": "Nautylus"}}),
+        ("translation", {"glossary": [{"source": "Nautilus", "target": "Nautylus"}]}),
+    ],
+)
+def test_other_ways_to_say_the_same_are_taken(library, client, section, value):  # noqa: F811
+    for answer in (_project(client, library, section, value), _default(client, section, value)):
+        assert answer.status_code == 200, answer.get_json()
+
+
+def test_assistants_reach_every_section(tmp_path):
+    assert set(get_args(mcp_sessions.SettingSection)) == set(SETTING_SECTIONS)
+    runtime = build_runtime(
+        McpSettings(target_name="none", configuration_path=tmp_path / "absent.json")
+    )
+    tools = build_server(runtime)._tool_manager
+    for name in ("pandrator_get_session_settings", "pandrator_patch_session_settings"):
+        section = tools.get_tool(name).parameters["properties"]["section"]
+        assert set(section["enum"]) == set(SETTING_SECTIONS), name
 
 
 def test_a_project_is_found_by_any_letters(library, client):  # noqa: F811

@@ -603,7 +603,11 @@
     void loadQuietly();
   }
   /** Something changed elsewhere: read again without taking the page away. */
-  const loadQuietly = oneReading(() => load(undefined, offset, true, true));
+  const loadQuietly = oneReading(async () => {
+    // Asked again here: this one may have waited for an earlier one while work began.
+    if (pending) changedMeanwhile = true;
+    else await load(undefined, offset, true, true);
+  });
   async function action<T>(
     path: string,
     body: unknown,

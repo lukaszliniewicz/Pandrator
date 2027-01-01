@@ -8,6 +8,7 @@ from sqlalchemy import select
 
 from pandrator.web.db import models as m
 from pandrator.web.generation.generation_recast_workspace import start_recast_in_session
+from pandrator.web.plans.pronunciation_marks import respell
 from pandrator.web.voices.pronunciations import PronunciationLibrary
 from tests.test_generation_cast_runtime import overrides, seed_cast
 from tests.test_generation_recast import prepare
@@ -118,3 +119,11 @@ def test_an_adopted_direction_keeps_its_words(case):
     assert (
         _recording(case, case["segment_ids"][0])["synthesized_text"] == "He said, “Bah!” Then left."
     )
+
+
+def test_the_edge_of_a_share_is_not_the_edge_of_a_word():
+    # "the", begun by one voice and ended by another, is not the word "he".
+    assert respell(["t", "he he", " he."], [["he", "hee"]]) == ["t", "he hee", " hee."]
+    # The longest name counts, and two voices share it.
+    assert respell(["He ", "said"], [["He said", "x"], ["He", "hee"]]) == ["He ", "said"]
+    assert respell([], [["he", "hee"]]) == []

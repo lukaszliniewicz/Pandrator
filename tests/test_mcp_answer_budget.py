@@ -197,6 +197,7 @@ def test_an_answer_nobody_asked_to_be_long_is_short(cut_off) -> None:
                     whole = await client.call_tool(
                         tool.name, {**arguments, "limit": limit["maximum"]}
                     )
+                    assert not whole.is_error, (tool.name, whole.content)
                     if (size := _tokens(whole)) > _LONGEST:
                         much_too_long[tool.name] = size
 

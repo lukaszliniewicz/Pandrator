@@ -111,7 +111,8 @@ def test_windows_paths_a_shell_would_change_get_a_file_entry_instead() -> None:
         assert result.kind == "file", workspace
         assert json.loads(result.text)["mcpServers"]["pandrator"]["args"] == arguments
     opencode, _command, _arguments = bridge("opencode", "windows", "C:\\$books")
-    server = json.loads(opencode.text)["mcp"]["pandrator"]
+    server = json.loads(opencode.text)["mcp"]["servers"]["pandrator"]
+    assert "OpenCode 2" in opencode.after
     assert server["environment"] == {"PANDRATOR_MCP_TOOLSETS": "work"}
 
 

@@ -31,9 +31,7 @@ from pandrator_mcp.targets import (
 from tests.test_mcp_application_client import create_test_ca
 
 TOOL_OPERATIONS = {
-    action.downstream_operation_id
-    for action in ACTION_CATALOG.list()
-    if action.downstream_operation_id
+    operation for action in ACTION_CATALOG.list() for operation in action.operation_ids
 }
 
 
@@ -226,6 +224,12 @@ class DoctorTests(unittest.TestCase):
             sorted(check.details["missing_tools"]),
         )
         self.assertEqual("fail", self._states(self._diagnose(version="0.8.16"))["compatibility"])
+        # A tool for several kinds of work needs the address of each of them.
+        report = self._diagnose(
+            version="0.21.0", lacking=frozenset({"claimMediaEditDispatchBatch"})
+        )
+        check = next(item for item in report.checks if item.layer == "compatibility")
+        self.assertEqual(["pandrator_claim_dispatch_batch"], check.details["missing_tools"])
 
     def test_an_access_that_ends_soon_is_announced(self):
         def after(**ahead: int) -> str:

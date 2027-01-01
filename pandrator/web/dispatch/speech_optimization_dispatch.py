@@ -38,6 +38,7 @@ from ..cast.generation_controls import (
 from ..cast.speech_structure_policy import assert_structural_annotation
 from ..db.database import Database
 from ..db.models import (
+    FINAL_DISPATCH_RUN_STATUSES,
     Artifact,
     Document,
     DocumentRevision,
@@ -1116,7 +1117,11 @@ class SpeechOptimizationDispatchRunService:
         replayed = next((item for item in batches if item.claim_key == claim_key), None)
         if replayed is not None and (
             replayed.status == "completed"
-            or (replayed.status == "leased" and _active_lease(replayed.lease_expires_at, now))
+            or (
+                replayed.status == "leased"
+                and run.status not in FINAL_DISPATCH_RUN_STATUSES
+                and _active_lease(replayed.lease_expires_at, now)
+            )
         ):
             return self._claim_response(run, replayed, batches, generation_controls)
         if run.status == "finalizing":

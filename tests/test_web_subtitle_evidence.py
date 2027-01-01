@@ -1167,8 +1167,7 @@ class SubtitleEvidenceBackendTests(unittest.TestCase):
         self.assertEqual(legacy.get("secret_ref"), clone.get("secret_ref"))
         self.assertNotIn("pricing", clone)
         profile = cloud_stt._profile_for({**stt, "stt_engine": "azure_mai_transcribe_2"})
-        self.assertEqual(0.10, profile["pricing"]["amount_usd"])
-        self.assertEqual("2026-12-31", profile["pricing"]["price_effective_until"])
+        self.assertEqual(0.54, profile["pricing"]["amount_usd"])
 
 
 class SubtitleEvidenceSchemaAndExcerptTests(unittest.TestCase):

@@ -809,22 +809,21 @@ def plan_media_edit_workflow(
                         rendered = edit_status in _COMPLETE_STATES
                         render_job_id = str(edit_stage.get("job_id") or "")
                         if not render_job_id and not rendered:
+                            renders = {
+                                "session_id": arguments.session_id,
+                                "kinds": ("media_edit.render",),
+                                "limit": 1,
+                            }
+                            # Asked for by its state: later ones may have ended before it.
                             render_work = _run_items(
-                                application.list_work(
-                                    session_id=arguments.session_id,
-                                    kinds=("media_edit.render",),
-                                    limit=20,
-                                )
+                                application.list_work(**renders, states=tuple(_ACTIVE_JOB_STATES))
                             )
-                            active = [
-                                item
-                                for item in render_work
-                                if str(item.get("state") or "running") in _ACTIVE_JOB_STATES
-                            ]
-                            if active:
-                                edit_status = str(active[0].get("state") or "running")
                             if render_work:
-                                render_job_id = str((active or render_work)[0].get("id") or "")
+                                edit_status = str(render_work[0].get("state") or "running")
+                            else:
+                                render_work = _run_items(application.list_work(**renders))
+                            if render_work:
+                                render_job_id = str(render_work[0].get("id") or "")
                         if edit_status in _ACTIVE_JOB_STATES and render_job_id:
                             phases[6]["status"] = "running"
                             next_action = _next_action(

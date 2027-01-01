@@ -6,10 +6,11 @@ what good work in each kind of batch is, and how to share it.
 ## Before the first batch
 
 Settle with the person: the language and its variety, form of address, terms that stay, what may be
-removed, and for a translation who will read or hear it. Give it as `instructions`, and as
-`context_capsule` with `terminology`, `entities`, `style_rules`, `decisions` and `notes`.
+removed, and for a translation who will read or hear it. Give it as `instructions`. Runs for
+subtitles and for speech text also take a `context_capsule` with `terminology`, `entities`,
+`style_rules`, `decisions` and `notes`; cleaning a book and the cuts of a recording do not.
 
-Choose the surroundings when you create the run. `context_before` and `context_after` give
+For the same two kinds, choose the surroundings when you create the run. `context_before` and `context_after` give
 neighbouring text to read. Keep the defaults if continuity matters. One model that still has its
 last batch before it can set `context_before=0`. Leave the times out (`timing_context_mode="none"`,
 for speech text `include_timing=false`) only if reading speed, pauses and overlap do not matter.

@@ -1384,7 +1384,11 @@ class SourceCleaningDispatchRunService:
         replayed = next((item for item in batches if item.claim_key == claim_key), None)
         if replayed is not None and (
             replayed.status == "completed"
-            or (replayed.status == "leased" and _active_lease(replayed.lease_expires_at, now))
+            or (
+                replayed.status == "leased"
+                and run.status not in _TERMINAL_STATUSES
+                and _active_lease(replayed.lease_expires_at, now)
+            )
         ):
             return self._claim_response(run, replayed)
         if run.status in _TERMINAL_STATUSES:

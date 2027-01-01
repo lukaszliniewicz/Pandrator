@@ -21,6 +21,7 @@ from pandrator.web.db.models import (
     SpeechOptimizationDispatchRun,
     utcnow,
 )
+from pandrator.web.dispatch.dispatch import DispatchError
 from pandrator.web.dispatch.dispatch_schemas import (
     SpeechOptimizationDispatchBatchClaimResponse,
     SpeechOptimizationDispatchBatchSubmitResponse,
@@ -947,6 +948,26 @@ class SpeechOptimizationDispatchWebTests(unittest.TestCase):
             self.assertEqual("failed", session.get(SpeechOptimizationDispatchRun, run["id"]).status)
         late = self.client.post(url, json={}, headers=self._headers("speech-changed-3"))
         self.assertIn("create a new one", late.get_json()["error"]["message"])
+
+    def test_a_batch_of_a_run_that_has_failed_is_not_given_out_again(self):
+        run, _source, _path = self._changed_run()
+        self._claim(run["id"], 1)
+        with self.extension["database"].session() as session:
+            session.get(SpeechOptimizationDispatchRun, run["id"]).status = "failed"
+            batch = session.scalar(
+                select(SpeechOptimizationDispatchBatch).where(
+                    SpeechOptimizationDispatchBatch.dispatch_run_id == run["id"],
+                    SpeechOptimizationDispatchBatch.status == "leased",
+                )
+            )
+            key = batch.claim_key
+        service = self.extension["speech_optimization_dispatch"]
+        with (
+            self.extension["database"].session() as session,
+            self.assertRaises(DispatchError) as refused,
+        ):
+            service.claim_in_session(session, run_id=run["id"], claim_key=key, lease_seconds=900)
+        self.assertEqual("run_failed", refused.exception.code)
 
     def test_a_claim_writes_the_result_that_a_full_disk_prevented(self):
         run, _source, _path = self._changed_run()

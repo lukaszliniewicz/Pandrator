@@ -422,3 +422,21 @@ def test_a_sound_beside_a_locked_block_leaves_its_directions_alone(case):
     again = {**with_sound, "expected_sound_plan_revision": 1}
     both = _apply(case, [again, {**slower, "unlock_locked": True}], key="sound-beside-locked-4")
     assert both["speech_changed_segment_ids"] == [case["segment_ids"][1]]
+
+
+def test_what_is_switched_on_is_heard_in_all_chosen_blocks(case):
+    services = case["services"]
+    settings = services["workspace_settings"]
+    quicker = [_change(case, index, delivery={"pace": "slower"}) for index in range(2)]
+    _apply(case, [{**item, "enable_performance": True} for item in quicker], key="switch-1")
+    session_id = case["session_id"]
+    current = settings.get(session_id, "tts")
+    settings.patch(session_id, "tts", current["revision"], {"performance_enabled": False})
+
+    # Only the first changes; the directions of the second come to life with it.
+    changes = [
+        _change(case, 0, delivery={"pace": "brisk"}, enable_performance=True, unlock_locked=True),
+        _change(case, 1, delivery={"pace": "slower"}, unlock_locked=True),
+    ]
+    applied = _apply(case, changes, key="switch-2")
+    assert applied["speech_changed_segment_ids"] == case["segment_ids"][:2]

@@ -905,6 +905,12 @@ class ApiContractTests(unittest.TestCase):
         self.assertIs(False, payload["ready"])
         self.assertIn("Pandrator", payload["reason"])
 
+        # A packaged Manager is started by its launcher; its own file takes no arguments of Python.
+        with mock.patch.object(sys, "frozen", True, create=True):
+            packaged = self.client.get("/v1/automation/assistant-command", headers=self.auth)
+        self.assertIs(False, packaged.get_json()["ready"])
+        self.assertIn("launcher is missing", packaged.get_json()["reason"])
+
         document = self.client.get("/v1/openapi.json", headers=self.auth).get_json()
         operation = document["paths"]["/v1/automation/assistant-command"]["get"]
         self.assertIn({"managerAutomationBearer": ["manager.read"]}, operation["security"])

@@ -52,6 +52,10 @@ test('says in words what a connection may do', () => {
     'May read, change projects and start work'
   );
   assert.equal(
+    rightsInWords(['app.read', 'app.cancel']),
+    'May read and stop work'
+  );
+  assert.equal(
     rightsInWords(['app.read', 'app.admin']),
     'Everything, administration included'
   );

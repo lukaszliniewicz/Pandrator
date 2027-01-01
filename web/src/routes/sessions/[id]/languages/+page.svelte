@@ -229,9 +229,12 @@
     chosenCheckpointId = '';
     name = '';
     pending = null;
-    // A reading for the project that was open before must not hold this one up.
-    void sessionId;
-    readOnce = oneReading(read);
+    // A reading for the project that was open before must not hold this one up, nor
+    // what was asked for after it read this one a second time.
+    const id = sessionId;
+    readOnce = oneReading(async () => {
+      if (id === sessionId) await read();
+    });
     void untrack(load);
   });
 

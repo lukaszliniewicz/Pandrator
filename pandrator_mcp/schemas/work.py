@@ -14,7 +14,7 @@ class ListWorkInput(ToolInput):
     session_id: str | None = Field(default=None, max_length=80)
     kinds: tuple[str, ...] = Field(default=(), max_length=20)
     states: tuple[str, ...] = Field(default=(), max_length=10)
-    limit: int = Field(default=20, ge=1, le=99)
+    limit: int = Field(default=20, ge=1, le=100)
 
 
 class GetWorkInput(ToolInput):

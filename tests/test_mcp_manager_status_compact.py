@@ -118,6 +118,22 @@ class ManagerStatusCompactTests(unittest.TestCase):
         self.assertEqual(2, manager.component_calls)
         self.assertEqual("summary", ManagerStatusInput().detail)
 
+    def test_it_says_which_services_run(self):
+        runtime, manager = self._runtime()
+        manager.services = lambda: {
+            "items": [
+                {"id": "tts.audio_cpp", "process": {"pid": 7}, "health": {"state": "starting"}},
+                {"id": "tts.kokoro", "process": None},
+            ]
+        }
+        self.assertEqual(
+            [
+                {"id": "tts.audio_cpp", "running": True, "health": "starting"},
+                {"id": "tts.kokoro", "running": False, "health": None},
+            ],
+            manager_status(runtime, ManagerStatusInput())["services"],
+        )
+
     def test_summary_preserves_status_and_compacts_each_inventory_entry(self):
         runtime, manager = self._runtime()
 

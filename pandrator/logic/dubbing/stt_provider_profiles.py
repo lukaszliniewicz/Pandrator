@@ -246,10 +246,10 @@ def _azure_mai_transcribe_2_profile() -> dict[str, Any]:
         "unit": "audio_hour",
         "source": "published_list_price_estimate",
         "source_url": price_source,
-        "amount_usd": 0.10,
+        # $0.10 was the offer until 31 December 2026; this is the price in Azure's own list.
+        "amount_usd": 0.54,
         "currency": "USD",
         "estimate_only": True,
-        "price_effective_until": "2026-12-31",
     }
     return profile
 

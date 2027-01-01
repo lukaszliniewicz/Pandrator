@@ -7,7 +7,7 @@ from typing import Any
 
 from ..context import McpRuntime
 from ..errors import NextAction
-from ..next_steps import finish_run, submit_batch
+from ..next_steps import after_an_old_claim, after_claim, finish_run, submit_batch
 from ..results import ToolOutcome
 from ..schemas import (
     ClaimSourceCleaningDispatchBatchInput,
@@ -225,7 +225,7 @@ def claim_source_cleaning_dispatch_batch(
         idempotency_key=arguments.idempotency_key,
     )
     if not isinstance(payload.get("batch"), dict):
-        return _receipt(payload, sequence=arguments.idempotency_key)
+        return _receipt(payload, sequence=after_claim(arguments.idempotency_key))
     projected = {
         "schema_version": "1",
         **_fields(
@@ -244,6 +244,13 @@ def claim_source_cleaning_dispatch_batch(
         "task": dict(payload.get("task") or {}),
         "batch": dict(payload.get("batch") or {}),
     }
+    if payload.get("batch_status") == "completed":
+        following = after_an_old_claim(
+            payload,
+            lambda sequence: _claim_action(arguments.run_id, sequence),
+            _get_action(arguments.run_id),
+        )
+        return ToolOutcome(result=projected, next_actions=[following])
     phase = str(projected["task"].get("phase") or "")
     return ToolOutcome(
         result=projected,

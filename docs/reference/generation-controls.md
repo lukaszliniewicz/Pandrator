@@ -380,8 +380,9 @@ the UI calls the stage **Speakers & delivery**.
    `changes.voice_category` to edit a managed voice's category.
 2. Create `pandrator_create_speech_optimization_dispatch_run` with
    `annotation_mode: "dialogue"` or `"speakers"`. Set `annotation_only: true`
-   to retain every spoken word. Claim, renew, or release work through the
-   corresponding `pandrator_*_speech_optimization_dispatch_batch` tools.
+   to retain every spoken word. Claim work with
+   `pandrator_claim_dispatch_batch` and `kind: "speech_optimization"`; keep or
+   give back a batch with `pandrator_update_dispatch_lease`.
 3. Submit each actionable unit once and in order using
    `pandrator_submit_speech_optimization_dispatch_batch`. Supply
    `result: {"kind":"speech_optimization","items":[{"unit_id":1,"speech_xml":"…"}]}`.

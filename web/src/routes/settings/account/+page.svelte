@@ -1,3 +1,14 @@
+<script lang="ts" module>
+  /** With several accounts the page is built anew after a change of password, while the
+   * workspaces are read again: the new one goes on showing what was done. */
+  let confirmed = '';
+  function takeConfirmed() {
+    const text = confirmed;
+    confirmed = '';
+    return text;
+  }
+</script>
+
 <script lang="ts">
   import { ArrowLeft, LoaderCircle } from '@lucide/svelte';
   import { onDestroy } from 'svelte';
@@ -21,7 +32,7 @@
   let withdrawAll = $state(false);
   let saving = $state(false);
   let formError = $state('');
-  let saved = $state('');
+  let saved = $state(takeConfirmed());
   /** How much work of this person the change would stop, once the server said so. */
   let underWay = $state(0);
   let active = true;
@@ -83,11 +94,13 @@
       });
       underWay = 0;
       current = password = confirmation = '';
-      saved = answer.access_withdrawn
+      saved = confirmed = answer.access_withdrawn
         ? 'Your password is changed. Other browsers are signed out. Assistants, tokens and the links you shared no longer work.'
         : 'Your password is changed. Other browsers are signed out; assistants, tokens and the links you shared go on working.';
       withdrawAll = false;
       await appState.refreshIdentity();
+      if (!active) return;
+      takeConfirmed();
       await load();
     } catch (caught) {
       underWay = 0;

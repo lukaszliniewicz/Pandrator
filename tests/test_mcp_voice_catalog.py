@@ -555,7 +555,10 @@ def test_no_ready_voice_is_not_told_as_no_voice() -> None:
     application = Mock()
     application.voice_catalog.return_value = {"schema_version": "1", "total": 0, "items": []}
 
-    told = voice_catalog(_runtime(application), VoiceCatalogInput(language="en", ready_only=True))
+    told = voice_catalog(
+        _runtime(application),
+        VoiceCatalogInput(language="en", ready_only=True, cursor="page-2-of-the-ready-ones"),
+    )
 
     assert isinstance(told, ToolOutcome)
     assert told.result["total"] == 0

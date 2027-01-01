@@ -170,6 +170,8 @@ DEFAULT_LID_ARTIFACT = CrispASRArtifact(
 #: voice, has no limit and misses more changes. Both are fetched into CrispASR's cache folder.
 NEMOTRON_DIARIZATION = "sortformer"
 FOXNOSE_DIARIZATION = "foxnose"
+#: The limit its authors use; within it the number of speakers is estimated.
+FOXNOSE_MAX_SPEAKERS = 20
 NEMOTRON_DIARIZATION_ARTIFACT = CrispASRArtifact(
     filename="Nemotron-3-Diarization.q8_0.gguf",
     url="",
@@ -1015,6 +1017,9 @@ def build_command(
                 str(_cached_artifact_path(settings, artifact) or "auto"),
             )
         )
+        if method == FOXNOSE_DIARIZATION and diarization_method(settings, audio_path) == method:
+            # Chosen for a large group. CrispASR looks for eight people at most unless told.
+            command.extend(("--diarize-max-speakers", str(FOXNOSE_MAX_SPEAKERS)))
 
     if engine == STT_ENGINE_WHISPER:
         command.extend(("-dtw", "large.v3"))
@@ -1915,7 +1920,8 @@ def transcribe(
         raise CrispASRError(
             "CrispASR did not produce both SRT and full JSON output. " + str(stderr or "").strip()
         )
-    method = _diarization_of_this_run(settings, audio_path)
+    # As the command says: a model that has arrived since would change the answer.
+    method = command[command.index("--diarize-method") + 1] if "--diarize" in command else ""
     if method:
         if before_io is not None:
             before_io()

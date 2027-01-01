@@ -172,8 +172,10 @@ and optional `glossary_updates`. `response_text` remains only as a compatibility
 path for raw model adapters. Accepted batches are followed by the next
 sequential claim. If validation rejects a result, repair and resubmit it while
 the lease remains valid. Renew slow work or release abandoned work. The final
-accepted batch automatically finalizes the run; claim once more if transient
-materialization leaves it `finalizing`, which writes the result.
+accepted batch automatically finalizes the run. If a passing fault leaves it
+`finalizing`, claim once more with the suggested next action or a key that was
+not used before (an old key only gives its old batch back), and read the state
+in the answer: the fault may still be there.
 
 ### Media-edit orchestration
 
@@ -440,7 +442,7 @@ For managed HTTP, new installations expose the current user's home directory
 under the opaque root name `home` and use `<workspace>/exports` for downloaded
 artifacts by default. The application Settings page can add, remove, or replace
 approved roots. Hidden files and folders in a root are neither listed nor
-imported, unless the root itself is such a folder.
+imported. A hidden folder can be a root itself; what is hidden inside it stays so.
 
 For managed HTTP, use target `managed-local` and pass the managed target file
 when administering paths from the lower-level CLI:
@@ -891,8 +893,10 @@ folder, and automation client IDs over from the old profile.
   arguments.
 - Managed HTTP accepts only its distinct file-backed bearer, binds to loopback,
   and validates `Host` and `Origin`; it is not a public remote listener.
-- Inherited HTTP proxy settings, redirects, and addresses of servers that a model
-  supplies are ignored or rejected.
+- Inherited HTTP proxy settings, redirects, and other addresses for Pandrator or
+  the Manager that a model supplies are ignored or rejected. An address of a
+  recording is different: `pandrator_import_source_url` has Pandrator's computer
+  fetch it, within the limits described above.
 - Internet targets require HTTPS and public DNS addresses. LAN targets must
   stay inside the private networks listed in their profile.
 - Direct Manager recovery always uses authenticated HTTPS.

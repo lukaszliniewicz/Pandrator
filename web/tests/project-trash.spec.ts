@@ -88,7 +88,9 @@ test('checking the files names those that are gone', async ({ page }) => {
   });
   await check.click();
   await expect(
-    page.getByText(`All files of “${name}” are there and as they were saved.`)
+    page.getByText(
+      `All files of “${name}” are there, each with the size it was saved with.`
+    )
   ).toBeVisible();
 
   await page.route('**/reindex', (route) =>

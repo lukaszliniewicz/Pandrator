@@ -1076,10 +1076,15 @@ def _value_type(value: Any) -> str:
     return "string"
 
 
+#: Settings with a default that no project carries: a new key among the effective settings
+#: would mark everything that was made before as made with other settings.
+_UNSAVED_DEFAULTS: dict[str, dict[str, object]] = {"stt": {"diarization_method": "sortformer"}}
+
+
 def _build_registry() -> dict[str, dict[str, dict[str, object]]]:
     registry: dict[str, dict[str, dict[str, object]]] = {}
     for section in DOCUMENTED_SECTIONS:
-        defaults = BUILTIN_DEFAULTS.get(section, {})
+        defaults = {**BUILTIN_DEFAULTS.get(section, {}), **_UNSAVED_DEFAULTS.get(section, {})}
         descriptions = _DESCRIPTIONS.get(section, {})
         missing = [name for name in defaults if name not in descriptions]
         if missing:
@@ -1179,7 +1184,7 @@ def describe_parameters(
             section_filter is not None and section not in section_filter
         ):
             continue
-        for name in BUILTIN_DEFAULTS.get(section, {}):
+        for name in _REGISTRY[section]:
             if (
                 requested_workflow is not None
                 and requested_workflow != "audiobook"

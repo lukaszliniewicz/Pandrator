@@ -696,7 +696,7 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
                 "arguments": {
                     "commands": [
                         {"action": "preview", "arguments": {"start": 100}},
-                        {"action": "inspect_block", "arguments": {"block_id": "distant-defect"}},
+                        {"action": "inspect_block", "arguments": {"block_id": "block-1"}},
                     ]
                 },
                 "view": "baseline",
@@ -1451,6 +1451,21 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
         self.assertEqual("failed", self._run(run_id).status)
         late = self._claim(run_id, "changed-book-claim-3").get_json()["error"]
         self.assertIn("create a new one", late["message"])
+
+    def test_a_batch_of_a_run_that_has_failed_is_not_given_out_again(self):
+        _session_id, run_id, _document = self._prepared_long_run(5)
+        self.assertEqual(200, self._claim(run_id, "failed-run-claim").status_code)
+        with self.extension["database"].session() as db_session:
+            db_session.get(SourceCleaningDispatchRun, run_id).status = "failed"
+        service = self.extension["source_cleaning_dispatch"]
+        with (
+            self.extension["database"].session() as db_session,
+            self.assertRaises(DispatchError) as refused,
+        ):
+            service.claim_in_session(
+                db_session, run_id=run_id, claim_key="failed-run-claim", lease_seconds=900
+            )
+        self.assertEqual("run_terminated", refused.exception.code)
 
     def test_a_claim_writes_the_result_that_a_full_disk_prevented(self):
         _session_id, run_id, _document = self._prepared_long_run(5)

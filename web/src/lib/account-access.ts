@@ -45,9 +45,12 @@ function rightsInWords(scopes: string[]): string {
   const words = [
     has('app.write') ? 'change projects' : '',
     has('app.run') ? 'start work' : '',
+    // Starting work includes stopping it.
+    has('app.cancel') && !has('app.run') ? 'stop work' : '',
     has('app.workspaces.enroll') ? 'create and join workspaces' : '',
     has('app.credentials.write') ? 'manage access' : '',
-    has('manager.mutate') ? 'install and update programs' : ''
+    has('manager.mutate') ? 'install and update programs' : '',
+    has('manager.runtime') ? 'start and stop services' : ''
   ].filter(Boolean);
   if (!words.length) return 'May only read';
   const last = words.pop();

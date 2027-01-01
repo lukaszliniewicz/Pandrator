@@ -309,7 +309,11 @@ def list_generation_segments(
         **options,
     )
     items = payload.get("items") or []
-    if arguments.search is not None and arguments.view == "compact":
+    if (
+        arguments.search is not None
+        and arguments.view == "compact"
+        and arguments.operation != "full"
+    ):
         return _found_passages(arguments, payload)
     operation = dict(payload.get("operation_json") or {})
     if arguments.view != "full" and arguments.operation != "full":

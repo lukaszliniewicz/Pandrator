@@ -163,14 +163,33 @@ test('access is withdrawn after one question, and an assistant is listed once', 
 
 test('a new password does not stop running work unasked', async ({ page }) => {
   await signIn(page);
+  const sent: Record<string, unknown>[] = [];
+  // With several accounts the change makes the page read the workspaces again.
   await page.route('**/api/v1/auth/status', async (route) => {
     const answer = await route.fetch();
-    await route.fulfill({
-      response: answer,
-      json: { ...(await answer.json()), can_change_password: true }
+    const json = await answer.json();
+    json.can_change_password = true;
+    json.installation = { ...json.installation, collaboration_enabled: true };
+    json.principal.auth_revision += sent.some((body) => body.stop_work) ? 1 : 0;
+    await route.fulfill({ response: answer, json });
+  });
+  let listed = 0;
+  await page.route(/\/api\/v1\/workspaces(\?.*)?$/, (route) => {
+    listed += 1;
+    return route.fulfill({
+      json: {
+        items: [
+          {
+            id: 'personal',
+            name: 'My own',
+            kind: 'personal',
+            state: 'active',
+            allowed_actions: ['read', 'edit', 'manage']
+          }
+        ]
+      }
     });
   });
-  const sent: Record<string, unknown>[] = [];
   await page.route('**/api/v1/auth/password', (route) => {
     const body = route.request().postDataJSON() as Record<string, unknown>;
     sent.push(body);
@@ -209,9 +228,12 @@ test('a new password does not stop running work unasked', async ({ page }) => {
     'pandrator-e2e'
   );
   await page.getByRole('button', { name: 'Change password' }).click();
+  const before = listed;
   await question
     .getByRole('button', { name: 'Stop the work and change it' })
     .click();
+  await expect.poll(() => listed).toBeGreaterThan(before);
+  await expect(page.getByLabel('Your password now')).toBeVisible();
   await expect(page.getByText('Your password is changed.')).toBeVisible();
   await expect(page.getByLabel('Your password now')).toHaveValue('');
   expect(sent.map((body) => body.stop_work ?? false)).toEqual([

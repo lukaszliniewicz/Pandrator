@@ -252,6 +252,8 @@
   let firstLook = true;
   let loadedFor = '';
   let underWay: Promise<void> | undefined;
+  /** Shown until the list could be read again. */
+  let readAgainError = '';
   function load(cursor?: string): Promise<void> {
     return (underWay = readPage(cursor));
   }
@@ -288,7 +290,8 @@
   }
   /** After a change: as many voices as are open now, so that nobody is moved back to the top. */
   async function readAgain(): Promise<void> {
-    await underWay;
+    // Another one may begin while this waits; to overtake it would leave it loading.
+    for (let waited; waited !== underWay;) await (waited = underWay);
     const open = page?.items.length ?? 0;
     if (!open) return load();
     const ticket = ++sequence;
@@ -306,10 +309,12 @@
           ? result.items
           : [...items, ...result.items];
       }
-      if (current())
-        page = { ...result, items, cursor_reset: page?.cursor_reset };
+      if (!current()) return;
+      page = { ...result, items, cursor_reset: page?.cursor_reset };
+      if (error === readAgainError) error = '';
+      readAgainError = '';
     } catch (caught) {
-      if (current()) error = errorMessage(caught);
+      if (current()) error = readAgainError = errorMessage(caught);
     }
   }
   $effect(() => {

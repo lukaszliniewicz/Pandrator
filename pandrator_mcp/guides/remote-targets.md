@@ -50,5 +50,6 @@ with `pandrator-mcp target configure-recovery NAME --origin HTTPS_ORIGIN`, and i
 
 The owner ends it at the installation: `pandrator --data-dir DATA auth automation-client list`, then
 `revoke CLIENT_ID --yes`; for recovery the same with `pandrator-manager --workspace WORKSPACE`. Then
-`pandrator-mcp target logout NAME --yes` and `pandrator-mcp target remove NAME --yes` tidy up this
-computer. The second part alone ends nothing, and neither deletes projects.
+`pandrator-mcp target logout NAME --yes`, for recovery `pandrator-mcp target logout NAME
+--manager-recovery --yes` as well, and last `pandrator-mcp target remove NAME --yes` tidy up this
+computer. This second part alone ends nothing, and neither deletes projects.

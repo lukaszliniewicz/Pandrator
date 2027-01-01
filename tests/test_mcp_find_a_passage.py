@@ -46,6 +46,9 @@ def test_a_passage_is_found_changed_and_voiced_without_reading_the_book(cut_off)
             assert "two hundred and four" in passage["optimized_text"]
             assert len(json.dumps(found)) < 900
 
+            whole_plan = (await call(LIST, search="LIGHTHOUSE", operation="full"))["result"]
+            assert whole_plan["total"] == 1 and "operation_json" in whole_plan
+
             many = (await call(LIST, search="Passage 32", limit=5))["result"]
             assert many["total"] == 11 and len(many["items"]) == 5 and many["next_cursor"]
             whole = (await call(LIST, search="Passage 32", whole_word=True))["result"]

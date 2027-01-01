@@ -323,7 +323,8 @@ def register_auth_routes(app: DomainBlueprints, context: RouteContext) -> None:
     @app.post("/api/v1/auth/password")
     @require_scope("app.write")
     def auth_password_change():
-        request.max_content_length = 8 * 1024
+        # Two passwords of 1,024 characters, whatever the script and however they are escaped.
+        request.max_content_length = 32 * 1024
         principal = context.guards.principal()
         assert principal is not None
         if context.guards.project_link_context() is not None or not signed_in_browser(principal):

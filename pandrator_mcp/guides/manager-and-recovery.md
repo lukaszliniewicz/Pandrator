@@ -8,7 +8,8 @@ The Manager installs Pandrator's parts, updates them and starts the services.
 
 1. `pandrator_manager_status`: the ID of the part and the revision of the installation.
 2. `pandrator_plan_component_change(kind="install", components, expected_revision)`; `kind` is also
-   `update`, `repair` or `remove`. Each component is `{"component_id": "…"}`.
+   `update`, `repair` or `remove`. Each component is `{"component_id": "…"}`; to remove it,
+   `{"component_id": "…", "present": false}`.
 3. Show the person what the plan would do: downloads, disk space, which services restart.
 4. `pandrator_execute_component_plan(plan_id, plan_digest, accepted_confirmations)` with what they
    agreed to.
@@ -23,8 +24,9 @@ Afterwards `pandrator_refresh_tts_catalog`, then choose the model.
 
 **A service hangs or has to be stopped:** `pandrator_control_runtime` with `action` `start`, `stop`
 or `restart`, for the `application` or for `managed_services` with their `service_ids`. It ends
-running work, so ask first. If it answers `in_progress`, a service is still starting: read
-`pandrator_manager_status`, do not start it again.
+running work, so ask first. If it answers `unconfirmed`, the Manager took longer than a call
+waits, as with a large model: see under `services` in `pandrator_manager_status` what runs, and do
+not start it again.
 
 ## Who may do this
 

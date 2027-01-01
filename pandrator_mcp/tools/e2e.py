@@ -337,6 +337,7 @@ def import_local_source(
             result={
                 "schema_version": "1",
                 "relative_path": arguments.relative_path,
+                "state": "reading",
                 **_transfers.progress_of(key),
             },
             next_actions=[

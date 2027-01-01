@@ -150,7 +150,8 @@ class FallbackManagerGateway:
             status = (error.details or {}).get("status")
             unreachable = error.code in {"application_unavailable", "manager_unavailable"} or (
                 error.code == "downstream_unavailable"
-                and (not isinstance(status, int) or status >= 500)
+                # Anything but a refusal: a proxy's page with status 200 is no answer either.
+                and not (isinstance(status, int) and 400 <= status < 500)
             )
             if not unreachable:
                 # It answered and said no. Another way in would not change that.

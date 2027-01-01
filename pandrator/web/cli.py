@@ -132,6 +132,23 @@ def _command_database(args: argparse.Namespace) -> Iterator[tuple[DataPaths, Dat
         database.dispose()
 
 
+class _Refused(RuntimeError):
+    """The token may not do this."""
+
+
+def _remote_mismatches(args, stage: str) -> list[dict[str, Any]]:
+    """Which earlier steps have other settings now; a token that may only start work cannot ask."""
+    try:
+        return _remote_api(args, "GET", f"{stage}/settings-mismatches")["mismatches"]
+    except _Refused:
+        print(
+            "This token may not read the project, so changed settings of earlier steps "
+            "are not looked up.",
+            file=sys.stderr,
+        )
+        return []
+
+
 def _remote_api(args, method: str, path: str, *, payload: Any = None, files: Any = None) -> Any:
     base = str(args.server or "").rstrip("/")
     token = str(args.token or os.environ.get("PANDRATOR_API_TOKEN") or "").strip()
@@ -156,7 +173,8 @@ def _remote_api(args, method: str, path: str, *, payload: Any = None, files: Any
             else {}
         )
         message = body.get("error", {}).get("message") if isinstance(body, dict) else None
-        raise RuntimeError(message or f"Pandrator API returned HTTP {response.status_code}.")
+        text = message or f"Pandrator API returned HTTP {response.status_code}."
+        raise _Refused(text) if response.status_code == 403 else RuntimeError(text)
     if response.status_code == 204:
         return None
     return response.json()
@@ -224,10 +242,7 @@ def command_remote(args) -> int:
             result = _remote_api(args, "GET", f"/sessions/{args.session_id}/workflow")
         else:
             stage = f"/sessions/{args.session_id}/stages/{args.stage}"
-            settings = _stage_settings(
-                args,
-                lambda: _remote_api(args, "GET", f"{stage}/settings-mismatches")["mismatches"],
-            )
+            settings = _stage_settings(args, lambda: _remote_mismatches(args, stage))
             result = _remote_api(args, "POST", f"{stage}/run", payload=settings)
     elif command == "artifact":
         session = f"&session_id={args.session_id}" if args.session_id else ""
@@ -1077,7 +1092,7 @@ def _stage_settings(
     """The settings of a run. What was made with other settings is kept, unless asked otherwise."""
     settings = json.loads(args.settings)
     if not isinstance(settings, dict):
-        raise TypeError("--settings must be a JSON object.")
+        raise ValueError("--settings must be a JSON object.")
     if args.stage != "generate_audio" or args.rerun_changed_prerequisites:
         return settings
     changed_stages = mismatches()

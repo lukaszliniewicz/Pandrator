@@ -191,8 +191,9 @@ def _diarization_asset(settings: dict[str, Any], engine: str) -> dict[str, str] 
     """Report the model that tells speakers apart, which CrispASR fetches on first use."""
 
     method = crispasr.diarization_method(settings)
-    # MOSS needs it for recordings longer than one of its pieces; the length is not known here.
-    if not method or engine == crispasr.STT_ENGINE_MOSS:
+    # MOSS needs it where it hears a recording in pieces: always when it cuts at the pauses,
+    # otherwise for long recordings, and the length is not known here.
+    if not method or (engine == crispasr.STT_ENGINE_MOSS and not settings.get("moss_vad_enabled")):
         return None
     asset_id, artifact = (
         ("foxnose_embedder", crispasr.FOXNOSE_EMBEDDER_ARTIFACT)
@@ -203,6 +204,26 @@ def _diarization_asset(settings: dict[str, Any], engine: str) -> dict[str, str] 
     if asset["status"] == "missing":
         return {**asset, "status": "will_download"}
     return asset
+
+
+def _without_download(
+    asset: Mapping[str, Any], payload: Mapping[str, Any], settings: Mapping[str, Any]
+) -> dict[str, str]:
+    """What a run does about a missing file that it may not fetch."""
+
+    if asset.get("id") == "nemotron_diarization":
+        # It takes what is there instead (``crispasr._diarization_of_this_run``).
+        if payload.get("engine") == crispasr.STT_ENGINE_MOSS:
+            return _not_required("diarization", "nemotron_diarization", "native")
+        other = _crisp_cached_asset(
+            dict(settings),
+            "diarization",
+            "foxnose_embedder",
+            crispasr.FOXNOSE_EMBEDDER_ARTIFACT,
+        )
+        if other["status"] == "cached":
+            return other
+    return {**asset, "status": "missing", "download": ADMINISTRATOR_DOWNLOAD}
 
 
 ADMINISTRATOR_DOWNLOAD = "administrator_required"
@@ -218,15 +239,15 @@ def has_pending_download(payload: Mapping[str, Any]) -> bool:
     )
 
 
-def withhold_downloads(payload: Mapping[str, Any]) -> dict[str, Any]:
+def withhold_downloads(payload: Mapping[str, Any], settings: Mapping[str, Any]) -> dict[str, Any]:
     """Readiness for an actor who may not download models.
 
     Only an Administrator's run may fetch a missing file; anyone else's run is
     refused before CrispASR starts. So a pending download is a missing file.
     """
 
-    assets: list[dict[str, str]] = [
-        {**asset, "status": "missing", "download": ADMINISTRATOR_DOWNLOAD}
+    assets = [
+        _without_download(asset, payload, settings)
         if asset.get("status") == "will_download"
         else dict(asset)
         for asset in payload.get("assets") or []

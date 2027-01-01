@@ -23,7 +23,7 @@ _STAGES = Literal[
     "export",
     "edit_media",
 ]
-_SETTING_SECTIONS = Literal[
+SettingSection = Literal[
     "text",
     "stt",
     "subtitles",
@@ -276,7 +276,7 @@ class ImportSubtitlesInput(ToolInput):
 
 class GetSessionSettingsInput(ToolInput):
     session_id: str = Field(min_length=1, max_length=80)
-    section: _SETTING_SECTIONS
+    section: SettingSection
 
 
 class ListSourcesInput(ToolInput):
@@ -444,7 +444,7 @@ class PatchSessionSettingsInput(ToolInput):
     """Merge top-level fields into one section's override, or replace all of it."""
 
     session_id: str = Field(min_length=1, max_length=80)
-    section: _SETTING_SECTIONS
+    section: SettingSection
     expected_revision: int = Field(ge=0)
     value: dict[str, Any] = Field(default_factory=dict)
     replace: bool = False

@@ -146,7 +146,8 @@ def test_a_client_that_reads_every_tool_gets_those_for_the_work(tmp_path) -> Non
         ).content
 
     assert '"--toolsets",\n        "work"' in written("opencode")
-    assert "--toolsets" not in written("opencode", toolsets="all")
+    # Said, since the program may hand on a choice from its own surroundings.
+    assert '"--toolsets",\n        "all"' in written("opencode", toolsets="all")
     assert "--toolsets" not in written("claude-code")
     with pytest.raises(ValueError, match="no tool set"):
         written("codex", toolsets="everything")

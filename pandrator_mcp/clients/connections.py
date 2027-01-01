@@ -59,9 +59,8 @@ class Connections:
                 or adapter.origin != endpoint.origin
                 or set(adapter.addresses) != set(endpoint.addresses)
             ):
-                if adapter is not None:
-                    # Requests under way finish; their connections are not kept.
-                    adapter.close()
+                # The one before is only let go: a request that has it already still needs
+                # it, and its connections close with the last of these.
                 adapter = self._adapter = PinnedAddressAdapter(
                     endpoint.origin, endpoint.addresses, connections=_KEPT_CONNECTIONS
                 )

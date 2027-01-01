@@ -447,6 +447,7 @@ def test_performance_submit_next_claim_then_complete_review_and_terminal_shape()
     assert reviewed.next_actions == []
 
 
+@pytest.mark.skipif(Client is None, reason="This interpreter does not have the MCP SDK.")
 @pytest.mark.parametrize(
     ("tool", "action", "arguments", "sent"),
     [

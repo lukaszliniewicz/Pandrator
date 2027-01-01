@@ -164,6 +164,26 @@ def _run(*words):
     assert cli.main(["--server", "http://synthetic.invalid", "--token", "x", *words]) == 0
 
 
+def test_a_token_that_may_only_start_work_still_starts_it(server, monkeypatch, capsys):
+    ask = cli._remote_api
+
+    def refuse_to_read(args, method, *rest, **options):
+        if method == "GET":
+            raise cli._Refused("This needs app.read.")
+        return ask(args, method, *rest, **options)
+
+    monkeypatch.setattr(cli, "_remote_api", refuse_to_read)
+    _run("workflow", "run", "S", "generate_audio", "--settings", "{}")
+    assert server == [("POST", "/sessions/S/stages/generate_audio/run", {})]
+    assert "may not read" in capsys.readouterr().err
+
+
+def test_settings_that_are_no_object_are_named_without_a_trace(server, capsys):
+    words = ["workflow", "run", "S", "translate", "--settings", "[1]"]
+    assert cli.main(["--server", "http://synthetic.invalid", "--token", "x", *words]) == 2
+    assert "JSON object" in capsys.readouterr().err and server == []
+
+
 def test_a_remote_run_keeps_a_paid_translation_like_a_local_one(server, capsys):
     _run("workflow", "run", "S", "generate_audio", "--settings", json.dumps({"a": 1}))
     assert server[-1] == (

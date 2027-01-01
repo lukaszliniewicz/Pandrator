@@ -622,6 +622,7 @@ class ApiGuards:
             user_id=principal.user_id,
             entities=entities,
             sender=tab if _TAB_ID.fullmatch(tab) else None,
+            workspace_id=getattr(g, "changed_workspace_id", None),
         )
 
     def register(self) -> None:

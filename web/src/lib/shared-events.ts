@@ -32,6 +32,9 @@ export type StreamListener = {
   ended(): void;
 };
 
+/** What people and assistants save; every other event is that of a job. */
+const DATA_CHANGED = 'data.changed';
+
 /** Longer than the server lets a browser wait between two answers. */
 const OVERDUE_MS = 3_000;
 
@@ -186,12 +189,14 @@ export class SharedEvents {
 
   /** What the leading tab passes on. */
   private hear(message: Message) {
-    if (this.closed || this.leading) return;
+    if (this.closed) return;
+    // The leading tab too: another one signed out.
     if (message.kind === 'ended') {
       this.close();
       this.tell.ended();
       return;
     }
+    if (this.leading) return;
     // While this tab reads by itself, its own answer comes first.
     if (this.source) return;
     if (message.kind === 'lost') {
@@ -240,9 +245,10 @@ export class SharedEvents {
     };
     for (const type of this.types)
       listen(type, ({ data, lastEventId }) => {
-        const before = this.cursor.job;
         this.cursor = later(this.cursor, readCursor(lastEventId));
-        const job = this.cursor.job > before ? this.cursor.job : undefined;
+        // A change has no number of its own: what it shows is that of the event before it.
+        const job =
+          type === DATA_CHANGED ? undefined : readCursor(lastEventId).job;
         this.unsent.push({ type, data, job });
         this.tell.event({ type, data });
       });

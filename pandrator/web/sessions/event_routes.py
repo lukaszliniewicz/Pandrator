@@ -15,6 +15,7 @@ from ..access.job_policy import require_job_reader
 from ..access.session_policy import visible_session_ids_statement
 from ..access.session_presentation import session_access_payloads
 from ..access.session_queries import list_session_records
+from ..access.workspace_policy import readable_workspace_ids
 from ..credentials.credentials import redact_inline_secrets
 from ..credentials.manager_credential import is_loopback_address as _is_loopback_address
 from ..db.models import SessionRecord
@@ -106,9 +107,15 @@ def _changes_to_tell(
         )
     # A guest acts for the owner of the link but sees the one project only.
     own = access.actor.user_id if access.actor.principal_kind != "project_link" else None
+    workspaces: set[str] = set()
+    if any(change.session_id is None and change.workspace_id for change in changes):
+        workspaces = readable_workspace_ids(session, access)
     joined: dict[str | None, tuple[set[str], set[str | None]]] = {}
     for change in changes:
-        if change.session_id in readable or (change.session_id is None and change.user_id == own):
+        if change.session_id in readable or (
+            change.session_id is None
+            and (change.user_id == own or change.workspace_id in workspaces)
+        ):
             entities, senders = joined.setdefault(change.session_id, (set(), set()))
             entities.update(change.entities)
             senders.add(change.sender)

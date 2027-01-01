@@ -589,6 +589,9 @@ class McpArchitectureTests(unittest.TestCase):
         }
         self.assertGreater(len(named), 150)
         self.assertEqual(named, {name: offered.get(name) for name in named})
+        several = {name for action in ACTION_CATALOG.list() for name in action.operation_ids}
+        self.assertEqual(set(), several - set(offered))
+        self.assertGreaterEqual(len(several - set(named)), 27)
 
     def test_translation_project_export_catalog_matches_authenticated_routes(self):
         manifest = ACTION_CATALOG.get("pandrator_get_translation_project_export_manifest")

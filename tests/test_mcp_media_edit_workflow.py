@@ -158,7 +158,8 @@ class _Application:
 
     def list_work(self, *, session_id=None, kinds=(), states=(), limit=50):
         self.calls.append(("work", session_id, kinds, states, limit))
-        return {"items": self.work}
+        found = [item for item in self.work if not states or item["state"] in states]
+        return {"items": found[:limit]}
 
 
 def _plan(application, **kwargs):
@@ -706,6 +707,16 @@ class MediaEditWorkflowPlannerTests(unittest.TestCase):
         )
         self.assertEqual("pandrator_get_work", result.result["next_action"]["tool"])
         self.assertEqual("job-render", result.result["next_action"]["arguments"]["work_id"])
+
+    def test_a_render_that_still_runs_is_found_behind_newer_ones_that_ended(self):
+        media = _state(reviewed=True)
+        ended = [{"id": f"render-{number}", "state": "failed"} for number in range(25)]
+        result = _plan(
+            _Application(media=media, work=[*ended, {"id": "still-going", "state": "running"}]),
+            wait_seconds=9,
+        ).result["next_action"]
+        self.assertEqual("pandrator_get_work", result["tool"])
+        self.assertEqual("still-going", result["arguments"]["work_id"])
 
     def test_a_render_or_run_that_ended_is_not_answered_with_again(self):
         def key(**application):

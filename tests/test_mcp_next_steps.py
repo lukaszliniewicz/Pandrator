@@ -160,15 +160,24 @@ def test_the_open_step_comes_from_the_project_not_the_goal() -> None:
 
 
 def test_translated_subtitles_are_exported_in_the_new_language() -> None:
+    saved: dict[str, Any] = {"override": {}, "global": {}}
+
+    class Application:
+        def get_session_settings(self, _session_id: str, _section: str) -> dict[str, Any]:
+            return saved
+
     def export(status: str) -> dict[str, Any]:
         workflow = {
             "workflow_kind": "subtitles",
             "stages": [{"key": "translate", "status": status}],
         }
-        return next_steps.plan_project_export("session-1", workflow).arguments
+        return next_steps.plan_project_export("session-1", workflow, Application()).arguments
 
     assert export("completed")["subtitle_selection"] == "translation"
     assert "subtitle_selection" not in export("ready")
+    # Both languages, chosen by the person: the export keeps to that.
+    saved["override"] = {"subtitle_selection": "dual"}
+    assert "subtitle_selection" not in export("completed")
 
 
 def test_a_refused_stage_names_the_one_before_it() -> None:

@@ -98,7 +98,7 @@ def negotiate_compatibility(
     missing_tools = [
         action.name
         for action in ACTION_CATALOG.list()
-        if action.downstream_operation_id and action.downstream_operation_id not in offered
+        if not offered.issuperset(action.operation_ids)
     ]
     if missing_tools:
         warnings.append(

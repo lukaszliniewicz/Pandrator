@@ -266,6 +266,7 @@ def register_project_folder_routes(app, context) -> None:
                     result = action(session, scope.id)
                     response_status = status
                     replayed = False
+                    services.changes.note_workspace(scope.id)
                     services.idempotency.complete(
                         session,
                         reservation,

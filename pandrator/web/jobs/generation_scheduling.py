@@ -19,6 +19,7 @@ from ..accounts.execution_actor import (
     current_execution_actor,
     execution_actor_scope,
 )
+from ..accounts.job_authorization import require_execution_actor_in_session
 from ..db.models import GenerationRun, Job, JobActorRecord, utcnow
 from .resource_keys import tts_resource_keys
 
@@ -234,13 +235,17 @@ def release_interrupted_run(
     # replacement: the rest is the work of the person who began it, with their connections.
     began = run_actor(session, source) or current_execution_actor.get()
     try:
-        with execution_actor_scope(began):
-            return enqueue_generation_resume(session, jobs, source).id
+        # Asked first: a refusal by the queue would undo all of the caller's work as well,
+        # such as the cancellation that releases this run.
+        if began is not None:
+            require_execution_actor_in_session(session, began, allow_host=True)
     except PermissionError:
         logger.warning(
             "Generation run %s stays paused: who began it may not run it any more.", source.id
         )
         return None
+    with execution_actor_scope(began):
+        return enqueue_generation_resume(session, jobs, source).id
 
 
 def run_actor(session: Session, run: GenerationRun) -> ExecutionActor | None:

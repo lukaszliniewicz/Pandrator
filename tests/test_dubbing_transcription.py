@@ -1710,10 +1710,19 @@ def test_without_the_right_to_fetch_the_model_a_run_works_as_before(tmp_path, mo
     assert _speakers(tmp_path, 5, **asked) == ("foxnose", "--diarize-embedder", embedder)
 
 
-def test_a_larger_group_takes_the_method_without_a_limit(tmp_path, monkeypatch):
+def test_a_larger_group_takes_the_method_that_looks_for_more_than_eight(tmp_path, monkeypatch):
     monkeypatch.setenv("CRISPASR_CACHE_DIR", str(tmp_path))
-    found = _speakers(
-        tmp_path, 5, stt_engine="parakeet", diarization_enabled=True, diarization_method="foxnose"
-    )
-    assert found == ("foxnose", "--diarize-embedder", "auto")
+    asked = {"stt_engine": "parakeet", "diarization_enabled": True}
+    large = {**asked, "diarization_method": "foxnose"}
+    assert _speakers(tmp_path, 5, **large) == ("foxnose", "--diarize-embedder", "auto")
     assert _speakers(tmp_path, 5, stt_engine="parakeet", diarization_method="foxnose") is None
+
+    def limit(settings):
+        command = crispasr.build_command("audio.wav", "output", settings, executable="crispasr")
+        option = "--diarize-max-speakers"
+        return int(command[command.index(option) + 1]) if option in command else None
+
+    # CrispASR stops at eight unless it is told.
+    assert limit(large) > 8
+    (tmp_path / crispasr.FOXNOSE_EMBEDDER_ARTIFACT.filename).write_bytes(b"model")
+    assert limit(asked) is None
