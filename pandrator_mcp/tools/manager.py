@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import re
+from contextlib import suppress
 from typing import Any
 from urllib.parse import urlsplit
 
 from ..context import McpRuntime
-from ..errors import NextAction, UserConsentRequirement
+from ..errors import NextAction, PandratorMcpError, UserConsentRequirement
 from ..next_steps import follow_work
 from ..results import ToolOutcome
 from ..schemas import (
@@ -455,11 +456,36 @@ def _runtime_projection(
     }
 
 
+def _service_states(answer: dict[str, Any]) -> list[dict[str, Any]]:
+    """Which services run, in a line for each."""
+
+    found = []
+    for item in answer.get("items") or []:
+        if isinstance(item, dict) and item.get("id"):
+            health = item.get("health")
+            state = _text(health.get("state"), 80) if isinstance(health, dict) else ""
+            found.append(
+                {
+                    "id": _text(item["id"], 160),
+                    "running": bool(item.get("process")),
+                    "health": state or None,
+                }
+            )
+    return found[:100]
+
+
 def manager_status(
     runtime: McpRuntime,
     arguments: ManagerStatusInput | None = None,
 ) -> dict[str, Any]:
     status = manager_status_projection(runtime.manager.status())
+    services = getattr(runtime.manager, "services", None)
+    if callable(services) and status.get("available") is True:
+        # An older Manager, or a busy one, may not say; the rest is useful without it.
+        with suppress(Exception):
+            answer = services()
+            if isinstance(answer, dict):
+                status["services"] = _service_states(answer)
     components = getattr(runtime.manager, "components", None)
     if callable(components) and status.get("available") is True:
         try:
@@ -567,13 +593,39 @@ def execute_component_plan(
 def control_runtime(
     runtime: McpRuntime,
     arguments: ControlRuntimeInput,
-) -> dict[str, Any]:
-    raw = runtime.manager.control_runtime(
-        action=arguments.action,
-        target=arguments.runtime_target,
-        service_ids=arguments.service_ids,
-        idempotency_key=arguments.idempotency_key,
-    )
+) -> dict[str, Any] | ToolOutcome:
+    try:
+        raw = runtime.manager.control_runtime(
+            action=arguments.action,
+            target=arguments.runtime_target,
+            service_ids=arguments.service_ids,
+            idempotency_key=arguments.idempotency_key,
+        )
+    except PandratorMcpError as error:
+        if error.code not in {"application_response_timeout", "manager_response_timeout"}:
+            raise
+        return ToolOutcome(
+            result={
+                "schema_version": "1",
+                "action": arguments.action,
+                "runtime_target": arguments.runtime_target,
+                "state": "unconfirmed",
+                "message": (
+                    f"The Manager has not answered yet whether this {arguments.action} worked. "
+                    "It may still be at it."
+                ),
+            },
+            next_actions=[
+                NextAction(
+                    tool="pandrator_manager_status",
+                    arguments={},
+                    reason=(
+                        "See in a minute under services whether they are in the state asked for. "
+                        "A large model takes several minutes to start; do not ask for it again."
+                    ),
+                )
+            ],
+        )
     return _runtime_projection(
         raw,
         action=arguments.action,

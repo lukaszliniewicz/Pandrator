@@ -172,8 +172,8 @@ class ApplicationPronunciationMethods(ApplicationRequests):
 
         if action == "list":
             limit = values.get("limit", 20)
-            if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
-                raise ValueError("Pronunciation list limit must be between 1 and 100.")
+            if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 101:
+                raise ValueError("Pronunciation list limit must be between 1 and 101.")
             parameters: dict[str, Any] = {"limit": limit}
             for field in ("query", "language", "status", "scope", "session_id"):
                 value = values.get(field)

@@ -70,7 +70,7 @@ def test_voice_setup_client_routes_and_sends_only_api_fields():
     }
 
 
-def test_voice_setup_tools_call_api_and_catalog_keeps_audiobook_tools():
+def test_voice_setup_tools_call_api_and_catalog():
     application = Mock()
     application.get_voice_setup.return_value = {"mode": "single_voice"}
     application.configure_voice_setup.return_value = {"mode": "multi_voice"}
@@ -101,5 +101,3 @@ def test_voice_setup_tools_call_api_and_catalog_keeps_audiobook_tools():
     assert configure.risk == RiskClass.WRITE
     assert configure.requires_idempotency
     assert configure.downstream_operation_id == "configureVoiceSetup"
-    assert ACTION_CATALOG.get("pandrator_get_audiobook_setup").enabled
-    assert ACTION_CATALOG.get("pandrator_configure_audiobook").enabled

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..briefly import known
 from ..context import McpRuntime
 from ..schemas import (
     DescribeParametersInput,
@@ -177,46 +178,42 @@ def list_artifacts(
             metadata = metadata if isinstance(metadata, dict) else {}
             diagnostic = metadata.get("subtitle_diagnostics")
             tracks = metadata.get("subtitle_tracks")
-            items.append(
-                {
-                    "id": item.get("id"),
-                    "session_id": item.get("session_id"),
-                    "kind": item.get("kind"),
-                    "role": item.get("role"),
-                    "mime_type": item.get("mime_type"),
-                    "size_bytes": item.get("size_bytes"),
-                    "state": item.get("state"),
-                    "created_at": item.get("created_at"),
-                    "language": metadata.get("language")
-                    if isinstance(metadata.get("language"), str)
-                    else None,
-                    "subtitle_diagnostics": _safe_subtitle_diagnostics(diagnostic),
-                    "subtitle_tracks": [
-                        {
-                            "artifact_id": track.get("artifact_id"),
-                            "language": track.get("language"),
-                            "subtitle_diagnostics": _safe_subtitle_diagnostics(
-                                track.get("subtitle_diagnostics")
-                            ),
-                        }
-                        for track in tracks
-                        if isinstance(track, dict)
-                    ]
-                    if isinstance(tracks, list)
-                    else [],
-                    **(
-                        {"settings_hash": item["settings_hash"]}
-                        if item.get("settings_hash")
-                        else {}
-                    ),
-                    # Finished files with speech or sounds carry their levels.
-                    **{
-                        key: metadata[key]
-                        for key in ("true_peak_db", "integrated_lufs")
-                        if isinstance(metadata.get(key), (int, float))
-                    },
-                }
-            )
+            row = {
+                "id": item.get("id"),
+                "session_id": item.get("session_id"),
+                "file_name": item.get("file_name"),
+                "kind": item.get("kind"),
+                "role": item.get("role"),
+                "mime_type": item.get("mime_type"),
+                "size_bytes": item.get("size_bytes"),
+                "state": item.get("state"),
+                "created_at": item.get("created_at"),
+                "language": metadata.get("language")
+                if isinstance(metadata.get("language"), str)
+                else None,
+                "subtitle_diagnostics": _safe_subtitle_diagnostics(diagnostic),
+                "subtitle_tracks": [
+                    {
+                        "artifact_id": track.get("artifact_id"),
+                        "language": track.get("language"),
+                        "subtitle_diagnostics": _safe_subtitle_diagnostics(
+                            track.get("subtitle_diagnostics")
+                        ),
+                    }
+                    for track in tracks
+                    if isinstance(track, dict)
+                ]
+                if isinstance(tracks, list)
+                else [],
+                **({"settings_hash": item["settings_hash"]} if item.get("settings_hash") else {}),
+                # Finished files with speech or sounds carry their levels.
+                **{
+                    key: metadata[key]
+                    for key in ("true_peak_db", "integrated_lufs")
+                    if isinstance(metadata.get(key), (int, float))
+                },
+            }
+            items.append(known(row))
             if len(items) >= arguments.limit:
                 break
     return {
@@ -224,6 +221,13 @@ def list_artifacts(
         "items": items,
         "offset": arguments.offset,
         "next_offset": next_offset,
+        # For one project: how many there are, and the single recordings left out,
+        # which role="generation_take" lists.
+        **{
+            key: payload[key]
+            for key in ("total", "single_recordings")
+            if isinstance(payload.get(key), int)
+        },
     }
 
 

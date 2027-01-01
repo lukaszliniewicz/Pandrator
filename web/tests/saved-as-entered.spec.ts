@@ -90,8 +90,21 @@ test('folders for assistants cannot be saved before they were read', async ({
           json: { error: { code: 'manager_away', message: 'Not reachable' } }
         });
   });
-  await page.goto('/settings');
-  const save = page.getByRole('button', { name: 'Save MCP paths' });
+  await page.route('**/api/v1/automation/assistants', (route) =>
+    route.fulfill({
+      json: {
+        here: true,
+        ready: false,
+        reason: 'Start Pandrator once.',
+        programs: [],
+        remote: null,
+        calls: [],
+        folders: true
+      }
+    })
+  );
+  await page.goto('/settings/assistants');
+  const save = page.getByRole('button', { name: 'Save folders' });
   await save.scrollIntoViewIfNeeded();
   const retry = page.getByRole('button', { name: 'Try again' });
   await expect(retry).toBeVisible();

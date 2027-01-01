@@ -88,7 +88,7 @@ def test_http_unassigned_only_page_advances_without_payload(case):
     finally:
         response.close()
     assert "event: stream.cursor" in first
-    assert f"id: {cursor}\n" in first
+    assert f"id: {cursor}." in first
     assert "never-stream-this-private-metadata" not in first
     assert "job.progress" not in first
 

@@ -1,9 +1,7 @@
 """Pure MCP handler functions, separated from protocol registration."""
 
 from .audiobook import (
-    apply_speech_selection,
     get_speech_selection_context,
-    preview_speech_selection,
 )
 from .dispatch import (
     claim_dispatch_batch,
@@ -22,7 +20,6 @@ from .e2e import (
     download_artifact,
     import_local_source,
     list_generation_runs,
-    plan_export_variant,
     tts_catalog,
 )
 from .generation import (
@@ -39,7 +36,6 @@ from .generation import (
     revise_speech_block_plan_batch,
     select_take,
     speech_plan_status,
-    update_generation_segment,
     update_generation_segments,
 )
 from .guidance import explain_system
@@ -97,7 +93,6 @@ from .sessions import (
     restore_session,
     trash_session,
     update_session,
-    update_session_settings,
 )
 from .source_cleaning_dispatch import (
     claim_source_cleaning_dispatch_batch,
@@ -154,16 +149,14 @@ from .voice_setup import (
     get_voice_setup,
     register_voice_setup_tools,
 )
-from .work import cancel_work, get_work, get_work_log, list_work
+from .work import cancel_work, get_work, list_work
 from .workflow import (
     execute_workflow_plan,
-    plan_orchestrated_workflow,
     plan_workflow,
 )
 
 __all__ = [
     "inspect_dispatch_split_boundaries",
-    "apply_speech_selection",
     "get_speech_selection_context",
     "assemble_generation_run",
     "attach_existing_source",
@@ -177,7 +170,6 @@ __all__ = [
     "cancel_transcription",
     "control_runtime",
     "configure_tts",
-    "preview_speech_selection",
     "create_text_source",
     "create_session",
     "delete_output",
@@ -212,7 +204,6 @@ __all__ = [
     "get_session_trash_policy",
     "get_voice_setup",
     "get_work",
-    "get_work_log",
     "get_workflow",
     "list_artifacts",
     "list_generation_runs",
@@ -239,8 +230,6 @@ __all__ = [
     "preview_session_deletion",
     "prepare_media_edit",
     "plan_workflow",
-    "plan_orchestrated_workflow",
-    "plan_export_variant",
     "plan_component_change",
     "preview_subtitles",
     "provider_status",
@@ -272,11 +261,9 @@ __all__ = [
     "transcribe",
     "tts_catalog",
     "trash_session",
-    "update_generation_segment",
     "update_generation_segments",
     "update_media_edit",
     "update_session",
-    "update_session_settings",
     "update_session_trash_policy",
     "configure_voice_setup",
     "voice_catalog",

@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import quote
 
-from .application_requests import ApplicationRequests
+from .application_requests import PREVIEW_TIMEOUT_SECONDS, ApplicationRequests
 
 # A recast and its preview rebuild every segment's cast and markup, which took 13-16 s on a
 # 5,000-segment book. The default limit cut them off; undo shares the same floor. No higher
@@ -149,15 +149,9 @@ class ApplicationGenerationMethods(ApplicationRequests):
         return self._request_json(
             f"/api/v1/sessions/{quote(session_id, safe='')}/speech-plan/preview",
             method="POST",
+            read_only_operation=True,
+            request_timeout_seconds=PREVIEW_TIMEOUT_SECONDS,
             body=body,
-        )
-
-    def preview_speech_selection(self, session_id: str, *, body: dict[str, Any]) -> dict[str, Any]:
-        return self._request_json(
-            f"/api/v1/sessions/{quote(session_id, safe='')}/speech-plan/selection-preview",
-            method="POST",
-            body=body,
-            maximum_body_bytes=512 * 1024,
         )
 
     def get_speech_selection_context(
@@ -166,18 +160,9 @@ class ApplicationGenerationMethods(ApplicationRequests):
         return self._request_json(
             f"/api/v1/sessions/{quote(session_id, safe='')}/speech-plan/selection-context",
             method="POST",
+            read_only_operation=True,
+            request_timeout_seconds=PREVIEW_TIMEOUT_SECONDS,
             body=body,
-        )
-
-    def apply_speech_selection(
-        self, session_id: str, *, body: dict[str, Any], idempotency_key: str
-    ) -> dict[str, Any]:
-        return self._request_json(
-            f"/api/v1/sessions/{quote(session_id, safe='')}/speech-plan/selection",
-            method="POST",
-            body=body,
-            idempotency_key=idempotency_key,
-            maximum_body_bytes=512 * 1024,
         )
 
     def list_generation_runs(
@@ -221,6 +206,10 @@ class ApplicationGenerationMethods(ApplicationRequests):
         audio_version_side: str = "after",
         operation: str = "summary",
         doubtful_only: bool = False,
+        search: str | None = None,
+        match_case: bool = False,
+        whole_word: bool = False,
+        text_field: str = "text",
     ) -> dict[str, Any]:
         params: dict[str, Any] = {
             "cursor": max(0, int(cursor)),
@@ -228,6 +217,12 @@ class ApplicationGenerationMethods(ApplicationRequests):
         }
         if doubtful_only:
             params["doubtful_only"] = "true"
+        if search is not None:
+            params.update({"q": search, "text_field": text_field})
+            if match_case:
+                params["match_case"] = "true"
+            if whole_word:
+                params["whole_word"] = "true"
         params["audio_version_side"] = audio_version_side
         if operation != "summary":
             params["operation"] = operation
@@ -396,23 +391,6 @@ class ApplicationGenerationMethods(ApplicationRequests):
             method="POST",
             body=body,
             if_match_revision=expected_revision_id,
-            idempotency_key=idempotency_key,
-            request_timeout_seconds=max(self.timeout_seconds, 120.0),
-        )
-
-    def update_generation_segment(
-        self,
-        segment_id: str,
-        *,
-        changes: dict[str, Any],
-        expected_revision: int,
-        idempotency_key: str,
-    ) -> dict[str, Any]:
-        return self._request_json(
-            f"/api/v1/generation-segments/{quote(segment_id, safe='')}",
-            method="PATCH",
-            body=changes,
-            if_match_revision=expected_revision,
             idempotency_key=idempotency_key,
             request_timeout_seconds=max(self.timeout_seconds, 120.0),
         )

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from .clients import (
     ApplicationClient,
@@ -34,6 +35,8 @@ class McpRuntime:
     manager: ManagerGateway
     profile: TargetProfile | None = None
     startup_error: PandratorMcpError | None = None
+    #: The version of the application that was found compatible, and that report.
+    compatible: tuple[str, dict[str, Any]] | None = None
 
     def current_profile(self) -> TargetProfile | None:
         """Reload the non-secret target profile so path changes apply immediately."""
@@ -172,15 +175,14 @@ def build_managed_runtime(
         profiles,
         local_discovery=discover_local_application,
     )
+    chosen: dict[str, Any] = {}
+    if maximum_wait_seconds is not None:
+        chosen["maximum_wait_seconds"] = maximum_wait_seconds
     return build_runtime(
         McpSettings(
             target_name=MANAGED_TARGET_NAME,
             configuration_path=selected_configuration,
-            **(
-                {"maximum_wait_seconds": maximum_wait_seconds}
-                if maximum_wait_seconds is not None
-                else {}
-            ),
+            **chosen,
         ),
         registry=registry,
         credentials=credentials,

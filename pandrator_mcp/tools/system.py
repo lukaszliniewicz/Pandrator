@@ -104,8 +104,18 @@ def capabilities(
 ) -> dict[str, Any]:
     from .. import MCP_CONTRACT_REVISION, __version__
 
+    known = runtime.require_application().capabilities()
+    recognition = known.get("stt")
+    if isinstance(recognition, dict):
+        models = recognition.get("models")
+        for model in [
+            *(models.values() if isinstance(models, dict) else ()),
+            *(recognition.get("forced_aligners") or ()),
+        ]:
+            # Where the languages were read from. The languages themselves stay.
+            model.pop("language_support", None)
     return {
-        **runtime.require_application().capabilities(),
+        **known,
         "mcp_version": __version__,
         "mcp_contract_revision": MCP_CONTRACT_REVISION,
     }
@@ -122,7 +132,7 @@ def system_status(
     }
     warnings: list[WarningMessage] = []
     if arguments.include_capabilities:
-        result["capabilities"] = application.capabilities()
+        result["capabilities"] = capabilities(runtime, CapabilitiesInput())
     if arguments.include_manager:
         try:
             result["manager"] = manager_status_projection(runtime.manager.status())
@@ -144,11 +154,18 @@ def system_status(
                     ),
                 )
             )
-    openapi = application.openapi()
-    mode = runtime.profile.mode if runtime.profile else None
-    result["compatibility"] = negotiate_compatibility(
-        result["identity"],
-        openapi,
-        manager_expected=mode != TargetMode.EXTERNAL_APPLICATION,
-    )
+    version = str(result["identity"].get("application_version") or "")
+    if version and runtime.compatible is not None and runtime.compatible[0] == version:
+        report = runtime.compatible[1]
+    else:
+        # The whole description of the interface is read for this: once for a version.
+        report = negotiate_compatibility(
+            result["identity"],
+            application.openapi(),
+            manager_expected=(runtime.profile.mode if runtime.profile else None)
+            != TargetMode.EXTERNAL_APPLICATION,
+        )
+        if report["compatible"]:
+            runtime.compatible = (version, report)
+    result["compatibility"] = report
     return ToolOutcome(result=result, warnings=warnings)

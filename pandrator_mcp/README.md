@@ -4,13 +4,20 @@ Pandrator MCP connects your AI assistant to Pandrator. The assistant can inspect
 projects, help process text and media, and carry out the actions you authorize.
 It can work with Pandrator on the same computer or on a configured remote host.
 
-For a local installation, Manager runs an authenticated Streamable HTTP service
-on loopback. Stdio is also available for remote targets and hosts that start a
-separate MCP process for each connection.
+On the computer where Pandrator is installed, open **Settings**, **AI
+assistants**, and copy the line for your program. The same line comes from
+`pandrator-manager --workspace /path/to/parent mcp-config claude-code` (or
+`codex`, `opencode`, `antigravity`, `claude-desktop`, `cursor`, `vscode`). It
+holds no key: it starts a bridge that finds the installed Pandrator when it
+runs. There is nothing else to install. The rest of this guide is for other
+computers, teams and programs that need an HTTP address.
 
 The sidecar talks only to Pandrator's versioned HTTP APIs. It does not import
-the application ORM or job queue, accept model-selected URLs, expose arbitrary
-files or commands, or store credentials in MCP arguments and results.
+the application ORM or job queue, let a model choose the server it talks to,
+expose arbitrary files or commands, or store credentials in MCP arguments and
+results. One tool, `pandrator_import_source_url`, takes the address of a
+recording that the Pandrator host then fetches; the
+[threat model](guides/threat-model.md) says what to watch for.
 
 For public workflow concepts, start with
 [passive dispatch](https://github.com/lukaszliniewicz/Pandrator/blob/main/docs/guides/passive-dispatch.md),
@@ -92,26 +99,19 @@ IDs before changing a project's configuration.
 
 ### Model-orchestrated workflow procedures
 
-`pandrator_plan_orchestrated_workflow` is the single-turn intent/procedure layer
-above the existing immutable native plan. It reads the live session and
-workflow, returns canonical correction → translation → speech-optimization
-passive phases, and names each create/claim/submit loop. The first
-`next_action` starts the requested passive stage; after those artifacts are
-complete, the procedure points to `pandrator_plan_workflow`, whose exact plan
-must still be reviewed and executed. The procedural result is not an immutable
-execution snapshot because passive artifacts change the native workflow state
-fingerprint.
+`pandrator_plan_workflow` with `passive_stages` answers with an order of work
+instead of a plan to execute. It reads the live session and workflow, returns
+canonical correction → translation → speech-optimization passive phases, and
+names each create/claim/submit loop. The first `next_action` starts the first
+passive stage; after those artifacts are complete, the last phase names the same
+tool without `passive_stages`, whose exact plan must still be reviewed and
+executed. The order of work is not an immutable execution snapshot, because
+passive artifacts change the native workflow state fingerprint.
 
-The procedure can carry typed export options and an optional local materialize
-step. A supplied `filename` strictly requires `materialize=true`; filenames
-must be plain names without path separators, NUL, `.` or `..`. Materialization
-lists current export artifacts before downloading the selected artifact. These
-delivery controls stay outside the native `output` overrides; only the typed
-export settings are merged into that final plan. Passive create arguments
+Export options given with it go into that last plan. Passive create arguments
 inherit each section's live effective settings and then apply the matching
-safe procedure override. Each generated passive idempotency key is the
-deterministic procedure retry identity for that live revision, goal, and
-resolved packet; changed inputs or revisions produce a new key.
+override. Each generated passive idempotency key is the retry identity for that
+live revision and resolved packet; changed inputs or revisions produce a new key.
 
 Passive stages default to serial delegation. Set `execution_mode=parallel`
 with `max_parallel_batches` from 2 through 8 to expose one bounded wave to
@@ -122,7 +122,7 @@ capsule itself or delegate that extraction first. Serial mode additionally
 hands accepted boundary output to the next worker.
 
 `pandrator_get_work` accepts an optional bounded `wait_seconds`. The
-`maximum_wait_seconds` ceiling, 25 seconds by default, limits the server-side
+`maximum_wait_seconds` ceiling, 45 seconds by default, limits the server-side
 wait a caller may request: a longer request is clamped and reported, so it no
 longer outlives a host's own request timeout. A host with a shorter deadline
 should lower the ceiling, as described in
@@ -172,8 +172,10 @@ and optional `glossary_updates`. `response_text` remains only as a compatibility
 path for raw model adapters. Accepted batches are followed by the next
 sequential claim. If validation rejects a result, repair and resubmit it while
 the lease remains valid. Renew slow work or release abandoned work. The final
-accepted batch automatically finalizes the run; retry the same final submission
-and idempotency key if transient materialization leaves it `finalizing`.
+accepted batch automatically finalizes the run. If a passing fault leaves it
+`finalizing`, claim once more with the suggested next action or a key that was
+not used before (an old key only gives its old batch back), and read the state
+in the answer: the fault may still be there.
 
 ### Media-edit orchestration
 
@@ -347,30 +349,14 @@ non-secret target file at
 `<workspace>/Pandrator/state/mcp-targets.json`. The managed target is named
 `managed-local`.
 
-Generate a host fragment only in a private local terminal. The acknowledgement
-flag is required for an entry that contains the HTTP bearer:
-
-```console
-pandrator-manager --workspace /path/to/parent mcp-config codex --include-credential
-pandrator-manager --workspace /path/to/parent mcp-config claude-code --include-credential
-pandrator-manager --workspace /path/to/parent mcp-config opencode --include-credential
-pandrator-manager --workspace /path/to/parent mcp-config antigravity --include-credential
-pandrator-manager --workspace /path/to/parent mcp-config cursor --include-credential
-pandrator-manager --workspace /path/to/parent mcp-config vscode --include-credential
-pandrator-manager --workspace /path/to/parent mcp-config claude-desktop
-```
-
-`claude-desktop` needs no acknowledgement flag: it prints a key-free entry that
-starts the Manager's `mcp-stdio` bridge for the managed target. The bridge
-finds the installed Pandrator when it runs, so no version folder or Python path
-is written into the file.
-
-Merge it into the host's private user configuration. Do not commit it or paste
-it into a prompt. In a development or custom installation without the Manager
-wrapper, invoke `pandrator-mcp managed-host-config` directly with the same host,
-workspace, and acknowledgement flag. The public
+For a program that needs this address instead of the bridge above, add
+`--include-credential` to `mcp-config`. The output contains the HTTP bearer:
+merge it into the program's private user configuration, and do not commit it or
+paste it into a prompt. In a development or custom installation without the
+Manager, invoke `pandrator-mcp managed-host-config` with the same program,
+`--workspace` and `--include-credential`. The public
 [agent-connection guide](https://github.com/lukaszliniewicz/Pandrator/blob/main/docs/operations/agent-connections.md)
-explains the transport choice and local-root configuration.
+explains the choice and the folders an assistant may use.
 
 ### Stdio
 
@@ -408,17 +394,36 @@ references.
 
 ### Process settings
 
-Two runtime settings tune this process; neither appears in a model-visible tool
+Four runtime settings tune this process; none appears in a model-visible tool
 argument.
 
 | Setting | CLI flag | Environment | Default | Effect |
 | --- | --- | --- | --- | --- |
 | `request_timeout_seconds` | none | none | 15 s | One application request before the client reports an unknown outcome. |
-| `maximum_wait_seconds` | `--max-wait-seconds` | `PANDRATOR_MCP_MAX_WAIT_SECONDS` | 25 s | Ceiling for any server-side tool wait; a longer requested wait is clamped and reported. |
+| `maximum_wait_seconds` | `--max-wait-seconds` | `PANDRATOR_MCP_MAX_WAIT_SECONDS` | 45 s | Ceiling for any server-side tool wait; a longer requested wait is clamped and reported. |
+| `toolsets` | `--toolsets` | `PANDRATOR_MCP_TOOLSETS` | all | The sets of tools to offer, see below. |
+| `read_only` | `--read-only` | `PANDRATOR_MCP_READ_ONLY=1` | off | Only tools that change nothing. |
 
 Set the ceiling below your host's own MCP request timeout. `--max-wait-seconds` applies to
 `pandrator-mcp stdio` and `pandrator-mcp http`; the environment variable applies to
 every entry point, including the Manager-owned HTTP service.
+
+### Only the tools you need
+
+All tools together are about 70,000 tokens of definitions. Claude Code, Codex and
+Copilot search them and load what they need. A client that reads every definition
+before the first word can be given less:
+
+- `--toolsets work` offers what a person does with a book, a film or subtitles: the
+  sets `core`, `passive`, `subtitles` and `speech`, two fifths less to read.
+- `--toolsets voices,sounds` offers those sets and `core`. The others are
+  `recordings`, `languages` and `administration`.
+- The Manager-owned HTTP service offers the same `work` tools at `/mcp/work`, with the
+  token of `/mcp`.
+
+`host-config` and `managed-host-config` write this for OpenCode by themselves;
+`--toolsets all` there gives it everything. If an assistant asks for a tool that is
+not loaded, the answer names its set.
 
 ### Approved local files and outputs
 
@@ -436,7 +441,8 @@ pandrator-mcp target source-root-list local
 For managed HTTP, new installations expose the current user's home directory
 under the opaque root name `home` and use `<workspace>/exports` for downloaded
 artifacts by default. The application Settings page can add, remove, or replace
-approved roots.
+approved roots. Hidden files and folders in a root are neither listed nor
+imported. A hidden folder can be a root itself; what is hidden inside it stays so.
 
 For managed HTTP, use target `managed-local` and pass the managed target file
 when administering paths from the lower-level CLI:
@@ -461,7 +467,9 @@ following symlinks.
 identical managed source when possible, otherwise uploads it in resumable
 chunks, and then attaches it with the inspected session revision. Upload state
 and completion results are replayable, so an interrupted model turn can safely
-continue.
+continue. A large file goes on after the answer, which then has the `state`
+`reading`, `uploading` or `assembling` and the bytes sent so far: repeat the same
+call until it is `completed`.
 
 `pandrator_import_source_url` is the alternative when the media is already
 published somewhere public, such as a video page. It needs an Administrator,
@@ -505,9 +513,9 @@ final variants,” the intended sequence is:
    settings revision, and apply exact IDs with `pandrator_configure_tts`;
 7. plan and execute generation, poll it to terminal, and inspect generation
    runs;
-8. create and execute one `pandrator_plan_export_variant` per requested output;
-   export variants run directly from the selected completed generation run and
-   assemble that run first only when the requested audio mode requires it; then
+8. create and execute one `pandrator_plan_workflow` per requested output with
+   `target_stage="export"` and the `generation_run_id`; such an export runs directly from the selected completed generation run and
+   assembles that run first only when the requested audio mode requires it; then
 9. list the resulting artifacts and download each requested deliverable,
    calling again until its `state` is `completed`.
 
@@ -824,10 +832,8 @@ Interactive writes therefore remain reviewable. A non-interactive `codex
 exec` run rejects an approval-requiring write unless the operator explicitly
 selects an appropriate approval policy for that already reviewed action.
 
-For managed local HTTP, use `pandrator-manager mcp-config` from
-[Choose a transport](#choose-a-transport). Unlike these stdio fragments, that
-output necessarily contains the dedicated HTTP bearer and belongs only in a
-private user configuration.
+On the computer of a managed installation, `pandrator-manager mcp-config`
+needs no target; see the start of this guide.
 
 ## Diagnostics and lifecycle
 
@@ -840,9 +846,11 @@ pandrator-mcp doctor --target production
 pandrator-mcp print-config
 ```
 
-`doctor` checks profile validation, DNS/network policy, TLS, API
-compatibility, authentication, pinned identity, Manager and recovery state,
-and capabilities. It never prints a token or credential reference.
+`doctor` checks profile validation, DNS/network policy, TLS, authentication,
+pinned identity, the Manager and whether the worker runs. It names the tools
+that an older application cannot serve, tries the emergency access when one is
+set up, and says a week ahead when an access ends. It never prints a token or
+credential reference.
 
 Server-side revocation and local removal are distinct:
 
@@ -885,8 +893,10 @@ folder, and automation client IDs over from the old profile.
   arguments.
 - Managed HTTP accepts only its distinct file-backed bearer, binds to loopback,
   and validates `Host` and `Origin`; it is not a public remote listener.
-- Inherited HTTP proxy settings, redirects, and model-supplied URLs are
-  ignored or rejected.
+- Inherited HTTP proxy settings, redirects, and other addresses for Pandrator or
+  the Manager that a model supplies are ignored or rejected. An address of a
+  recording is different: `pandrator_import_source_url` has Pandrator's computer
+  fetch it, within the limits described above.
 - Internet targets require HTTPS and public DNS addresses. LAN targets must
   stay inside the private networks listed in their profile.
 - Direct Manager recovery always uses authenticated HTTPS.

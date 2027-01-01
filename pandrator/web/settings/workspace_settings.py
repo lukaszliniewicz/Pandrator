@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
+from contextlib import nullcontext
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
@@ -60,6 +61,7 @@ from .project_choices import (
     require_same_choices,
 )
 from .project_settings_policy import validate_project_speech_preferences
+from .setting_values import check_setting_values, unlisted_settings
 from .settings_policy import (
     BUILTIN_DEFAULTS,
     CHAPTER_PAUSE_MARKER,
@@ -91,6 +93,14 @@ from .settings_policy import (
     without_stale_switches,
 )
 from .source_narration_settings import validate_source_narration_settings
+
+
+def _settings_conflict(section: str, current: int, expected: int) -> RevisionConflict:
+    """Each section has a revision of its own, which is easily taken for the project's."""
+    return RevisionConflict(
+        f"The project's {section} settings are at revision {current}, not {expected}. "
+        "Read them again before you change them."
+    )
 
 
 def _session_workspace_id(
@@ -1403,24 +1413,19 @@ class WorkspaceSettingsService:
         db_session: Session | None = None,
     ) -> dict[str, Any]:
         section = self._validate_section(section)
-        if db_session is not None:
-            self.update_in_session(
-                db_session,
-                session_id,
-                section,
-                expected_revision,
-                value,
-            )
-            return self.get_in_session(db_session, session_id, section)
-        with self.database.immediate_session() as session:
-            self.update_in_session(
-                session,
-                session_id,
-                section,
-                expected_revision,
-                value,
-            )
-            return self.get_in_session(session, session_id, section)
+        with (
+            nullcontext(db_session) if db_session else self.database.immediate_session() as session
+        ):
+            self.update_in_session(session, session_id, section, expected_revision, value)
+            return self._saved(session, session_id, section, value)
+
+    def _saved(
+        self, session: Session, session_id: str, section: str, value: dict[str, Any]
+    ) -> dict[str, Any]:
+        saved = self.get_in_session(session, session_id, section)
+        if unlisted := unlisted_settings(section, value):
+            saved["unlisted"] = unlisted
+        return saved
 
     def tts_update_candidate_in_session(
         self,
@@ -1437,7 +1442,7 @@ class WorkspaceSettingsService:
         validate_project_speech_preferences(session, session_id, value, stored=stored)
         current = self.get_in_session(session, session_id, "tts")
         if current["revision"] != expected_revision:
-            raise RevisionConflict("Session settings changed in another client.")
+            raise _settings_conflict("tts", current["revision"], expected_revision)
         candidate = dict(value)
         if patch:
             candidate = {
@@ -1527,24 +1532,11 @@ class WorkspaceSettingsService:
         """Merge top-level fields into one stored session override."""
 
         section = self._validate_section(section)
-        if db_session is not None:
-            self.patch_in_session(
-                db_session,
-                session_id,
-                section,
-                expected_revision,
-                value,
-            )
-            return self.get_in_session(db_session, session_id, section)
-        with self.database.immediate_session() as session:
-            self.patch_in_session(
-                session,
-                session_id,
-                section,
-                expected_revision,
-                value,
-            )
-            return self.get_in_session(session, session_id, section)
+        with (
+            nullcontext(db_session) if db_session else self.database.immediate_session() as session
+        ):
+            self.patch_in_session(session, session_id, section, expected_revision, value)
+            return self._saved(session, session_id, section, value)
 
     def patch_in_session(
         self,
@@ -1577,7 +1569,7 @@ class WorkspaceSettingsService:
         record = session.get(SessionSetting, (session_id, section))
         current_revision = record.revision if record is not None else 0
         if current_revision != expected_revision:
-            raise RevisionConflict("Session settings changed in another client.")
+            raise _settings_conflict(section, current_revision, expected_revision)
         existing = record.value_json if record is not None else {}
         if section == "output" and isinstance(existing, dict):
             existing = clamp_mix_levels(existing)
@@ -1715,6 +1707,8 @@ class WorkspaceSettingsService:
                 normalize_source_passage_settings(candidate)
             except TypeError as error:
                 raise ValueError(str(error)) from error
+        # After the checks above, which say more about their settings.
+        check_setting_values(section, value, stored)
         if section == "output" and session_record.workflow_kind != "audiobook":
             for key in (
                 "title",
@@ -1754,7 +1748,7 @@ class WorkspaceSettingsService:
             }
         if record is None:
             if expected_revision != 0:
-                raise RevisionConflict("Session settings were created in another client.")
+                raise _settings_conflict(section, 0, expected_revision)
             record = SessionSetting(
                 session_id=session_id,
                 section=section,
@@ -1764,7 +1758,7 @@ class WorkspaceSettingsService:
             session.add(record)
         else:
             if expected_revision != record.revision:
-                raise RevisionConflict("Session settings changed in another client.")
+                raise _settings_conflict(section, record.revision, expected_revision)
             session.add(
                 SessionSettingHistory(
                     session_id=session_id,

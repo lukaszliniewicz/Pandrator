@@ -75,6 +75,10 @@ def test_every_refusal_of_the_server_arrives_or_is_opaque_on_purpose() -> None:
     reason = "The reason in the server's words."
     for code, status, _message in refusals:
         error = _refused(status, code, reason)
+        if code == "route_not_found":
+            # Said in words of its own: the application is older than the tool.
+            assert error.code == "incompatible_downstream"
+            continue
         assert code in {error.code, error.details.get("downstream_code")} or code == "starting"
         if code == "starting":
             continue

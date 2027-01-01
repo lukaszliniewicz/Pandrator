@@ -3,8 +3,10 @@ import io
 import json
 import logging
 import os
+import re
 import sqlite3
 import tempfile
+import time
 import unittest
 from contextlib import closing
 from datetime import timedelta
@@ -1340,12 +1342,10 @@ class WebApiTests(unittest.TestCase):
         self.assertNotIn("must-not-stream", snapshot_response.data.decode())
         self.assertEqual(422, self.client.get("/api/v1/events/snapshot?view=typo").status_code)
 
-        response = self.client.get("/api/v1/events", buffered=False)
-        try:
-            first_chunk = next(response.response).decode()
-        finally:
-            response.close()
-        self.assertEqual(": heartbeat\n\n", first_chunk)
+        stream = self.client.get("/api/v1/events").get_data(as_text=True)
+        self.assertEqual(["stream.cursor"], re.findall(r"^event: (.+)$", stream, re.M))
+        self.assertIn(f"id: {snapshot['event_cursor']}\n", stream)
+        self.assertEqual(str(snapshot["cursor"]), snapshot["event_cursor"].split(".")[0])
 
     def test_event_stream_honors_cursor_and_projects_scoped_payload(self):
         self.authenticate()
@@ -1395,13 +1395,27 @@ class WebApiTests(unittest.TestCase):
         self.assertIn("event: stream.reset", first_chunk)
         self.assertIn('"reason": "cursor_expired"', first_chunk)
 
-    def test_event_stream_that_has_had_its_time_asks_to_come_back_at_once(self):
+    def test_event_stream_answers_at_once_and_says_when_to_ask_again(self):
         self.authenticate()
-        with mock.patch("pandrator.web.sessions.event_routes.time") as clock:
-            clock.monotonic.side_effect = [0.0, 1.0, 26.0]
-            response = self.client.get("/api/v1/events", buffered=False)
-            chunks = [chunk.decode() for chunk in response.response]
-        self.assertEqual([": heartbeat\n\n", "retry: 500\n\n"], chunks)
+        queue = self.app.extensions["pandrator"]["jobs"]
+
+        def answer(after):
+            started = time.monotonic()
+            text = self.client.get(f"/api/v1/events?after={after}").get_data(as_text=True)
+            self.assertLess(time.monotonic() - started, 5)
+            return text
+
+        self.assertTrue(answer(0).startswith("retry: 2000\n"))
+        job = queue.enqueue("first")
+        latest = latest_event_id(self.app.extensions["pandrator"]["database"])
+        # Nothing new, but the job is under way.
+        self.assertTrue(answer(latest).startswith("retry: 1000\n"))
+        queue.request_cancel(job.id)
+        ended = answer(latest)
+        self.assertIn("event: job.canceled", ended)
+        self.assertIn("retry: 1000\n", ended)
+        latest = latest_event_id(self.app.extensions["pandrator"]["database"])
+        self.assertTrue(answer(latest).startswith("retry: 2000\n"))
 
     def test_event_stream_prefers_last_event_id_on_reconnect(self):
         self.authenticate()
@@ -1409,16 +1423,8 @@ class WebApiTests(unittest.TestCase):
         queue.enqueue("first")
         latest = latest_event_id(self.app.extensions["pandrator"]["database"])
 
-        response = self.client.get(
-            "/api/v1/events?after=0",
-            headers={"Last-Event-ID": str(latest)},
-            buffered=False,
-        )
-        try:
-            first_chunk = next(response.response).decode()
-        finally:
-            response.close()
-        self.assertEqual(": heartbeat\n\n", first_chunk)
+        response = self.client.get("/api/v1/events?after=0", headers={"Last-Event-ID": str(latest)})
+        self.assertNotIn("event: job.queued", response.get_data(as_text=True))
 
     def test_global_event_stream_advances_past_logs_without_exposing_them(self):
         self.authenticate()
@@ -1728,6 +1734,10 @@ class WebApiTests(unittest.TestCase):
 
     def test_static_shell_and_health_are_available_without_authentication(self):
         self.assertEqual(self.client.get("/api/v1/health").status_code, 200)
+        # Told apart from a project that is not there: assistants say "update Pandrator" then.
+        unknown = self.client.get("/api/v1/from-a-later-version")
+        self.assertEqual(unknown.status_code, 404)
+        self.assertEqual(unknown.get_json()["error"]["code"], "route_not_found")
         response = self.client.get("/")
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"/_app/immutable/entry/", response.data)

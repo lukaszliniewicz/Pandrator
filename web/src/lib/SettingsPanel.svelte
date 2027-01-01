@@ -128,7 +128,8 @@
       'crispasr_vad_min_silence_ms',
       'crispasr_vad_max_speech_seconds',
       'crispasr_vad_speech_pad_ms',
-      'diarization_enabled'
+      'diarization_enabled',
+      'diarization_method'
     ],
     subtitles: [
       'language_defaults',

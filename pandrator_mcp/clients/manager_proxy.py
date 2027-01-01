@@ -50,7 +50,11 @@ class ApplicationProxyManagerGateway:
         if target == "application":
             raise PandratorMcpError(
                 "manager_unavailable",
-                "Stopping or restarting the application requires the independent Manager recovery gateway.",
+                "This connection goes through Pandrator itself, so it cannot start, stop or "
+                "restart it. On its computer the person can do that on the Manager page, in the "
+                "tray menu, or with 'pandrator-manager runtime-restart pandrator' (also "
+                "runtime-start and runtime-stop). Speech services can be controlled from here, "
+                "with runtime_target='managed_services'.",
             )
         return self.application.manager_runtime(
             action=action,

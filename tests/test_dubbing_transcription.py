@@ -388,7 +388,8 @@ class CrispASRTranscriptionTests(unittest.TestCase):
         self.assertEqual(crispasr.normalize_engine("parakeet-tdt-0.6b-v3"), "parakeet")
         self.assertEqual(crispasr.normalize_engine("moss-transcribe-diarize-0.9b"), "moss")
 
-    def test_moss_command_uses_native_diarization_long_energy_chunks_and_q8(self):
+    @pytest.mark.usefixtures("host_model_acquisition")
+    def test_moss_command_uses_long_energy_chunks_and_q8(self):
         command = crispasr.build_command(
             "audio.wav",
             "output",
@@ -406,7 +407,7 @@ class CrispASRTranscriptionTests(unittest.TestCase):
         self.assertEqual(command[command.index("--chunk-seconds") + 1], "120")
         self.assertEqual(command[command.index("--chunk-overlap") + 1], "0")
         self.assertNotIn("--vad", command)
-        self.assertNotIn("--diarize", command)
+        self.assertEqual(command[command.index("--diarize-method") + 1], "sortformer")
         self.assertNotIn("-am", command)
 
         overlapped = crispasr.build_command(
@@ -691,7 +692,7 @@ class CrispASRTranscriptionTests(unittest.TestCase):
             ]
         }
 
-        crispasr.normalize_foxnose_speakers(payload)
+        crispasr.normalize_speakers(payload)
         segments = payload["transcription"]
 
         self.assertEqual(
@@ -709,7 +710,7 @@ class CrispASRTranscriptionTests(unittest.TestCase):
             ["(speaker 2)", ""],
         )
         self.assertEqual(
-            crispasr.normalize_foxnose_srt(
+            crispasr.normalize_speaker_srt(
                 "1\n00:00:00,000 --> 00:00:01,000\n(speaker 5) Hello\n\n"
                 "2\n00:00:01,000 --> 00:00:02,000\n(speaker ?) Goodbye\n"
             ),
@@ -718,7 +719,7 @@ class CrispASRTranscriptionTests(unittest.TestCase):
         )
 
     @pytest.mark.usefixtures("host_model_acquisition")
-    def test_transcription_records_foxnose_method_and_renumbers_speakers(self):
+    def test_transcription_records_the_method_and_renumbers_speakers(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
             base = root / "out_crispasr"
@@ -770,8 +771,8 @@ class CrispASRTranscriptionTests(unittest.TestCase):
                 run_func=fake_run,
             )
             metadata = json.loads(Path(result.word_timestamps_path).read_text(encoding="utf-8"))
-            self.assertEqual(metadata["metadata"]["diarization_method"], "foxnose")
-            self.assertEqual(metadata["crispasr"]["diarization_method"], "foxnose")
+            self.assertEqual(metadata["metadata"]["diarization_method"], "sortformer")
+            self.assertEqual(metadata["crispasr"]["diarization_method"], "sortformer")
             self.assertEqual(metadata["transcription"][0]["speaker"], "(speaker 1)")
             self.assertEqual(metadata["transcription"][0]["words"][0]["speaker"], "(speaker 1)")
             self.assertTrue(
@@ -1643,7 +1644,7 @@ if __name__ == "__main__":
 
 
 @pytest.mark.parametrize("engine", ["whisper", "parakeet", "qwen3"])
-def test_diarization_always_selects_foxnose_with_its_embedder(engine, tmp_path):
+def test_speakers_are_told_apart_by_nemotron(engine, tmp_path):
     model_path = None
     if engine == "qwen3":
         model_path = tmp_path / "qwen3-asr-0.6b-q8_0.gguf"
@@ -1665,8 +1666,63 @@ def test_diarization_always_selects_foxnose_with_its_embedder(engine, tmp_path):
     assert command[index : index + 5] == [
         "--diarize",
         "--diarize-method",
-        "foxnose",
-        "--diarize-embedder",
+        "sortformer",
+        "--diarize-model",
         "auto",
     ]
     assert command.count("--diarize") == 1
+
+
+def _speakers(tmp_path, seconds, **settings):
+    audio = tmp_path / f"{seconds}.wav"
+    with wave.open(str(audio), "wb") as target:
+        target.setparams((1, 1, 1000, 0, "NONE", ""))
+        target.writeframes(bytes(seconds * 1000))
+    command = crispasr.build_command(audio, "output", settings, executable="crispasr-test")
+    if "--diarize" not in command:
+        return None
+    index = command.index("--diarize-method")
+    return command[index + 1], command[index + 2], Path(command[index + 3]).name
+
+
+@pytest.mark.usefixtures("host_model_acquisition")
+def test_moss_counts_alone_only_where_one_piece_is_all_there_is(tmp_path, monkeypatch):
+    monkeypatch.setenv("CRISPASR_CACHE_DIR", str(tmp_path))
+    nemotron = ("sortformer", "--diarize-model", "auto")
+    assert _speakers(tmp_path, 119, stt_engine="moss") is None
+    assert _speakers(tmp_path, 121, stt_engine="moss") == nemotron
+    assert _speakers(tmp_path, 119, stt_engine="moss", moss_max_chunk_seconds=60) == nemotron
+    assert _speakers(tmp_path, 119, stt_engine="moss", moss_vad_enabled=True) == nemotron
+    # A file that is there is named, so that nothing has to be fetched.
+    (tmp_path / crispasr.NEMOTRON_DIARIZATION_ARTIFACT.filename).write_bytes(b"model")
+    found = _speakers(tmp_path, 121, stt_engine="moss", diarization_method="foxnose")
+    assert found == (*nemotron[:2], crispasr.NEMOTRON_DIARIZATION_ARTIFACT.filename)
+
+
+def test_without_the_right_to_fetch_the_model_a_run_works_as_before(tmp_path, monkeypatch):
+    monkeypatch.setenv("CRISPASR_CACHE_DIR", str(tmp_path))
+    assert _speakers(tmp_path, 121, stt_engine="moss") is None
+    # Neither model is there: the run is refused with the usual sentence.
+    asked = {"stt_engine": "parakeet", "diarization_enabled": True}
+    assert _speakers(tmp_path, 5, **asked) == ("sortformer", "--diarize-model", "auto")
+    embedder = crispasr.FOXNOSE_EMBEDDER_ARTIFACT.filename
+    (tmp_path / embedder).write_bytes(b"model")
+    assert _speakers(tmp_path, 5, **asked) == ("foxnose", "--diarize-embedder", embedder)
+
+
+def test_a_larger_group_takes_the_method_that_looks_for_more_than_eight(tmp_path, monkeypatch):
+    monkeypatch.setenv("CRISPASR_CACHE_DIR", str(tmp_path))
+    asked = {"stt_engine": "parakeet", "diarization_enabled": True}
+    large = {**asked, "diarization_method": "foxnose"}
+    assert _speakers(tmp_path, 5, **large) == ("foxnose", "--diarize-embedder", "auto")
+    assert _speakers(tmp_path, 5, stt_engine="parakeet", diarization_method="foxnose") is None
+
+    def limit(settings):
+        command = crispasr.build_command("audio.wav", "output", settings, executable="crispasr")
+        option = "--diarize-max-speakers"
+        return int(command[command.index(option) + 1]) if option in command else None
+
+    # CrispASR stops at eight unless it is told.
+    assert limit(large) > 8
+    (tmp_path / crispasr.FOXNOSE_EMBEDDER_ARTIFACT.filename).write_bytes(b"model")
+    assert limit(asked) is None

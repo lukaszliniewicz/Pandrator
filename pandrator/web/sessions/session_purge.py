@@ -39,24 +39,16 @@ from ..db.models import (
     Artifact,
     ArtifactEdge,
     Base,
-    DispatchBatch,
-    DispatchRun,
     GenerationPlan,
     GenerationRun,
     Job,
-    MediaEditDispatchBatch,
-    MediaEditDispatchRun,
     MediaEditPlan,
     OutputAssembly,
     PerformancePlan,
     SessionPurge,
     SessionRecord,
     SourceAsset,
-    SourceCleaningDispatchBatch,
-    SourceCleaningDispatchRun,
     SourceRecord,
-    SpeechOptimizationDispatchBatch,
-    SpeechOptimizationDispatchRun,
     SubtitleEvidence,
     TrainingRun,
     TranslationProject,
@@ -67,6 +59,7 @@ from ..db.models import (
     generation_blocks_table,
     utcnow,
 )
+from ..dispatch.assistant_work import KINDS as ASSISTANT_KINDS
 from ..plans.performance_entries import delete_plans as delete_performance_plan_entries
 from ..projects.identity import delete_empty_project, project_waits_for_upload
 from ..projects.models import Project
@@ -99,12 +92,7 @@ _TERMINAL = {
 # A paused voiceover has no job; one that goes on has, and that blocks.
 _ENDED_HERE = {GenerationRun: _TERMINAL | {"paused"}, OutputAssembly: _TERMINAL | {"stale"}}
 _WORK = (Job, GenerationRun, AgentRun, OutputAssembly)
-_ASSISTANT_WORK = (
-    (DispatchRun, DispatchBatch),
-    (SourceCleaningDispatchRun, SourceCleaningDispatchBatch),
-    (SpeechOptimizationDispatchRun, SpeechOptimizationDispatchBatch),
-    (MediaEditDispatchRun, MediaEditDispatchBatch),
-)
+_ASSISTANT_WORK = tuple((kind.run, kind.batch) for kind in ASSISTANT_KINDS)
 _NAMES_ITS_SOURCE = (
     SubtitleEvidence,
     *(run for run, _batch in _ASSISTANT_WORK),

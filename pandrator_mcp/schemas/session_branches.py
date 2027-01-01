@@ -13,7 +13,7 @@ from pydantic import (
 )
 
 from .common import IdempotencyKey, ToolInput
-from .sessions import _SETTING_SECTIONS, _guard_settings
+from .sessions import SettingSection, _guard_settings
 
 _KEY = r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$"
 
@@ -63,7 +63,7 @@ class PatchTranslationProjectSettingsInput(ToolInput):
     """One settings merge for every language, with per-language exceptions."""
 
     project_id: str = Field(min_length=1, max_length=80)
-    section: _SETTING_SECTIONS
+    section: SettingSection
     patch: dict[str, Any] = Field(default_factory=dict)
     idempotency_key: IdempotencyKey
     languages: list[str] | None = Field(

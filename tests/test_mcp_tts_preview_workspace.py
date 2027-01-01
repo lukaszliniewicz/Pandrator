@@ -176,7 +176,7 @@ def test_audition_tool_forwards_scope_and_returns_safe_rootless_work_action():
     assert outcome.next_actions[0].arguments == {
         "work_id": "job-1",
         "work_type": "job",
-        "wait_seconds": 25,
+        "wait_seconds": 45,
     }
     GetWorkInput.model_validate(outcome.next_actions[0].arguments)
     assert "workspace_id" not in outcome.next_actions[0].arguments

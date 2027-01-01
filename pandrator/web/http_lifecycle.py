@@ -28,7 +28,7 @@ from pandrator.logic.model_acquisition import ModelAcquisitionDenied
 from .access.artifact_policy import ArtifactNotFound
 from .access.contracts import AccessContext, AccessDenied, ProjectNotFound, WorkspaceNotFound
 from .access.local_tools_policy import sees_the_host
-from .access.route_resources import is_project_route, require_route_access
+from .access.route_resources import API_PREFIX, is_project_route, require_route_access
 from .access.session_policy import SessionNotFound
 from .accounts.actor_authorization import ActorAuthorizationDenied
 from .accounts.administration import AdministratorRequired, require_administrator_actor
@@ -45,6 +45,8 @@ from .http.abandoned_requests import (
     reset_disconnect_probe,
     watches_disconnect,
 )
+from .http.change_feed import note_changed_session
+from .http.changed_data import CHANGED_DATA
 from .http.host_details import HOST_DETAIL_ENDPOINTS, without_host_details
 from .http.request_errors import (
     IMPOSSIBLE_RESPONSE_MESSAGE,
@@ -67,6 +69,8 @@ _DISCONNECT_PROBE_TOKEN_ENVIRON_KEY = "pandrator.disconnect_probe_token"
 _WRITE_SCOPE_TOKEN_ENVIRON_KEY = "pandrator.write_scope_token"
 _WAITRESS_DISCONNECT_ENVIRON_KEY = "waitress.client_disconnected"
 _REQUEST_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$")
+#: The browser tab that sends a change (``X-Pandrator-Tab``), which knows of it already.
+_TAB_ID = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 _TRACEPARENT = re.compile(r"^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$")
 # ``g`` is app-context local, so nested request contexts on the same app share
 # it. Request-global overrides are therefore snapshotted per request and
@@ -74,10 +78,13 @@ _TRACEPARENT = re.compile(r"^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$")
 # request id, or audit target to the outer request.
 _REQUEST_GLOBALS_ENVIRON_KEY = "pandrator.request_globals_snapshot"
 _LIFECYCLE_GLOBALS = (
+    "answer_replayed",
     "audit_plan_digest",
     "audit_plan_id",
     "audit_resource_id",
     "audit_resource_kind",
+    "changed_session_id",
+    "changed_workspace_id",
     "principal",
     "principal_resolved",
     "project_link_context",
@@ -555,7 +562,9 @@ class ApiGuards:
             return None
         try:
             with self.services.database.snapshot_session() as db_session:
-                require_route_access(db_session, self.access_context(), rule, arguments, scopes)
+                note_changed_session(
+                    require_route_access(db_session, self.access_context(), rule, arguments, scopes)
+                )
         except KeyError as error:
             return not_found_response(
                 error,
@@ -595,6 +604,28 @@ class ApiGuards:
                 return self.error_response("not_found", message, 404)
         return None
 
+    def _announce_change(self, status_code: int) -> None:
+        """Tell the open pages what this request changed; a job tells it itself."""
+        if (
+            not 200 <= status_code < 300
+            or request.url_rule is None
+            or getattr(g, "answer_replayed", False)
+        ):
+            return
+        route = request.url_rule.rule.removeprefix(API_PREFIX)
+        entities = CHANGED_DATA.get(f"{request.method} {route}")
+        principal = self.principal() if entities else None
+        if entities is None or principal is None or principal.user_id is None:
+            return
+        tab = request.headers.get("X-Pandrator-Tab", "")
+        self.services.changes.add(
+            session_id=getattr(g, "changed_session_id", None),
+            user_id=principal.user_id,
+            entities=entities,
+            sender=tab if _TAB_ID.fullmatch(tab) else None,
+            workspace_id=getattr(g, "changed_workspace_id", None),
+        )
+
     def register(self) -> None:
         """Install lifecycle hooks and error handlers on the Flask app."""
 
@@ -633,6 +664,9 @@ class ApiGuards:
             g.request_started = time.perf_counter()
             g.principal_resolved = False
             g.principal = None
+            g.changed_session_id = None
+            g.changed_workspace_id = None
+            g.answer_replayed = False
             endpoint = _endpoint_name()
             if (
                 request.headers.get("X-Pandrator-Project-Link") is not None
@@ -722,6 +756,11 @@ class ApiGuards:
                 return response
             if not self.caller_sees_the_host():
                 response.set_data(app.json.dumps(without_host_details(response.get_json())))
+            return response
+
+        @app.after_request
+        def _announce_change(response):
+            self._announce_change(response.status_code)
             return response
 
         @app.after_request

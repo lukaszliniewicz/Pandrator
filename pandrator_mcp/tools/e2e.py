@@ -8,14 +8,17 @@ import mimetypes
 import os
 import stat
 import unicodedata
+from collections import deque
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from ..briefly import gigabytes, known, languages, sentence
+from ..clients.application import partial_download
 from ..context import McpRuntime
 from ..errors import NextAction, PandratorMcpError
 from ..network_policy import TargetMode
-from ..next_steps import missing_input
 from ..results import ToolOutcome
 from ..schemas.e2e import (
     AudioCppCatalogueInput,
@@ -25,12 +28,10 @@ from ..schemas.e2e import (
     DownloadArtifactInput,
     ImportLocalSourceInput,
     ListGenerationRunsInput,
-    PlanExportVariantInput,
     TtsCatalogInput,
     TtsCatalogRefreshInput,
 )
 from ..waits import effective_wait_seconds
-from ..workflow_results import workflow_plan_outcome
 from .downloads import Transfers
 
 
@@ -89,7 +90,33 @@ def _relative_parts(value: str, *, allow_empty: bool) -> tuple[str, ...]:
     return tuple(relative.parts)
 
 
+def _hidden(name: str, info: os.stat_result) -> bool:
+    """What a file manager does not show either: settings, keys, caches."""
+
+    attributes = getattr(info, "st_file_attributes", 0)
+    return name.startswith(".") or bool(attributes & stat.FILE_ATTRIBUTE_HIDDEN)
+
+
+def _refuse_hidden(root: Path, parts: tuple[str, ...]) -> None:
+    """The approved folder itself may be a hidden one; what is hidden inside it stays so."""
+
+    place = root
+    for part in parts:
+        place = place / part
+        try:
+            hidden = _hidden(part, place.lstat())
+        except OSError:
+            hidden = part.startswith(".")
+        if hidden:
+            raise PandratorMcpError(
+                "network_policy_denied",
+                "Hidden files and folders are not read. Choose another file, or ask the "
+                "person to approve that folder itself.",
+            )
+
+
 def _contained(root: Path, parts: tuple[str, ...], *, file_required: bool) -> Path:
+    _refuse_hidden(root, parts)
     candidate = root.joinpath(*parts).resolve(strict=True)
     try:
         candidate.relative_to(root)
@@ -98,6 +125,8 @@ def _contained(root: Path, parts: tuple[str, ...], *, file_required: bool) -> Pa
             "network_policy_denied",
             "The selected path escapes its configured local source root.",
         ) from error
+    # A junction of Windows has a name of its own.
+    _refuse_hidden(root, candidate.relative_to(root).parts)
     if file_required and not candidate.is_file():
         raise PandratorMcpError("not_found", "The selected local source is not a file.")
     if not file_required and not candidate.is_dir():
@@ -128,6 +157,7 @@ def _open_contained_file(root: Path, parts: tuple[str, ...]) -> int:
                 retryable=True,
             ) from error
 
+    _refuse_hidden(root, parts)
     no_follow = getattr(os, "O_NOFOLLOW", 0)
     directory_flags = base_flags | getattr(os, "O_DIRECTORY", 0) | no_follow
     directory_fd: int | None = None
@@ -164,6 +194,36 @@ def _open_contained_file(root: Path, parts: tuple[str, ...]) -> int:
     return descriptor
 
 
+#: Files and folders looked at in one call; nearer folders come first.
+_BROWSED_ENTRIES = 20_000
+
+
+def _visible_entries(base: Path, *, levels: int) -> Iterator[os.DirEntry[str]]:
+    """Files and folders below ``base``, level by level, without links and hidden ones."""
+
+    folders = deque([(base, 1)])
+    while folders:
+        folder, level = folders.popleft()
+        try:
+            with os.scandir(folder) as found:
+                entries = sorted(found, key=lambda entry: entry.name)
+        except OSError:
+            continue
+        for entry in entries:
+            try:
+                info = entry.stat(follow_symlinks=False)
+                if entry.is_symlink() or _hidden(entry.name, info):
+                    continue
+                is_folder = entry.is_dir(follow_symlinks=False)
+                if is_folder and Path(entry.path).resolve(strict=True) != Path(entry.path):
+                    continue
+            except (OSError, RuntimeError):
+                continue
+            yield entry
+            if is_folder and level < levels:
+                folders.append((Path(entry.path), level + 1))
+
+
 def browse_local_sources(
     runtime: McpRuntime,
     arguments: BrowseLocalSourcesInput,
@@ -190,30 +250,23 @@ def browse_local_sources(
     base = _contained(root, base_parts, file_required=False)
     query = str(arguments.query or "").casefold()
     entries: list[dict[str, Any]] = []
-    scanned = 0
-    iterator = base.rglob("*") if arguments.recursive else base.iterdir()
-    for candidate in iterator:
-        scanned += 1
-        if scanned > 5_000:
+    cut = False
+    visible = _visible_entries(base, levels=5 if arguments.recursive else 1)
+    for scanned, candidate in enumerate(visible):
+        if scanned >= _BROWSED_ENTRIES:
+            cut = True
             break
-        try:
-            if candidate.is_symlink():
-                continue
-            relative = candidate.relative_to(root)
-            if len(relative.parts) > len(base_parts) + (5 if arguments.recursive else 1):
-                continue
-            resolved = candidate.resolve(strict=True)
-            resolved.relative_to(root)
-            info = resolved.stat()
-        except (OSError, ValueError):
-            continue
         if query and query not in candidate.name.casefold():
+            continue
+        try:
+            info = candidate.stat(follow_symlinks=False)
+        except OSError:
             continue
         if not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode)):
             continue
         entries.append(
             {
-                "relative_path": relative.as_posix(),
+                "relative_path": Path(candidate.path).relative_to(root).as_posix(),
                 "name": candidate.name,
                 "kind": "directory" if stat.S_ISDIR(info.st_mode) else "file",
                 "size_bytes": info.st_size if stat.S_ISREG(info.st_mode) else None,
@@ -232,7 +285,7 @@ def browse_local_sources(
         "root_name": root_name,
         "directory": PurePosixPath(*base_parts).as_posix() if base_parts else "",
         "items": entries[: arguments.limit],
-        "truncated": len(entries) > arguments.limit or scanned > 5_000,
+        "truncated": len(entries) > arguments.limit or cut,
     }
 
 
@@ -267,6 +320,49 @@ def import_local_source(
     runtime: McpRuntime,
     arguments: ImportLocalSourceInput,
 ) -> ToolOutcome:
+    """Send a local file to Pandrator; a large one goes on while the call answers."""
+
+    # The same arguments mean the same import, whoever asks how far it is.
+    key = "import:" + arguments.model_dump_json(exclude={"wait_seconds"})
+    progress: dict[str, Any] = {}
+    result = _transfers.wait(
+        key,
+        (key,),
+        lambda: _send_local_source(runtime, arguments, progress),
+        effective_wait_seconds(runtime, arguments.wait_seconds),
+        progress=progress,
+    )
+    if result is None:
+        return ToolOutcome(
+            result={
+                "schema_version": "1",
+                "relative_path": arguments.relative_path,
+                "state": "reading",
+                **_transfers.progress_of(key),
+            },
+            next_actions=[
+                NextAction(
+                    tool="pandrator_import_local_source",
+                    arguments=arguments.model_dump(mode="json", exclude_none=True),
+                    reason="The file is still on its way. The same call waits for it again.",
+                )
+            ],
+        )
+    return ToolOutcome(
+        result={"schema_version": "1", "state": "completed", **result},
+        next_actions=[
+            NextAction(
+                tool="pandrator_get_workflow",
+                arguments={"session_id": arguments.session_id},
+                reason="Inspect the attached source and the workflow prerequisites.",
+            )
+        ],
+    )
+
+
+def _send_local_source(
+    runtime: McpRuntime, arguments: ImportLocalSourceInput, progress: dict[str, Any]
+) -> dict[str, Any]:
     application = None
     workspace_arguments = {}
     if arguments.workspace_id is not None:
@@ -279,101 +375,102 @@ def import_local_source(
     source_name = parts[-1]
     descriptor = _open_contained_file(root, parts)
     try:
-        with os.fdopen(descriptor, "rb", closefd=True) as handle:
-            before = os.fstat(handle.fileno())
-            if not stat.S_ISREG(before.st_mode) or before.st_size <= 0:
-                raise PandratorMcpError(
-                    "source_invalid",
-                    "The selected local source must be a non-empty regular file.",
-                )
-            digest = hashlib.sha256()
-            while chunk := handle.read(1024 * 1024):
-                digest.update(chunk)
-            content_hash = digest.hexdigest()
-            if application is None:
-                application = runtime.require_application()
-            current_sources = (
-                application.list_sources(workspace_id=arguments.workspace_id)
-                if arguments.workspace_id is not None
-                else application.list_sources()
-            ).get("items")
-            existing = next(
-                (
-                    item
-                    for item in (current_sources or [])
-                    if isinstance(item, dict)
-                    and item.get("state") == "current"
-                    and item.get("content_hash") == content_hash
-                    and int(item.get("size_bytes") or -1) == before.st_size
-                ),
-                None,
+        handle = os.fdopen(descriptor, "rb")
+    except Exception:
+        # From here on the file object closes it, and nobody else.
+        os.close(descriptor)
+        raise
+    with handle:
+        before = os.fstat(handle.fileno())
+        if not stat.S_ISREG(before.st_mode) or before.st_size <= 0:
+            raise PandratorMcpError(
+                "source_invalid",
+                "The selected local source must be a non-empty regular file.",
             )
-            reused = existing is not None
-            if existing is not None:
-                source_asset_id = str(existing["id"])
-                artifact_id = str(existing.get("artifact_id") or "")
-            else:
-                upload = application.initialize_upload(
-                    filename=source_name,
-                    size_bytes=before.st_size,
-                    mime_type=mimetypes.guess_type(source_name)[0],
-                    sha256=content_hash,
-                    idempotency_key=_derived_upload_key(arguments, content_hash),
-                    **workspace_arguments,
-                )
-                result = upload.get("result") if upload.get("state") == "completed" else None
-                if not isinstance(result, dict):
-                    upload_id = str(upload.get("id") or "")
-                    chunk_size = int(upload.get("chunk_size") or 0)
-                    if not upload_id or chunk_size <= 0:
-                        raise PandratorMcpError(
-                            "downstream_unavailable",
-                            "Pandrator returned an invalid resumable-upload state.",
-                        )
-                    received = {int(value) for value in upload.get("received") or []}
-                    handle.seek(0)
-                    for index in range(int(upload.get("chunk_count") or 0)):
-                        body = handle.read(chunk_size)
-                        if index in received:
-                            continue
-                        application.upload_chunk(
-                            upload_id,
-                            index,
-                            body,
-                            sha256=hashlib.sha256(body).hexdigest(),
-                        )
-                    after = os.fstat(handle.fileno())
-                    if (
-                        before.st_dev,
-                        before.st_ino,
-                        before.st_size,
-                        before.st_mtime_ns,
-                    ) != (
-                        after.st_dev,
-                        after.st_ino,
-                        after.st_size,
-                        after.st_mtime_ns,
-                    ):
-                        raise PandratorMcpError(
-                            "source_changed",
-                            "The local source changed while it was being uploaded.",
-                        )
-                    result = application.complete_upload(upload_id)
-                source_asset_id = str(result.get("source_asset_id") or "")
-                artifact_id = str(result.get("artifact_id") or "")
-                if not source_asset_id:
+        progress.update(state="reading", bytes_sent=0, total_bytes=before.st_size)
+        digest = hashlib.sha256()
+        while chunk := handle.read(1024 * 1024):
+            digest.update(chunk)
+        content_hash = digest.hexdigest()
+        if application is None:
+            application = runtime.require_application()
+        current_sources = (
+            application.list_sources(workspace_id=arguments.workspace_id)
+            if arguments.workspace_id is not None
+            else application.list_sources()
+        ).get("items")
+        existing = next(
+            (
+                item
+                for item in (current_sources or [])
+                if isinstance(item, dict)
+                and item.get("state") == "current"
+                and item.get("content_hash") == content_hash
+                and int(item.get("size_bytes") or -1) == before.st_size
+            ),
+            None,
+        )
+        reused = existing is not None
+        if existing is not None:
+            source_asset_id = str(existing["id"])
+            artifact_id = str(existing.get("artifact_id") or "")
+        else:
+            upload = application.initialize_upload(
+                filename=source_name,
+                size_bytes=before.st_size,
+                mime_type=mimetypes.guess_type(source_name)[0],
+                sha256=content_hash,
+                idempotency_key=_derived_upload_key(arguments, content_hash),
+                **workspace_arguments,
+            )
+            result = upload.get("result") if upload.get("state") == "completed" else None
+            if not isinstance(result, dict):
+                upload_id = str(upload.get("id") or "")
+                chunk_size = int(upload.get("chunk_size") or 0)
+                if not upload_id or chunk_size <= 0:
                     raise PandratorMcpError(
                         "downstream_unavailable",
-                        "The completed upload did not create a source asset.",
+                        "Pandrator returned an invalid resumable-upload state.",
                     )
-    except Exception:
-        # os.fdopen owns the descriptor after construction; before that point
-        # this guard is the only possible close path.
-        try:
-            os.close(descriptor)
-        except OSError:
-            pass
-        raise
+                received = {int(value) for value in upload.get("received") or []}
+                handle.seek(0)
+                for index in range(int(upload.get("chunk_count") or 0)):
+                    body = handle.read(chunk_size)
+                    progress.update(state="uploading", bytes_sent=index * chunk_size)
+                    if index in received:
+                        continue
+                    application.upload_chunk(
+                        upload_id,
+                        index,
+                        body,
+                        sha256=hashlib.sha256(body).hexdigest(),
+                    )
+                after = os.fstat(handle.fileno())
+                if (
+                    before.st_dev,
+                    before.st_ino,
+                    before.st_size,
+                    before.st_mtime_ns,
+                ) != (
+                    after.st_dev,
+                    after.st_ino,
+                    after.st_size,
+                    after.st_mtime_ns,
+                ):
+                    raise PandratorMcpError(
+                        "source_changed",
+                        "The local source changed while it was being uploaded.",
+                    )
+                # Pandrator puts the parts together and checks them.
+                progress.update(state="assembling", bytes_sent=before.st_size)
+                result = application.complete_upload(upload_id, size_bytes=before.st_size)
+            source_asset_id = str(result.get("source_asset_id") or "")
+            artifact_id = str(result.get("artifact_id") or "")
+            if not source_asset_id:
+                raise PandratorMcpError(
+                    "downstream_unavailable",
+                    "The completed upload did not create a source asset.",
+                )
     attachment = runtime.require_application().attach_existing_source(
         arguments.session_id,
         source_asset_id=source_asset_id,
@@ -381,27 +478,17 @@ def import_local_source(
         expected_session_revision=arguments.expected_session_revision,
         idempotency_key=arguments.idempotency_key,
     )
-    return ToolOutcome(
-        result={
-            "schema_version": "1",
-            "root_name": root_name,
-            **workspace_arguments,
-            "relative_path": PurePosixPath(*parts).as_posix(),
-            "artifact_id": artifact_id,
-            "source_asset_id": source_asset_id,
-            "content_hash": content_hash,
-            "size_bytes": before.st_size,
-            "reused_existing_source": reused,
-            "attachment": attachment,
-        },
-        next_actions=[
-            NextAction(
-                tool="pandrator_get_workflow",
-                arguments={"session_id": arguments.session_id},
-                reason="Inspect the attached source and the workflow prerequisites.",
-            )
-        ],
-    )
+    return {
+        "root_name": root_name,
+        **workspace_arguments,
+        "relative_path": PurePosixPath(*parts).as_posix(),
+        "artifact_id": artifact_id,
+        "source_asset_id": source_asset_id,
+        "content_hash": content_hash,
+        "size_bytes": before.st_size,
+        "reused_existing_source": reused,
+        "attachment": attachment,
+    }
 
 
 def create_text_source(
@@ -676,6 +763,10 @@ def _safe_tts_service(
     return result
 
 
+#: Of the person's own voices, in the catalogue of speech services.
+_VOICES_NAMED = 40
+
+
 def _project_tts_catalog(
     payload: dict[str, Any],
     arguments: TtsCatalogInput,
@@ -742,14 +833,18 @@ def _project_tts_catalog(
             # requested model is absent; only heavy model detail is restricted.
             projected["models"] = models
         services.append(projected)
+    voices = managed_voices or []
     result = {
         "schema_version": "1",
         "default_service": payload.get("default_service"),
         "recommended_service": payload.get("recommended_service", "audio_cpp"),
         "revision": payload.get("revision"),
         "services": services,
-        "managed_voices": managed_voices or [],
+        "managed_voices": voices if _for_configuration else voices[:_VOICES_NAMED],
     }
+    if len(voices) > _VOICES_NAMED and not _for_configuration:
+        result["managed_voices_total"] = len(voices)
+        result["more"] = 'pandrator_get_voice_catalog with kind="managed" searches and pages them.'
     for key in ("workspace_id", "can_manage", "can_refresh"):
         if key in payload:
             result[key] = payload[key]
@@ -776,7 +871,7 @@ def _project_managed_voices(items: Any) -> list[dict[str, Any]]:
                 "id": item.get("id"),
                 "name": item.get("name"),
                 "language": item.get("language"),
-                "registrations": registrations,
+                **({"registrations": registrations} if registrations else {}),
                 "revision": item.get("revision"),
             }
         )
@@ -973,7 +1068,8 @@ def audio_cpp_catalogue(
 ) -> dict[str, Any]:
     """Browse the static, versioned audio.cpp inventory through the application."""
 
-    return runtime.require_application().audio_cpp_catalogue(
+    full = arguments.detail == "full"
+    catalogue = runtime.require_application().audio_cpp_catalogue(
         category=arguments.category,
         family=arguments.family,
         query=arguments.query,
@@ -981,8 +1077,38 @@ def audio_cpp_catalogue(
         capability=arguments.capability,
         commercial_use=arguments.commercial_use,
         recommended_only=arguments.recommended_only,
-        limit=arguments.limit,
+        # Everything about one model is some 2,000 tokens.
+        limit=min(arguments.limit, 8) if full else arguments.limit,
         offset=arguments.offset,
+    )
+    families: dict[str, list[str]] = {}
+    for family in catalogue.pop("families", None) or []:
+        families.setdefault(str(family.get("category")), []).append(str(family.get("id")))
+    return {
+        **catalogue,
+        "items": catalogue["items"] if full else [_model_line(row) for row in catalogue["items"]],
+        # By name once a category was chosen.
+        "families": families.get(arguments.category)
+        if arguments.category
+        else {category: len(names) for category, names in families.items()},
+        **({} if full else {"more": 'detail="full" with a family or query gives every field.'}),
+    }
+
+
+def _model_line(row: dict[str, Any]) -> dict[str, Any]:
+    return known(
+        {
+            **{
+                key: row.get(key)
+                for key in ("id", "label", "category", "family", "voice_mode", "recommended_for")
+            },
+            "tasks": row.get("tasks"),
+            "languages": languages(row.get("supported_languages")),
+            "commercial_use": (row.get("license") or {}).get("commercial_use"),
+            "download_gb": gigabytes(row.get("estimated_download_bytes")),
+            "installable": (row.get("package_availability") or {}).get("status") == "installable",
+            "description": sentence(row.get("description"), 120),
+        }
     )
 
 
@@ -1407,45 +1533,6 @@ def list_generation_runs(
     }
 
 
-def plan_export_variant(
-    runtime: McpRuntime,
-    arguments: PlanExportVariantInput,
-) -> ToolOutcome:
-    output: dict[str, Any] = {
-        "audio_version_side": arguments.audio_version_side,
-        "export_mode": arguments.export_mode,
-        "subtitle_mode": arguments.subtitle_mode,
-        "subtitle_text_source": arguments.subtitle_text_source,
-        "subtitle_format": arguments.subtitle_format,
-    }
-    if arguments.audio_mode is not None:
-        output["audio_mode"] = arguments.audio_mode
-    if arguments.subtitle_selection is not None:
-        output["subtitle_selection"] = arguments.subtitle_selection
-    if arguments.generation_run_id and arguments.current_recordings:
-        raise PandratorMcpError(
-            "validation_error",
-            "Choose one: generation_run_id exports what that run recorded, "
-            "current_recordings the recording chosen now for every passage.",
-        )
-    if arguments.generation_run_id:
-        output["generation_run_id"] = arguments.generation_run_id
-    if arguments.current_recordings:
-        output["current_recordings"] = True
-    application = runtime.require_application()
-    try:
-        plan = application.create_workflow_plan(
-            arguments.session_id,
-            target_stage="export",
-            overrides={"output": output},
-            expires_in_minutes=arguments.expires_in_minutes,
-            continuation=False,
-        )
-    except PandratorMcpError as error:
-        raise missing_input(error, application, arguments.session_id, "export") from error
-    return workflow_plan_outcome(plan, view=arguments.view)
-
-
 _WINDOWS_DEVICES = frozenset(
     {
         "CON",
@@ -1531,15 +1618,29 @@ def download_artifact(
             "The local output filename escapes the configured output root.",
         ) from error
     expected_hash = str(artifact.get("content_hash")) if artifact.get("content_hash") else None
+
+    def fetch() -> dict[str, Any]:
+        def to(path: Path) -> dict[str, Any]:
+            return application.download_artifact(
+                arguments.artifact_id,
+                path,
+                expected_size=expected_size,
+                expected_hash=expected_hash,
+            )
+
+        try:
+            return to(destination)
+        except PandratorMcpError as error:
+            if error.code != "revision_conflict" or not destination.is_file():
+                raise
+            # Another file has this name. The answer gives the path that was used.
+            mark = f" ({arguments.artifact_id[:8]})"
+            return to(destination.with_name(f"{destination.stem}{mark}{destination.suffix}"))
+
     result = _transfers.wait(
         destination,
         (arguments.artifact_id, expected_size, expected_hash),
-        lambda: application.download_artifact(
-            arguments.artifact_id,
-            destination,
-            expected_size=expected_size,
-            expected_hash=expected_hash,
-        ),
+        fetch,
         effective_wait_seconds(runtime, arguments.wait_seconds),
     )
     answer: dict[str, Any] = {
@@ -1552,7 +1653,7 @@ def download_artifact(
         **answer,
         "state": "downloading",
         "path": str(destination),
-        "bytes_written": _bytes_written(destination),
+        "bytes_written": _bytes_written(destination, arguments.artifact_id),
         "total_bytes": expected_size,
         "next_step": (
             "The download goes on. Call pandrator_download_artifact again with the "
@@ -1564,8 +1665,8 @@ def download_artifact(
 _transfers = Transfers()
 
 
-def _bytes_written(destination: Path) -> int:
-    for path in (destination.with_name(f".{destination.name}.part"), destination):
+def _bytes_written(destination: Path, artifact_id: str) -> int:
+    for path in (partial_download(destination, artifact_id), destination):
         try:
             return path.stat().st_size
         except FileNotFoundError:

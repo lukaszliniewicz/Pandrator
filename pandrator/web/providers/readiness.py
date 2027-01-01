@@ -138,18 +138,30 @@ def _handles(engine: str, language: str, *, word_times: bool) -> bool:
     return True
 
 
-def _must_fetch(settings: Mapping[str, Any], engine: str, *, word_times: bool) -> bool:
-    """Whether a run with this engine would download a file first."""
+def _must_fetch(
+    settings: Mapping[str, Any], engine: str, *, word_times: bool, may_download: bool
+) -> bool:
+    """Whether a run with this engine needs a file that is not here yet.
+
+    A run that may not download takes another way where there is one.
+    """
     from pandrator.logic.dubbing.transcription_readiness import (
+        ADMINISTRATOR_DOWNLOAD,
         diagnose_transcription_readiness,
         has_pending_download,
+        withhold_downloads,
     )
 
-    files = diagnose_transcription_readiness(
-        {**settings, "stt_engine": engine}, word_times=word_times
-    )
+    chosen = {**settings, "stt_engine": engine}
+    files = diagnose_transcription_readiness(chosen, word_times=word_times)
+    if not may_download:
+        files = withhold_downloads(files, chosen)
     return has_pending_download(files) or any(
-        asset.get("status") == "missing" and asset.get("kind") in {"asr", "aligner", "lid"}
+        asset.get("status") == "missing"
+        and (
+            asset.get("kind") in {"asr", "aligner", "lid"}
+            or asset.get("download") == ADMINISTRATOR_DOWNLOAD
+        )
         for asset in files.get("assets") or []
     )
 
@@ -187,7 +199,10 @@ def assess_transcription(
             for engine in (engines if code else [])
             if engine != chosen
             and (not named or _handles(engine, language, word_times=word_times))
-            and (may_download or not _must_fetch(settings, engine, word_times=word_times))
+            and (
+                may_download
+                or not _must_fetch(settings, engine, word_times=word_times, may_download=False)
+            )
         ]
         return {
             "state": MISSING if code else READY,
@@ -243,7 +258,7 @@ def assess_transcription(
         # The language is recognised first; which model follows is known then.
         return answer()
 
-    absent = _must_fetch(settings, engine, word_times=word_times)
+    absent = _must_fetch(settings, engine, word_times=word_times, may_download=may_download)
     if absent and not may_download:
         return answer(
             "model_needs_administrator",

@@ -9,6 +9,7 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
+from ..briefly import known, one_page
 from ..context import McpRuntime
 from ..errors import NextAction, PandratorMcpError
 from ..next_steps import follow_work
@@ -31,7 +32,6 @@ from ..schemas import (
     RestoreSessionInput,
     TrashSessionInput,
     UpdateSessionInput,
-    UpdateSessionSettingsInput,
 )
 from ..schemas.common import WarningMessage, is_private_setting_name
 from ..waits import wait_ceiling
@@ -178,7 +178,6 @@ def list_sessions(
     arguments: ListSessionsInput,
 ) -> dict[str, Any]:
     payload = runtime.require_application().list_sessions(
-        limit=arguments.limit,
         query=arguments.query,
         include_trashed=arguments.include_trashed or arguments.state == "trashed",
     )
@@ -202,11 +201,16 @@ def list_sessions(
             )
             if not any(query_term in field.casefold() for field in match_fields):
                 continue
-        filtered.append(_session_projection(item))
-    return {
-        "schema_version": "1",
-        "items": filtered[: arguments.limit],
-    }
+        filtered.append(
+            known(
+                {
+                    **_session_projection(item),
+                    # Where its sources are, and until when it can come back.
+                    **{key: item.get(key) for key in ("workspace_id", "trashed_at", "purge_after")},
+                }
+            )
+        )
+    return {"schema_version": "1", **one_page(filtered, arguments.limit, arguments.offset)}
 
 
 def trash_session(
@@ -376,13 +380,12 @@ def list_sources(
         items.append(
             {
                 "source_asset_id": item.get("id"),
-                **({"workspace_id": item["workspace_id"]} if item.get("workspace_id") else {}),
+                "workspace_id": item.get("workspace_id"),
                 "artifact_id": item.get("artifact_id"),
                 "display_name": item.get("display_name"),
                 "kind": item.get("kind"),
                 "mime_type": item.get("mime_type"),
                 "size_bytes": item.get("size_bytes"),
-                "content_hash": item.get("content_hash"),
                 "state": item.get("state"),
                 "revision": item.get("revision"),
                 "reference_count": item.get("reference_count"),
@@ -391,9 +394,8 @@ def list_sources(
                 "updated_at": item.get("updated_at"),
             }
         )
-        if len(items) >= arguments.limit:
-            break
-    return {"schema_version": "1", "items": items}
+    listed = one_page(items, arguments.limit, arguments.offset)
+    return {"schema_version": "1", **listed, "items": [known(item) for item in listed["items"]]}
 
 
 def create_session(
@@ -423,25 +425,15 @@ def create_session(
                 tool=(
                     "pandrator_get_translation_project"
                     if arguments.multilingual_setup
-                    else "pandrator_list_sources"
+                    else "pandrator_browse_local_sources"
                 ),
-                arguments=(
-                    {"session_id": result["id"]}
-                    if arguments.multilingual_setup
-                    else {
-                        "state": "current",
-                        "limit": 50,
-                        **(
-                            {"workspace_id": result["workspace_id"]}
-                            if result.get("workspace_id")
-                            else {}
-                        ),
-                    }
-                ),
+                arguments=({"session_id": result["id"]} if arguments.multilingual_setup else {}),
                 reason=(
                     "Inspect deferred language setup and correction readiness."
                     if arguments.multilingual_setup
-                    else "Inspect reusable sources before attaching one to the new session."
+                    else "Find the file to import. A text goes in with "
+                    "pandrator_create_text_source, a file the program has already with "
+                    "pandrator_attach_existing_source."
                 ),
             )
         ],
@@ -545,40 +537,37 @@ def attach_existing_source(
     )
 
 
-def update_session_settings(
-    runtime: McpRuntime,
-    arguments: UpdateSessionSettingsInput,
-) -> ToolOutcome:
-    result = runtime.require_application().update_session_settings(
-        arguments.session_id,
-        section=arguments.section,
-        value=arguments.value,
-        expected_revision=arguments.expected_revision,
-        idempotency_key=arguments.idempotency_key,
-    )
-    safe = {
-        "schema_version": "1",
-        "session_id": arguments.session_id,
-        "section": result.get("section") or arguments.section,
-        "override": (
-            _safe_setting_value(result.get("override"))
-            if isinstance(result.get("override"), dict)
-            else {}
-        ),
-        "revision": result.get("revision"),
-    }
+def _saved_settings(arguments: PatchSessionSettingsInput, result: dict[str, Any]) -> ToolOutcome:
+    override = result.get("override")
+    unlisted = result.get("unlisted") or []
     return ToolOutcome(
-        result=safe,
+        result={
+            "schema_version": "1",
+            "session_id": arguments.session_id,
+            "section": result.get("section") or arguments.section,
+            "override": _safe_setting_value(override) if isinstance(override, dict) else {},
+            "revision": result.get("revision"),
+        },
+        warnings=[
+            WarningMessage(
+                code="setting_not_described",
+                message=f"Saved, but Pandrator describes no {arguments.section} setting "
+                + "; ".join(
+                    f"{item['name']} (did you mean {item['did_you_mean']}?)"
+                    if item.get("did_you_mean")
+                    else str(item["name"])
+                    for item in unlisted
+                )
+                + ". It may have no effect; pandrator_describe_parameters lists the settings.",
+            )
+        ]
+        if unlisted
+        else [],
         next_actions=[
             NextAction(
                 tool="pandrator_get_session_settings",
-                arguments={
-                    "session_id": arguments.session_id,
-                    "section": arguments.section,
-                },
-                reason=(
-                    "Review the effective settings and new revision before planning execution."
-                ),
+                arguments={"session_id": arguments.session_id, "section": arguments.section},
+                reason="Review the effective settings and new revision before planning execution.",
             )
         ],
     )
@@ -588,38 +577,21 @@ def patch_session_settings(
     runtime: McpRuntime,
     arguments: PatchSessionSettingsInput,
 ) -> ToolOutcome:
-    result = runtime.require_application().patch_session_settings(
-        arguments.session_id,
-        section=arguments.section,
-        value=arguments.value,
-        expected_revision=arguments.expected_revision,
-        idempotency_key=arguments.idempotency_key,
+    application = runtime.require_application()
+    save = (
+        application.update_session_settings
+        if arguments.replace
+        else application.patch_session_settings
     )
-    safe = {
-        "schema_version": "1",
-        "session_id": arguments.session_id,
-        "section": result.get("section") or arguments.section,
-        "override": (
-            _safe_setting_value(result.get("override"))
-            if isinstance(result.get("override"), dict)
-            else {}
+    return _saved_settings(
+        arguments,
+        save(
+            arguments.session_id,
+            section=arguments.section,
+            value=arguments.value,
+            expected_revision=arguments.expected_revision,
+            idempotency_key=arguments.idempotency_key,
         ),
-        "revision": result.get("revision"),
-    }
-    return ToolOutcome(
-        result=safe,
-        next_actions=[
-            NextAction(
-                tool="pandrator_get_session_settings",
-                arguments={
-                    "session_id": arguments.session_id,
-                    "section": arguments.section,
-                },
-                reason=(
-                    "Review the effective settings and new revision before planning execution."
-                ),
-            )
-        ],
     )
 
 
@@ -1497,7 +1469,7 @@ def import_subtitles(
                 "validation_error",
                 "Either 'srt_content' or 'filename' must be provided.",
             )
-        target = runtime.profile
+        target = runtime.current_profile()
         allowed_roots: list[Path] = []
         if target:
             if target.workspace:

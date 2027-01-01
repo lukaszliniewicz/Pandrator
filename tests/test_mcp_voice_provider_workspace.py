@@ -236,7 +236,7 @@ def test_provider_tools_project_safe_scope_and_rootless_poll(
     poll_action = next(
         action for action in outcome.next_actions if action.tool == "pandrator_get_work"
     )
-    assert poll_action.arguments == {"work_id": "job-1", "work_type": "job", "wait_seconds": 25}
+    assert poll_action.arguments == {"work_id": "job-1", "work_type": "job", "wait_seconds": 45}
     GetWorkInput.model_validate(poll_action.arguments)
     assert "workspace_id" not in poll_action.arguments
 

@@ -115,6 +115,32 @@ class SoundItemChangesInput(_StrictInput):
         return self
 
 
+#: Which fields each action takes; the first four read, the others write.
+SOUND_LIBRARY_FIELDS: dict[str, set[str]] = {
+    "list": {"workspace_id", "query", "tag", "cursor", "limit", "archived"},
+    "get": {"workspace_id", "item_id", "cursor", "limit", "include_detail"},
+    "candidates": {"workspace_id", "cursor", "limit"},
+    "candidate": {"workspace_id", "candidate_id", "include_detail"},
+    "save": {
+        "workspace_id",
+        "candidate_id",
+        "name",
+        "tags",
+        "item_id",
+        "expected_revision",
+        "idempotency_key",
+    },
+    "update": {
+        "workspace_id",
+        "item_id",
+        "expected_revision",
+        "changes",
+        "idempotency_key",
+    },
+    "discard": {"workspace_id", "candidate_id", "idempotency_key"},
+}
+
+
 class SoundLibraryInput(_StrictInput):
     action: Literal["list", "get", "candidates", "candidate", "save", "update", "discard"]
 
@@ -141,31 +167,8 @@ class SoundLibraryInput(_StrictInput):
 
     @model_validator(mode="after")
     def validate_action_fields(self) -> SoundLibraryInput:
-        action_fields = {
-            "list": {"workspace_id", "query", "tag", "cursor", "limit", "archived"},
-            "get": {"workspace_id", "item_id", "cursor", "limit", "include_detail"},
-            "candidates": {"workspace_id", "cursor", "limit"},
-            "candidate": {"workspace_id", "candidate_id", "include_detail"},
-            "save": {
-                "workspace_id",
-                "candidate_id",
-                "name",
-                "tags",
-                "item_id",
-                "expected_revision",
-                "idempotency_key",
-            },
-            "update": {
-                "workspace_id",
-                "item_id",
-                "expected_revision",
-                "changes",
-                "idempotency_key",
-            },
-            "discard": {"workspace_id", "candidate_id", "idempotency_key"},
-        }
         supplied = self.model_fields_set - {"action"}
-        unsupported = supplied - action_fields[self.action]
+        unsupported = supplied - SOUND_LIBRARY_FIELDS[self.action]
         if unsupported:
             raise ValueError(
                 f"Fields {sorted(unsupported)} are not valid for sound-library action {self.action}."

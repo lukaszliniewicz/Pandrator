@@ -10,11 +10,11 @@ import pytest
 
 from pandrator.web.generation import generation_segment_reads as reads
 from pandrator_mcp.schemas import ListGenerationSegmentsInput, VoiceCatalogInput
-from pandrator_mcp.schemas.generation import SelectTakeInput, UpdateGenerationSegmentInput
+from pandrator_mcp.schemas.generation import SelectTakeInput, UpdateGenerationSegmentsInput
 from pandrator_mcp.tools.generation import (
     list_generation_segments,
     select_take,
-    update_generation_segment,
+    update_generation_segments,
 )
 from tests import test_mcp_next_steps as walks
 from tests.test_mcp_next_steps import _project, _speech_stand_in, _voice, _Walk
@@ -84,10 +84,10 @@ class _Application:
         # What WorkspaceService.select_take answers.
         return {"id": segment_id, "active_take_id": take_id, "revision": 4}
 
-    def update_generation_segment(self, _segment_id, **_more):
+    def update_generation_segments(self, _session_id, **_more):
         block = _segment_from_the_service()
         block.pop("takes")
-        return block
+        return {"items": [block]}
 
 
 @pytest.fixture
@@ -110,18 +110,17 @@ def test_the_receipt_of_a_chosen_take_names_it(runtime) -> None:
 
 
 def test_an_update_receipt_claims_nothing_about_takes(runtime) -> None:
-    outcome = update_generation_segment(
+    outcome = update_generation_segments(
         runtime[0],
-        UpdateGenerationSegmentInput(
+        UpdateGenerationSegmentsInput(
             session_id="session-1",
-            segment_id="segment-1",
-            expected_revision=2,
             idempotency_key="edit:0001",
-            text="Tide.",
+            updates=[{"id": "segment-1", "revision": 2, "changes": {"text": "Tide."}}],
         ),
     )
-    assert outcome.result["revision"] == 3 and outcome.result["marked"] is True
-    assert not {"takes", "selected_take_id", "start_ms"} & set(outcome.result)
+    [receipt] = outcome.result["items"]
+    assert receipt["revision"] == 3 and receipt["marked"] is True
+    assert not {"takes", "selected_take_id", "start_ms"} & set(receipt)
 
 
 def test_the_full_view_passes_on_what_the_server_sends(runtime) -> None:

@@ -118,6 +118,11 @@ class ManagerUnavailableGateway:
         return self._mutation_unavailable()
 
 
+#: The Manager starts programs to look at the computer.
+DOCTOR_TIMEOUT_SECONDS = 120.0
+#: A service may take minutes to start. Most assistants stop listening after one.
+RUNTIME_ACTION_TIMEOUT_SECONDS = 45.0
+
 T = TypeVar("T")
 
 
@@ -142,11 +147,14 @@ class FallbackManagerGateway:
                 return function(self.recovery)
             return result
         except PandratorMcpError as error:
-            if error.code not in {
-                "application_unavailable",
-                "downstream_unavailable",
-                "manager_unavailable",
-            }:
+            status = (error.details or {}).get("status")
+            unreachable = error.code in {"application_unavailable", "manager_unavailable"} or (
+                error.code == "downstream_unavailable"
+                # Anything but a refusal: a proxy's page with status 200 is no answer either.
+                and not (isinstance(status, int) and 400 <= status < 500)
+            )
+            if not unreachable:
+                # It answered and said no. Another way in would not change that.
                 raise
             return function(self.recovery)
 

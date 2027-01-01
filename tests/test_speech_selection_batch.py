@@ -36,6 +36,46 @@ def _post(case, suffix, body, *, key=None):
     )
 
 
+def _apply(case, changes, *, key):
+    preview = _post(case, "selection-batch-preview", {"changes": changes})
+    assert preview.status_code == 200, preview.get_json()
+    applied = _post(
+        case,
+        "selection-batch",
+        {
+            "changes": changes,
+            "expected_preview_revision": preview.get_json()["preview_revision"],
+        },
+        key=key,
+    )
+    assert applied.status_code == 200, applied.get_json()
+    return applied.get_json()
+
+
+def _bell(session) -> str:
+    from pandrator.web.accounts.identity import initial_personal_workspace
+
+    artifact = m.Artifact(
+        workspace_id=initial_personal_workspace(session).id,
+        kind="audio",
+        role="sound.original",
+        relative_path="bell.wav",
+        content_hash="bell",
+    )
+    session.add(artifact)
+    session.flush()
+    variant = m.SoundVariant(
+        workspace_id=artifact.workspace_id,
+        artifact_id=artifact.id,
+        state="ready",
+        duration_seconds=1.0,
+        provenance_json={"display_name": "Bell"},
+    )
+    session.add(variant)
+    session.flush()
+    return variant.id
+
+
 def test_three_edits_create_one_adopted_plan_and_replay(case):
     changes = [_change(case, index, speaker="narrator") for index in range(3)]
     before = None
@@ -249,27 +289,7 @@ def test_sound_xml_batch_writes_one_version_preserving_other_cues(case, monkeypa
     first_id, second_id, third_id = case["segment_ids"]
     first_cue, second_cue, kept_cue = (str(uuid.uuid4()) for _ in range(3))
     with services["database"].session() as session:
-        from pandrator.web.accounts.identity import initial_personal_workspace
-
-        artifact = m.Artifact(
-            workspace_id=initial_personal_workspace(session).id,
-            kind="audio",
-            role="sound.original",
-            relative_path="bell.wav",
-            content_hash="bell",
-        )
-        session.add(artifact)
-        session.flush()
-        variant = m.SoundVariant(
-            workspace_id=artifact.workspace_id,
-            artifact_id=artifact.id,
-            state="ready",
-            duration_seconds=1.0,
-            provenance_json={"display_name": "Bell"},
-        )
-        session.add(variant)
-        session.flush()
-        variant_id = variant.id
+        variant_id = _bell(session)
         texts = {
             segment_id: plan_blocks.block_by_id(session, segment_id).text
             for segment_id in (first_id, second_id)
@@ -347,4 +367,76 @@ def test_sound_xml_batch_writes_one_version_preserving_other_cues(case, monkeypa
                 select(ProjectSoundCue.logical_id).where(ProjectSoundCue.plan_id == latest.id)
             )
         ) == {first_cue, second_cue, kept_cue}
-        assert len(list(session.scalars(select(m.PerformancePlan)))) == 1
+        # Sounds alone make no plan of directions, as with a single change.
+        assert list(session.scalars(select(m.PerformancePlan))) == []
+    assert applied.get_json()["performance_plan"] is None
+    assert applied.get_json()["affected_segment_ids"] == [first_id, second_id]
+    assert applied.get_json()["speech_changed_segment_ids"] == []
+
+
+def test_a_sound_beside_a_locked_block_leaves_its_directions_alone(case):
+    import uuid
+
+    services = case["services"]
+    spoken = [_change(case, index, speaker="narrator") for index in range(2)]
+    first = _apply(case, spoken, key="sound-beside-locked-1")
+    assert first["speech_changed_segment_ids"] == case["segment_ids"][:2]
+    with services["database"].session() as session:
+        variant_id = _bell(session)
+        text = plan_blocks.block_by_id(session, case["segment_ids"][0]).text
+    context = _post(
+        case,
+        "selection-context",
+        {**_change(case, 0), "end": len(text)},
+    ).get_json()
+    cue = str(uuid.uuid4())
+    with_sound = _change(
+        case,
+        0,
+        speech_xml=context["speech_xml"].replace(
+            f'<segment id="{case["segment_ids"][0]}">',
+            f'<segment id="{case["segment_ids"][0]}"><sound cue="{cue}" '
+            f'variant="{variant_id}" placement="before"/>',
+        ),
+        expected_sound_plan_revision=0,
+    )
+    with_sound["end"] = len(text)
+    # The second block is locked too, and its speech does change: that still needs a word.
+    slower = _change(case, 1, delivery={"pace": "slower"})
+    preview = _post(case, "selection-batch-preview", {"changes": [with_sound, slower]}).get_json()
+    refused = _post(
+        case,
+        "selection-batch",
+        {
+            "changes": [with_sound, slower],
+            "expected_preview_revision": preview["preview_revision"],
+        },
+        key="sound-beside-locked-2",
+    )
+    assert refused.status_code == 409
+    applied = _apply(case, [with_sound], key="sound-beside-locked-3")
+    assert applied["speech_changed_segment_ids"] == []
+    assert applied["performance_plan"]["id"] == first["performance_plan"]["id"]
+    assert applied["performance_plan"]["version"] == first["performance_plan"]["version"]
+    assert applied["sound_plan_revision"] == 1
+    again = {**with_sound, "expected_sound_plan_revision": 1}
+    both = _apply(case, [again, {**slower, "unlock_locked": True}], key="sound-beside-locked-4")
+    assert both["speech_changed_segment_ids"] == [case["segment_ids"][1]]
+
+
+def test_what_is_switched_on_is_heard_in_all_chosen_blocks(case):
+    services = case["services"]
+    settings = services["workspace_settings"]
+    quicker = [_change(case, index, delivery={"pace": "slower"}) for index in range(2)]
+    _apply(case, [{**item, "enable_performance": True} for item in quicker], key="switch-1")
+    session_id = case["session_id"]
+    current = settings.get(session_id, "tts")
+    settings.patch(session_id, "tts", current["revision"], {"performance_enabled": False})
+
+    # Only the first changes; the directions of the second come to life with it.
+    changes = [
+        _change(case, 0, delivery={"pace": "brisk"}, enable_performance=True, unlock_locked=True),
+        _change(case, 1, delivery={"pace": "slower"}, unlock_locked=True),
+    ]
+    applied = _apply(case, changes, key="switch-2")
+    assert applied["speech_changed_segment_ids"] == case["segment_ids"][:2]

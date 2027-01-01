@@ -7,6 +7,7 @@ from typing import Any
 
 from ..context import McpRuntime
 from ..errors import NextAction
+from ..next_steps import after_an_old_claim, after_claim, finish_run, submit_batch
 from ..results import ToolOutcome
 from ..schemas import (
     ClaimSourceCleaningDispatchBatchInput,
@@ -113,8 +114,8 @@ def _action_key(prefix: str, identifier: str) -> str:
 
 def _get_action(run_id: str) -> NextAction:
     return NextAction(
-        tool="pandrator_get_source_cleaning_dispatch_run",
-        arguments={"run_id": run_id},
+        tool="pandrator_get_dispatch_run",
+        arguments={"run_id": run_id, "kind": "source_cleaning"},
         reason=(
             "Inspect durable preparation or finalization state. Preparation may "
             "include local PDF OCR and does not call a model provider."
@@ -124,9 +125,10 @@ def _get_action(run_id: str) -> NextAction:
 
 def _claim_action(run_id: str, sequence: str) -> NextAction:
     return NextAction(
-        tool="pandrator_claim_source_cleaning_dispatch_batch",
+        tool="pandrator_claim_dispatch_batch",
         arguments={
             "run_id": run_id,
+            "kind": "source_cleaning",
             "lease_seconds": 900,
             "idempotency_key": _action_key(f"claim:{sequence}", run_id),
         },
@@ -204,8 +206,10 @@ def get_source_cleaning_dispatch_run(
                 str(result.get("completed_batch_count") or 0),
             )
         )
-    elif state in {"preparing", "finalizing"}:
+    elif state == "preparing":
         next_actions.append(_get_action(arguments.run_id))
+    elif state == "finalizing":
+        next_actions.append(finish_run(_claim_action(arguments.run_id, "finish")))
     elif state == "completed" and str(result.get("session_id") or ""):
         next_actions.append(_workflow_action(str(result["session_id"])))
     return ToolOutcome(result=_metadata(result), next_actions=next_actions)
@@ -214,13 +218,15 @@ def get_source_cleaning_dispatch_run(
 def claim_source_cleaning_dispatch_batch(
     runtime: McpRuntime,
     arguments: ClaimSourceCleaningDispatchBatchInput,
-) -> dict[str, Any]:
+) -> ToolOutcome:
     payload = runtime.require_application().claim_source_cleaning_dispatch_batch(
         arguments.run_id,
         lease_seconds=arguments.lease_seconds,
         idempotency_key=arguments.idempotency_key,
     )
-    return {
+    if not isinstance(payload.get("batch"), dict):
+        return _receipt(payload, sequence=after_claim(arguments.idempotency_key))
+    projected = {
         "schema_version": "1",
         **_fields(
             payload,
@@ -238,6 +244,23 @@ def claim_source_cleaning_dispatch_batch(
         "task": dict(payload.get("task") or {}),
         "batch": dict(payload.get("batch") or {}),
     }
+    if payload.get("batch_status") == "completed":
+        following = after_an_old_claim(
+            payload,
+            lambda sequence: _claim_action(arguments.run_id, sequence),
+            _get_action(arguments.run_id),
+        )
+        return ToolOutcome(result=projected, next_actions=[following])
+    phase = str(projected["task"].get("phase") or "")
+    return ToolOutcome(
+        result=projected,
+        next_actions=submit_batch(
+            "pandrator_submit_source_cleaning_dispatch_batch",
+            payload,
+            f'result={{"kind": "source_cleaning", "phase": "{phase}", "decisions": [...], '
+            '"operations": [...]}',
+        ),
+    )
 
 
 def renew_source_cleaning_dispatch_batch(
@@ -290,11 +313,19 @@ def submit_source_cleaning_dispatch_batch(
         result=arguments.result.model_dump(mode="json"),
         idempotency_key=arguments.idempotency_key,
     )
+    return _receipt(result, sequence=arguments.batch_id)
+
+
+def _receipt(result: dict[str, Any], *, sequence: str) -> ToolOutcome:
+    """What a phase or a finished run brought, and what comes after it."""
+
     projected = {"schema_version": "1", **_fields(result, _SUBMIT_KEYS)}
     run_id = _run_id(result)
     next_actions: list[NextAction] = []
     if run_id and result.get("finalized"):
         next_actions.append(_get_action(run_id))
+    elif run_id and _status(result) == "finalizing":
+        next_actions.append(finish_run(_claim_action(run_id, "finish")))
     elif run_id and result.get("accepted"):
-        next_actions.append(_claim_action(run_id, arguments.batch_id))
+        next_actions.append(_claim_action(run_id, sequence))
     return ToolOutcome(result=projected, next_actions=next_actions)

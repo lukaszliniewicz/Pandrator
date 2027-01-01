@@ -23,7 +23,7 @@ _STAGES = Literal[
     "export",
     "edit_media",
 ]
-_SETTING_SECTIONS = Literal[
+SettingSection = Literal[
     "text",
     "stt",
     "subtitles",
@@ -33,6 +33,7 @@ _SETTING_SECTIONS = Literal[
     "audio",
     "rvc",
     "source_cleaning",
+    "source_passages",
     "output",
 ]
 
@@ -71,7 +72,8 @@ def _guard_settings(
 
 
 class ListSessionsInput(ToolInput):
-    limit: int = Field(default=50, ge=1, le=100)
+    limit: int = Field(default=20, ge=1, le=100)
+    offset: int = Field(default=0, ge=0, le=100_000)
     include_trashed: bool = Field(
         default=False,
         description="Include sessions in recoverable trash in the bounded listing.",
@@ -274,7 +276,7 @@ class ImportSubtitlesInput(ToolInput):
 
 class GetSessionSettingsInput(ToolInput):
     session_id: str = Field(min_length=1, max_length=80)
-    section: _SETTING_SECTIONS
+    section: SettingSection
 
 
 class ListSourcesInput(ToolInput):
@@ -283,7 +285,8 @@ class ListSourcesInput(ToolInput):
     query: str | None = Field(default=None, max_length=160)
     kind: str | None = Field(default=None, max_length=80)
     mime_type: str | None = Field(default=None, max_length=160)
-    limit: int = Field(default=50, ge=1, le=100)
+    limit: int = Field(default=20, ge=1, le=100)
+    offset: int = Field(default=0, ge=0, le=100_000)
 
 
 class MultilingualSetup(ToolInput):
@@ -437,16 +440,14 @@ class AttachExistingSourceInput(ToolInput):
     idempotency_key: IdempotencyKey
 
 
-class UpdateSessionSettingsInput(ToolInput):
-    """Replace the complete override; omitted fields are removed.
-
-    Use ``PatchSessionSettingsInput`` for ordinary partial edits.
-    """
+class PatchSessionSettingsInput(ToolInput):
+    """Merge top-level fields into one section's override, or replace all of it."""
 
     session_id: str = Field(min_length=1, max_length=80)
-    section: _SETTING_SECTIONS
+    section: SettingSection
     expected_revision: int = Field(ge=0)
     value: dict[str, Any] = Field(default_factory=dict)
+    replace: bool = False
     idempotency_key: IdempotencyKey
 
     @field_validator("value")
@@ -468,7 +469,3 @@ class UpdateSessionSettingsInput(ToolInput):
         if len(encoded) > 128 * 1024:
             raise ValueError("Session settings exceed the MCP size limit.")
         return value
-
-
-class PatchSessionSettingsInput(UpdateSessionSettingsInput):
-    """Top-level merge into one existing session settings override."""

@@ -36,9 +36,9 @@ from pandrator_mcp.network_policy import NetworkPolicy, TargetMode
 from pandrator_mcp.schemas import (
     TOOL_INPUT_MODELS,
     ManagerDesiredComponentInput,
+    PatchSessionSettingsInput,
     PlanWorkflowInput,
     SystemStatusInput,
-    UpdateSessionSettingsInput,
 )
 from pandrator_mcp.targets import TargetProfile, TargetRegistry
 from pandrator_mcp.tools.sessions import (
@@ -210,7 +210,8 @@ class McpArchitectureTests(unittest.TestCase):
                 },
             )
         with self.assertRaises(ValidationError):
-            UpdateSessionSettingsInput(
+            PatchSessionSettingsInput(
+                replace=True,
                 session_id="session",
                 section="tts",
                 expected_revision=0,
@@ -292,6 +293,7 @@ class McpArchitectureTests(unittest.TestCase):
             require_application=lambda: application,
             manager=Manager(),
             profile=SimpleNamespace(mode=TargetMode.PRIVATE_NETWORK),
+            compatible=None,
         )
         # This partial runtime double supplies only the ports exercised below.
         outcome = system_status(
@@ -369,7 +371,6 @@ class McpArchitectureTests(unittest.TestCase):
         self.assertEqual(
             {
                 "pandrator_adopt_performance_plan",
-                "pandrator_apply_speech_selection",
                 "pandrator_apply_speech_selection_batch",
                 "pandrator_create_pronunciation",
                 "pandrator_delete_pronunciation",
@@ -384,16 +385,9 @@ class McpArchitectureTests(unittest.TestCase):
                 "pandrator_cancel_work",
                 "pandrator_select_workflow_input",
                 "pandrator_terminate_dispatch_run",
-                "pandrator_terminate_media_edit_dispatch_run",
-                "pandrator_terminate_source_cleaning_dispatch_run",
-                "pandrator_terminate_speech_optimization_dispatch_run",
+                "pandrator_update_dispatch_lease",
                 "pandrator_claim_dispatch_batch",
-                "pandrator_claim_media_edit_dispatch_batch",
-                "pandrator_claim_performance_batch",
-                "pandrator_claim_source_cleaning_dispatch_batch",
-                "pandrator_claim_speech_optimization_dispatch_batch",
                 "pandrator_configure_tts",
-                "pandrator_configure_audiobook",
                 "pandrator_configure_voice_setup",
                 "pandrator_configure_speech_optimization",
                 "pandrator_refresh_tts_catalog",
@@ -444,6 +438,7 @@ class McpArchitectureTests(unittest.TestCase):
                 "pandrator_execute_component_plan",
                 "pandrator_execute_workflow_plan",
                 "pandrator_download_artifact",
+                "pandrator_preview_session_deletion",
                 "pandrator_edit_performance_plan",
                 "pandrator_import_local_source",
                 "pandrator_import_source_url",
@@ -453,11 +448,10 @@ class McpArchitectureTests(unittest.TestCase):
                 "pandrator_inspect_source_cleaning_dispatch_extraction",
                 "pandrator_patch_subtitle_cues",
                 "pandrator_patch_subtitle_passages",
-                "pandrator_plan_export_variant",
                 "pandrator_plan_workflow",
                 "pandrator_patch_session_settings",
                 "pandrator_prepare_media_edit",
-                "pandrator_project_sounds",
+                "pandrator_edit_project_sounds",
                 "pandrator_prepare_speech_plan",
                 "pandrator_propose_media_edit",
                 "pandrator_regenerate_segments",
@@ -465,17 +459,7 @@ class McpArchitectureTests(unittest.TestCase):
                 "pandrator_render_media_edit",
                 "pandrator_restore_session",
                 "pandrator_refine_media_edit_boundary",
-                "pandrator_release_dispatch_batch",
-                "pandrator_release_media_edit_dispatch_batch",
-                "pandrator_release_performance_batch",
-                "pandrator_release_source_cleaning_dispatch_batch",
-                "pandrator_release_speech_optimization_dispatch_batch",
                 "pandrator_request_subtitle_evidence",
-                "pandrator_renew_dispatch_batch",
-                "pandrator_renew_media_edit_dispatch_batch",
-                "pandrator_renew_performance_batch",
-                "pandrator_renew_source_cleaning_dispatch_batch",
-                "pandrator_renew_speech_optimization_dispatch_batch",
                 "pandrator_replace_subtitle_text",
                 "pandrator_resolve_subtitle_evidence",
                 "pandrator_review_speech_plan",
@@ -489,15 +473,13 @@ class McpArchitectureTests(unittest.TestCase):
                 "pandrator_submit_performance_batch",
                 "pandrator_submit_source_cleaning_dispatch_batch",
                 "pandrator_submit_speech_optimization_dispatch_batch",
-                "pandrator_update_generation_segment",
                 "pandrator_update_generation_segments",
                 "pandrator_update_generation_controls",
                 "pandrator_update_media_edit",
                 "pandrator_update_session",
-                "pandrator_update_session_settings",
                 "pandrator_update_session_trash_policy",
                 "pandrator_update_pronunciation",
-                "pandrator_sound_library",
+                "pandrator_edit_sound_library",
                 "pandrator_source_left_out",
                 "pandrator_update_voice_metadata",
                 "pandrator_create_voice",
@@ -548,7 +530,6 @@ class McpArchitectureTests(unittest.TestCase):
                     "pandrator_update_pronunciation",
                     "pandrator_delete_pronunciation",
                     "pandrator_plan_workflow",
-                    "pandrator_plan_export_variant",
                     # Saved previews produce fresh bounded resources, so callers
                     # inspect their result before repeating creation.
                     "pandrator_preview_translation_project_operation",
@@ -591,6 +572,26 @@ class McpArchitectureTests(unittest.TestCase):
         self.assertTrue(
             all(action.enabled for action in ACTION_CATALOG.list() if not action.mutating)
         )
+
+    def test_every_operation_the_tools_name_is_in_the_api(self):
+        # The doctor tells from these which tools an older application cannot serve.
+        document = json.loads((Path(__file__).parents[1] / "openapi.json").read_text("utf-8"))
+        offered = {
+            operation["operationId"]: method.upper()
+            for methods in document["paths"].values()
+            for method, operation in methods.items()
+            if isinstance(operation, dict) and "operationId" in operation
+        }
+        named = {
+            action.downstream_operation_id: action.method
+            for action in ACTION_CATALOG.list()
+            if action.downstream_operation_id
+        }
+        self.assertGreater(len(named), 150)
+        self.assertEqual(named, {name: offered.get(name) for name in named})
+        several = {name for action in ACTION_CATALOG.list() for name in action.operation_ids}
+        self.assertEqual(set(), several - set(offered))
+        self.assertGreaterEqual(len(several - set(named)), 27)
 
     def test_translation_project_export_catalog_matches_authenticated_routes(self):
         manifest = ACTION_CATALOG.get("pandrator_get_translation_project_export_manifest")

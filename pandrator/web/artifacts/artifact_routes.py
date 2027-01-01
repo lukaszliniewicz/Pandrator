@@ -289,7 +289,8 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
                         )
                         if key in metadata
                     }
-                    serialized.pop("relative_path", None)
+                    # Its name tells two exports apart; the folder is the server's.
+                    serialized["file_name"] = PurePosixPath(serialized.pop("relative_path")).name
                     items.append(serialized)
                     continue
                 # What a recording was made from, for finding it again: the server's.

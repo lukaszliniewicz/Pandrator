@@ -35,24 +35,6 @@ class ApplicationSessionMethods(ApplicationRequests):
             parameters=parameters,
         )
 
-    def get_audiobook_setup(self, session_id: str) -> dict[str, Any]:
-        return self._request_json(f"/api/v1/sessions/{quote(session_id, safe='')}/audiobook-setup")
-
-    def configure_audiobook(
-        self,
-        session_id: str,
-        *,
-        expected_revision: str,
-        mode: str,
-        idempotency_key: str,
-    ) -> dict[str, Any]:
-        return self._request_json(
-            f"/api/v1/sessions/{quote(session_id, safe='')}/audiobook-setup",
-            method="PATCH",
-            body={"expected_revision": expected_revision, "mode": mode},
-            idempotency_key=idempotency_key,
-        )
-
     def get_session(self, session_id: str) -> dict[str, Any]:
         return self._request_json(f"/api/v1/sessions/{quote(session_id, safe='')}")
 

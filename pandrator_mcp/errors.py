@@ -10,6 +10,7 @@ FailureCode = Literal[
     "application_unavailable",
     "application_response_timeout",
     "manager_unavailable",
+    "manager_response_timeout",
     "recovery_enrollment_required",
     "administrator_enrollment_required",
     "account_not_found",
@@ -135,6 +136,8 @@ FailureCode = Literal[
     "rate_limited",
     "downstream_unavailable",
     "incompatible_downstream",
+    "tool_not_loaded",
+    "tool_renamed",
     "internal_error",
 ]
 

@@ -52,7 +52,7 @@ ManagerOptionValue = str | int | float | bool | None | ManagerModelIds
 
 
 class ManagerStatusInput(ToolInput):
-    detail: Literal["summary", "full"] = "full"
+    detail: Literal["summary", "full"] = "summary"
 
 
 class ManagerDesiredComponentInput(ToolInput):

@@ -25,7 +25,7 @@ const bundle = await build({
             loader: 'js',
             contents:
               args.path === './api'
-                ? 'export class ApiError extends Error { constructor(status, message) { super(message); this.status = status; } } export const exchangeBootstrapToken = (...args) => globalThis.stateFixture.bootstrap(...args); export const renewCsrfTokenWith = (renewal) => { globalThis.stateRenewal = renewal; }; export const setCsrfToken = () => {}; export const keepPageWhileStarting = () => {}; export const askServer = async () => ({ state: "ready", version: "" }); export const apiJson = () => { throw new Error("Unexpected direct API request in state fixture"); };'
+                ? 'export class ApiError extends Error { constructor(status, message) { super(message); this.status = status; } } export const exchangeBootstrapToken = (...args) => globalThis.stateFixture.bootstrap(...args); export const renewCsrfTokenWith = (renewal) => { globalThis.stateRenewal = renewal; }; export const setCsrfToken = () => {}; export const keepPageWhileStarting = () => {}; export const tabId = "this-tab"; export const askServer = async () => ({ state: "ready", version: "" }); export const apiJson = () => { throw new Error("Unexpected direct API request in state fixture"); };'
                 : args.path === './workspace-api'
                   ? 'export const workspaceApi = { list: (...args) => globalThis.stateFixture.workspaces(...args) };'
                   : 'export const appApi = new Proxy({}, {get: (_, key) => (...args) => globalThis.stateFixture[key](...args)});'
@@ -335,6 +335,56 @@ test('a storage-wait event updates global jobs without waiting for another event
   await tick();
   assert.equal(requests, 1);
   assert.deepEqual(state.jobs[0], held);
+});
+
+test('a change of this tab is passed over, one of another is read', async (t) => {
+  let requests = 0;
+  environment(t, {
+    authStatus: async () => identity('alice', false),
+    eventSnapshot: async () => ({
+      ...snapshot([session('book', 'home')]),
+      event_cursor: '1.server.5'
+    }),
+    sessions: async () => {
+      requests += 1;
+      return { items: [session('book', 'home'), session('film', 'home')] };
+    }
+  });
+  const sources = [];
+  Object.defineProperty(globalThis, 'EventSource', {
+    configurable: true,
+    value: class {
+      listeners = new Map();
+      constructor(url) {
+        this.url = url;
+        sources.push(this);
+      }
+      addEventListener(type, listener) {
+        this.listeners.set(type, listener);
+      }
+      close() {}
+    }
+  });
+  const state = await client();
+  await state.initialize();
+  await tick();
+  assert.match(sources[0].url, /after=1\.server\.5$/);
+  const change = (from) =>
+    sources[0].listeners.get('data.changed')({
+      lastEventId: '',
+      data: JSON.stringify({
+        session_id: 'film',
+        changed_entities: ['sessions'],
+        from
+      })
+    });
+  change('this-tab');
+  await tick();
+  assert.equal(requests, 0);
+  change('another-tab');
+  await tick();
+  assert.equal(requests, 1);
+  assert.equal(state.sessions.length, 2);
 });
 
 function bootstrapLink(t, fixture) {

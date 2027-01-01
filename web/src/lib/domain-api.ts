@@ -490,11 +490,17 @@ export const sessionApi = {
         headers: { 'If-Match': `"${revision}"` }
       }
     ),
-  reindex: (sessionId: string) =>
+  checkFiles: (sessionId: string) =>
     typedApiJson<
       '/api/v1/sessions/{sessionId}/reindex',
       'post',
-      { reports: Record<string, unknown>[] }
+      {
+        reports: {
+          artifact_id: string;
+          name: string | null;
+          status: 'missing' | 'changed' | 'escaped';
+        }[];
+      }
     >('/api/v1/sessions/{sessionId}/reindex', 'post', {
       path: { sessionId }
     }),

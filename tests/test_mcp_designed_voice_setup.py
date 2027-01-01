@@ -123,7 +123,8 @@ def test_failed_normalization_never_publishes_and_exposes_durable_log(state):
     result = setup_designed_voice(runtime(app), arguments())
     assert result.result["status"] == state
     assert result.work.id == "prepare-job"
-    assert result.next_actions[0].tool == "pandrator_get_work_log"
+    assert result.next_actions[0].tool == "pandrator_get_work"
+    assert result.next_actions[0].arguments["include_events"] is True
     assert not app.publications
 
 
@@ -236,7 +237,8 @@ def test_publication_failure_exposes_durable_log_without_ready_result():
     assert result.result["stage"] == "publishing"
     assert result.result["status"] == "failed"
     assert result.work.id == "publish-job"
-    assert result.next_actions[0].tool == "pandrator_get_work_log"
+    assert result.next_actions[0].tool == "pandrator_get_work"
+    assert result.next_actions[0].arguments["include_events"] is True
 
 
 def test_completed_publication_without_registration_receipt_is_not_reported_ready():

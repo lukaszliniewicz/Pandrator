@@ -33,8 +33,7 @@ from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
 from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from pandrator.web.workflow.workflows import WorkflowService
 from pandrator_mcp.context import build_runtime
-from pandrator_mcp.schemas.e2e import PlanExportVariantInput
-from pandrator_mcp.schemas.workflow import PlanOrchestratedWorkflowInput
+from pandrator_mcp.schemas.workflow import PlanWorkflowInput
 from pandrator_mcp.server import build_server
 from pandrator_mcp.settings import McpSettings
 from tests.web_test_support import prepare_web_test_data_root
@@ -126,15 +125,9 @@ def test_selected_artifact_settings_and_mcp_acceptance(case):
     )
     assert updated["effective"]["subtitle_text_source"] == "selected_artifact"
     assert (
-        PlanExportVariantInput(
-            session_id=case.record.id, subtitle_text_source="selected_artifact"
-        ).subtitle_text_source
-        == "selected_artifact"
-    )
-    assert (
-        PlanOrchestratedWorkflowInput(
+        PlanWorkflowInput(
             session_id=case.record.id,
-            goal="Export captions",
+            target_stage="export",
             subtitle_text_source="selected_artifact",
         ).subtitle_text_source
         == "selected_artifact"
@@ -150,12 +143,12 @@ def test_registered_mcp_tools_advertise_selected_artifact(tmp_path):
         )
         async with Client(build_server(runtime), mode="auto", raise_exceptions=True) as client:
             tools = {tool.name: tool for tool in (await client.list_tools()).tools}
-            for name in ("pandrator_plan_export_variant", "pandrator_plan_orchestrated_workflow"):
-                assert tools[name].input_schema["properties"]["subtitle_text_source"]["enum"] == [
-                    "current",
-                    "generation_run",
-                    "selected_artifact",
-                ]
+            schema = tools["pandrator_plan_workflow"].input_schema["properties"]
+            assert schema["subtitle_text_source"]["enum"] == [
+                "current",
+                "generation_run",
+                "selected_artifact",
+            ]
 
     asyncio.run(probe())
 

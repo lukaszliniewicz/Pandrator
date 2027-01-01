@@ -22,6 +22,7 @@ from .api_schemas import (
     AccountResetIssueResponse,
     AccountResetRedeemRequest,
     AccountRole,
+    AccountSignOutRequest,
     AccountSummaryResponse,
     AccountUpdateRequest,
 )
@@ -294,6 +295,25 @@ def register_account_routes(app: Any, context: RouteContext) -> None:
         except AccountCommandError as error:
             return guards.error_response(error.code, error.message, error.status_code)
         set_user_audit(grant.user_id)
+        return jsonify(response_payload)
+
+    @app.post("/api/v1/admin/users/<user_id>/sign-out")
+    @guards.require_scope("app.admin")
+    def account_users_sign_out(user_id: str):
+        payload = AccountSignOutRequest.model_validate(read_json_payload())
+        try:
+            with services.database.immediate_session() as session:
+                account_actor, _transport, _principal = authorize_admin(session)
+                summary = commands.sign_out_user_in_session(
+                    session,
+                    account_actor,
+                    user_id,
+                    expected_auth_revision=payload.expected_auth_revision,
+                )
+                response_payload = _summary_payload(summary)
+        except AccountCommandError as error:
+            return guards.error_response(error.code, error.message, error.status_code)
+        set_user_audit(user_id)
         return jsonify(response_payload)
 
     def with_reset_throttle(use_link: Callable[[], Any], *, spends_link: bool) -> Any:

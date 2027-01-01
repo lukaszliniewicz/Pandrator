@@ -22,7 +22,6 @@ from pandrator_mcp.clients.application_voices import ApplicationVoiceMethods
 from pandrator_mcp.context import McpRuntime
 from pandrator_mcp.errors import PandratorMcpError
 from pandrator_mcp.results import ToolOutcome
-from pandrator_mcp.schemas.audiobook import PreviewSpeechSelectionInput
 from pandrator_mcp.schemas.sounds import (
     GenerateSoundInput,
     ImportAudioReferenceInput,
@@ -30,6 +29,7 @@ from pandrator_mcp.schemas.sounds import (
     SoundCatalogueInput,
     SoundLibraryInput,
 )
+from pandrator_mcp.schemas.speech_editor import SpeechSelectionChangeInput
 from pandrator_mcp.schemas.voice_lifecycle import ImportVoiceReferenceInput
 from pandrator_mcp.server import _call_with_validated_input
 from pandrator_mcp.tools import project_sounds as project_sounds_module
@@ -809,24 +809,23 @@ def test_voice_import_crop_schema_and_transcribe_route_target_sample_id():
 
 def test_speech_selection_sound_plan_revision_is_optional_and_bound_to_speech_xml():
     base = {
-        "session_id": "session-1",
         "revision_id": "revision-1",
         "segment_id": "segment-1",
         "expected_segment_revision": 1,
         "start": 0,
         "end": 5,
     }
-    assert PreviewSpeechSelectionInput.model_validate(base).expected_sound_plan_revision is None
-    selection = PreviewSpeechSelectionInput.model_validate(
+    assert SpeechSelectionChangeInput.model_validate(base).expected_sound_plan_revision is None
+    selection = SpeechSelectionChangeInput.model_validate(
         {**base, "speech_xml": "<speak>hello</speak>", "expected_sound_plan_revision": 0}
     )
     assert selection.expected_sound_plan_revision == 0
-    with pytest.raises(ValidationError, match="only valid with speech_xml"):
-        PreviewSpeechSelectionInput.model_validate({**base, "expected_sound_plan_revision": 1})
     with pytest.raises(ValidationError):
-        PreviewSpeechSelectionInput.model_validate(
+        SpeechSelectionChangeInput.model_validate(
             {**base, "speech_xml": "<speak/>", "expected_sound_plan_revision": -1}
         )
+    with pytest.raises(ValidationError, match="only valid with speech_xml"):
+        SpeechSelectionChangeInput.model_validate({**base, "expected_sound_plan_revision": 1})
 
 
 def test_sound_schemas_validate_action_fields_and_revision_ranges():
@@ -1560,8 +1559,8 @@ def test_batch_generation_projection_includes_pending_cache_hits_and_filters_chi
     assert outcome is not None and outcome.work is not None
     assert outcome.work.id == "job-cached"
     assert [action.arguments for action in outcome.next_actions] == [
-        {"work_id": "job-cached", "work_type": "job", "wait_seconds": 25},
-        {"work_id": "job-new", "work_type": "job", "wait_seconds": 25},
+        {"work_id": "job-cached", "work_type": "job", "wait_seconds": 45},
+        {"work_id": "job-new", "work_type": "job", "wait_seconds": 45},
     ]
     assert "private" not in str(result)
     assert "prompt" not in str(result)
@@ -1636,11 +1635,11 @@ def test_batch_projection_with_cached_ready_first_candidate_tracks_later_pending
     assert outcome is not None and outcome.work is not None
     assert outcome.work.id == "job-new-pending"
     assert [action.arguments for action in outcome.next_actions] == [
-        {"work_id": "job-new-pending", "work_type": "job", "wait_seconds": 25}
+        {"work_id": "job-new-pending", "work_type": "job", "wait_seconds": 45}
     ]
 
 
-def test_registration_exposes_five_fixed_tools_with_typed_signatures():
+def test_registration_exposes_reading_and_editing_tools_with_typed_signatures():
     recorded = {}
 
     class Server:
@@ -1660,15 +1659,17 @@ def test_registration_exposes_five_fixed_tools_with_typed_signatures():
         "pandrator_sound_catalogue",
         "pandrator_generate_sound",
         "pandrator_sound_library",
+        "pandrator_edit_sound_library",
         "pandrator_import_audio_reference",
         "pandrator_project_sounds",
+        "pandrator_edit_project_sounds",
     }
-    assert recorded["pandrator_sound_catalogue"][2] is read_only
-    assert all(
-        recorded[name][2] is write_action
-        for name in recorded
-        if name != "pandrator_sound_catalogue"
-    )
+    assert {name for name in recorded if recorded[name][2] is read_only} == {
+        "pandrator_sound_catalogue",
+        "pandrator_sound_library",
+        "pandrator_project_sounds",
+    }
+    assert all(recorded[name][2] in {read_only, write_action} for name in recorded)
     assert list(inspect.signature(recorded["pandrator_generate_sound"][0]).parameters) == [
         "prompt",
         "model_id",
@@ -1723,8 +1724,10 @@ def test_installed_mcp_server_preserves_sound_action_field_presence():
                 "pandrator_sound_catalogue",
                 "pandrator_generate_sound",
                 "pandrator_sound_library",
+                "pandrator_edit_sound_library",
                 "pandrator_import_audio_reference",
                 "pandrator_project_sounds",
+                "pandrator_edit_project_sounds",
             }
             assert "arguments" not in tools["pandrator_sound_library"].input_schema["properties"]
             catalogue = await client.call_tool("pandrator_sound_catalogue", {})
@@ -1760,7 +1763,7 @@ def test_installed_mcp_server_preserves_sound_action_field_presence():
                 "pandrator_project_sounds", {"action": "status", "session_id": "session-1"}
             )
             updated = await client.call_tool(
-                "pandrator_project_sounds",
+                "pandrator_edit_project_sounds",
                 {
                     "action": "update",
                     "session_id": "session-1",

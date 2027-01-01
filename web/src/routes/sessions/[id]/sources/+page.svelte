@@ -31,6 +31,7 @@
     invalidationBus,
     type InvalidationBatch
   } from '$lib/invalidation';
+  import { oneReading } from '$lib/one-reading';
 
   const sessionId = String(page.params.id);
   let sources = $state<SessionSource[]>([]);
@@ -138,9 +139,9 @@
 
   onMount(() => {
     load().catch((caught) => (error = errorMessage(caught)));
+    const readAgain = oneReading(load);
     const refresh = (batch: InvalidationBatch) => {
-      if (invalidates(batch, 'sources', sessionId))
-        load().catch(() => undefined);
+      if (invalidates(batch, 'sources', sessionId)) void readAgain();
     };
     const unsubscribe = invalidationBus.subscribe(refresh);
     return unsubscribe;

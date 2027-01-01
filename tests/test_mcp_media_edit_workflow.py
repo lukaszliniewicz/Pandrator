@@ -17,13 +17,13 @@ from pandrator_mcp.schemas import (
     ImportLocalSourceInput,
     ListArtifactsInput,
     ListMediaEditCutsArguments,
+    PatchSessionSettingsInput,
     PlanMediaEditWorkflowInput,
     PlanWorkflowInput,
     PrepareMediaEditArguments,
     RenderMediaEditArguments,
     UpdateMediaEditArguments,
     UpdateSessionInput,
-    UpdateSessionSettingsInput,
 )
 from pandrator_mcp.tools.media_edit_workflow import plan_media_edit_workflow
 
@@ -158,7 +158,8 @@ class _Application:
 
     def list_work(self, *, session_id=None, kinds=(), states=(), limit=50):
         self.calls.append(("work", session_id, kinds, states, limit))
-        return {"items": self.work}
+        found = [item for item in self.work if not states or item["state"] in states]
+        return {"items": found[:limit]}
 
 
 def _plan(application, **kwargs):
@@ -177,7 +178,7 @@ def _plan(application, **kwargs):
         "pandrator_create_media_edit_dispatch_run": CreateMediaEditDispatchRunInput,
         "pandrator_download_artifact": DownloadArtifactInput,
         "pandrator_get_media_edit": GetMediaEditArguments,
-        "pandrator_get_media_edit_dispatch_run": GetMediaEditDispatchRunInput,
+        "pandrator_get_dispatch_run": GetMediaEditDispatchRunInput,
         "pandrator_get_work": GetWorkInput,
         "pandrator_import_local_source": ImportLocalSourceInput,
         "pandrator_list_artifacts": ListArtifactsInput,
@@ -186,14 +187,20 @@ def _plan(application, **kwargs):
         "pandrator_prepare_media_edit": PrepareMediaEditArguments,
         "pandrator_render_media_edit": RenderMediaEditArguments,
         "pandrator_update_media_edit": UpdateMediaEditArguments,
-        "pandrator_update_session_settings": UpdateSessionSettingsInput,
+        "pandrator_patch_session_settings": PatchSessionSettingsInput,
     }
     actions = [outcome.result.get("next_action")]
     actions.extend(phase.get("approval_action") for phase in outcome.result.get("phases", []))
     for action in actions:
         if not action:
             continue
-        action_models[action["tool"]].model_validate(action["arguments"])
+        arguments = dict(action["arguments"])
+        if action["tool"] == "pandrator_get_dispatch_run":
+            assert arguments.pop("kind") == "media_edit"
+        if action["tool"] == "pandrator_patch_session_settings":
+            # The plan hands over the whole override, so it has to replace the saved one.
+            assert arguments["replace"] is True
+        action_models[action["tool"]].model_validate(arguments)
     return outcome
 
 
@@ -340,7 +347,7 @@ class MediaEditWorkflowPlannerTests(unittest.TestCase):
         result = _plan(application, stt_overrides={"stt_engine": "moss"})
         # auto + attached captions uses caption settings; unrelated override keys survive.
         action = result.result["next_action"]
-        self.assertEqual("pandrator_update_session_settings", action["tool"])
+        self.assertEqual("pandrator_patch_session_settings", action["tool"])
         self.assertEqual(7, action["arguments"]["expected_revision"])
         self.assertEqual("preserve", action["arguments"]["value"]["unrelated"])
         self.assertEqual("moss", action["arguments"]["value"]["stt_engine"])
@@ -503,7 +510,7 @@ class MediaEditWorkflowPlannerTests(unittest.TestCase):
         )
         result = _plan(active)
         self.assertEqual(
-            "pandrator_get_media_edit_dispatch_run",
+            "pandrator_get_dispatch_run",
             result.result["next_action"]["tool"],
         )
 
@@ -670,7 +677,7 @@ class MediaEditWorkflowPlannerTests(unittest.TestCase):
             _Application(workflow=workflow),
             stt_overrides={"crispasr_vad_threshold": 0.35},
         )
-        self.assertEqual("pandrator_update_session_settings", result.result["next_action"]["tool"])
+        self.assertEqual("pandrator_patch_session_settings", result.result["next_action"]["tool"])
         application = _Application(
             workflow=workflow,
             settings=_ready_settings(crispasr_vad_threshold=0.35),
@@ -700,6 +707,46 @@ class MediaEditWorkflowPlannerTests(unittest.TestCase):
         )
         self.assertEqual("pandrator_get_work", result.result["next_action"]["tool"])
         self.assertEqual("job-render", result.result["next_action"]["arguments"]["work_id"])
+
+    def test_a_render_that_still_runs_is_found_behind_newer_ones_that_ended(self):
+        media = _state(reviewed=True)
+        ended = [{"id": f"render-{number}", "state": "failed"} for number in range(25)]
+        result = _plan(
+            _Application(media=media, work=[*ended, {"id": "still-going", "state": "running"}]),
+            wait_seconds=9,
+        ).result["next_action"]
+        self.assertEqual("pandrator_get_work", result["tool"])
+        self.assertEqual("still-going", result["arguments"]["work_id"])
+
+    def test_a_render_or_run_that_ended_is_not_answered_with_again(self):
+        def key(**application):
+            action = _plan(_Application(**application)).result["next_action"]
+            return action["tool"], action["arguments"]["idempotency_key"]
+
+        run = {
+            "id": "run-1",
+            "status": "failed",
+            "source_revision_id": "revision-1",
+            "instructions": "Trim the setup chatter.",
+        }
+        first = key()
+        after_failure = key(runs=[run])
+        self.assertEqual("pandrator_create_media_edit_dispatch_run", after_failure[0])
+        self.assertNotEqual(first, after_failure)
+        self.assertEqual(after_failure, key(runs=[run]))
+        self.assertNotEqual(after_failure, key(runs=[{**run, "id": "run-2"}]))
+
+        media = _state(reviewed=True)
+        first = key(media=media)
+        self.assertEqual("pandrator_render_media_edit", first[0])
+        failed = [{"id": "render-1", "state": "failed"}]
+        after_failure = key(media=media, work=failed)
+        self.assertEqual("pandrator_render_media_edit", after_failure[0])
+        self.assertNotEqual(first, after_failure)
+        self.assertEqual(after_failure, key(media=media, work=failed))
+        # A film that was made, and then other output settings.
+        made = [{"id": "render-2", "state": "succeeded"}, *failed]
+        self.assertNotEqual(after_failure, key(media=media, work=made))
 
     def test_wrong_kind_attached_caption_block_and_idempotency(self):
         application = _Application()

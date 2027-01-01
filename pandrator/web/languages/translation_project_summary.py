@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from pandrator.runtime import DataPaths
 
 from ..db import models as m
+from ..dispatch.assistant_work import translation_runs
 from ..jobs.review_holds import hold_summary, live_holds_by_branch
 from .multilingual_setup import read_setup
 from .translation_projects import (
@@ -317,19 +318,7 @@ def compact_project_payload(session: Session, project: m.TranslationProject) -> 
         else {}
     )
     historical = _latest_by_session(session, translations, m.Artifact) if ids else {}
-    dispatches = (
-        _latest_by_session(
-            session,
-            select(m.DispatchRun.session_id, m.DispatchRun.id).where(
-                m.DispatchRun.session_id.in_(ids),
-                m.DispatchRun.kind == "translation",
-                m.DispatchRun.status.in_(("ready", "running", "finalizing")),
-            ),
-            m.DispatchRun,
-        )
-        if ids
-        else {}
-    )
+    dispatches = translation_runs(session, ids)
     active_jobs = (
         set(
             session.scalars(
@@ -400,6 +389,7 @@ def compact_project_payload(session: Session, project: m.TranslationProject) -> 
     branches = []
     for row in branch_rows:
         sid = row["session_id"]
+        active_run_id, idle_run_ids = dispatches.get(sid, (None, []))
         translation_artifact_id = selected_translations.get(sid) or current.get(sid)
         branches.append(
             {
@@ -423,14 +413,15 @@ def compact_project_payload(session: Session, project: m.TranslationProject) -> 
                 "holds": [hold_summary(hold) for hold in holds_by_branch.get(row["id"], [])],
                 "translation_status": (
                     "running"
-                    if sid in dispatches or sid in active_jobs
+                    if active_run_id or sid in active_jobs
                     else "completed"
                     if sid in current
                     else "stale"
                     if sid in historical
                     else "ready"
                 ),
-                "active_translation_run_id": dispatches.get(sid),
+                "active_translation_run_id": active_run_id,
+                "idle_dispatch_run_id": idle_run_ids[0] if idle_run_ids else None,
                 "created_at": _iso(row["created_at"]),
             }
         )

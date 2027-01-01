@@ -3,6 +3,8 @@ import tempfile
 import unittest
 from datetime import timedelta
 from types import SimpleNamespace
+from unittest.mock import patch
+from xml.sax.saxutils import escape
 
 from sqlalchemy import select
 
@@ -19,6 +21,7 @@ from pandrator.web.db.models import (
     SpeechOptimizationDispatchRun,
     utcnow,
 )
+from pandrator.web.dispatch.dispatch import DispatchError
 from pandrator.web.dispatch.dispatch_schemas import (
     SpeechOptimizationDispatchBatchClaimResponse,
     SpeechOptimizationDispatchBatchSubmitResponse,
@@ -149,6 +152,135 @@ class SpeechOptimizationDispatchWebTests(unittest.TestCase):
         payload = response.get_json()
         SpeechOptimizationDispatchBatchSubmitResponse.model_validate(payload)
         return payload
+
+    def _text_source(self, content: bytes, *, metadata=None, record=None, name="book.txt"):
+        if record is None:
+            record, artifact, path = self._create_source(
+                workflow_kind="audiobook", role="clean_text", filename=name, content=""
+            )
+        else:
+            path = self.extension["paths"].sessions / record.storage_key / name
+        path.write_bytes(content)
+        artifact = self.extension["artifacts"].register(
+            path,
+            kind="text",
+            role="clean_text",
+            session_id=record.id,
+            metadata=metadata,
+        )
+        return record, artifact
+
+    def _answer_all(self, run, change=lambda text: text, *, first_key=0, markup=False):
+        """Claim and answer every batch with its own text; the batches and the result."""
+        batches, ordinal = [], first_key
+        while True:
+            ordinal += 1
+            claimed = self._claim(run["id"], ordinal)
+            units = claimed["batch"]["units"]
+            batches.append(units)
+            items = []
+            for unit in units:
+                item = {"unit_id": unit["unit_id"], "text": change(unit["text"])}
+                if markup:
+                    item = {
+                        "unit_id": unit["unit_id"],
+                        "speech_xml": unit.get("speech_xml")
+                        or f'<segment id="{unit["unit_id"]}"><narrator>'
+                        f"{escape(unit['text'])}</narrator></segment>",
+                    }
+                items.append(item)
+            done = self._submit(claimed, items, ordinal)
+            if done["finalized"]:
+                break
+        with self.extension["database"].session() as session:
+            artifact = session.get(Artifact, done["result_artifact_id"])
+            path = self.extension["artifacts"].paths.managed_path(artifact.relative_path)
+            return batches, path.read_bytes(), dict(artifact.metadata_json)
+
+    def test_a_long_plain_text_comes_in_parts_and_is_put_together_again(self):
+        sentence = "This sentence belongs to a paragraph of a long book. "
+        paragraphs = [f"Paragraph {index}. " + sentence * (index % 9) for index in range(1300)]
+        paragraphs.insert(7, "One paragraph longer than a whole batch. " * 300)
+        text = "\r\n\r\n".join(part.strip() for part in paragraphs) + "\r\n"
+        self.assertGreater(len(text), 300_000)
+        content = text.encode("utf-8")
+        record, source = self._text_source(content)
+        run = self._create_run(record.id, source_artifact_id=source.id, char_limit=5000)
+        self.assertGreater(run["batch_count"], 1)
+
+        changed = "Paragraph 500. " + (sentence * (500 % 9))
+        changed = changed.strip()
+        batches, result, metadata = self._answer_all(
+            run, lambda value: "Changed." if value == changed else value
+        )
+
+        units = [unit for batch in batches for unit in batch]
+        self.assertEqual(list(range(1, len(units) + 1)), [unit["unit_id"] for unit in units])
+        for batch in batches:
+            sizes = [len(unit["text"]) for unit in batch]
+            self.assertLessEqual(sum(sizes) - max(sizes), 5000)
+            self.assertLessEqual(max(sizes), 5000)
+        self.assertEqual(content.replace(changed.encode(), b"Changed."), result)
+        self.assertEqual("paragraphs", metadata["text_units"])
+        self.assertNotIn("text_unit_spans", metadata)
+
+    def test_markup_saved_by_paragraph_lands_on_the_same_paragraphs_again(self):
+        content = b"First paragraph.\n\nSecond one is here. And it goes on.\n\nThird.\n"
+        record, source = self._text_source(content)
+        run = self._create_run(record.id, source_artifact_id=source.id, char_limit=25)
+        first, result, metadata = self._answer_all(run, markup=True)
+        self.assertEqual(content, result)
+        self.assertEqual(4, len(metadata["speech_markup"]))
+
+        _record, again = self._text_source(
+            result, metadata=metadata, record=record, name="again.txt"
+        )
+        # Another limit would cut elsewhere; the markup keeps the places.
+        response = self.client.post(
+            f"/api/v1/sessions/{record.id}/speech-optimization-dispatch-runs",
+            json={"source_artifact_id": again.id, "char_limit": 1000},
+            headers=self._headers("speech-create-2"),
+        )
+        self.assertEqual(201, response.status_code, response.get_json())
+        second, result_again, _metadata = self._answer_all(
+            response.get_json(), first_key=10, markup=True
+        )
+        units = [unit for batch in second for unit in batch]
+        self.assertEqual(
+            [unit["text"] for batch in first for unit in batch],
+            [unit["text"] for unit in units],
+        )
+        self.assertTrue(all(unit.get("speech_xml") for unit in units))
+        self.assertEqual(content, result_again)
+
+    def test_markup_of_a_whole_text_keeps_the_text_whole(self):
+        content = b"First paragraph.\n\nSecond.\n"
+        xml = '<segment id="1"><narrator>First paragraph.\n\nSecond.</narrator></segment>'
+        record, source = self._text_source(content, metadata={"speech_markup": {"1": xml}})
+        run = self._create_run(record.id, source_artifact_id=source.id, char_limit=10)
+        batches, result, metadata = self._answer_all(run, markup=True)
+        self.assertEqual(1, len(batches[0]))
+        self.assertEqual("First paragraph.\n\nSecond.", result.decode())
+        self.assertEqual("whole", metadata["text_units"])
+
+    def test_a_run_begun_before_paragraphs_is_finished_as_one_unit(self):
+        record, source = self._text_source(b"First.\n\nSecond.\n")
+        run = self._create_run(record.id, source_artifact_id=source.id)
+        with self.extension["database"].session() as session:
+            row = session.get(SpeechOptimizationDispatchRun, run["id"])
+            settings = dict(row.settings_json)
+            del settings["text_units"], settings["text_unit_limit"]
+            row.settings_json = settings
+            batch = session.scalar(
+                select(SpeechOptimizationDispatchBatch).where(
+                    SpeechOptimizationDispatchBatch.dispatch_run_id == run["id"]
+                )
+            )
+            batch.input_json = {
+                "units": [{"unit_id": 1, "text": "First.\n\nSecond.", "language": "en"}]
+            }
+        _batches, result, _metadata = self._answer_all(run)
+        self.assertEqual(b"First.\n\nSecond.", result)
 
     def test_parallel_claims_are_wave_bounded_and_merge_deltas_by_ordinal(self):
         rows = [
@@ -789,6 +921,77 @@ class SpeechOptimizationDispatchWebTests(unittest.TestCase):
             submit, json=submission, headers=self._headers("speech-finalization-conflict")
         )
         self.assertEqual(202, again.status_code, again.get_json())
+
+    def _changed_run(self):
+        rows = [{"processed_sentence": f"Source {n}.", "language": "en"} for n in range(1, 4)]
+        record, source, path = self._create_source(
+            workflow_kind="audiobook",
+            role="prepared_text",
+            filename="prepared.json",
+            content=json.dumps(rows),
+        )
+        return self._create_run(record.id, max_units_per_batch=1), source, path
+
+    def test_a_changed_text_ends_the_run_at_the_next_claim(self):
+        run, source, _path = self._changed_run()
+        claimed = self._claim(run["id"], 1)
+        unit = claimed["batch"]["units"][0]
+        self._submit(claimed, [{"unit_id": unit["unit_id"], "text": unit["text"]}], 1)
+        with self.extension["database"].session() as session:
+            session.get(Artifact, source.id).state = "superseded"
+
+        url = f"/api/v1/speech-optimization-dispatch-runs/{run['id']}/claim"
+        refused = self.client.post(url, json={}, headers=self._headers("speech-changed-2"))
+        self.assertEqual(409, refused.status_code, refused.get_json())
+        self.assertEqual("source_changed", refused.get_json()["error"]["code"])
+        with self.extension["database"].session() as session:
+            self.assertEqual("failed", session.get(SpeechOptimizationDispatchRun, run["id"]).status)
+        late = self.client.post(url, json={}, headers=self._headers("speech-changed-3"))
+        self.assertIn("create a new one", late.get_json()["error"]["message"])
+
+    def test_a_batch_of_a_run_that_has_failed_is_not_given_out_again(self):
+        run, _source, _path = self._changed_run()
+        self._claim(run["id"], 1)
+        with self.extension["database"].session() as session:
+            session.get(SpeechOptimizationDispatchRun, run["id"]).status = "failed"
+            batch = session.scalar(
+                select(SpeechOptimizationDispatchBatch).where(
+                    SpeechOptimizationDispatchBatch.dispatch_run_id == run["id"],
+                    SpeechOptimizationDispatchBatch.status == "leased",
+                )
+            )
+            key = batch.claim_key
+        service = self.extension["speech_optimization_dispatch"]
+        with (
+            self.extension["database"].session() as session,
+            self.assertRaises(DispatchError) as refused,
+        ):
+            service.claim_in_session(session, run_id=run["id"], claim_key=key, lease_seconds=900)
+        self.assertEqual("run_failed", refused.exception.code)
+
+    def test_a_claim_writes_the_result_that_a_full_disk_prevented(self):
+        run, _source, _path = self._changed_run()
+        with patch.object(
+            self.extension["speech_optimization_dispatch"],
+            "_materialize",
+            side_effect=OSError("No space left on device"),
+        ):
+            for ordinal in range(1, 4):
+                claimed = self._claim(run["id"], ordinal)
+                unit = claimed["batch"]["units"][0]
+                receipt = self._submit(
+                    claimed, [{"unit_id": unit["unit_id"], "text": unit["text"]}], ordinal
+                )
+        self.assertEqual("finalizing", receipt["run_status"])
+        finished = self.client.post(
+            f"/api/v1/speech-optimization-dispatch-runs/{run['id']}/claim",
+            json={},
+            headers=self._headers("speech-full-disk"),
+        )
+        self.assertEqual(200, finished.status_code, finished.get_json())
+        self.assertNotIn("batch", finished.get_json())
+        self.assertTrue(finished.get_json()["finalized"])
+        self.assertTrue(finished.get_json()["result_artifact_id"])
 
     def test_attached_library_source_is_eligible_and_remains_pinned(self):
         record = self.extension["sessions"].create(

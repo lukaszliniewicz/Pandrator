@@ -11,6 +11,7 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
@@ -21,7 +22,9 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 
+from pandrator_mcp.clients import application as application_client
 from pandrator_mcp.clients.application import ApplicationClient
+from pandrator_mcp.clients.connections import Connections
 from pandrator_mcp.clients.manager_gateway import FallbackManagerGateway
 from pandrator_mcp.clients.manager_recovery import (
     RecoveryManagerGateway,
@@ -436,7 +439,7 @@ class ApplicationClientTests(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as directory:
             destination = Path(directory) / "final.bin"
-            partial = Path(directory) / ".final.bin.part"
+            partial = Path(directory) / ".pandrator-artifact-1.part"
             partial.write_bytes(content[:3])
             result = client.download_artifact(
                 "artifact-1",
@@ -451,7 +454,7 @@ class ApplicationClientTests(unittest.TestCase):
 
             other = Path(directory) / "other.bin"
             other.write_bytes(b"do not overwrite")
-            malicious = Path(directory) / ".blocked.bin.part"
+            malicious = Path(directory) / ".pandrator-artifact-2.part"
             malicious.symlink_to(other)
             with self.assertRaises(PandratorMcpError) as captured:
                 client.download_artifact(
@@ -463,7 +466,106 @@ class ApplicationClientTests(unittest.TestCase):
             self.assertEqual("network_policy_denied", captured.exception.code)
             self.assertEqual(b"do not overwrite", other.read_bytes())
 
-    def test_artifact_download_streams_without_holding_the_shared_session_lock(self):
+    def _downloads(self, *responses):
+        session = FakeSession(list(responses))
+        client = ApplicationClient(
+            local_registry("http://127.0.0.1:8097").bind("local"),
+            CredentialResolver(()),
+            session=session,
+            stream_session_factory=lambda: session,
+            local_bootstrap=lambda _target, _session: "csrf-value",
+        )
+
+        def download(folder: str, artifact_id: str = "artifact-1", content: bytes = b"abcdef"):
+            return client.download_artifact(
+                artifact_id,
+                Path(folder) / "final.bin",
+                expected_size=len(content),
+                expected_hash=hashlib.sha256(content).hexdigest(),
+            )
+
+        return session, download
+
+    def test_a_complete_part_gets_its_name_without_another_request(self):
+        session, download = self._downloads()
+        with tempfile.TemporaryDirectory() as folder:
+            partial = Path(folder) / ".pandrator-artifact-1.part"
+            partial.write_bytes(b"abcdef")
+            self.assertTrue(download(folder)["resumed"])
+            self.assertEqual(b"abcdef", (Path(folder) / "final.bin").read_bytes())
+            self.assertFalse(partial.exists())
+        self.assertEqual([], session.calls)
+
+    def test_a_newer_export_does_not_go_on_with_the_part_of_an_older_one(self):
+        session, download = self._downloads(FakeResponse(200, body=b"newer!"))
+        with tempfile.TemporaryDirectory() as folder:
+            older = Path(folder) / ".pandrator-artifact-1.part"
+            older.write_bytes(b"abc")
+            download(folder, "artifact-2", b"newer!")
+            self.assertEqual(b"newer!", (Path(folder) / "final.bin").read_bytes())
+            self.assertEqual(b"abc", older.read_bytes())
+        self.assertNotIn("Range", session.calls[0]["headers"])
+
+    def test_a_part_that_cannot_become_the_file_is_removed(self):
+        for answer in (FakeResponse(206, body=b"XXX"), FakeResponse(416)):
+            with self.subTest(answer.status_code), tempfile.TemporaryDirectory() as folder:
+                _session, download = self._downloads(answer, FakeResponse(200, body=b"abcdef"))
+                partial = Path(folder) / ".pandrator-artifact-1.part"
+                partial.write_bytes(b"abc")
+                with self.assertRaises(PandratorMcpError) as refused:
+                    download(folder)
+                self.assertEqual("source_changed", refused.exception.code)
+                self.assertTrue(refused.exception.retryable)
+                self.assertFalse(partial.exists())
+                self.assertFalse(download(folder)["resumed"])
+
+    def test_a_full_disk_is_named_and_abandoned_parts_go(self):
+        _session, download = self._downloads(FakeResponse(200, body=b"abcdef"))
+        with tempfile.TemporaryDirectory() as folder:
+            abandoned, recent = (Path(folder) / f".pandrator-{n}.part" for n in ("old", "new"))
+            for part in (abandoned, recent):
+                part.write_bytes(b"abc")
+            os.utime(abandoned, (1, 1))
+            with (
+                patch(
+                    "pandrator_mcp.clients.application.os.fsync",
+                    side_effect=OSError(28, "No space left on device"),
+                ),
+                self.assertRaises(PandratorMcpError) as refused,
+            ):
+                download(folder)
+            self.assertIn("No space left on device", str(refused.exception))
+            self.assertTrue(refused.exception.retryable)
+            self.assertFalse(abandoned.exists())
+            self.assertTrue(recent.exists())
+
+    def test_a_new_address_does_not_cut_off_a_request_that_is_about_to_go(self):
+        def target(address):
+            endpoint = SimpleNamespace(
+                origin="https://pandrator.test", addresses=(address,), proxy_origin=None
+            )
+            return SimpleNamespace(application=endpoint)
+
+        connections = Connections(None, requests.Session)
+        waiting = connections.for_stream(target("192.0.2.1"), None)
+        before = waiting.get_adapter("https://pandrator.test/")
+        with patch.object(PinnedAddressAdapter, "close") as closed:
+            after = connections.for_stream(target("192.0.2.2"), None)
+        self.assertIsNot(before, after.get_adapter("https://pandrator.test/"))
+        closed.assert_not_called()
+
+    def test_an_old_part_that_another_download_goes_on_with_stays(self):
+        with tempfile.TemporaryDirectory() as folder:
+            part = Path(folder) / ".pandrator-Old.part"
+            part.write_bytes(b"abc")
+            os.utime(part, (1, 1))
+            in_use = {application_client._path_key(part.resolve())}
+            application_client.remove_abandoned_downloads(Path(folder), in_use)
+            self.assertTrue(part.exists())
+            application_client.remove_abandoned_downloads(Path(folder))
+            self.assertFalse(part.exists())
+
+    def test_a_download_does_not_hold_up_another_request(self):
         origin = "http://127.0.0.1:8097"
         content = b"abcdef"
         started = threading.Event()
@@ -485,8 +587,6 @@ class ApplicationClientTests(unittest.TestCase):
             domain="127.0.0.1",
             path="/",
         )
-        content_url = f"{origin}/api/v1/artifacts/artifact-1/content"
-        adapter_before = shared_session.get_adapter(content_url)
         client = ApplicationClient(
             local_registry(origin).bind("local"),
             CredentialResolver(()),
@@ -539,7 +639,6 @@ class ApplicationClientTests(unittest.TestCase):
                 "shared-cookie",
                 stream_session.cookies.get("pandrator_session"),
             )
-            self.assertIs(adapter_before, shared_session.get_adapter(content_url))
 
     def test_a_rejected_download_keeps_a_newer_local_sign_in(self):
         origin = "http://127.0.0.1:8097"
@@ -558,7 +657,7 @@ class ApplicationClientTests(unittest.TestCase):
             def get(self, url: str, **kwargs: Any) -> FakeResponse:
                 # Another call signs in again while this download streams
                 # with the older cookie, which the server then rejects.
-                with client._session_lock:
+                with client._sign_in_lock:
                     shared_session.cookies.set(
                         "pandrator_session", "newer-cookie", domain="127.0.0.1", path="/"
                     )
@@ -596,8 +695,7 @@ class ApplicationClientTests(unittest.TestCase):
         # The retry reused the newer sign-in instead of discarding it, and
         # streamed on a fresh session carrying the renewed cookie.
         self.assertEqual(["bootstrap"], bootstraps)
-        self.assertEqual("csrf-newer", client._local_csrf_tokens[origin])
-        self.assertIn(origin, client._local_authenticated_origins)
+        self.assertEqual("csrf-newer", client._local_sign_ins[origin].csrf_token)
         self.assertEqual(2, len(handed_out))
         self.assertEqual("newer-cookie", handed_out[1].cookies.get("pandrator_session"))
 
@@ -606,7 +704,6 @@ class ApplicationClientTests(unittest.TestCase):
         content = b"abcdef"
         content_url = f"{origin}/api/v1/artifacts/artifact-1/content"
         shared_session = FakeSession([])
-        adapter_before = shared_session.get_adapter(content_url)
         bootstrap_adapters: list[Any] = []
 
         def bootstrap(_target, session):
@@ -630,7 +727,9 @@ class ApplicationClientTests(unittest.TestCase):
             )
         self.assertEqual(1, len(bootstrap_adapters))
         self.assertIsInstance(bootstrap_adapters[0], PinnedAddressAdapter)
-        self.assertIs(adapter_before, shared_session.get_adapter(content_url))
+        self.assertNotIsInstance(
+            shared_session.get_adapter("http://127.0.0.1:9999/"), PinnedAddressAdapter
+        )
 
     def test_a_rejected_request_keeps_a_newer_local_sign_in(self):
         origin = "http://127.0.0.1:8097"
@@ -647,7 +746,7 @@ class ApplicationClientTests(unittest.TestCase):
                 if len(self.calls) == 1:
                     # A download signs in again while this request is in flight
                     # with the older cookie, which the server then rejects.
-                    with client._session_lock:
+                    with client._sign_in_lock:
                         client._mark_local_authenticated(origin, "csrf-newer")
                 return super().get(url, **kwargs)
 
@@ -667,8 +766,7 @@ class ApplicationClientTests(unittest.TestCase):
         client.capabilities()
         self.assertEqual({"schema_version": "1"}, client.capabilities())
         self.assertEqual(["bootstrap"], bootstraps)
-        self.assertEqual("csrf-newer", client._local_csrf_tokens[origin])
-        self.assertIn(origin, client._local_authenticated_origins)
+        self.assertEqual("csrf-newer", client._local_sign_ins[origin].csrf_token)
 
     def test_a_second_download_to_the_same_path_is_refused_while_the_first_writes(self):
         origin = "http://127.0.0.1:8097"
@@ -717,7 +815,7 @@ class ApplicationClientTests(unittest.TestCase):
                     "./caf\u00e9.bin",
                     "CAF\u00c9.bin",
                     "cafe\u0301.bin",
-                    ".caf\u00e9.bin.part",
+                    ".pandrator-artifact-1.part",
                 ):
                     with self.subTest(name=name):
                         # Off the test thread, so a call that waits for the
@@ -1005,7 +1103,7 @@ class ApplicationClientTests(unittest.TestCase):
         self.assertEqual(120.0, request["timeout"])
         self.assertEqual("topology:batch:1", request["headers"]["Idempotency-Key"])
 
-    def test_generation_segment_single_remove_restore_and_atomic_batch_routes(self):
+    def test_generation_segment_remove_restore_and_atomic_batch_routes(self):
         origin = "http://127.0.0.1:8097"
         session = FakeSession(
             [
@@ -1021,16 +1119,14 @@ class ApplicationClientTests(unittest.TestCase):
             local_bootstrap=lambda _target, _session: "csrf-value",
         )
 
-        client.update_generation_segment(
-            "segment-1",
-            changes={"removed": True},
-            expected_revision=1,
+        client.update_generation_segments(
+            "session-1",
+            updates=[{"id": "segment-1", "revision": 1, "changes": {"removed": True}}],
             idempotency_key="segment-remove:1",
         )
-        client.update_generation_segment(
-            "segment-1",
-            changes={"removed": False},
-            expected_revision=2,
+        client.update_generation_segments(
+            "session-1",
+            updates=[{"id": "segment-1", "revision": 2, "changes": {"removed": False}}],
             idempotency_key="segment-restore:1",
         )
         updates = [
@@ -1044,11 +1140,18 @@ class ApplicationClientTests(unittest.TestCase):
 
         remove, restore, batch = session.calls
         self.assertEqual("PATCH", remove["method"])
-        self.assertTrue(remove["url"].endswith("/api/v1/generation-segments/segment-1"))
-        self.assertEqual({"removed": True}, json.loads(remove["data"]))
-        self.assertEqual('"1"', remove["headers"]["If-Match"])
+        self.assertTrue(remove["url"].endswith("/api/v1/sessions/session-1/generation-segments"))
+        self.assertEqual(
+            {"updates": [{"id": "segment-1", "revision": 1, "changes": {"removed": True}}]},
+            json.loads(remove["data"]),
+        )
+        self.assertEqual("segment-remove:1", remove["headers"]["Idempotency-Key"])
         self.assertEqual("PATCH", restore["method"])
-        self.assertEqual({"removed": False}, json.loads(restore["data"]))
+        self.assertEqual(
+            {"updates": [{"id": "segment-1", "revision": 2, "changes": {"removed": False}}]},
+            json.loads(restore["data"]),
+        )
+        self.assertEqual("segment-restore:1", restore["headers"]["Idempotency-Key"])
         self.assertEqual("PATCH", batch["method"])
         self.assertTrue(batch["url"].endswith("/api/v1/sessions/session-1/generation-segments"))
         self.assertEqual({"updates": updates}, json.loads(batch["data"]))
@@ -1311,7 +1414,7 @@ class ApplicationClientTests(unittest.TestCase):
                 self.assertLessEqual(clock.slept, budget)
                 self.assertGreaterEqual(clock.slept, budget - 2.0)
 
-    def test_waiting_for_another_request_counts_against_the_time_for_the_answer(self):
+    def test_waiting_for_a_sign_in_counts_against_the_time_for_the_answer(self):
         client = ApplicationClient(
             local_registry("http://127.0.0.1:8097").bind("local"),
             CredentialResolver(()),
@@ -1322,12 +1425,12 @@ class ApplicationClientTests(unittest.TestCase):
         )
         held, release = threading.Event(), threading.Event()
 
-        def another_request() -> None:
-            with client._session_lock:
+        def another_sign_in() -> None:
+            with client._sign_in_lock:
                 held.set()
                 release.wait(120)
 
-        worker = threading.Thread(target=another_request, daemon=True)
+        worker = threading.Thread(target=another_sign_in, daemon=True)
         worker.start()
         self.assertTrue(held.wait(30))
         try:
@@ -1530,7 +1633,7 @@ class ApplicationClientTests(unittest.TestCase):
 
     def test_expensive_generation_mutations_use_extended_timeout_and_idempotency(self):
         origin = "http://127.0.0.1:8097"
-        session = FakeSession([FakeResponse(200, {}) for _ in range(4)])
+        session = FakeSession([FakeResponse(200, {}) for _ in range(3)])
         client = ApplicationClient(
             local_registry(origin).bind("local"),
             CredentialResolver(()),
@@ -1545,12 +1648,6 @@ class ApplicationClientTests(unittest.TestCase):
             segment_id="segment-1",
             cursor=7,
             idempotency_key="topology:single:timeout-1",
-        )
-        client.update_generation_segment(
-            "segment-1",
-            changes={"removed": False},
-            expected_revision=3,
-            idempotency_key="segment:single:timeout-1",
         )
         client.update_generation_segments(
             "session-1",
@@ -1576,11 +1673,6 @@ class ApplicationClientTests(unittest.TestCase):
             ),
             (
                 "PATCH",
-                "/api/v1/generation-segments/segment-1",
-                "segment:single:timeout-1",
-            ),
-            (
-                "PATCH",
                 "/api/v1/sessions/session-1/generation-segments",
                 "segment:batch:timeout-1",
             ),
@@ -1590,7 +1682,7 @@ class ApplicationClientTests(unittest.TestCase):
                 "generation:run:timeout-1",
             ),
         ]
-        self.assertEqual(4, len(session.calls))
+        self.assertEqual(3, len(session.calls))
         for request, (method, path, idempotency_key) in zip(session.calls, expected, strict=True):
             with self.subTest(path=path):
                 self.assertEqual(method, request["method"])
@@ -2753,6 +2845,40 @@ class RecoveryManagerGatewayTests(unittest.TestCase):
             gateway.status()
         self.assertEqual("validation_error", caught.exception.code)
         self.assertEqual(recovery_calls, recovery.calls)
+
+        # A refusal without a code of its own is an answer too; a broken server is not.
+        for status, tried in ((400, 0), (500, 1), (200, 1)):
+            with self.subTest(status=status):
+                primary.outcome = PandratorMcpError(
+                    "downstream_unavailable", "Refused.", details={"status": status}
+                )
+                recovery_calls = recovery.calls
+                if tried:
+                    self.assertEqual({"available": True}, gateway.status())
+                else:
+                    with self.assertRaises(PandratorMcpError):
+                        gateway.status()
+                self.assertEqual(tried, recovery.calls - recovery_calls)
+
+    def test_a_request_an_older_application_does_not_know_is_named_as_that(self):
+        origin = "http://127.0.0.1:8097"
+        for status, error in (
+            (404, {"code": "route_not_found", "message": "API route not found."}),
+            (404, {"code": "not_found", "message": "API route not found."}),
+            (405, {}),
+        ):
+            with self.subTest(status=status, **error):
+                session = FakeSession([FakeResponse(status, {"error": error})])
+                client = ApplicationClient(
+                    local_registry(origin).bind("local"),
+                    CredentialResolver(()),
+                    session=session,
+                    local_bootstrap=lambda _target, _session: "csrf-value",
+                )
+                with self.assertRaises(PandratorMcpError) as caught:
+                    client.get_session("session-1")
+                self.assertEqual("incompatible_downstream", caught.exception.code)
+                self.assertIn("Update Pandrator", str(caught.exception))
 
 
 def test_rejected_credential_message_names_expiry_and_login():

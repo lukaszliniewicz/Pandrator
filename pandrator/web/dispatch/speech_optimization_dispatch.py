@@ -25,6 +25,7 @@ from pandrator.logic.speech_markup import (
     assert_authored_markup_preserved,
     parse_speech_markup,
 )
+from pandrator.logic.text_pieces import TextPiece, cut_text, join_pieces, pieces_from_spans
 
 from ..artifacts.artifact_selection import ROLE_TO_STAGE
 from ..artifacts.artifacts import ArtifactService, sha256_file
@@ -37,6 +38,7 @@ from ..cast.generation_controls import (
 from ..cast.speech_structure_policy import assert_structural_annotation
 from ..db.database import Database
 from ..db.models import (
+    FINAL_DISPATCH_RUN_STATUSES,
     Artifact,
     Document,
     DocumentRevision,
@@ -56,6 +58,7 @@ from ..jobs.review_holds import require_no_live_review_holds
 from ..settings.guest_choices import require_guest_markup
 from ..subtitles.subtitle_sources import labels_left_in_text
 from .dispatch import DispatchError
+from .dispatch_conflicts import end_changed_run, fail_run, why_it_ended
 from .dispatch_context import (
     context_capsule_for_wave,
     execution_policy,
@@ -118,6 +121,36 @@ def _expired_lease(value: datetime | None, now: datetime) -> bool:
 
 def _clean_text(value: object) -> str:
     return str(value or "").strip()
+
+
+def _read_exact(path: Path) -> str:
+    """The file's text with its line ends as they are."""
+    return path.read_bytes().decode("utf-8-sig")
+
+
+def _text_settings(source: Artifact, char_limit: int) -> dict[str, Any]:
+    """By which rule a plain-text source is cut into units.
+
+    Markup saved by an earlier run is numbered by that run's units: the whole
+    text before paragraphs, afterwards the places it recorded.
+    """
+    metadata = source.metadata_json or {}
+    rule: dict[str, Any] = {"text_units": "paragraphs", "text_unit_limit": char_limit}
+    if metadata.get("speech_markup"):
+        if metadata.get("text_units") != "paragraphs":
+            return {}
+        if metadata.get("text_unit_spans"):
+            rule["text_unit_spans"] = metadata["text_unit_spans"]
+    return rule
+
+
+def _text_pieces(path: Path, settings: dict[str, Any]) -> list[TextPiece]:
+    """The units of a plain-text source cut by paragraphs, in their order."""
+    text = _read_exact(path)
+    spans = settings.get("text_unit_spans")
+    if spans:
+        return pieces_from_spans(text, spans)
+    return cut_text(text, int(settings["text_unit_limit"]))
 
 
 def _time_bounds(items: Iterable[Any]) -> list[tuple[int, int]]:
@@ -495,6 +528,7 @@ class SpeechOptimizationDispatchRunService:
         include_timing: bool,
         speaker_segments: list[Any] | None = None,
         labels_in_text: bool = False,
+        text_settings: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
         try:
             if source_format == "srt":
@@ -552,6 +586,12 @@ class SpeechOptimizationDispatchRunService:
                         json_unit["speech_xml"] = speech_xml
                     units.append(json_unit)
                 return units
+            if text_settings:
+                texts = [p.text for p in _text_pieces(path, text_settings) if p.text]
+                return [
+                    {"unit_id": ordinal, "text": text, "language": language}
+                    for ordinal, text in enumerate(texts, start=1)
+                ]
             text = path.read_text(encoding="utf-8-sig")
             return (
                 [{"unit_id": 1, "text": text.strip(), "language": language}] if text.strip() else []
@@ -649,6 +689,7 @@ class SpeechOptimizationDispatchRunService:
         )
         selected_voice_language = _clean_text(voice_language) or selected_language
         selected_service = _clean_text(tts_service) or None
+        text_settings = _text_settings(source, int(char_limit)) if source_format == "txt" else {}
         units = self._source_units(
             source_path,
             source_format,
@@ -656,6 +697,7 @@ class SpeechOptimizationDispatchRunService:
             include_timing=bool(include_timing),
             speaker_segments=self._revision_segments(session, source),
             labels_in_text=labels_left_in_text(source),
+            text_settings=text_settings,
         )
         saved_markup = (source.metadata_json or {}).get("speech_markup") or {}
         if not isinstance(saved_markup, dict):
@@ -715,6 +757,7 @@ class SpeechOptimizationDispatchRunService:
             "max_parallel_batches": max_parallel_batches,
             "context_capsule": normalized_capsule,
             "context_deltas": {},
+            **text_settings,
         }
         stage_keys = {"optimize_tts"}
         source_stage = ROLE_TO_STAGE.get(source.role)
@@ -1074,18 +1117,20 @@ class SpeechOptimizationDispatchRunService:
         replayed = next((item for item in batches if item.claim_key == claim_key), None)
         if replayed is not None and (
             replayed.status == "completed"
-            or (replayed.status == "leased" and _active_lease(replayed.lease_expires_at, now))
+            or (
+                replayed.status == "leased"
+                and run.status not in FINAL_DISPATCH_RUN_STATUSES
+                and _active_lease(replayed.lease_expires_at, now)
+            )
         ):
             return self._claim_response(run, replayed, batches, generation_controls)
         if run.status == "finalizing":
-            raise DispatchError(
-                "run_finalizing",
-                "The accepted run is finalizing its artifact.",
-                409,
-                retryable=True,
-            )
+            # Every batch is accepted, only the result was not written.
+            require_no_live_review_holds(session, run.session_id)
+            self._retry_finalize(session, run)
+            return self._submit_payload(run, batches[-1])
         if run.status == "completed":
-            raise DispatchError("run_completed", "The dispatch run is complete.", 409)
+            raise DispatchError("run_completed", why_it_ended(run), 409)
         if run.status == "failed":
             raise DispatchError(
                 run.error_code or "run_failed",
@@ -1093,6 +1138,7 @@ class SpeechOptimizationDispatchRunService:
                 409,
             )
         require_active_editing_run(run, "speech-optimisation")
+        end_changed_run(session, run, lambda: self._check_unchanged(session, run))
         for candidate in batches:
             if candidate.status == "leased" and _expired_lease(candidate.lease_expires_at, now):
                 candidate.status = "ready"
@@ -1543,6 +1589,9 @@ class SpeechOptimizationDispatchRunService:
                 409,
                 retryable=True,
             )
+        if run.completed_batch_count + 1 < run.batch_count:
+            # The last batch is accepted first: its check is the one that ends the run.
+            end_changed_run(session, run, lambda: self._check_unchanged(session, run))
         encoded = json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         if len(encoded) > 4 * 1024 * 1024:
             raise DispatchError(
@@ -1657,14 +1706,10 @@ class SpeechOptimizationDispatchRunService:
             with session.begin_nested():
                 self._materialize(session, run)
         except DispatchError as error:
-            run.status = "failed"
-            run.error_code = error.code
-            run.error_message = str(error)[:2000]
-            run.updated_at = utcnow()
             details = dict(error.details) if isinstance(error.details, dict) else {}
             details.update({"batch_accepted": True, "run_id": run.id})
             error.details = details
-            session.flush()
+            fail_run(session, run, error)
             raise
         except (OSError, RuntimeError, SQLAlchemyError, TypeError, ValueError) as error:
             run.status = "finalizing"
@@ -1673,11 +1718,8 @@ class SpeechOptimizationDispatchRunService:
             run.updated_at = utcnow()
             session.flush()
 
-    def _verify_finalization_source(
-        self,
-        session: Session,
-        run: SpeechOptimizationDispatchRun,
-    ) -> tuple[Artifact, Path]:
+    def _check_unchanged(self, session: Session, run: SpeechOptimizationDispatchRun) -> Artifact:
+        """That the text, and what is chosen in the project, are those the run began with."""
         current_selections = self._selection_snapshot(
             session,
             run.session_id,
@@ -1710,16 +1752,6 @@ class SpeechOptimizationDispatchRunService:
             )
         if source.state != run.source_state or source.content_hash != run.source_content_hash:
             raise DispatchError("source_changed", "The pinned source state or hash changed.", 409)
-        try:
-            path = self.artifacts.paths.managed_path(source.relative_path)
-            if sha256_file(path) != run.source_content_hash:
-                raise DispatchError("source_changed", "The pinned source content changed.", 409)
-        except (OSError, ValueError) as error:
-            raise DispatchError(
-                "source_changed",
-                "The pinned source content is no longer available.",
-                409,
-            ) from error
         current_head = session.scalar(
             select(Artifact)
             .where(
@@ -1738,6 +1770,24 @@ class SpeechOptimizationDispatchRunService:
                     "current_output_head_artifact_id": (current_head.id if current_head else None)
                 },
             )
+        return source
+
+    def _verify_finalization_source(
+        self,
+        session: Session,
+        run: SpeechOptimizationDispatchRun,
+    ) -> tuple[Artifact, Path]:
+        source = self._check_unchanged(session, run)
+        try:
+            path = self.artifacts.paths.managed_path(source.relative_path)
+            if sha256_file(path) != run.source_content_hash:
+                raise DispatchError("source_changed", "The pinned source content changed.", 409)
+        except (OSError, ValueError) as error:
+            raise DispatchError(
+                "source_changed",
+                "The pinned source content is no longer available.",
+                409,
+            ) from error
         return source, path
 
     def _store_srt_revision(
@@ -1870,6 +1920,7 @@ class SpeechOptimizationDispatchRunService:
         destination.parent.mkdir(parents=True, exist_ok=True)
         document: Document | None = None
         revision: DocumentRevision | None = None
+        text_metadata: dict[str, Any] = {}
         if run.source_format == "srt":
             source_segments = parse_srt(
                 source_path.read_text(encoding="utf-8-sig"),
@@ -1941,16 +1992,48 @@ class SpeechOptimizationDispatchRunService:
                     speech_plan["speech_xml"] = str(speech_xml)
             destination.write_text(json.dumps(rows, ensure_ascii=False, indent=2), encoding="utf-8")
             kind = "json"
+        elif (run.settings_json or {}).get("text_units") == "paragraphs":
+            pieces = _text_pieces(source_path, dict(run.settings_json))
+            expected_ids = list(range(1, sum(1 for piece in pieces if piece.text) + 1))
+            if sorted(output_by_id) != expected_ids:
+                raise DispatchError(
+                    "finalization_incomplete",
+                    "Accepted output no longer covers every non-empty part of the text.",
+                    409,
+                )
+            unit_ids = iter(expected_ids)
+            revised_pieces = [
+                replace(piece, text=str(output_by_id[next(unit_ids)]["text"]))
+                if piece.text
+                else piece
+                for piece in pieces
+            ]
+            destination.write_bytes(join_pieces(revised_pieces).encode("utf-8"))
+            # A later run over this file finds the same units for the markup.
+            text_metadata["text_units"] = "paragraphs"
+            text_metadata["text_unit_limit"] = run.settings_json["text_unit_limit"]
+            if any(item.get("speech_xml") is not None for item in outputs):
+                spans, position = [], 0
+                for piece in revised_pieces:
+                    position += len(piece.before)
+                    if piece.text:
+                        spans.append([position, position + len(piece.text)])
+                    position += len(piece.text) + len(piece.after)
+                text_metadata["text_unit_spans"] = spans
+            kind = "text"
         else:
+            # A run begun before texts were cut into paragraphs.
             if set(output_by_id) != {1}:
                 raise DispatchError(
                     "finalization_incomplete",
                     "Plain-text optimisation requires exactly one output unit.",
                     409,
                 )
-            destination.write_text(str(output_by_id[1]["text"]), encoding="utf-8")
+            destination.write_bytes(str(output_by_id[1]["text"]).encode("utf-8"))
+            text_metadata["text_units"] = "whole"
             kind = "text"
         metadata = {
+            **text_metadata,
             "speech_optimization_dispatch_run_id": run.id,
             "source_artifact_id": source.id,
             "mode": "whole_document",

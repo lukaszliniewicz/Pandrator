@@ -43,6 +43,7 @@ from .network_reach import (
     prepare_allowed_addresses,
     workspace_reach,
 )
+from .setting_values import check_setting_values, unlisted_settings
 from .settings_access import SERVICE_SETTING_KEYS, SettingsScopeInvalid, require_settings_access
 from .settings_policy import (
     BUILTIN_DEFAULTS,
@@ -380,6 +381,12 @@ class GlobalSettingsService:
                     normalize_source_passage_settings(prepared_value)
                 except TypeError as error:
                     raise ValueError(str(error)) from error
+            if setting_key.startswith("defaults."):
+                check_setting_values(
+                    setting_key.removeprefix("defaults."),
+                    prepared_value,
+                    record.value_json if record is not None else None,
+                )
             if setting_key not in {"services.tts", "services.stt"} and contains_inline_secret(
                 prepared_value
             ):
@@ -422,4 +429,8 @@ class GlobalSettingsService:
                 **self._payload(record),
                 **(authority.metadata() if authority is not None else {}),
             }
+        if setting_key.startswith("defaults.") and (
+            unlisted := unlisted_settings(setting_key.removeprefix("defaults."), value)
+        ):
+            result["unlisted"] = unlisted
         return result

@@ -1,76 +1,43 @@
-# Manager and recovery
+# Installing, updating and repairing
 
-Pandrator Manager owns installation, component versions, managed services,
-runtime state, diagnostics, and durable host operations. Normal remote
-automation reaches Manager through the authenticated Pandrator application
-proxy, preserving the same target and authorization boundary.
+The Manager installs Pandrator's parts, updates them and starts the services.
+`pandrator_manager_status` shows the installed parts, models and the revision;
+`pandrator_manager_doctor` looks for faults and changes nothing.
 
-For a local-managed target, the sidecar discovers Manager from its validated
-workspace descriptor and can still read Manager diagnostics while the
-application is stopped. The permanent local Manager credential never appears in
-MCP traffic.
+## Installing, updating, repairing or removing a part
 
-Optional direct remote recovery is a separate HTTPS endpoint with a separate,
-scoped `pandrator-manager-recovery` credential. It is intended for app-down
-diagnostics and explicitly supported recovery actions, not as an unrestricted
-Manager API or shell.
+1. `pandrator_manager_status`: the ID of the part and the revision of the installation.
+2. `pandrator_plan_component_change(kind="install", components, expected_revision)`; `kind` is also
+   `update`, `repair` or `remove`. Each component is `{"component_id": "…"}`; to remove it,
+   `{"component_id": "…", "present": false}`.
+3. Show the person what the plan would do: downloads, disk space, which services restart.
+4. `pandrator_execute_component_plan(plan_id, plan_digest, accepted_confirmations)` with what they
+   agreed to.
+5. `pandrator_get_work(work_id, work_type="manager_operation", wait_seconds=45)`. A first
+   installation can succeed and still name parts in `left_out`: plan those again singly.
 
-The recovery credential is enrolled through an already authorized human
-recovery browser. The approval binds its client, subject, application origin,
-application instance, Manager instance, exact recovery origin, scopes, and
-expiry. It lasts at most 30 days, is rate-limited per client, and is visible
-in the Manager audit stream. It cannot read network settings, arbitrary files,
-or the permanent local Manager bearer.
+**A model for audio.cpp:** `component_id` is `audio_cpp` with
+`options={"add_models": ["model-id"]}`, which keeps the others. The IDs come from
+`pandrator_get_audio_cpp_catalogue`. `options={"models": [...]}` is the complete list: what is not
+in it is removed. It does not start while Pandrator is working, and no work starts while it runs.
+Afterwards `pandrator_refresh_tts_catalog`, then choose the model.
 
-Normal remote Manager mutations also require the deployment operator to
-enable `PANDRATOR_ALLOW_REMOTE_MANAGER_MUTATIONS`. Application calls require a
-current instance Administrator with `app.admin` and the relevant Manager scopes;
-a workspace Manager role is insufficient. Enrollment and scopes cannot bypass
-the separate server-side deployment policy.
+**A service hangs or has to be stopped:** `pandrator_control_runtime` with `action` `start`, `stop`
+or `restart`, for the `application` or for `managed_services` with their `service_ids`. It ends
+running work, so ask first. If it answers `unconfirmed`, the Manager took longer than a call
+waits, as with a large model: see under `services` in `pandrator_manager_status` what runs, and do
+not start it again.
 
-Repairs and component changes use two steps:
+## Who may do this
 
-1. create and review a plan containing exact revisions, tasks, impact,
-   confirmations, and digest;
-2. execute that unchanged plan with a fresh idempotency key and explicit user
-   confirmation.
+Changes need an Administrator with the scopes `app.admin`, `manager.read` and `manager.mutate`;
+being Manager of a workspace is not enough. On a remote installation its operator must also have
+allowed them (`PANDRATOR_ALLOW_REMOTE_MANAGER_MUTATIONS`). A refusal is final: do not look for
+another way.
 
-Read-only doctor reports never repair automatically. Stop, restart, update,
-remove, rollback, and data-purge actions are consequential and require their
-declared confirmation level.
+## When Pandrator does not run
 
-For audio.cpp models, inspect `pandrator_manager_status` for known and installed
-packages, then `pandrator_get_tts_catalog` for the saved service observations and
-selectable/loaded model state. Catalogue reads are passive. When a fresh service
-observation is needed, use `pandrator_refresh_tts_catalog` with `app.write` and the
-intended workspace/service scope. A catalogue entry is not evidence of installation;
-a configured model need not be resident in GPU memory.
-
-Use the existing component plan tool with `component_id=audio_cpp` and
-`options={"add_models":["fish_audio_s2_pro_q8_0"]}` to retain installed/desired
-models and add a package. Alternatively, `options.models` declares the complete
-replacement set and may remove omitted models. These options are mutually
-exclusive, accept nonempty lists of unique supported IDs, and cannot contain
-URLs or paths. There is no model-count cap; normal request-size limits apply.
-Status readbacks include the complete installed and desired model ID lists.
-Review the resolved model set, add/remove/retain lists, download/disk estimates,
-service restart and confirmations before executing the immutable plan digest.
-
-Model-changing operations refuse to start while application work is active;
-new jobs are refused while that maintenance operation is active. Stop or finish
-the work, then create a fresh plan if the previous operation failed. Poll with
-`pandrator_get_work`; successful completion inspects the saved TTS catalogue
-when the application is reachable. If observations are stale after activation,
-refresh explicitly after the application returns. Select the desired session
-model with `pandrator_configure_tts`; configuration does not refresh the catalogue.
-Package activation and session model selection are separate steps.
-
-Qwen CustomVoice uses its native speakers, so cloned cast references must be
-reassigned. Preview distinguishes request compilation, live model availability,
-cast compatibility, and acoustic compliance (which requires a listening test).
-Direct runtime stop/restart commands remain explicit operator actions; the
-model-operation guard does not turn them into generation-aware maintenance.
-
-When application-proxy access is unavailable, only network/availability
-failures may fall back to the enrolled recovery endpoint. Scope denial,
-identity mismatch, stale plans, and policy denial are returned unchanged.
+On the same computer the Manager's tools work without the application: begin with
+`pandrator_manager_doctor`. For a remote installation there can be a separate recovery access
+(`remote-targets`), with an address and a permission of its own. It is used only when Pandrator
+cannot be reached, never after a refusal.

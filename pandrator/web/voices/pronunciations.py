@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import unicodedata
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime
@@ -150,8 +150,17 @@ def apply_reviewed_pronunciations(
     selected longest-first and never overlap; punctuation and all unmatched
     source text are preserved exactly.
     """
-    if not text or not entries:
-        return text
+    for start, end, replacement in reversed(reviewed_replacements(text, entries)):
+        text = text[:start] + replacement + text[end:]
+    return text
+
+
+def reviewed_replacements(
+    text: str, entries: Iterable[Mapping[str, Any]]
+) -> list[tuple[int, int, str]]:
+    """Where the entries replace something, and by what: from the first place to the last."""
+    if not text:
+        return []
 
     candidates: list[tuple[int, int, int, str]] = []
     for rank, entry in enumerate(entries):
@@ -181,9 +190,7 @@ def apply_reviewed_pronunciations(
         occupied.append((start, end))
         selected.append((start, end, replacement))
 
-    for start, end, replacement in sorted(selected, reverse=True):
-        text = text[:start] + replacement + text[end:]
-    return text
+    return sorted(selected)
 
 
 @dataclass(frozen=True, slots=True)

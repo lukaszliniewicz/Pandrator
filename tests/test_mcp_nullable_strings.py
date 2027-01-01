@@ -34,38 +34,43 @@ class Case:
     kwargs: dict[str, Any]
     change: bool = False
     null_invalid: bool = False
+    # The parameter is a change of one passage, where an explicit null clears it.
+    passage: bool = False
 
 
 CASES = [
     Case(
-        "pandrator_update_generation_segment",
+        "pandrator_update_generation_segments",
         "text",
-        "update_generation_segment",
+        "update_generation_segments",
         {
             "session_id": "session-1",
-            "segment_id": "segment-1",
-            "expected_revision": 4,
             "idempotency_key": KEY,
-            "removed": False,
+            "updates": [{"id": "segment-1", "revision": 4, "changes": {"removed": False}}],
         },
-        ("segment-1",),
-        {"changes": {"removed": False}, "expected_revision": 4, "idempotency_key": KEY},
-        change=True,
+        ("session-1",),
+        {
+            "updates": [{"id": "segment-1", "revision": 4, "changes": {"removed": False}}],
+            "idempotency_key": KEY,
+        },
+        passage=True,
+        null_invalid=True,
     ),
     Case(
-        "pandrator_update_generation_segment",
+        "pandrator_update_generation_segments",
         "optimized_text",
-        "update_generation_segment",
+        "update_generation_segments",
         {
             "session_id": "session-1",
-            "segment_id": "segment-1",
-            "expected_revision": 4,
             "idempotency_key": KEY,
-            "text": "Fixture",
+            "updates": [{"id": "segment-1", "revision": 4, "changes": {"text": "Fixture"}}],
         },
-        ("segment-1",),
-        {"changes": {"text": "Fixture"}, "expected_revision": 4, "idempotency_key": KEY},
-        change=True,
+        ("session-1",),
+        {
+            "updates": [{"id": "segment-1", "revision": 4, "changes": {"text": "Fixture"}}],
+            "idempotency_key": KEY,
+        },
+        passage=True,
     ),
     Case(
         "pandrator_update_media_edit",
@@ -92,7 +97,7 @@ CASES = [
         "list_sessions",
         {},
         (),
-        {"limit": 50, "query": None, "include_trashed": False},
+        {"query": None, "include_trashed": False},
     ),
     Case(
         "pandrator_resolve_subtitle_evidence",
@@ -149,7 +154,8 @@ async def invoke(
     getattr(application, case.method).side_effect = effect
     arguments = copy.deepcopy(case.arguments)
     if value is not OMITTED:
-        arguments[case.parameter] = value
+        target = arguments["updates"][0]["changes"] if case.passage else arguments
+        target[case.parameter] = value
     before = (_REQUEST_ID.get(), _TRACE_ID.get())
     async with Client(
         shared_server(runtime, "media edit"), mode=protocol, raise_exceptions=False
@@ -177,7 +183,10 @@ def assert_success(
     assert envelope["schema_version"] == "1" and envelope["request_id"]
     assert len(calls) == len(application.mock_calls) == 1
     expected = copy.deepcopy(case.kwargs)
-    if value is not None and value is not OMITTED:
+    if case.passage:
+        if value is not OMITTED:
+            expected["updates"][0]["changes"][case.parameter] = value
+    elif value is not None and value is not OMITTED:
         if case.change:
             expected["changes"][case.parameter] = value
         else:
@@ -199,7 +208,7 @@ def test_native_nullable_string_values(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], protocol: str, case: Case, value: Any
 ) -> None:
     result, calls, application = asyncio.run(invoke(tmp_path, case, value, protocol))
-    if case.null_invalid and (value is None or value is OMITTED):
+    if case.null_invalid and (value is None or (value is OMITTED and not case.passage)):
         assert result.is_error and calls == application.mock_calls == []
         captured = capsys.readouterr()
         assert SENTINEL not in captured.out + captured.err

@@ -77,6 +77,28 @@ def _fields(change: Mapping[str, Any]) -> set[str]:
     return result
 
 
+_ENABLED_SETTINGS = (
+    ("enable_casting", "casting_enabled"),
+    ("enable_performance", "performance_enabled"),
+    ("enable_vocalizations", "performance_allow_vocalizations"),
+)
+
+
+def _changed_speech(state: _BatchState, changes: list[dict[str, Any]]) -> list[str]:
+    """The blocks whose speech changes; one whose sounds alone change is not among them."""
+    changed = {
+        item["segment_id"]
+        for item in changes
+        if item.get("speaker", "unchanged") != "unchanged"
+        or any(item.get(key) and not state.tts.get(name) for key, name in _ENABLED_SETTINGS)
+    }
+    return [
+        segment_id
+        for segment_id, candidate in state.candidates.items()
+        if segment_id in changed or candidate != state.sources[segment_id]
+    ]
+
+
 def _validate_collisions(changes: list[dict[str, Any]]) -> None:
     by_segment: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for change in changes:
@@ -378,29 +400,19 @@ def preview_speech_selection_batch(
     }
 
 
-def apply_speech_selection_batch(
-    services: Any,
-    session,
-    session_id: str,
-    request: Mapping[str, Any] | SpeechSelectionBatchApplyRequest,
-) -> dict[str, Any]:
-    model = (
-        request
-        if isinstance(request, SpeechSelectionBatchApplyRequest)
-        else SpeechSelectionBatchApplyRequest.model_validate(request)
-    )
-    values = model.model_dump(mode="json", by_alias=True, exclude_unset=True)
-    state = _resolve(services, session, session_id, values)
-    if model.expected_preview_revision.lower() != state.guard:
-        raise RevisionConflict("The speech selection batch preview is stale. Review it again.")
-    assert_session_idle(session, session_id)
-    for item in values["changes"]:
-        if (state.records[item["segment_id"]] or {}).get("locked") and not item.get(
-            "unlock_locked"
-        ):
-            raise RevisionConflict(
-                "Explicitly unlock the protected manual annotation before changing it."
-            )
+def _plan_summary(plan: m.PerformancePlan) -> dict[str, Any]:
+    return {
+        "id": plan.id,
+        "version": plan.version,
+        "plan_revision_id": plan.plan_revision_id,
+        "status": plan.status,
+    }
+
+
+def _adopt_speech(
+    session, session_id: str, state: _BatchState, speech_ids: list[str]
+) -> tuple[m.PerformancePlan, dict[str, Any]]:
+    """Put the changed blocks into the plan of directions in use, or into a first one."""
     request_plan = PerformancePlanCreateRequest(
         expected_plan_revision_id=state.revision_id,
         mode="manual",
@@ -412,7 +424,7 @@ def apply_speech_selection_batch(
     )
     items = [
         {"segment_id": segment_id, "speech_xml": state.candidates[segment_id], "locked": True}
-        for segment_id in state.candidates
+        for segment_id in speech_ids
     ]
     amended = (
         plans.amend_adopted_plan(
@@ -430,29 +442,60 @@ def apply_speech_selection_batch(
         else None
     )
     if amended is not None:
-        new_plan, adopted = amended
-    else:
-        new_plan = plans.create_plan(session, session_id, request_plan, state.tts)
-        edited = plans.edit_annotations(
-            session,
-            new_plan,
-            expected_version=new_plan.version,
-            items=items,
-            unlock_locked=True,
-        )
-        adopted = plans.adopt_plan(
-            session,
-            new_plan,
-            expected_version=edited["version"],
-            accept_unanalysed=True,
-        )
+        return amended
+    new_plan = plans.create_plan(session, session_id, request_plan, state.tts)
+    edited = plans.edit_annotations(
+        session,
+        new_plan,
+        expected_version=new_plan.version,
+        items=items,
+        unlock_locked=True,
+    )
+    adopted = plans.adopt_plan(
+        session,
+        new_plan,
+        expected_version=edited["version"],
+        accept_unanalysed=True,
+    )
+    return new_plan, adopted
+
+
+def apply_speech_selection_batch(
+    services: Any,
+    session,
+    session_id: str,
+    request: Mapping[str, Any] | SpeechSelectionBatchApplyRequest,
+) -> dict[str, Any]:
+    model = (
+        request
+        if isinstance(request, SpeechSelectionBatchApplyRequest)
+        else SpeechSelectionBatchApplyRequest.model_validate(request)
+    )
+    values = model.model_dump(mode="json", by_alias=True, exclude_unset=True)
+    state = _resolve(services, session, session_id, values)
+    if model.expected_preview_revision.lower() != state.guard:
+        raise RevisionConflict("The speech selection batch preview is stale. Review it again.")
+    assert_session_idle(session, session_id)
+    speech_ids = _changed_speech(state, values["changes"])
+    for item in values["changes"]:
+        if (
+            item["segment_id"] in speech_ids
+            and (state.records[item["segment_id"]] or {}).get("locked")
+            and not item.get("unlock_locked")
+        ):
+            raise RevisionConflict(
+                "Explicitly unlock the protected manual annotation before changing it."
+            )
+    plan, adopted = (
+        _adopt_speech(session, session_id, state, speech_ids)
+        if speech_ids
+        else (state.adopted, None)
+    )
+    if plan is not None and adopted is None:
+        adopted = _plan_summary(plan)
     patch = {
         setting: True
-        for request_key, setting in (
-            ("enable_casting", "casting_enabled"),
-            ("enable_performance", "performance_enabled"),
-            ("enable_vocalizations", "performance_allow_vocalizations"),
-        )
+        for request_key, setting in _ENABLED_SETTINGS
         if any(item.get(request_key) for item in values["changes"])
         and state.tts.get(setting) is not True
     }
@@ -474,15 +517,13 @@ def apply_speech_selection_batch(
         ).revision
     return {
         "adopted": adopted,
-        "performance_plan": {
-            "id": new_plan.id,
-            "version": new_plan.version,
-            "plan_revision_id": new_plan.plan_revision_id,
-            "status": new_plan.status,
-        },
+        "performance_plan": _plan_summary(plan) if plan is not None else None,
         "source_performance_plan_id": state.adopted.id if state.adopted else None,
         "current_plan_revision_id": state.revision_id,
         "affected_segment_ids": list(state.candidates),
+        # What is switched on here holds for all blocks: directions that another of the
+        # chosen ones has had all along are heard from now on.
+        "speech_changed_segment_ids": list(state.candidates) if patch else speech_ids,
         "sound_plan_revision": sound_revision,
         "sound_changes": state.sound_changes,
         "current_flags": {

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import secrets
 from typing import Any
 from urllib.parse import quote
 
 from ..context import McpRuntime
 from ..errors import NextAction, PandratorMcpError
+from ..next_steps import follow_work
 from ..results import ToolOutcome
 from ..schemas.generation_recast import (
     PreviewRecastInput,
@@ -95,16 +97,38 @@ def preview_recast(runtime: McpRuntime, arguments: PreviewRecastInput) -> ToolOu
         "blocked_reason",
     )
     result = {key: payload[key] for key in keys if key in payload}
-    result["segments"] = (payload.get("segments") or [])[:50]
-    return ToolOutcome(result={"schema_version": "1", **result})
+    segments = payload.get("segments") or []
+    result["segments"] = segments[:50]
+    if len(segments) > 50:
+        result["segments_total"] = len(segments)
+    actions = []
+    chosen = payload.get("selection_hash")
+    if chosen and payload.get("generate_count") and not payload.get("blocked_reason"):
+        actions.append(
+            NextAction(
+                tool="pandrator_recast_voices",
+                arguments={
+                    **arguments.model_dump(mode="json", exclude_defaults=True),
+                    "expected_selection_hash": chosen,
+                    # A preview of its own for each attempt: after a cancelled one the
+                    # same blocks are chosen, and its key would only give its answer back.
+                    "idempotency_key": f"recast:{chosen[:64]}:{secrets.token_hex(4)}",
+                },
+                reason="Voice these blocks again. This makes speech, which costs money with a "
+                "paid provider.",
+            )
+        )
+    return ToolOutcome(result={"schema_version": "1", **result}, next_actions=actions)
 
 
 def recast_voices(runtime: McpRuntime, arguments: RecastVoicesInput) -> ToolOutcome:
     payload = _request(runtime, "recast", arguments)
     payload = {"session_id": arguments.session_id, **payload}
+    work = application_work_reference(payload)
     return ToolOutcome(
         result={"schema_version": "1", **_run_receipt(payload, voice_page=True)},
-        work=application_work_reference(payload),
+        work=work,
+        next_actions=[follow_work(work.id, reason="Wait until the changed blocks are voiced.")],
     )
 
 

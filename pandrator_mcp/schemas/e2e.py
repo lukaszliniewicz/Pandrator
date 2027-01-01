@@ -73,6 +73,12 @@ class ImportLocalSourceInput(ToolInput):
     idempotency_key: IdempotencyKey = Field(
         description="Stable retry identity for this exact import and attachment."
     )
+    wait_seconds: int = Field(
+        default=45,
+        ge=0,
+        le=50,
+        description="How long to wait for a large file before answering with its progress.",
+    )
 
 
 class CreateTextSourceInput(ToolInput):
@@ -165,7 +171,8 @@ class AudioCppCatalogueInput(ToolInput):
         "unknown",
     ] = ""
     recommended_only: bool = False
-    limit: int = Field(default=30, ge=1, le=100)
+    detail: Literal["summary", "full"] = "summary"
+    limit: int = Field(default=20, ge=1, le=100)
     offset: int = Field(default=0, ge=0, le=10_000)
 
 
@@ -245,33 +252,6 @@ class ListGenerationRunsInput(ToolInput):
     )
 
 
-class PlanExportVariantInput(ToolInput):
-    session_id: str = Field(min_length=1, max_length=80)
-    generation_run_id: str | None = Field(default=None, max_length=80)
-    current_recordings: bool = Field(
-        default=False,
-        description=(
-            "Use the recording chosen now for every passage, whichever run made it. "
-            "Leave out generation_run_id."
-        ),
-    )
-    audio_version_side: Literal["before", "after"] = "after"
-    export_mode: Literal["media", "audio", "subtitles", "text", "video_book"] = "media"
-    audio_mode: Literal["preserve", "mixed", "dubbing_only"] | None = Field(
-        default=None,
-        description=(
-            "Omit to use the session's effective audio mode. `mixed` keeps the "
-            "original soundtrack under the voice; `dubbing_only` replaces it."
-        ),
-    )
-    subtitle_mode: Literal["none", "soft", "burned"] = "none"
-    subtitle_text_source: Literal["current", "generation_run", "selected_artifact"] = "current"
-    subtitle_selection: Literal["auto", "source", "translation", "dual"] | None = None
-    subtitle_format: Literal["srt", "vtt"] = "srt"
-    expires_in_minutes: int = Field(default=30, ge=1, le=60)
-    view: Literal["summary", "full"] = "summary"
-
-
 class DownloadArtifactInput(ToolInput):
     artifact_id: str = Field(min_length=1, max_length=80)
     filename: str | None = Field(
@@ -280,7 +260,7 @@ class DownloadArtifactInput(ToolInput):
         description="Optional local filename inside the configured output root.",
     )
     wait_seconds: int = Field(
-        default=25,
+        default=45,
         ge=0,
         le=50,
         description="How long to wait for the transfer before answering with its progress.",

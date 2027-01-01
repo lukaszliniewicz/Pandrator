@@ -14,7 +14,13 @@ import pytest
 from pandrator_manager.api import create_api
 from pandrator_manager.application import create_application
 from pandrator_manager.context import CancellationToken, WorkspaceLayout
-from pandrator_manager.models import HealthResult, HealthState, ManagedService, ProcessIdentity
+from pandrator_manager.models import (
+    ComponentState,
+    HealthResult,
+    HealthState,
+    ManagedService,
+    ProcessIdentity,
+)
 from pandrator_manager.runtime_specs import PANDRATOR_WORKER_SERVICES, pandrator_runtime_specs
 from pandrator_manager.supervisor import ProcessSupervisor
 
@@ -109,9 +115,7 @@ def test_worker_count_is_strict_for_manager(tmp_path, count):
 @pytest.fixture
 def managed_client(tmp_path):
     application = create_application(tmp_path)
-    application.list_components = lambda: [
-        {"definition": {"id": "pandrator"}, "inspection": {"state": "present"}}
-    ]
+    application.inspect_component = lambda _id: SimpleNamespace(state=ComponentState.PRESENT)
     specs = pandrator_runtime_specs(
         application.context.layout, preferences={"PANDRATOR_WORKER_COUNT": "2"}, mcp_supported=False
     )

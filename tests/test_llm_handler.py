@@ -593,6 +593,66 @@ class LlmHandlerTests(unittest.TestCase):
         self.assertNotIn("api_key", details["request_overrides"])
 
 
+class GatewayModelNameTests(unittest.TestCase):
+    """A server of one's own gets its models' names as it lists them, in OpenAI's language."""
+
+    NAMES = (
+        "anthropic/claude-sonnet-5.6",
+        "mistral/mistral-large",
+        "openai/gpt-oss-20b",
+        "google/gemma-3-12b",
+        "qwen3-14b",
+    )
+
+    @staticmethod
+    def gateway(address="https://gateway.test/v1", models=NAMES):
+        return {
+            "id": "mine",
+            "name": "Mine",
+            "provider": "openai",
+            "api_base": address,
+            "api_key": "test-key",
+            "is_custom": True,
+            "models": list(models),
+        }
+
+    def test_an_address_that_is_none_does_not_hold_up_the_others(self):
+        broken = {**self.gateway("http://[::1/v1"), "id": "broken"}
+        details = llm_handler._resolve_model_request_details(
+            "custom:mine/qwen3-14b", {"provider_configs": [broken, self.gateway()]}
+        )
+        self.assertEqual("openai/qwen3-14b", details["model"])
+
+    def test_the_server_gets_the_whole_name(self):
+        for name in self.NAMES:
+            with self.subTest(name):
+                details = llm_handler._resolve_model_request_details(
+                    f"custom:mine/{name}", {"provider_configs": [self.gateway()]}
+                )
+                self.assertEqual(details["model"], f"openai/{name}")
+                self.assertEqual(details["model_record"]["id"], name)
+
+    def test_the_list_of_models_keeps_the_names(self):
+        with patch.object(
+            llm_handler,
+            "_discover_models_at_configured_endpoint",
+            return_value=(list(self.NAMES), ""),
+        ):
+            found = llm_handler.discover_provider_models(self.gateway(models=()))
+        self.assertEqual(found.models, self.NAMES)
+
+    def test_openai_itself_knows_its_models_without_the_maker(self):
+        details = llm_handler._resolve_model_request_details(
+            "custom:mine/openai/gpt-5.4-mini",
+            {
+                "provider_configs": [
+                    self.gateway("https://api.openai.com/v1", ["openai/gpt-5.4-mini"])
+                ]
+            },
+        )
+        self.assertEqual(details["model"], "openai/gpt-5.4-mini")
+
+
 class ProviderRequestAddressTests(unittest.TestCase):
     """The address each request reaches, captured at the HTTP layer after LiteLLM builds it."""
 

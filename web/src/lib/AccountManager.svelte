@@ -3,6 +3,7 @@
   import {
     Copy,
     KeyRound,
+    LogOut,
     Pencil,
     Plus,
     RefreshCw,
@@ -37,6 +38,8 @@
   let saving = $state(false);
   let formError = $state('');
   let resetBusy = $state<string | null>(null);
+  let signOutAsking = $state('');
+  let signOutBusy = $state(false);
   let resetLink = $state<PasswordResetLink | null>(null);
   let resetName = $state('');
   let resetUrl = $state('');
@@ -206,6 +209,24 @@
     copyMessage = '';
   }
 
+  async function signOut(account: AccountRecord) {
+    signOutBusy = true;
+    message = '';
+    try {
+      await accountApi.signOutEverywhere(
+        account.user_id,
+        account.auth_revision
+      );
+      signOutAsking = '';
+      await load();
+      message = `${account.display_name} is signed out everywhere.`;
+    } catch (caught) {
+      message = `${account.display_name} is still signed in: ${errorMessage(caught)}`;
+    } finally {
+      signOutBusy = false;
+    }
+  }
+
   async function copyLink() {
     try {
       await navigator.clipboard.writeText(resetUrl);
@@ -322,7 +343,37 @@
                     ? 'Reset password'
                     : 'Set up password'}</button
               >
+              {#if account.user_id !== appState.principal?.user_id && account.is_active && signOutAsking !== account.user_id}<button
+                  class="btn btn-secondary"
+                  aria-label={`Sign ${account.display_name} out everywhere`}
+                  onclick={() => (signOutAsking = account.user_id)}
+                  ><LogOut size={14} /> Sign out everywhere</button
+                >{/if}
             </div>
+            {#if signOutAsking === account.user_id}
+              <div
+                class="flex w-full flex-wrap items-center gap-2 border-t border-[var(--line)] pt-3 text-sm"
+              >
+                <p class="min-w-0 flex-1 basis-64">
+                  Every browser, assistant and token of {account.display_name} loses
+                  its access. Work they have running or waiting stops, and links they
+                  shared end. The password stays as it is.
+                </p>
+                <button
+                  class="btn btn-secondary"
+                  disabled={signOutBusy}
+                  onclick={() => (signOutAsking = '')}>Leave it</button
+                >
+                <button
+                  class="btn btn-primary"
+                  disabled={signOutBusy}
+                  onclick={() => void signOut(account)}
+                  >{signOutBusy
+                    ? 'Signing out…'
+                    : 'Sign out everywhere'}</button
+                >
+              </div>
+            {/if}
           </li>
         {/each}
       </ul>

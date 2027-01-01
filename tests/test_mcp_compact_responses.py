@@ -3,7 +3,6 @@
 import unittest
 from types import SimpleNamespace
 
-from pandrator_mcp.schemas.e2e import PlanExportVariantInput
 from pandrator_mcp.schemas.generation import (
     ReviseSpeechBlockPlanBatchInput,
     ReviseSpeechBlockPlanInput,
@@ -15,7 +14,6 @@ from pandrator_mcp.schemas.media_edit import (
 )
 from pandrator_mcp.schemas.session_branches import GetTranslationProjectInput
 from pandrator_mcp.schemas.workflow import ExecuteWorkflowPlanInput, PlanWorkflowInput
-from pandrator_mcp.tools.e2e import plan_export_variant
 from pandrator_mcp.tools.generation import (
     revise_speech_block_plan,
     revise_speech_block_plan_batch,
@@ -86,7 +84,7 @@ class _Application:
         self.calls.append(("update", (session_id, kwargs)))
         return self.state
 
-    def get_workflow(self, session_id):
+    def get_workflow(self, session_id, *, summary=False):
         return {"stages": []}
 
     def create_workflow_plan(self, session_id, **kwargs):
@@ -449,7 +447,7 @@ class WorkflowPlanSummaryTests(unittest.TestCase):
             "plan_digest": "a" * 64,
             "settings": {
                 "hash": "settings-hash",
-                "effective": {"export_mode": {"effective": "subtitles"}},
+                "effective": {"export_mode": {"effective": "subtitles", "origin": "run_override"}},
                 "resolved_snapshot": {"output": {"big": ["x"] * 500}},
             },
             "ordered_steps": [{"stage": "export", "decision": "run"}],
@@ -474,7 +472,7 @@ class WorkflowPlanSummaryTests(unittest.TestCase):
         self.application = _Application(state=_media_edit_state(1, 1), plan=plan)
         self.runtime = SimpleNamespace(require_application=lambda: self.application)
 
-    def test_summary_drops_the_resolved_snapshot_only(self):
+    def test_summary_drops_the_resolved_snapshot_and_the_origins(self):
         outcome = plan_workflow(
             self.runtime,
             PlanWorkflowInput(session_id="session-1", target_stage="export"),
@@ -484,7 +482,8 @@ class WorkflowPlanSummaryTests(unittest.TestCase):
         self.assertEqual("a" * 64, plan["plan_digest"])
         self.assertEqual("plan-1", plan["plan_id"])
         self.assertNotIn("resolved_snapshot", plan["settings"])
-        self.assertEqual({"export_mode": {"effective": "subtitles"}}, plan["settings"]["effective"])
+        self.assertEqual({"export_mode": "subtitles"}, plan["settings"]["effective"])
+        self.assertEqual({"export_mode": "run_override"}, plan["settings"]["chosen"])
         self.assertEqual(1, len(plan["ordered_steps"]))
         self.assertEqual(["provider"], plan["required_confirmations"])
         self.assertEqual("2026-11-18T12:00:00+00:00", plan["expires_at"])
@@ -500,20 +499,32 @@ class WorkflowPlanSummaryTests(unittest.TestCase):
         )
         self.assertEqual("pandrator_execute_workflow_plan", outcome.next_actions[0].tool)
 
-    def test_plan_export_variant_passes_export_audio_through(self):
+    def test_export_plan_passes_export_audio_through(self):
         for view in ("summary", "full"):
             with self.subTest(view=view):
-                outcome = plan_export_variant(
+                outcome = plan_workflow(
                     self.runtime,
-                    PlanExportVariantInput(session_id="session-1", export_mode="audio", view=view),
+                    PlanWorkflowInput(
+                        session_id="session-1",
+                        target_stage="export",
+                        continuation=False,
+                        export_mode="audio",
+                        view=view,
+                    ),
                 )
                 self.assertEqual("ambiguous", outcome.result["export_audio"]["status"])
                 self.assertEqual(2, len(outcome.result["export_audio"]["candidates"]))
 
     def test_full_view_keeps_the_snapshot(self):
-        outcome = plan_export_variant(
+        outcome = plan_workflow(
             self.runtime,
-            PlanExportVariantInput(session_id="session-1", export_mode="subtitles", view="full"),
+            PlanWorkflowInput(
+                session_id="session-1",
+                target_stage="export",
+                continuation=False,
+                export_mode="subtitles",
+                view="full",
+            ),
         )
         self.assertIn("resolved_snapshot", outcome.result["settings"])
         self.assertEqual("a" * 64, outcome.next_actions[0].arguments["plan_digest"])

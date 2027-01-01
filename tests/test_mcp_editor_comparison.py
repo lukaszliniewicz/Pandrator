@@ -23,7 +23,10 @@ from pandrator_mcp.schemas.speech_editor import (
 )
 from pandrator_mcp.server import build_server
 from pandrator_mcp.tools.comparison_exports import register_comparison_export_tools
-from pandrator_mcp.tools.speech_editor import register_speech_editor_tools
+from pandrator_mcp.tools.speech_editor import (
+    apply_speech_selection_batch,
+    register_speech_editor_tools,
+)
 from tests.test_mcp_media_edit_registration import fixture_runtime
 
 
@@ -152,6 +155,8 @@ def test_speech_selection_batch_preserves_nested_unset_and_explicit_nulls() -> N
         [_change(voice_category="female")],
         [_change(speech_xml="<speak>x</speak>", voice=None)],
         [_change(start=5, end=5, vocal_event={"kind": "laugh", "duration_ms": 100})],
+        # A revision of the sounds says nothing without the text that places them.
+        [_change(voice="Aoede", expected_sound_plan_revision=1)],
     ],
 )
 def test_speech_selection_batch_rejects_backend_invalid_changes(changes) -> None:
@@ -159,6 +164,35 @@ def test_speech_selection_batch_rejects_backend_invalid_changes(changes) -> None
         PreviewSpeechSelectionBatchInput.model_validate(
             {"session_id": "session-1", "changes": changes}
         )
+
+
+@pytest.mark.parametrize(
+    ("told", "again"),
+    [
+        ({"speech_changed_segment_ids": ["segment-2"]}, ["segment-2"]),
+        ({"speech_changed_segment_ids": []}, None),
+        # An older program names only what was touched.
+        ({}, ["segment-1", "segment-2"]),
+    ],
+)
+def test_only_changed_speech_is_offered_for_a_new_recording(told, again) -> None:
+    class Application:
+        def apply_speech_selection_batch(self, *_args, **_kwargs):
+            return {"affected_segment_ids": ["segment-1", "segment-2"], **told}
+
+    outcome = apply_speech_selection_batch(
+        SimpleNamespace(require_application=Application),
+        ApplySpeechSelectionBatchInput.model_validate(
+            {
+                "session_id": "session-1",
+                "changes": [_change(voice=None), _change("segment-2", voice=None)],
+                "expected_preview_revision": "a" * 64,
+                "idempotency_key": "apply-key-1",
+            }
+        ),
+    )
+    offered = [action.arguments["segment_ids"] for action in outcome.next_actions]
+    assert offered == ([again] if again else [])
 
 
 def test_speech_selection_batch_rejects_mixed_revisions_and_bad_apply_fences() -> None:
@@ -490,7 +524,7 @@ def test_registered_comparison_tool_expands_order_and_returns_work_once() -> Non
     assert envelope["next_actions"] == [
         {
             "tool": "pandrator_get_work",
-            "arguments": {"work_id": "job-1", "work_type": "job", "wait_seconds": 25},
+            "arguments": {"work_id": "job-1", "work_type": "job", "wait_seconds": 45},
             "reason": "Inspect this comparison-export job and its published audio and manifest artifacts.",
         }
     ]

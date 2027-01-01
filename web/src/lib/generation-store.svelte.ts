@@ -763,12 +763,17 @@ export class GenerationStore {
         (invalidates(batch, 'generation', this.sessionId) ||
           invalidates(batch, 'output', this.sessionId))
       ) {
-        const terminal = batch.events.some(
+        // The end of a job and what somebody else changed (gathered already)
+        // are shown at once; the rest of a job's events come in bursts.
+        const settled = batch.events.some(
           (event) =>
-            event.session_id === this.sessionId &&
-            ['job.succeeded', 'job.failed', 'job.canceled'].includes(event.type)
+            event.type === 'data.changed' ||
+            (event.session_id === this.sessionId &&
+              ['job.succeeded', 'job.failed', 'job.canceled'].includes(
+                event.type
+              ))
         );
-        this.scheduleRefresh(getOptions, onLoaded, terminal ? 0 : 600);
+        this.scheduleRefresh(getOptions, onLoaded, settled ? 0 : 600);
       }
     });
     return () => {

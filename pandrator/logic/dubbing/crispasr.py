@@ -14,6 +14,7 @@ import tempfile
 import threading
 import unicodedata
 import wave
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, TypedDict
@@ -25,7 +26,7 @@ import pandrator.logic.dubbing.qwen_alignment as qwen_alignment
 from pandrator.runtime.work_folders import WorkFolder
 
 from ..cancellable_process import ProcessCancelled, run_cancellable
-from ..model_acquisition import require_model_acquisition
+from ..model_acquisition import ModelAcquisitionDenied, require_model_acquisition
 from .languages import normalize_language_code
 from .recording_pieces import PieceRule, Span, detected_speech, plan_pieces, write_pieces
 from .stt_languages import (
@@ -164,10 +165,17 @@ DEFAULT_LID_ARTIFACT = CrispASRArtifact(
     url="https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin",
 )
 
-#: CrispASR's recommended mono diarization method and its 24 MB speaker
-#: embedder, fetched into CrispASR's cache folder on first use.
-DIARIZATION_METHOD = "foxnose"
-DIARIZATION_EMBEDDER = "auto"
+#: How the speakers are told apart. NVIDIA's Nemotron 3 Diarization (107 MB) hears the whole
+#: recording at once and knows up to eight people; foxnose (24 MB) groups short passages by
+#: voice, has no limit and misses more changes. Both are fetched into CrispASR's cache folder.
+NEMOTRON_DIARIZATION = "sortformer"
+FOXNOSE_DIARIZATION = "foxnose"
+#: The limit its authors use; within it the number of speakers is estimated.
+FOXNOSE_MAX_SPEAKERS = 20
+NEMOTRON_DIARIZATION_ARTIFACT = CrispASRArtifact(
+    filename="Nemotron-3-Diarization.q8_0.gguf",
+    url="",
+)
 FOXNOSE_EMBEDDER_ARTIFACT = CrispASRArtifact(
     filename="wespeaker-resnet34-lm.gguf",
     url="",
@@ -277,8 +285,12 @@ def _native_diarization_may_acquire(command: list[str]) -> bool:
     method = str(_last_option_value(command, "--diarize-method") or "").strip().lower()
     if method in {"pyannote", "sherpa", "ecapa"}:
         return True
-    if method == "foxnose" and not _local_model_file(
+    if method == FOXNOSE_DIARIZATION and not _local_model_file(
         _last_option_value(command, "--diarize-embedder")
+    ):
+        return True
+    if method == NEMOTRON_DIARIZATION and not _local_model_file(
+        _last_option_value(command, "--diarize-model")
     ):
         return True
     if _has_option(command, "--diarize-speakers"):
@@ -441,7 +453,7 @@ def normalize_engine(value: str | None) -> str:
     return STT_ENGINE_WHISPER
 
 
-def _setting(settings: dict[str, Any], name: str, default: Any) -> Any:
+def _setting(settings: Mapping[str, Any], name: str, default: Any) -> Any:
     value = settings.get(name)
     return default if value is None or value == "" else value
 
@@ -788,6 +800,61 @@ def resolve_executable(explicit: str = "", environ: dict[str, str] | None = None
     return discovered or "crispasr"
 
 
+def _moss_piece_seconds(settings: Mapping[str, Any]) -> float:
+    asked = float(_setting(settings, "stt_chunk_seconds", 0))
+    if asked > 0:
+        return asked
+    return max(30.0, min(120.0, float(_setting(settings, "moss_max_chunk_seconds", 120.0))))
+
+
+def _is_one_moss_piece(audio_path: str | os.PathLike[str], settings: Mapping[str, Any]) -> bool:
+    if _setting(settings, "moss_vad_enabled", False):
+        return False  # The pauses cut it into pieces of their own.
+    try:
+        with wave.open(os.fspath(audio_path), "rb") as source:
+            seconds = source.getnframes() / source.getframerate()
+    except (OSError, EOFError, wave.Error, ZeroDivisionError):
+        return False
+    return seconds <= _moss_piece_seconds(settings)
+
+
+def diarization_method(
+    settings: Mapping[str, Any], audio_path: str | os.PathLike[str] | None = None
+) -> str:
+    """How this run tells the speakers apart; empty when it does not, or MOSS does it alone.
+
+    MOSS numbers the speakers itself, but afresh in every piece of the recording, so its
+    numbers only hold where one piece is all there is.
+    """
+    engine = normalize_engine(settings.get("stt_engine") or settings.get("stt_backend"))
+    if engine == STT_ENGINE_MOSS:
+        alone = audio_path is not None and _is_one_moss_piece(audio_path, settings)
+        return "" if alone else NEMOTRON_DIARIZATION
+    if not (settings.get("diarization_enabled") or settings.get("diarize")):
+        return ""
+    if str(settings.get("diarization_method") or "").strip().lower() == FOXNOSE_DIARIZATION:
+        return FOXNOSE_DIARIZATION
+    return NEMOTRON_DIARIZATION
+
+
+def _diarization_of_this_run(settings: dict[str, Any], audio_path: str | os.PathLike[str]) -> str:
+    """The method, or what is there instead when its model is missing and may not be fetched."""
+    method = diarization_method(settings, audio_path)
+    if method != NEMOTRON_DIARIZATION or _cached_artifact_path(
+        settings, NEMOTRON_DIARIZATION_ARTIFACT
+    ):
+        return method
+    try:
+        require_model_acquisition()
+    except ModelAcquisitionDenied:
+        engine = normalize_engine(settings.get("stt_engine") or settings.get("stt_backend"))
+        if engine == STT_ENGINE_MOSS:
+            return ""
+        if _cached_artifact_path(settings, FOXNOSE_EMBEDDER_ARTIFACT):
+            return FOXNOSE_DIARIZATION
+    return method
+
+
 def build_command(
     audio_path: str | os.PathLike[str],
     output_base: str | os.PathLike[str],
@@ -882,15 +949,13 @@ def build_command(
             )
         )
     chunk_seconds = float(_setting(settings, "stt_chunk_seconds", 0))
-    if engine == STT_ENGINE_MOSS and chunk_seconds <= 0:
+    if engine == STT_ENGINE_MOSS:
         # Crisp's MOSS decoder currently has a hard-coded 1,024-token output
         # ceiling.  A 120 s window remained safely below it in dense meeting
         # speech while still giving native diarization a long context.  With
         # VAD off, Crisp seeks the lowest-energy 100 ms in the final five
         # seconds rather than cutting blindly at this limit.
-        chunk_seconds = max(
-            30.0, min(120.0, float(_setting(settings, "moss_max_chunk_seconds", 120.0)))
-        )
+        chunk_seconds = _moss_piece_seconds(settings)
     if pieces_path is None:
         # With pieces of ours the option would only send Parakeet through windows of 30 seconds.
         command.extend(("--chunk-seconds", f"{chunk_seconds:g}"))
@@ -934,21 +999,27 @@ def build_command(
         decoder = str(settings.get("parakeet_decoder") or "tdt").strip().lower()
         if decoder in {"ctc", "tdt", "maes"} and decoder != "tdt":
             command.extend(("--parakeet-decoder", decoder))
-    if engine != STT_ENGINE_MOSS and bool(
-        settings.get("diarization_enabled") or settings.get("diarize")
-    ):
+    method = _diarization_of_this_run(settings, audio_path)
+    if method:
         # Named by its file once it is there: nothing is fetched then, so somebody who
         # may not download models can still have the voices told apart.
-        cached_embedder = _cached_artifact_path(settings, FOXNOSE_EMBEDDER_ARTIFACT)
+        option, artifact = (
+            ("--diarize-embedder", FOXNOSE_EMBEDDER_ARTIFACT)
+            if method == FOXNOSE_DIARIZATION
+            else ("--diarize-model", NEMOTRON_DIARIZATION_ARTIFACT)
+        )
         command.extend(
             (
                 "--diarize",
                 "--diarize-method",
-                DIARIZATION_METHOD,
-                "--diarize-embedder",
-                str(cached_embedder or DIARIZATION_EMBEDDER),
+                method,
+                option,
+                str(_cached_artifact_path(settings, artifact) or "auto"),
             )
         )
+        if method == FOXNOSE_DIARIZATION and diarization_method(settings, audio_path) == method:
+            # Chosen for a large group. CrispASR looks for eight people at most unless told.
+            command.extend(("--diarize-max-speakers", str(FOXNOSE_MAX_SPEAKERS)))
 
     if engine == STT_ENGINE_WHISPER:
         command.extend(("-dtw", "large.v3"))
@@ -971,17 +1042,17 @@ def build_command(
     return command
 
 
-_FOXNOSE_LABEL_RE = re.compile(r"^\(speaker\s+(?P<cluster>\d+|\?)\)\s*$", re.IGNORECASE)
-_FOXNOSE_TEXT_PREFIX_RE = re.compile(
+_SPEAKER_LABEL_RE = re.compile(r"^\(speaker\s+(?P<cluster>\d+|\?)\)\s*$", re.IGNORECASE)
+_SPEAKER_PREFIX_RE = re.compile(
     r"^(?P<label>\(speaker\s+(?P<cluster>\d+|\?)\))[ \t]*", re.IGNORECASE
 )
 
 
-def normalize_foxnose_speakers(payload: dict[str, Any]) -> None:
-    """Renumber foxnose clusters by first appearance and drop unknown labels.
+def normalize_speakers(payload: dict[str, Any]) -> None:
+    """Renumber the speakers by first appearance and drop unknown labels.
 
-    CrispASR numbers clusters from 0 in cluster order rather than in the order
-    people speak. ``(speaker ?)`` means no speaker was recognised. Both the
+    CrispASR numbers them from 0 and not always in the order in which people
+    speak. ``(speaker ?)`` means no speaker was recognised. Both the
     segment and word speaker fields, and inline ``(speaker N)`` text prefixes,
     are normalised in place.
     """
@@ -1002,9 +1073,9 @@ def normalize_foxnose_speakers(payload: dict[str, Any]) -> None:
 
     def normalize(item: dict[str, Any], *, strip_text: bool) -> None:
         label = str(item.get("speaker") or "").strip()
-        match = _FOXNOSE_LABEL_RE.fullmatch(label)
+        match = _SPEAKER_LABEL_RE.fullmatch(label)
         if strip_text:
-            prefix = _FOXNOSE_TEXT_PREFIX_RE.match(str(item.get("text") or ""))
+            prefix = _SPEAKER_PREFIX_RE.match(str(item.get("text") or ""))
             if prefix is not None:
                 item["text"] = str(item["text"])[prefix.end() :].lstrip(" \t")
                 if match is None:
@@ -1028,13 +1099,13 @@ def normalize_foxnose_speakers(payload: dict[str, Any]) -> None:
             normalize(word, strip_text=False)
 
 
-def normalize_foxnose_srt(content: str) -> str:
-    """Take foxnose's inline speaker tags out of subtitle text."""
+def normalize_speaker_srt(content: str) -> str:
+    """Take inline speaker tags out of subtitle text."""
 
     lines = []
     for line in content.splitlines(keepends=True):
         stripped = line.lstrip(" \t")
-        match = _FOXNOSE_TEXT_PREFIX_RE.match(stripped)
+        match = _SPEAKER_PREFIX_RE.match(stripped)
         if match is not None:
             line = line[: len(line) - len(stripped)] + stripped[match.end() :]
         lines.append(line)
@@ -1849,26 +1920,25 @@ def transcribe(
         raise CrispASRError(
             "CrispASR did not produce both SRT and full JSON output. " + str(stderr or "").strip()
         )
-    diarization = engine != STT_ENGINE_MOSS and bool(
-        settings.get("diarization_enabled") or settings.get("diarize")
-    )
-    if diarization:
+    # As the command says: a model that has arrived since would change the answer.
+    method = command[command.index("--diarize-method") + 1] if "--diarize" in command else ""
+    if method:
         if before_io is not None:
             before_io()
         payload = json.loads(json_generated.read_text(encoding="utf-8"))
         if isinstance(payload, dict):
-            normalize_foxnose_speakers(payload)
+            normalize_speakers(payload)
             header = payload.setdefault("crispasr", {})
             if isinstance(header, dict):
-                header["diarization_method"] = DIARIZATION_METHOD
+                header["diarization_method"] = method
             metadata = payload.setdefault("metadata", {})
             if isinstance(metadata, dict):
-                metadata["diarization_method"] = DIARIZATION_METHOD
+                metadata["diarization_method"] = method
             json_generated.write_text(
                 json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
             )
         srt_generated.write_text(
-            normalize_foxnose_srt(srt_generated.read_text(encoding="utf-8-sig")),
+            normalize_speaker_srt(srt_generated.read_text(encoding="utf-8-sig")),
             encoding="utf-8",
         )
     align_moss_words = engine == STT_ENGINE_MOSS and moss_ctc_alignment_enabled(settings)

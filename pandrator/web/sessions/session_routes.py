@@ -25,8 +25,10 @@ from ..access.session_queries import (
     get_session_record,
     list_session_records,
 )
+from ..artifacts.uploads import strip_upload_uuid_prefix
 from ..db.database import Database
 from ..db.models import Job, SessionRecord, TranslationProject, TranslationProjectBranch, new_id
+from ..http.change_feed import note_changed_session
 from ..http.domain_blueprints import DomainBlueprints
 from ..http.http_idempotency import MutationIdempotency
 from ..http.idempotency import (
@@ -313,6 +315,7 @@ def register_session_lifecycle_routes(
                     workspace_id=selected_workspace_id,
                     db_session=db_session,
                 )
+                note_changed_session(record.id)
                 project = db_session.get(Project, record.project_id)
                 if project is None:
                     raise RuntimeError("The new session project was not created.")
@@ -675,7 +678,7 @@ def register_session_lifecycle_routes(
         except RevisionConflict as error:
             return error_response("revision_conflict", str(error), 409)
         except ValueError as error:
-            return error_response("session_busy", str(error), 409)
+            return idempotency_failure(error)
         response = jsonify(result)
         response.headers["ETag"] = f'"{result["revision"]}"'
         return response
@@ -769,9 +772,12 @@ def register_session_lifecycle_routes(
             sessions.get(session_id)
         except KeyError:
             return error_response("not_found", "Project not found.", 404)
-        # The reply does not say where files are on the server.
+        # The reply says what the files are called, not where they are on the server.
         reports = [
-            {key: value for key, value in report.items() if key not in {"path", "detail"}}
+            {
+                **{key: value for key, value in report.items() if key not in {"path", "detail"}},
+                "name": strip_upload_uuid_prefix(Path(report.get("path") or "").name) or None,
+            }
             for report in artifacts.reconcile(session_id)
         ]
         return jsonify({"session_id": session_id, "reports": reports})

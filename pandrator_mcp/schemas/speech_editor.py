@@ -128,6 +128,7 @@ class SpeechSelectionChangeInput(ToolInput):
                     "voice_category",
                     "delivery",
                     "speech_xml",
+                    "expected_sound_plan_revision",
                 }
                 & self.model_fields_set
             ):
@@ -136,6 +137,8 @@ class SpeechSelectionChangeInput(ToolInput):
                 )
         if "speech_xml" in self.model_fields_set and self.speech_xml is None:
             raise ValueError("speech_xml must be a string when provided.")
+        if "expected_sound_plan_revision" in self.model_fields_set and self.speech_xml is None:
+            raise ValueError("expected_sound_plan_revision is only valid with speech_xml.")
         if "vocal_event" in self.model_fields_set and self.vocal_event is None:
             raise ValueError("vocal_event must be an object when provided.")
         if self.speech_xml is not None and (
@@ -167,7 +170,13 @@ class PreviewSpeechSelectionBatchInput(ToolInput):
 
     session_id: str = Field(min_length=1, max_length=80)
     changes: list[SpeechSelectionChangeInput] = Field(min_length=1, max_length=100)
-    detailed_preview: bool = False
+    detailed_preview: bool = Field(
+        default=False,
+        description=(
+            "Also return the resulting speech_xml and the compiled parts of the first ten "
+            "changed blocks."
+        ),
+    )
 
     @model_validator(mode="after")
     def one_revision(self) -> "PreviewSpeechSelectionBatchInput":

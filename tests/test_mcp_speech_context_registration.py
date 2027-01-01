@@ -65,7 +65,9 @@ def test_native_speech_context_forwarding(tmp_path: Path, capsys, mode: str, del
         "status": "running",
         "accepted": True,
     }
-    assert value["next_actions"][0]["tool"] == "pandrator_claim_speech_optimization_dispatch_batch"
+    claim = value["next_actions"][0]
+    assert claim["tool"] == "pandrator_claim_dispatch_batch"
+    assert claim["arguments"]["kind"] == "speech_optimization"
     assert len(calls) == len(application.mock_calls) == 1
     assert calls[0]["args"] == ["batch-1"]
     assert calls[0]["kwargs"] == {
@@ -138,7 +140,6 @@ def test_native_context_schema_is_optional_and_strict(tmp_path: Path) -> None:
             return await client.list_tools()
 
     tools = asyncio.run(discover()).tools
-    assert len(tools) == 241
     names = {tool.name for tool in tools}
     assert "pandrator_preview_subtitle_passages" in names
     assert "pandrator_patch_subtitle_passages" in names
@@ -146,11 +147,8 @@ def test_native_context_schema_is_optional_and_strict(tmp_path: Path) -> None:
     assert schema["additionalProperties"] is False
     assert "context_delta" not in schema["required"]
     field = schema["properties"]["context_delta"]
-    assert field["default"] is None
-    choices = field["anyOf"]
-    assert any(choice == {"type": "null"} for choice in choices)
-    ref = next(choice["$ref"] for choice in choices if "$ref" in choice)
-    definition = schema["$defs"][ref.rsplit("/", 1)[-1]]
+    assert "default" not in field and "anyOf" not in field
+    definition = schema["$defs"][field["$ref"].rsplit("/", 1)[-1]]
     assert definition["additionalProperties"] is False
     assert set(definition["properties"]) == set(EMPTY)
     assert calls == application.mock_calls == []

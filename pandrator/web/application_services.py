@@ -26,6 +26,7 @@ from .dispatch.source_cleaning_dispatch import SourceCleaningDispatchRunService
 from .dispatch.speech_optimization_dispatch import SpeechOptimizationDispatchRunService
 from .exports.output_assembly import OutputAssemblyService
 from .generation.generation_service import GenerationService
+from .http.change_feed import ChangeFeed
 from .http.idempotency import IdempotencyService
 from .identity import ApplicationIdentityService
 from .jobs.agent_run_commands import AgentRunCommands
@@ -81,6 +82,7 @@ class ApplicationServices:
     jobs: JobQueue
     quick_transcriptions: QuickTranscriptionService
     work: WorkService
+    changes: ChangeFeed
     identity: ApplicationIdentityService
     sessions: SessionService
     session_forks: SessionForkService
@@ -307,6 +309,7 @@ class ApplicationServices:
                 idempotency=idempotency,
                 jobs=jobs,
                 work=work,
+                changes=ChangeFeed(),
                 quick_transcriptions=quick_transcriptions,
                 identity=identity,
                 sessions=sessions,

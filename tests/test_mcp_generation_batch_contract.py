@@ -34,12 +34,11 @@ class GenerationBatchTransportContractTests(unittest.IsolatedAsyncioTestCase):
                 listed = await client.list_tools()
 
         tools = {tool.name: tool for tool in listed.tools}
-        single = tools["pandrator_update_generation_segment"]
         batch = tools["pandrator_update_generation_segments"]
-        self.assertIn("text", single.input_schema["properties"])
-        self.assertIn("removed", single.input_schema["properties"])
-
         batch_schema = batch.input_schema
+        changes_schema = batch_schema["$defs"]["GenerationSegmentBatchChangesInput"]
+        self.assertIn("text", changes_schema["properties"])
+        self.assertIn("removed", changes_schema["properties"])
         updates_schema = batch_schema["properties"]["updates"]
         self.assertEqual(1, updates_schema["minItems"])
         self.assertEqual(100, updates_schema["maxItems"])

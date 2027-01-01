@@ -9,12 +9,13 @@ import sys
 import uuid
 from collections.abc import Callable
 from contextlib import suppress
-from typing import Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from pydantic import Field, TypeAdapter, ValidationError, WithJsonSchema
 
 from . import __version__
 from .argument_validation import create_argument_validation_extension
+from .catalog import ACTION_CATALOG, ActionSpec
 from .context import McpRuntime
 from .errors import FailureCode, NextAction, PandratorMcpError, ToolFailure
 from .native_enums import NativeNullableEnum
@@ -23,6 +24,8 @@ from .registrations.dispatch import (
     register_dispatch_lifecycle_tools,
     register_dispatch_run_tools,
 )
+from .registrations.dispatch_shared import register_shared_dispatch_tools
+from .registrations.flat import register_flat_tool
 from .registrations.generation import (
     register_generation_execution_tools,
     register_generation_plan_tools,
@@ -46,13 +49,13 @@ from .registrations.source_left_out import register_source_left_out_tools
 from .registrations.speech_optimization_dispatch import register_speech_optimization_dispatch_tools
 from .registrations.subtitle_passages import register_subtitle_passage_tools
 from .registrations.transcription import register_transcription_tools
-from .request_context import begin_request, end_request
+from .renamed_tools import RENAMED
+from .request_context import begin_assistant, begin_request, end_assistant, end_request
 from .results import ToolOutcome
 from .schemas import (
     AdoptSubtitleSourceInput,
     BrowseLocalSourcesInput,
     CancelWorkInput,
-    CapabilitiesInput,
     ConfigureTtsInput,
     ControlRuntimeInput,
     CreateTextSourceInput,
@@ -67,7 +70,6 @@ from .schemas import (
     GetSubtitleEvidenceInput,
     GetWorkflowInput,
     GetWorkInput,
-    GetWorkLogInput,
     GuideTopic,
     ImportLocalSourceInput,
     ImportSourceUrlInput,
@@ -79,8 +81,6 @@ from .schemas import (
     ManagerStatusInput,
     PatchSubtitleCuesInput,
     PlanComponentChangeInput,
-    PlanExportVariantInput,
-    PlanOrchestratedWorkflowInput,
     PlanWorkflowInput,
     PreviewSubtitlesInput,
     ProviderStatusInput,
@@ -96,7 +96,6 @@ from .schemas import (
 )
 from .schemas.common import IdempotencyKey
 from .schemas.delegation import (
-    DelegationContextCapsuleInput,
     native_execution_policy_json_schema,
 )
 from .schemas.e2e import AudioCppCatalogueInput, TtsCatalogRefreshInput
@@ -108,11 +107,11 @@ from .schemas.workflow_inputs import (
     GetWorkflowInputsInput,
     SelectWorkflowInputInput,
 )
+from .tool_notes import DESTRUCTIVE, describe_fields
 from .tools import (
     adopt_subtitle_source,
     browse_local_sources,
     cancel_work,
-    capabilities,
     configure_tts,
     control_runtime,
     create_text_source,
@@ -124,7 +123,6 @@ from .tools import (
     explain_system,
     get_subtitle_evidence,
     get_work,
-    get_work_log,
     get_workflow,
     import_local_source,
     import_source_url,
@@ -136,8 +134,6 @@ from .tools import (
     manager_status,
     patch_subtitle_cues,
     plan_component_change,
-    plan_export_variant,
-    plan_orchestrated_workflow,
     plan_workflow,
     preview_subtitles,
     provider_status,
@@ -157,6 +153,7 @@ from .tools.workflow_inputs import (
     get_workflow_inputs,
     select_workflow_input,
 )
+from .toolsets import offered, set_of, sets_not_loaded
 from .waits import WAIT_DESCRIPTION
 
 _CUE_PATCHES_SCHEMA = Annotated[
@@ -171,6 +168,9 @@ _CUE_PATCHES_SCHEMA = Annotated[
 
 
 logger = logging.getLogger(__name__)
+
+if TYPE_CHECKING:
+    from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
 
 
 def _tool_failure(error: PandratorMcpError, request_id: str) -> Exception:
@@ -343,8 +343,28 @@ def _resource_call_with_input_factory(
     return _resource_call(lambda: function(runtime, _input_from_factory(factory)))
 
 
-def build_server(runtime: McpRuntime):
-    """Construct a July 2026 MCP server without importing the SDK eagerly."""
+async def _name_the_assistant(
+    ctx: ServerRequestContext[Any, Any], call_next: CallNext
+) -> HandlerResult:
+    """Take the program's name from its client information: stdio gives it once, HTTP each time."""
+
+    params = ctx.session.client_params
+    if params is None:
+        return await call_next(ctx)
+    token = begin_assistant(params.client_info.name, params.client_info.version)
+    try:
+        return await call_next(ctx)
+    finally:
+        end_assistant(token)
+
+
+def build_server(
+    runtime: McpRuntime, *, toolsets: tuple[str, ...] = (), read_only_tools: bool = False
+):
+    """Construct a July 2026 MCP server without importing the SDK eagerly.
+
+    ``toolsets`` names the sets to offer, all of them if it is empty (``toolsets.py``).
+    """
 
     try:
         from mcp.server import MCPServer
@@ -370,12 +390,34 @@ def build_server(runtime: McpRuntime):
             return None
         return None
 
+    def is_offered(action: ActionSpec) -> bool:
+        return offered(action.name, toolsets) and not (read_only_tools and action.mutating)
+
+    def not_offered(name: str) -> PandratorMcpError | None:
+        """Why a tool that Pandrator has is not among those of this connection."""
+        if name in RENAMED:
+            return PandratorMcpError("tool_renamed", f"{name} is now {RENAMED[name]}")
+        action = ACTION_CATALOG.find(name)
+        if action is None or is_offered(action):
+            return None
+        if read_only_tools and action.mutating:
+            why = "This connection may only read. Without --read-only the tool can be used."
+        else:
+            loaded = ",".join((*toolsets, set_of(name) or ""))
+            why = (
+                f"This tool belongs to the set {set_of(name)!r}, which this connection does not "
+                f"load. The person can start pandrator-mcp with --toolsets {loaded}, or without "
+                "that option for all tools."
+            )
+        return PandratorMcpError("tool_not_loaded", why)
+
+    others = sets_not_loaded(toolsets)
     server = MCPServer(
         "Pandrator",
         version=__version__,
         extensions=[
             create_argument_validation_extension(
-                registered_tool_schema, check_tool_arguments, _tool_failure
+                registered_tool_schema, check_tool_arguments, _tool_failure, not_offered
             )
         ],
         instructions=(
@@ -385,15 +427,24 @@ def build_server(runtime: McpRuntime):
             "with pandrator_recommend_next_steps, or: pandrator_create_session, "
             "pandrator_import_local_source, pandrator_configure_tts, pandrator_plan_workflow, "
             "pandrator_execute_workflow_plan. Follow running work with pandrator_get_work "
-            "(wait_seconds=25), then pandrator_download_artifact.\n\n"
+            "(wait_seconds=45), then pandrator_download_artifact.\n\n"
             "Rules: Before you execute a plan, ask the person about each confirmation it "
             "lists (costs, text sent to a provider). Check in the plan which text will be "
             "spoken and in which language, and what will be done again. Use only the "
             "configured target and approved folders. In a shared workspace use the person's "
             "own identity; never share an Owner credential. More: pandrator_explain_system, "
-            "topics audiobooks, subtitles, dubbing-voiceover, collaboration."
+            "topics audiobooks, subtitles, voiceover-and-dubbing, collaboration."
+            + (
+                "\n\nThis connection loads only part of the tools. Not loaded: "
+                + " ".join(f"{name}: {about}" for name, about in others.items())
+                if others
+                else ""
+            )
+            + ("\n\nThis connection may only read." if read_only_tools else "")
         ),
     )
+    server.middleware.append(_name_the_assistant)
+    # tool_notes.DESTRUCTIVE has the last word on the destructive hint.
     read_only = ToolAnnotations(read_only_hint=True, open_world_hint=False)
     write_action = ToolAnnotations(
         read_only_hint=False,
@@ -532,7 +583,6 @@ def build_server(runtime: McpRuntime):
         runtime,
         _call_with_validated_input,
         read_only=read_only,
-        write_action=revisioned_write_action,
     )
     register_voice_setup_tools(
         server,
@@ -649,7 +699,7 @@ def build_server(runtime: McpRuntime):
         include_capabilities: bool = True,
         include_manager: bool = True,
     ) -> dict[str, Any]:
-        """Inspect application identity, health, capabilities, and Manager state."""
+        """Inspect the version and health of Pandrator, which local and provider features are available, and the Manager."""
 
         return _call_with_input_factory(
             system_status,
@@ -659,16 +709,6 @@ def build_server(runtime: McpRuntime):
                 include_manager=include_manager,
             ),
         )
-
-    @server.tool(
-        name="pandrator_get_capabilities",
-        title="Inspect Pandrator capabilities",
-        annotations=read_only,
-    )
-    def capabilities_tool() -> dict[str, Any]:
-        """Inspect side-effect-free runtime and feature capability probes."""
-
-        return _call_with_input_factory(capabilities, runtime, lambda: CapabilitiesInput())
 
     @server.tool(
         name="pandrator_browse_local_sources",
@@ -793,7 +833,6 @@ def build_server(runtime: McpRuntime):
         runtime,
         _call_with_validated_input,
         read_only=read_only,
-        write_action=write_action,
     )
 
     @server.tool(
@@ -1075,8 +1114,9 @@ def build_server(runtime: McpRuntime):
         query: Annotated[str | None, Field(max_length=160)] = None,
         kind: Annotated[str | None, Field(max_length=80)] = None,
         mime_type: Annotated[str | None, Field(max_length=160)] = None,
-        limit: Annotated[int, Field(ge=1, le=100)] = 50,
+        limit: Annotated[int, Field(ge=1, le=100)] = 20,
         workspace_id: Annotated[str | None, Field(min_length=1, max_length=80)] = None,
+        offset: Annotated[int, Field(ge=0, le=100_000)] = 0,
     ) -> dict[str, Any]:
         """List sources in a workspace, defaulting to your personal workspace."""
 
@@ -1090,6 +1130,7 @@ def build_server(runtime: McpRuntime):
                 kind=kind,
                 mime_type=mime_type,
                 limit=limit,
+                offset=offset,
             ),
         )
 
@@ -1150,8 +1191,9 @@ def build_server(runtime: McpRuntime):
                 description="Source library workspace, matching the target project. Omit for a personal project.",
             ),
         ] = None,
+        wait_seconds: Annotated[int, Field(ge=0, le=50)] = 45,
     ) -> dict[str, Any]:
-        """Import a book file, document, audio or video from an approved local folder to the personal or selected team library and attach it once."""
+        """Import a book file, document, audio or video from an approved local folder to the personal or selected team library and attach it once. A large file goes on after the answer; the same call reports how far it is."""
 
         return _call_with_input_factory(
             import_local_source,
@@ -1164,6 +1206,7 @@ def build_server(runtime: McpRuntime):
                 role=role,
                 expected_session_revision=expected_session_revision,
                 idempotency_key=idempotency_key,
+                wait_seconds=wait_seconds,
             ),
         )
 
@@ -1199,7 +1242,6 @@ def build_server(runtime: McpRuntime):
         server,
         runtime,
         _call_with_validated_input,
-        read_only=read_only,
         write_action=write_action,
     )
 
@@ -1294,6 +1336,13 @@ def build_server(runtime: McpRuntime):
         server,
         runtime,
         _call_with_validated_input,
+        read_only=read_only,
+        write_action=write_action,
+    )
+    register_shared_dispatch_tools(
+        server,
+        runtime,
+        _call_with_validated_input,
         _response,
         read_only=read_only,
         write_action=write_action,
@@ -1303,8 +1352,6 @@ def build_server(runtime: McpRuntime):
         server,
         runtime,
         _call_with_validated_input,
-        _response,
-        read_only=read_only,
         write_action=write_action,
     )
 
@@ -1312,8 +1359,6 @@ def build_server(runtime: McpRuntime):
         server,
         runtime,
         _call_with_validated_input,
-        _response,
-        read_only=read_only,
         write_action=write_action,
     )
 
@@ -1321,8 +1366,6 @@ def build_server(runtime: McpRuntime):
         server,
         runtime,
         _call_with_validated_input,
-        _response,
-        read_only=read_only,
         write_action=write_action,
     )
 
@@ -1360,184 +1403,23 @@ def build_server(runtime: McpRuntime):
             ),
         )
 
-    @server.tool(
+    register_flat_tool(
+        server,
+        runtime,
+        _call_with_validated_input,
+        model=PlanWorkflowInput,
+        handler=plan_workflow,
         name="pandrator_plan_workflow",
-        title="Plan an audiobook, dub, subtitles or narration",
+        title="Plan an audiobook, dub, subtitles, narration or export",
+        description=(
+            "Plan how to turn text into speech, generate narration audio, make an audiobook, "
+            "dub a video, translate subtitles or export an output. The plan is a snapshot for "
+            "pandrator_execute_workflow_plan; with passive_stages it is the order of your own "
+            "work and of the plan that follows it."
+        ),
         annotations=revisioned_write_action,
+        response=_response,
     )
-    def workflow_plan_tool(
-        session_id: str,
-        target_stage: Literal[
-            "transcribe",
-            "correct",
-            "translate",
-            "clean_source",
-            "prepare_text",
-            "optimize_tts",
-            "generate_audio",
-            "export",
-        ] = "generate_audio",
-        overrides: dict[str, Any] | None = None,
-        expires_in_minutes: Annotated[
-            int,
-            Field(ge=1, le=60),
-        ] = 30,
-        continuation: bool = True,
-        reuse_stages: Annotated[
-            list[str] | None,
-            Field(
-                description=(
-                    "Prerequisite stages to keep even if their settings or source "
-                    "changed, such as an accepted passive correction or translation."
-                )
-            ),
-        ] = None,
-        rerun_stages: Annotated[
-            list[str] | None,
-            Field(
-                description="Prerequisite stages to run again even if their results are current."
-            ),
-        ] = None,
-        view: Literal["summary", "full"] = "summary",
-        response_mode: Literal["standard", "structured"] = "standard",
-    ) -> dict[str, Any]:
-        """Plan how to turn text into speech, generate narration audio, make an audiobook, dub a video, translate subtitles or export an output. Creates an immutable plan snapshot; use continuation=false for export-only work."""
-
-        envelope = _call_with_input_factory(
-            plan_workflow,
-            runtime,
-            lambda: PlanWorkflowInput(
-                session_id=session_id,
-                target_stage=target_stage,
-                overrides=overrides or {},
-                expires_in_minutes=expires_in_minutes,
-                continuation=continuation,
-                reuse_stages=reuse_stages or [],
-                rerun_stages=rerun_stages or [],
-                view=view,
-            ),
-        )
-        return _response(envelope, response_mode)
-
-    @server.tool(
-        name="pandrator_plan_orchestrated_workflow",
-        title="Plan a dub or translation workflow",
-        annotations=read_only,
-    )
-    def orchestrated_workflow_plan_tool(
-        session_id: Annotated[str, Field(min_length=1, max_length=80)],
-        goal: Annotated[str, Field(min_length=1, max_length=1_000)],
-        passive_stages: tuple[
-            Literal["correction", "translation", "speech_optimization"], ...
-        ] = (),
-        final_stage: Literal["generate_audio", "export"] = "export",
-        generation_run_id: Annotated[str | None, Field(min_length=1, max_length=80)] = None,
-        audio_version_side: Literal["before", "after"] = "after",
-        overrides: dict[str, Any] | None = None,
-        export_mode: Literal["media", "audio", "subtitles", "text", "video_book"] = "media",
-        audio_mode: Annotated[
-            Literal["preserve", "mixed", "dubbing_only"] | None,
-            Field(
-                description=(
-                    "Omit to use the session's effective audio mode. `mixed` keeps "
-                    "the original soundtrack under the voice; `dubbing_only` "
-                    "replaces it."
-                )
-            ),
-        ] = None,
-        subtitle_mode: Literal["none", "soft", "burned"] = "none",
-        subtitle_text_source: Literal["current", "generation_run", "selected_artifact"] = "current",
-        subtitle_selection: Literal["auto", "source", "translation", "dual"] | None = None,
-        subtitle_format: Literal["srt", "vtt"] = "srt",
-        execution_mode: Literal["serial", "parallel"] = "serial",
-        max_parallel_batches: Annotated[int, Field(ge=1, le=8)] = 1,
-        context_capsule: DelegationContextCapsuleInput | None = None,
-        materialize: bool = False,
-        filename: Annotated[str | None, Field(max_length=255)] = None,
-        wait_seconds: Annotated[int, Field(ge=0, le=3_600, description=WAIT_DESCRIPTION)] = 0,
-        expires_in_minutes: Annotated[int, Field(ge=1, le=60)] = 30,
-        packet_format: Literal["standard", "compact"] = "compact",
-        response_mode: Literal["standard", "structured"] = "standard",
-    ) -> dict[str, Any]:
-        """Plan a model-orchestrated workflow to dub a video into another language, translate or correct subtitles, or prepare speech. Describes live-inherited passive loops and the deferred native plan.
-
-        Passive settings are inherited from the live session and safe overrides;
-        generated keys identify retries for that resolved procedure. Typed export
-        settings affect the native plan, while materialization and filename are
-        delivery controls handled after the export artifact exists.
-        """
-
-        values = {**locals(), "passive_stages": passive_stages, "final_stage": final_stage}
-        envelope = _call_with_validated_input(
-            plan_orchestrated_workflow,
-            runtime,
-            PlanOrchestratedWorkflowInput,
-            {
-                key: value
-                for key, value in values.items()
-                if key in PlanOrchestratedWorkflowInput.model_fields and value is not None
-            },
-        )
-        return _response(envelope, response_mode)
-
-    @server.tool(
-        name="pandrator_plan_export_variant",
-        title="Plan an export of audio, subtitles or video",
-        annotations=revisioned_write_action,
-    )
-    def export_variant_plan_tool(
-        session_id: str,
-        generation_run_id: Annotated[str | None, Field(max_length=80)] = None,
-        current_recordings: Annotated[
-            bool,
-            Field(
-                description=(
-                    "Use the recording chosen now for every passage, whichever run made "
-                    "it. Leave out generation_run_id."
-                )
-            ),
-        ] = False,
-        audio_version_side: Literal["before", "after"] = "after",
-        export_mode: Literal["media", "audio", "subtitles", "text", "video_book"] = "media",
-        audio_mode: Annotated[
-            Literal["preserve", "mixed", "dubbing_only"] | None,
-            Field(
-                description=(
-                    "Omit to use the session's effective audio mode. `mixed` keeps "
-                    "the original soundtrack under the voice; `dubbing_only` "
-                    "replaces it."
-                )
-            ),
-        ] = None,
-        subtitle_mode: Literal["none", "soft", "burned"] = "none",
-        subtitle_text_source: Literal["current", "generation_run", "selected_artifact"] = "current",
-        subtitle_selection: Literal["auto", "source", "translation", "dual"] | None = None,
-        subtitle_format: Literal["srt", "vtt"] = "srt",
-        expires_in_minutes: Annotated[int, Field(ge=1, le=60)] = 30,
-        view: Literal["summary", "full"] = "summary",
-        response_mode: Literal["standard", "structured"] = "standard",
-    ) -> dict[str, Any]:
-        """Plan how to export an M4B audiobook file, audio, subtitles or video from existing inputs and audio without upstream language or synthesis stages."""
-
-        envelope = _call_with_input_factory(
-            plan_export_variant,
-            runtime,
-            lambda: PlanExportVariantInput(
-                session_id=session_id,
-                generation_run_id=generation_run_id,
-                current_recordings=current_recordings,
-                audio_version_side=audio_version_side,
-                export_mode=export_mode,
-                audio_mode=audio_mode,
-                subtitle_mode=subtitle_mode,
-                subtitle_text_source=subtitle_text_source,
-                subtitle_selection=subtitle_selection,
-                subtitle_format=subtitle_format,
-                expires_in_minutes=expires_in_minutes,
-                view=view,
-            ),
-        )
-        return _response(envelope, response_mode)
 
     @server.tool(
         name="pandrator_execute_workflow_plan",
@@ -1572,7 +1454,7 @@ def build_server(runtime: McpRuntime):
         session_id: str | None = None,
         kind: str | None = None,
         role: str | None = None,
-        limit: Annotated[int, Field(ge=1, le=100)] = 50,
+        limit: Annotated[int, Field(ge=1, le=100)] = 20,
         offset: Annotated[int, Field(ge=0, le=MAX_ARTIFACT_LIST_OFFSET)] = 0,
     ) -> dict[str, Any]:
         """List bounded artifact metadata without paths or content.
@@ -1606,7 +1488,7 @@ def build_server(runtime: McpRuntime):
     def artifact_download_tool(
         artifact_id: Annotated[str, Field(min_length=1, max_length=80)],
         filename: Annotated[str | None, Field(max_length=255)] = None,
-        wait_seconds: Annotated[int, Field(ge=0, le=50)] = 25,
+        wait_seconds: Annotated[int, Field(ge=0, le=50)] = 45,
     ) -> dict[str, Any]:
         """Download the finished file to the approved output root: an audiobook, dub or video, subtitles, audio or another immutable artifact without exposing server paths.
 
@@ -1718,10 +1600,14 @@ def build_server(runtime: McpRuntime):
             "unknown",
         ] = "",
         recommended_only: bool = False,
-        limit: Annotated[int, Field(ge=1, le=100)] = 30,
+        limit: Annotated[int, Field(ge=1, le=100)] = 20,
         offset: Annotated[int, Field(ge=0, le=10_000)] = 0,
+        detail: Literal["summary", "full"] = "summary",
     ) -> dict[str, Any]:
-        """Browse all versioned audio.cpp families and packages; catalogue presence is not installation or acoustic validation."""
+        """Browse all versioned audio.cpp families and packages; catalogue presence is not installation or acoustic validation.
+
+        A full answer gives every field of at most eight models.
+        """
 
         return _call_with_validated_input(
             audio_cpp_catalogue,
@@ -1737,6 +1623,7 @@ def build_server(runtime: McpRuntime):
                 "recommended_only": recommended_only,
                 "limit": limit,
                 "offset": offset,
+                "detail": detail,
             },
         )
 
@@ -1914,7 +1801,7 @@ def build_server(runtime: McpRuntime):
         session_id: str | None = None,
         kinds: tuple[str, ...] = (),
         states: tuple[str, ...] = (),
-        limit: Annotated[int, Field(ge=1, le=100)] = 50,
+        limit: Annotated[int, Field(ge=1, le=99)] = 20,
         response_mode: Literal["standard", "structured"] = "standard",
     ) -> dict[str, Any]:
         """List payload-free, redacted durable work projections."""
@@ -1939,12 +1826,21 @@ def build_server(runtime: McpRuntime):
     def work_get_tool(
         work_id: str,
         work_type: Literal["job", "manager_operation"] = "job",
-        include_events: bool = False,
+        include_events: Annotated[
+            bool, Field(description="With the newest lines of the log.")
+        ] = False,
         event_limit: Annotated[int, Field(ge=1, le=200)] = 50,
+        events_after: Annotated[
+            int | None,
+            Field(ge=0, description="Instead: the log in order after this line, 0 from its start."),
+        ] = None,
+        full_events: Annotated[
+            bool, Field(description="Lines with every field, and a traceback.")
+        ] = False,
         wait_seconds: Annotated[int, Field(ge=0, le=3_600, description=WAIT_DESCRIPTION)] = 0,
         response_mode: Literal["standard", "structured"] = "standard",
     ) -> dict[str, Any]:
-        """Check progress of a job, wait for running work to finish or find out why a job failed. Inspect durable work, optionally polling until terminal or the wait deadline."""
+        """Check progress of a job, wait for running work to finish, or find out why a job failed: its log comes with include_events."""
 
         envelope = _call_with_input_factory(
             get_work,
@@ -1954,33 +1850,9 @@ def build_server(runtime: McpRuntime):
                 work_id=work_id,
                 include_events=include_events,
                 event_limit=event_limit,
+                events_after=events_after,
+                full_events=full_events,
                 wait_seconds=wait_seconds,
-            ),
-        )
-        return _response(envelope, response_mode)
-
-    @server.tool(
-        name="pandrator_get_work_log",
-        title="Inspect a redacted Pandrator work log",
-        annotations=read_only,
-    )
-    def work_log_tool(
-        work_id: str,
-        work_type: Literal["job", "manager_operation"] = "job",
-        after: Annotated[int, Field(ge=0)] = 0,
-        limit: Annotated[int, Field(ge=1, le=200)] = 50,
-        response_mode: Literal["standard", "structured"] = "standard",
-    ) -> dict[str, Any]:
-        """Inspect bounded redacted events or Manager task summaries."""
-
-        envelope = _call_with_input_factory(
-            get_work_log,
-            runtime,
-            lambda: GetWorkLogInput(
-                work_type=work_type,
-                work_id=work_id,
-                after=after,
-                limit=limit,
             ),
         )
         return _response(envelope, response_mode)
@@ -2013,7 +1885,7 @@ def build_server(runtime: McpRuntime):
         annotations=read_only,
     )
     def manager_status_tool(
-        detail: Literal["summary", "full"] = "full",
+        detail: Literal["summary", "full"] = "summary",
         response_mode: Literal["standard", "structured"] = "standard",
     ) -> dict[str, Any]:
         """Inspect Manager state through the target's approved gateway."""
@@ -2122,7 +1994,7 @@ def build_server(runtime: McpRuntime):
     for tool_name in (
         "pandrator_create_dispatch_run",
         "pandrator_create_speech_optimization_dispatch_run",
-        "pandrator_plan_orchestrated_workflow",
+        "pandrator_plan_workflow",
     ):
         registered_tool = server._tool_manager.get_tool(tool_name)
         if registered_tool is None:  # pragma: no cover - registration invariant
@@ -2133,5 +2005,15 @@ def build_server(runtime: McpRuntime):
     # can discard extra keys; nested schemas keep their own existing policies.
     for registered_tool in server._tool_manager.list_tools():
         registered_tool.parameters["additionalProperties"] = False
+        describe_fields(registered_tool.name, registered_tool.parameters)
+        hints = registered_tool.annotations
+        if hints is not None and not hints.read_only_hint:
+            # The hints are one object for many tools.
+            registered_tool.annotations = hints.model_copy(
+                update={"destructive_hint": registered_tool.name in DESTRUCTIVE}
+            )
+        action = ACTION_CATALOG.get(registered_tool.name)
+        if not is_offered(action):
+            server.remove_tool(action.name)
 
     return server

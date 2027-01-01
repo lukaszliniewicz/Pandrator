@@ -155,7 +155,7 @@ def test_generation_admission_wait_keeps_parent_receipt_and_reads_child_once(
     assert outcome.next_actions[0].arguments == {
         "work_id": "generation-job-1",
         "work_type": "job",
-        "wait_seconds": 25,
+        "wait_seconds": 45,
     }
 
 
@@ -211,5 +211,5 @@ def test_generation_admission_child_lookup_failure_is_marked_pending():
     assert outcome.next_actions[0].arguments == {
         "work_id": "generation-job-1",
         "work_type": "job",
-        "wait_seconds": 25,
+        "wait_seconds": 45,
     }

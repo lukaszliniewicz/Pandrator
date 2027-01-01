@@ -315,7 +315,7 @@ def test_tool_scope_results_and_sample_followups_use_backend_then_request_then_o
     if operation == "transcribe":
         work_action = outcome.next_actions[0]
         assert work_action.tool == "pandrator_get_work"
-        assert work_action.arguments == {"work_id": "job-1", "work_type": "job", "wait_seconds": 25}
+        assert work_action.arguments == {"work_id": "job-1", "work_type": "job", "wait_seconds": 45}
 
 
 def test_registered_transcription_tool_schemas_expose_workspace_only_on_selected_tools():

@@ -16,7 +16,8 @@ from ..refusals import envelope, safe_details
 from ..request_context import correlation_headers
 from ..schemas.common import IDEMPOTENCY_KEY as _IDEMPOTENCY_KEY
 from ..targets import TargetBinding
-from ..transport import PinnedAddressAdapter
+from ..transport import PinnedAddressAdapter, never_connected
+from .manager_gateway import DOCTOR_TIMEOUT_SECONDS, RUNTIME_ACTION_TIMEOUT_SECONDS
 
 
 def _raise_for_recovery_response(status_code: int, payload: Any) -> None:
@@ -119,6 +120,7 @@ class RecoveryManagerGateway:
         body: dict[str, Any] | None = None,
         idempotency_key: str | None = None,
         authenticated: bool = True,
+        timeout_seconds: float | None = None,
     ) -> dict[str, Any]:
         target = self.binding.resolve()
         endpoint = target.manager_recovery
@@ -195,7 +197,7 @@ class RecoveryManagerGateway:
                         url,
                         headers=headers,
                         data=encoded_body,
-                        timeout=self.timeout_seconds,
+                        timeout=timeout_seconds or self.timeout_seconds,
                         allow_redirects=False,
                         stream=True,
                         verify=verify,
@@ -236,6 +238,19 @@ class RecoveryManagerGateway:
                 "The Manager recovery TLS identity could not be validated.",
             ) from error
         except requests.RequestException as error:
+            if isinstance(error, requests.exceptions.Timeout) and not never_connected(error):
+                reads = selected_method == "GET"
+                raise PandratorMcpError(
+                    "manager_response_timeout",
+                    "Pandrator Manager has not answered yet.",
+                    details={
+                        "operation_outcome": "not_applicable" if reads else "unknown",
+                        "retry_policy": "safe_to_retry_read"
+                        if reads
+                        else "same_request_and_idempotency_key",
+                    },
+                    retryable=True,
+                ) from error
             raise PandratorMcpError(
                 "manager_unavailable",
                 "The Pandrator Manager recovery endpoint is unavailable.",
@@ -312,7 +327,7 @@ class RecoveryManagerGateway:
         return self._request_json("/v1/components")
 
     def doctor(self) -> dict[str, Any]:
-        return self._request_json("/v1/doctor")
+        return self._request_json("/v1/doctor", timeout_seconds=DOCTOR_TIMEOUT_SECONDS)
 
     def services(self) -> dict[str, Any]:
         return self._request_json("/v1/services")
@@ -387,6 +402,7 @@ class RecoveryManagerGateway:
             method="POST",
             body=body,
             idempotency_key=idempotency_key,
+            timeout_seconds=RUNTIME_ACTION_TIMEOUT_SECONDS,
         )
 
     def cancel_operation(

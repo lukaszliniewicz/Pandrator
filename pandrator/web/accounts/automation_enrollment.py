@@ -560,16 +560,27 @@ class AutomationEnrollmentService:
             return EnrollmentToken(token, raw_token, client)
 
     def list_clients(self, *, actor: UserActor | None = None) -> list[dict[str, object]]:
+        """The assistants, each with the expiry of the token it holds now, if any."""
         with self.database.session() as session:
             statement = select(AutomationClient).order_by(AutomationClient.created_at.desc())
             if actor is not None:
                 require_actor_in_session(session, actor, required_scopes={"app.credentials.read"})
                 statement = statement.where(AutomationClient.user_id == actor.user_id)
             clients = list(session.scalars(statement).all())
+            expiries = {
+                client_id: expires_at
+                for client_id, expires_at in session.execute(
+                    select(ApiToken.client_id, ApiToken.expires_at).where(
+                        ApiToken.client_id.in_([client.id for client in clients]),
+                        ApiToken.revoked_at.is_(None),
+                    )
+                )
+            }
             return [
                 {
                     "id": client.id,
                     "name": client.name,
+                    "kind": "automation_client",
                     "subject": client.subject,
                     "redirect_uris": list(client.redirect_uris_json or []),
                     "allowed_scopes": list(client.allowed_scopes_json or []),
@@ -583,6 +594,12 @@ class AutomationEnrollmentService:
                     "revoked_at": (
                         as_utc(client.revoked_at).isoformat() if client.revoked_at else None
                     ),
+                    "expires_at": (
+                        as_utc(expires).isoformat()
+                        if (expires := expiries.get(client.id))
+                        else None
+                    ),
+                    "current": actor is not None and actor.client_id == client.id,
                 }
                 for client in clients
             ]

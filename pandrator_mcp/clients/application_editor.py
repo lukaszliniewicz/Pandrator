@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import quote
 
-from .application_requests import ApplicationRequests
+from .application_requests import PREVIEW_TIMEOUT_SECONDS, ApplicationRequests
 
 
 class ApplicationEditorMethods(ApplicationRequests):
@@ -18,6 +18,7 @@ class ApplicationEditorMethods(ApplicationRequests):
             read_only_operation=True,
             body=body,
             maximum_body_bytes=512 * 1024,
+            request_timeout_seconds=PREVIEW_TIMEOUT_SECONDS,
         )
 
     def apply_speech_selection_batch(

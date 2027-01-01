@@ -69,7 +69,10 @@ def register_voice_metadata_tools(
             )
         )
     invoke.__name__ = "pandrator_update_voice_metadata"
-    invoke.__doc__ = "Update managed voice details."
+    invoke.__doc__ = (
+        "Change the name, language, category or notes of a voice of the library, or its profile: "
+        "how it sounds, and the directions it is spoken with."
+    )
     invoke.__annotations__ = annotations
     invoke.__signature__ = inspect.Signature(parameters, return_annotation=dict[str, Any])
 

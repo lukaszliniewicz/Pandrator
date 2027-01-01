@@ -91,7 +91,7 @@ def _observe_application_identity(
     try:
         payload = client.identity(validate_expected=False)
     finally:
-        client.session.close()
+        client.connections.close()
     return TargetIdentityExpectation(
         application_instance_id=str(payload.get("instance_id") or ""),
         canonical_application_origin=str(payload.get("canonical_origin") or ""),

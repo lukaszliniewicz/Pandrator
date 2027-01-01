@@ -132,6 +132,18 @@ def _command_database(args: argparse.Namespace) -> Iterator[tuple[DataPaths, Dat
         database.dispose()
 
 
+class _Refused(RuntimeError):
+    """The token may not do this."""
+
+
+def _remote_mismatches(args, stage: str) -> list[dict[str, Any]] | None:
+    """Which earlier steps have other settings now; None if the token may only start work."""
+    try:
+        return _remote_api(args, "GET", f"{stage}/settings-mismatches")["mismatches"]
+    except _Refused:
+        return None
+
+
 def _remote_api(args, method: str, path: str, *, payload: Any = None, files: Any = None) -> Any:
     base = str(args.server or "").rstrip("/")
     token = str(args.token or os.environ.get("PANDRATOR_API_TOKEN") or "").strip()
@@ -156,7 +168,8 @@ def _remote_api(args, method: str, path: str, *, payload: Any = None, files: Any
             else {}
         )
         message = body.get("error", {}).get("message") if isinstance(body, dict) else None
-        raise RuntimeError(message or f"Pandrator API returned HTTP {response.status_code}.")
+        text = message or f"Pandrator API returned HTTP {response.status_code}."
+        raise _Refused(text) if response.status_code == 403 else RuntimeError(text)
     if response.status_code == 204:
         return None
     return response.json()
@@ -175,7 +188,8 @@ def command_remote(args) -> int:
     command = args.command
     if command == "session":
         if args.session_command == "list":
-            result = _remote_api(args, "GET", "/sessions")
+            trashed = "?include_trashed=true" if args.include_trashed else ""
+            result = _remote_api(args, "GET", f"/sessions{trashed}")
         elif args.session_command == "show":
             result = _remote_api(args, "GET", f"/sessions/{args.session_id}")
         elif args.session_command == "create":
@@ -219,19 +233,15 @@ def command_remote(args) -> int:
         snapshot = _remote_api(args, "GET", f"/sessions/{args.session_id}/workflow")
         result = {"items": snapshot.get("sources", [])}
     elif command == "workflow":
-        result = (
-            _remote_api(args, "GET", f"/sessions/{args.session_id}/workflow")
-            if args.workflow_command == "show"
-            else _remote_api(
-                args,
-                "POST",
-                f"/sessions/{args.session_id}/stages/{args.stage}/run",
-                payload=json.loads(args.settings),
-            )
-        )
+        if args.workflow_command == "show":
+            result = _remote_api(args, "GET", f"/sessions/{args.session_id}/workflow")
+        else:
+            stage = f"/sessions/{args.session_id}/stages/{args.stage}"
+            settings = _stage_settings(args, lambda: _remote_mismatches(args, stage))
+            result = _remote_api(args, "POST", f"{stage}/run", payload=settings)
     elif command == "artifact":
-        query = f"?session_id={args.session_id}" if args.session_id else ""
-        result = _remote_api(args, "GET", f"/artifacts{query}")
+        session = f"&session_id={args.session_id}" if args.session_id else ""
+        result = _remote_api(args, "GET", f"/artifacts?limit={args.limit}{session}")
     elif command == "document":
         result = _remote_api(args, "GET", f"/sessions/{args.session_id}/subtitles")
     elif command == "provider":
@@ -1071,25 +1081,51 @@ def command_workflow_show(args) -> int:
         database.dispose()
 
 
+def _stage_settings(
+    args: argparse.Namespace, mismatches: Callable[[], list[dict[str, Any]] | None]
+) -> dict[str, Any]:
+    """The settings of a run. What was made with other settings is kept, unless asked otherwise."""
+    settings = json.loads(args.settings)
+    if not isinstance(settings, dict):
+        raise ValueError("--settings must be a JSON object.")
+    if args.stage != "generate_audio" or args.rerun_changed_prerequisites:
+        return settings
+    changed_stages = mismatches()
+    if changed_stages is None:
+        from .settings.workflow_stages import AUDIOBOOK_STAGES, DUBBING_STAGES
+
+        # A step that has no result yet runs all the same.
+        settings["reuse_stages"] = sorted(
+            {stage.key for stage in (*AUDIOBOOK_STAGES, *DUBBING_STAGES)} - {args.stage, "export"}
+        )
+        print(
+            "This token may not read the project, so what is there of the earlier steps is "
+            "used without looking for changed settings; "
+            "pass --rerun-changed-prerequisites to recreate what they changed.",
+            file=sys.stderr,
+        )
+        return settings
+    if changed_stages:
+        settings["reuse_stages"] = [item["stage"] for item in changed_stages]
+    for item in changed_stages:
+        changed = ", ".join(item["changed_fields"]) or "settings"
+        print(
+            f"Reusing the existing {item['stage']} output even though {changed} changed; "
+            "pass --rerun-changed-prerequisites to recreate it.",
+            file=sys.stderr,
+        )
+    return settings
+
+
 def command_workflow_run(args) -> int:
     paths, database = _database(args)
     try:
-        settings = json.loads(args.settings)
-        if not isinstance(settings, dict):
-            raise TypeError("--settings must be a JSON object.")
-        if args.stage == "generate_audio" and not args.rerun_changed_prerequisites:
-            mismatches = WorkflowPrerequisiteService(database, paths).settings_mismatches(
+        settings = _stage_settings(
+            args,
+            lambda: WorkflowPrerequisiteService(database, paths).settings_mismatches(
                 args.session_id, args.stage
-            )
-            if mismatches:
-                settings["reuse_stages"] = [item["stage"] for item in mismatches]
-                for item in mismatches:
-                    changed = ", ".join(item["changed_fields"]) or "settings"
-                    print(
-                        f"Reusing the existing {item['stage']} output even though {changed} changed; "
-                        "pass --rerun-changed-prerequisites to recreate it.",
-                        file=sys.stderr,
-                    )
+            ),
+        )
         job = WorkflowService(database, JobQueue(database)).run_stage(
             args.session_id, args.stage, settings
         )
@@ -1408,6 +1444,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--expires-in-days",
         type=int,
         choices=range(1, 366),
+        metavar="DAYS",
     )
     token_create.set_defaults(handler=command_auth_token_create)
     token_list = token_commands.add_parser("list")

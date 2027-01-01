@@ -35,10 +35,15 @@ def establish_browser_session(
         scopes=scopes,
         client_id=client_id,
     )
+    adopt_browser_session(issued.raw_token)
+
+
+def adopt_browser_session(raw_token: str) -> None:
+    """Put an issued session into this browser's cookie, with a new CSRF value."""
     session.clear()
     session["authenticated"] = True
     session["csrf_token"] = secrets.token_urlsafe(24)
-    session["auth_session"] = issued.raw_token
+    session["auth_session"] = raw_token
 
 
 def revoke_browser_session(auth: AuthService) -> None:
@@ -48,4 +53,4 @@ def revoke_browser_session(auth: AuthService) -> None:
     session.clear()
 
 
-__all__ = ["establish_browser_session", "revoke_browser_session"]
+__all__ = ["adopt_browser_session", "establish_browser_session", "revoke_browser_session"]

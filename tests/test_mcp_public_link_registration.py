@@ -159,7 +159,10 @@ def test_build_server_registers_and_calls_public_link_tools_without_live_target(
                 assert tool.annotations.read_only_hint is (operation.method == "GET")
                 assert tool.annotations.open_world_hint is False
                 if operation.method != "GET":
-                    assert tool.annotations.destructive_hint is False
+                    # Nobody gets in any more by a link that was taken back.
+                    assert tool.annotations.destructive_hint is (
+                        operation.action == "revoke_project_link"
+                    )
                     assert tool.annotations.idempotent_hint is True
 
                 action = ACTION_CATALOG.get(operation.name)

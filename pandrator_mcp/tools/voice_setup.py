@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import hashlib
-import inspect
 import json
 import re
-from typing import Annotated, Any
+from typing import Any
 
 from ..context import McpRuntime
 from ..errors import NextAction, PandratorMcpError
+from ..registrations.flat import register_flat_tool
 from ..results import ToolOutcome
 from ..schemas.voice_setup import (
     ConfigureVoiceSetupInput,
@@ -87,8 +87,8 @@ def _setup_work(
             work=work,
             next_actions=[
                 NextAction(
-                    tool="pandrator_get_work_log",
-                    arguments={"work_id": job_id, "work_type": "job"},
+                    tool="pandrator_get_work",
+                    arguments={"work_id": job_id, "include_events": True},
                     reason="Inspect the failed voice setup stage before taking further action.",
                 )
             ],
@@ -203,34 +203,6 @@ def setup_designed_voice(runtime: McpRuntime, arguments: SetupDesignedVoiceInput
         raise
 
 
-def _register_tool(
-    server, runtime, validated_call, *, model, handler, name, title, description, annotations
-) -> None:
-    def invoke(**values) -> dict[str, Any]:
-        return validated_call(handler, runtime, model, values)
-
-    parameters = []
-    annotations_map: dict[str, object] = {"return": dict[str, Any]}
-    for field_name, field in model.model_fields.items():
-        annotations_map[field_name] = Annotated[field.annotation, field]
-        parameters.append(
-            inspect.Parameter(
-                field_name,
-                inspect.Parameter.KEYWORD_ONLY,
-                annotation=annotations_map[field_name],
-                default=(inspect.Parameter.empty if field.is_required() else field.default),
-            )
-        )
-    invoke.__name__ = name
-    invoke.__doc__ = description
-    invoke.__annotations__ = annotations_map
-    invoke.__signature__ = inspect.Signature(
-        parameters,
-        return_annotation=dict[str, Any],
-    )
-    server.tool(name=name, title=title, annotations=annotations)(invoke)
-
-
 def register_voice_setup_tools(
     server,
     runtime: McpRuntime,
@@ -241,7 +213,7 @@ def register_voice_setup_tools(
 ) -> None:
     """Register flat, typed voice-setup tools backed by the HTTP client."""
 
-    _register_tool(
+    register_flat_tool(
         server,
         runtime,
         validated_call,
@@ -252,7 +224,7 @@ def register_voice_setup_tools(
         description="Inspect the session's current single- or multi-voice mode.",
         annotations=read_only,
     )
-    _register_tool(
+    register_flat_tool(
         server,
         runtime,
         validated_call,
@@ -266,7 +238,7 @@ def register_voice_setup_tools(
         ),
         annotations=write_action,
     )
-    _register_tool(
+    register_flat_tool(
         server,
         runtime,
         validated_call,

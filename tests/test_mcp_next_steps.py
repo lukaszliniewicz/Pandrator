@@ -13,6 +13,7 @@ from mcp import Client
 
 from pandrator.web.jobs.jobs import Worker
 from pandrator_mcp import next_steps
+from pandrator_mcp.clients.connections import Connections
 from pandrator_mcp.errors import PandratorMcpError
 from pandrator_mcp.network_policy import TargetMode
 from pandrator_mcp.server import build_server
@@ -48,7 +49,13 @@ def _entries() -> list[Any]:
         *next_steps.transcription("transcription-1", "succeeded"),
         next_steps.plan_stage("session-1", "generate_audio"),
         *(
-            next_steps.plan_project_export("session-1", kind)
+            next_steps.plan_project_export(
+                "session-1",
+                {
+                    "workflow_kind": kind,
+                    "stages": [{"key": "translate", "status": "completed"}],
+                },
+            )
             for kind in ("audiobook", "voiceover", "subtitles", "media_edit")
         ),
         *(
@@ -97,9 +104,12 @@ def test_every_suggestion_is_taken_by_its_tool(dub_app) -> None:
         tool = server._tool_manager.get_tool(action.tool)
         assert set(action.arguments) <= set(tool.parameters["properties"]), action
         tool.fn_metadata.validate_arguments(action.arguments)
-        if action.tool in {"pandrator_get_work", "pandrator_transcription_get"}:
+        # The log of failed work is read at once; following work waits and leaves the log out.
+        if action.arguments.get("include_events"):
+            assert action.tool == "pandrator_get_work"
+            assert "wait_seconds" not in action.arguments
+        elif action.tool in {"pandrator_get_work", "pandrator_transcription_get"}:
             assert action.arguments["wait_seconds"] > 0
-            assert not action.arguments.get("include_events")
 
 
 def test_an_event_loop_starts_behind_the_guard_as_on_windows(cut_off, monkeypatch) -> None:
@@ -149,9 +159,55 @@ def test_the_open_step_comes_from_the_project_not_the_goal() -> None:
     assert next_steps.open_stage(subtitles, "subtitles") == "translate"
 
 
+def test_translated_subtitles_are_exported_in_the_new_language() -> None:
+    saved: dict[str, Any] = {"override": {}, "global": {}}
+
+    class Application:
+        def get_session_settings(self, _session_id: str, _section: str) -> dict[str, Any]:
+            return saved
+
+    def export(status: str) -> dict[str, Any]:
+        workflow = {
+            "workflow_kind": "subtitles",
+            "stages": [{"key": "translate", "status": status}],
+        }
+        return next_steps.plan_project_export("session-1", workflow, Application()).arguments
+
+    assert export("completed")["subtitle_selection"] == "translation"
+    assert "subtitle_selection" not in export("ready")
+    # Both languages, chosen by the person: the export keeps to that.
+    saved["override"] = {"subtitle_selection": "dual"}
+    assert "subtitle_selection" not in export("completed")
+
+
+def test_a_refused_stage_names_the_one_before_it() -> None:
+    book = [
+        {"key": "clean_source", "status": "ready"},
+        {"key": "prepare_text", "status": "missing"},
+        {"key": "optimize_tts", "status": "ready", "included": False},
+        {"key": "generate_audio", "status": "missing"},
+        {"key": "export", "status": "missing"},
+    ]
+
+    class Application:
+        def get_workflow(self, _session_id, *, summary=False):
+            return {"workflow_kind": "audiobook", "sources": [{}], "stages": book}
+
+    def missing(target: str) -> str:
+        refused = PandratorMcpError(
+            "workflow_conflict", f"Stage '{target}' is missing a required input artifact."
+        )
+        told = next_steps.missing_input(refused, Application(), "session-1", target)
+        return told.next_actions[0].arguments["target_stage"]
+
+    assert missing("prepare_text") == "clean_source"
+    book[0]["status"] = "completed"
+    assert missing("generate_audio") == "prepare_text"
+
+
 def test_a_refused_export_says_what_is_missing() -> None:
     class Application:
-        def get_workflow(self, _session_id):
+        def get_workflow(self, _session_id, *, summary=False):
             return {
                 "workflow_kind": "audiobook",
                 "sources": [{}],
@@ -166,6 +222,29 @@ def test_a_refused_export_says_what_is_missing() -> None:
     assert told.next_actions[0].arguments["target_stage"] == "generate_audio"
 
 
+def test_a_refused_export_of_a_voiced_book_names_the_call_that_works() -> None:
+    class Application:
+        def get_workflow(self, _session_id, *, summary=False):
+            return {
+                "workflow_kind": "audiobook",
+                "sources": [{}],
+                "stages": [{"key": "generate_audio", "status": "completed"}],
+            }
+
+    def refused(**choice):
+        error = PandratorMcpError(
+            "workflow_conflict", "Stage 'export' is missing a required input artifact."
+        )
+        return next_steps.missing_input(error, Application(), "session-1", "export", **choice)
+
+    (action,) = refused().next_actions
+    assert action.tool == "pandrator_plan_workflow"
+    assert action.arguments["current_recordings"] is True
+    # Refused again although it asked for them: do not send it round in a circle.
+    (action,) = refused(current_recordings=True).next_actions
+    assert action.tool == "pandrator_recommend_next_steps"
+
+
 @pytest.fixture
 def cut_off(dub_app, monkeypatch):
     """Nothing here may reach a program running on this computer."""
@@ -173,7 +252,7 @@ def cut_off(dub_app, monkeypatch):
     client = dub_app.runtime.application
     http = client.session.http
     # Downloads stream on a session of their own.
-    client.stream_session_factory = lambda: BridgeSession(http)
+    client.connections = Connections(client.session, lambda: BridgeSession(http))
     client.binding = local_registry("http://127.0.0.1:9").bind("local")
 
     connect = socket.socket.connect
@@ -223,17 +302,13 @@ class _Walk:
                     for row in claim["batch"]["cue_rows"]
                 ],
             }
-            arguments.setdefault("batch_id", claim["batch_id"])
-            arguments.setdefault("lease_token", claim["lease_token"])
-            arguments.setdefault("idempotency_key", "walk:submit:0001")
+            # Named beside the batch by many: it says nothing new, and does no harm.
+            arguments["run_id"] = claim["run_id"]
         return arguments
 
     async def follow(self, answer: dict[str, Any]) -> list[str]:
         while True:
             actions = answer["next_actions"]
-            claimed = (answer.get("result") or {}).get("lease_token")
-            if claimed:
-                actions = [{"tool": "pandrator_submit_dispatch_batch", "arguments": {}}]
             result = answer.get("result") or {}
             assert actions, (
                 self.calls,

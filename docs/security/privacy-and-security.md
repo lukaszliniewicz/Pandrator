@@ -169,7 +169,9 @@ permissions, revocation and draft recovery.
 `pandrator-mcp` can run as a Manager-owned loopback Streamable HTTP service or
 as a local stdio process beside the agent host. Both are bound to one target.
 Tool schemas do not accept origins, proxies, CA paths, tokens, or arbitrary
-files. The adapter validates network zone, redirect policy, target identity,
+files. Hidden files and folders inside an approved folder are left out. One tool
+takes an address: an assistant with an Administrator's rights can ask the host to
+fetch a recording from the web. The adapter validates network zone, redirect policy, target identity,
 scopes, response bounds, and credential audience before forwarding a bounded
 application or Manager operation.
 

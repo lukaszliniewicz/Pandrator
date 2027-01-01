@@ -407,6 +407,15 @@ RUNTIME_SETTING_ALIASES: dict[str, dict[str, str]] = {
 }
 
 
+def normalize_subtitle_selection(value: Any = "auto") -> str:
+    """One of auto, source, translation and dual; older projects say both for dual."""
+    selection = str(value).strip().lower() if isinstance(value, str) else ""
+    selection = {"both": "dual"}.get(selection, selection)
+    if selection not in {"auto", "source", "translation", "dual"}:
+        raise ValueError("subtitle_selection must be auto, source, translation, or dual.")
+    return selection
+
+
 def normalize_subtitle_limit_override(
     values: dict[str, Any],
     *,
@@ -529,6 +538,7 @@ _STT_RUNTIME_SETTING_KEYS = frozenset(
         "qwen_aligner_model_path",
         "audio_cpp_backend",
         "stt_diarization_enabled",
+        "diarization_method",
         "diarize",
         "stt_model",
         "stt_request_timeout_seconds",
@@ -819,6 +829,9 @@ def validate_stt_settings(value: dict[str, Any]) -> None:
         VOCAL_ISOLATION_CHOICES,
     )
 
+    method = value.get("diarization_method")
+    if method is not None and method not in ("sortformer", "foxnose"):
+        raise ValueError("diarization_method must be one of sortformer, foxnose.")
     model = value.get("qwen_asr_model")
     if model is not None and model not in QWEN3_ASR_MODELS:
         raise ValueError(f"qwen_asr_model must be one of {', '.join(QWEN3_ASR_MODELS)}.")
@@ -1044,8 +1057,6 @@ def validate_output_settings(value: dict[str, Any]) -> None:
     if "subtitle_text_source" in value:
         validate_subtitle_text_source(value["subtitle_text_source"])
     if "subtitle_selection" in value:
-        from ..subtitles.subtitle_selection import normalize_subtitle_selection
-
         normalize_subtitle_selection(value["subtitle_selection"])
     from pandrator.logic.book_settings import validate_book_settings
 

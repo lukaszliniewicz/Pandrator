@@ -32,6 +32,7 @@ from ..access.upload_policy import (
 )
 from ..db.database import Database
 from ..db.models import UploadSessionRecord, utcnow
+from ..http.change_feed import note_changed_session
 from ..ownership.upload_identity import (
     upload_creation_ownership,
     upload_ownership,
@@ -498,6 +499,10 @@ class ChunkUploadService:
 
     @staticmethod
     def status_payload(record: UploadSessionRecord) -> dict:
+        # SQLite gives the time back without its zone, and a browser would read it as local.
+        expires_at = record.expires_at
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=UTC)
         return {
             "id": record.id,
             "session_id": record.session_id,
@@ -509,7 +514,7 @@ class ChunkUploadService:
             "received": sorted(int(index) for index in (record.received_json or {})),
             "state": record.state,
             "result": dict(record.result_json or {}) or None,
-            "expires_at": record.expires_at.isoformat(),
+            "expires_at": expires_at.isoformat(),
         }
 
     @staticmethod
@@ -705,6 +710,7 @@ class ChunkUploadService:
                 if destination.exists():
                     os.replace(destination, assembled)
                 raise
+            note_changed_session(record.session_id)
             # Registration has committed. Cleanup failures must preserve its artifact.
             with self.database.session() as session:
                 try:

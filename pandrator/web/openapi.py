@@ -5,12 +5,14 @@ from __future__ import annotations
 import re
 
 from .accounts.account_openapi import ACCOUNT_SCHEMAS, account_paths
+from .accounts.assistant_openapi import ASSISTANT_SCHEMAS, assistant_paths
 from .accounts.workspace_openapi import WORKSPACE_SCHEMAS, workspace_paths
 from .artifacts.project_space_routes import PROJECT_SPACE_SCHEMAS, project_space_paths
 from .cast.generation_control_openapi import (
     GENERATION_CONTROL_SCHEMAS,
     generation_control_paths,
 )
+from .dispatch.assistant_work_schemas import AssistantWorkResponse
 from .dispatch.dispatch_schemas import DISPATCH_SCHEMA_MODELS
 from .exports.comparison_export_openapi import COMPARISON_EXPORT_SCHEMAS, comparison_export_paths
 from .exports.export_audio_openapi import export_audio_paths
@@ -74,6 +76,7 @@ def build_openapi_document() -> dict:
         **RUNNING_WORK_SCHEMAS,
         **PROJECT_SPACE_SCHEMAS,
         **ACCOUNT_SCHEMAS,
+        **ASSISTANT_SCHEMAS,
         **WORKSPACE_SCHEMAS,
         **SCHEMA_MODELS,
         **DISPATCH_SCHEMA_MODELS,
@@ -110,6 +113,7 @@ def build_openapi_document() -> dict:
         "TranscriptionSnapshot": TranscriptionSnapshot,
         "TranscriptionResultPage": TranscriptionResultPage,
     }
+    contract_models["AssistantWorkResponse"] = AssistantWorkResponse
     for name, model in contract_models.items():
         schema = model.model_json_schema(ref_template="#/components/schemas/{model}")
         definitions = schema.pop("$defs", {})
@@ -874,7 +878,7 @@ def build_openapi_document() -> dict:
             "/api/v1/events": {
                 "get": {
                     "operationId": "streamEvents",
-                    "responses": {"200": {"description": "SSE job events"}},
+                    "responses": {"200": {"description": "New job events and changes, as SSE"}},
                 }
             },
             "/api/v1/events/snapshot": {
@@ -965,6 +969,39 @@ def build_openapi_document() -> dict:
                     "responses": {"200": {"description": "Authenticated"}},
                 }
             },
+            "/api/v1/auth/password": {
+                "post": {
+                    "operationId": "changePassword",
+                    "description": "Change your own password, from a signed-in browser session only. The present password is checked under the sign-in limits. Every other browser session ends; this one is replaced, with a new CSRF value. Assistants, tokens and project links you made stay unless withdraw_access is true; a guest may have to open a link again. Queued and running work stops being authorised: while there is any, the change is refused (work_under_way, with details.jobs) unless stop_work is true.",
+                    "requestBody": {
+                        "required": True,
+                        "content": {
+                            "application/json": {
+                                "schema": {"$ref": "#/components/schemas/PasswordChangeRequest"}
+                            }
+                        },
+                    },
+                    "responses": {
+                        "200": {
+                            "description": "Password saved and signed in again",
+                            "content": {
+                                "application/json": {
+                                    "schema": {
+                                        "$ref": "#/components/schemas/PasswordChangeResponse"
+                                    }
+                                }
+                            },
+                        },
+                        "400": {"description": "The new password is not acceptable"},
+                        "403": {"description": "Wrong present password, or not a browser session"},
+                        "409": {
+                            "description": "Work is under way, no password is set, or the account changed"
+                        },
+                        "422": {"description": "Invalid input; sensitive values omitted"},
+                        "429": {"description": "Too many failed attempts"},
+                    },
+                }
+            },
             "/api/v1/auth/logout": {
                 "post": {
                     "operationId": "logout",
@@ -974,7 +1011,16 @@ def build_openapi_document() -> dict:
             "/api/v1/auth/tokens": {
                 "get": {
                     "operationId": "listApiTokens",
-                    "responses": {"200": {"description": "Tokens"}},
+                    "responses": {
+                        "200": {
+                            "description": "Tokens",
+                            "content": {
+                                "application/json": {
+                                    "schema": {"$ref": "#/components/schemas/ApiTokenListResponse"}
+                                }
+                            },
+                        }
+                    },
                 },
                 "post": {
                     "operationId": "createApiToken",
@@ -1018,7 +1064,18 @@ def build_openapi_document() -> dict:
             "/api/v1/auth/automation-clients": {
                 "get": {
                     "operationId": "listAutomationClients",
-                    "responses": {"200": {"description": "Automation clients"}},
+                    "responses": {
+                        "200": {
+                            "description": "Automation clients",
+                            "content": {
+                                "application/json": {
+                                    "schema": {
+                                        "$ref": "#/components/schemas/AutomationClientListResponse"
+                                    }
+                                }
+                            },
+                        }
+                    },
                 },
                 "post": {
                     "operationId": "registerAutomationClient",
@@ -2278,6 +2335,21 @@ def build_openapi_document() -> dict:
     # this block is also the source used to generate the checked-in TS client.
     paths.update(
         {
+            "/api/v1/sessions/{sessionId}/assistant-work": {
+                "get": {
+                    "operationId": "listAssistantWork",
+                    "responses": {
+                        "200": {
+                            "description": "Runs of assistants that are open in the project",
+                            "content": {
+                                "application/json": {
+                                    "schema": {"$ref": "#/components/schemas/AssistantWorkResponse"}
+                                }
+                            },
+                        }
+                    },
+                }
+            },
             "/api/v1/sessions/{sessionId}/dispatch-runs": {
                 "post": {
                     "operationId": "createDispatchRun",
@@ -2317,11 +2389,18 @@ def build_openapi_document() -> dict:
                     },
                     "responses": {
                         "200": {
-                            "description": "Claimed subtitle batch",
+                            "description": "Claimed subtitle batch, or the receipt of a run that this call finished",
                             "content": {
                                 "application/json": {
                                     "schema": {
-                                        "$ref": "#/components/schemas/DispatchBatchClaimResponse"
+                                        "anyOf": [
+                                            {
+                                                "$ref": "#/components/schemas/DispatchBatchClaimResponse"
+                                            },
+                                            {
+                                                "$ref": "#/components/schemas/DispatchBatchSubmitResponse"
+                                            },
+                                        ]
                                     }
                                 }
                             },
@@ -2462,11 +2541,18 @@ def build_openapi_document() -> dict:
                     },
                     "responses": {
                         "200": {
-                            "description": "Claimed source-cleaning phase packet",
+                            "description": "Claimed source-cleaning phase packet, or the receipt of a run that this call finished",
                             "content": {
                                 "application/json": {
                                     "schema": {
-                                        "$ref": "#/components/schemas/SourceCleaningDispatchBatchClaimResponse"
+                                        "anyOf": [
+                                            {
+                                                "$ref": "#/components/schemas/SourceCleaningDispatchBatchClaimResponse"
+                                            },
+                                            {
+                                                "$ref": "#/components/schemas/SourceCleaningDispatchBatchSubmitResponse"
+                                            },
+                                        ]
                                     }
                                 }
                             },
@@ -2619,11 +2705,18 @@ def build_openapi_document() -> dict:
                     },
                     "responses": {
                         "200": {
-                            "description": "Claimed speech-text optimization batch",
+                            "description": "Claimed speech-text optimization batch, or the receipt of a run that this call finished",
                             "content": {
                                 "application/json": {
                                     "schema": {
-                                        "$ref": "#/components/schemas/SpeechOptimizationDispatchBatchClaimResponse"
+                                        "anyOf": [
+                                            {
+                                                "$ref": "#/components/schemas/SpeechOptimizationDispatchBatchClaimResponse"
+                                            },
+                                            {
+                                                "$ref": "#/components/schemas/SpeechOptimizationDispatchBatchSubmitResponse"
+                                            },
+                                        ]
                                     }
                                 }
                             },
@@ -4134,6 +4227,7 @@ def build_openapi_document() -> dict:
         ("/api/v1/capabilities", "get", "app.read"),
         ("/api/v1/sessions", "get", "app.read"),
         ("/api/v1/sessions", "post", "app.write"),
+        ("/api/v1/sessions/{sessionId}/assistant-work", "get", "app.read"),
         ("/api/v1/sessions/{sessionId}/dispatch-runs", "get", "app.read"),
         ("/api/v1/sessions/{sessionId}/dispatch-runs", "post", "app.run"),
         ("/api/v1/dispatch-runs/{runId}", "get", "app.read"),
@@ -4547,6 +4641,7 @@ def build_openapi_document() -> dict:
             ]
 
     paths.update(account_paths())
+    paths.update(assistant_paths())
     paths.update(workspace_paths())
     paths.update(project_copy_paths())
     for plan_path, method in (

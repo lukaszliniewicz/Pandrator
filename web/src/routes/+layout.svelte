@@ -106,6 +106,8 @@
   }
 
   const SETTINGS_PAGES: Record<string, string> = {
+    '/settings/account': 'Your account',
+    '/settings/assistants': 'AI assistants',
     '/settings/users': 'Users',
     '/settings/workspaces': 'Workspaces & invitations',
     '/settings/collaboration': 'Collaboration'
@@ -245,12 +247,15 @@
     };
     window.addEventListener('focus', refreshVisibleIdentity);
     document.addEventListener('visibilitychange', refreshVisibleIdentity);
+    const readWaitingChanges = () => appState.readWaitingChanges();
+    document.addEventListener('visibilitychange', readWaitingChanges);
     updateTabletRail();
     tabletQuery.addEventListener('change', updateTabletRail);
     return () => {
       tabletQuery.removeEventListener('change', updateTabletRail);
       window.removeEventListener('focus', refreshVisibleIdentity);
       document.removeEventListener('visibilitychange', refreshVisibleIdentity);
+      document.removeEventListener('visibilitychange', readWaitingChanges);
     };
   });
 
@@ -558,7 +563,7 @@
                 >Try again</button
               >{/if}
           </section>
-        {:else}{#key page.url.pathname === '/settings/workspaces' || page.url.pathname === '/settings/collaboration' || page.url.pathname.startsWith('/shared') ? appState.identityKey : appState.contentKey}{@render children()}{/key}{/if}
+        {:else}{#key page.url.pathname === '/settings/account' ? (appState.principal?.user_id ?? '') : page.url.pathname === '/settings/workspaces' || page.url.pathname === '/settings/collaboration' || page.url.pathname.startsWith('/shared') ? appState.identityKey : appState.contentKey}{@render children()}{/key}{/if}
       </main>
       <footer
         class="app-footer mx-3 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--line)] py-5 text-xs sm:mx-6 lg:mx-8 xl:mx-10"

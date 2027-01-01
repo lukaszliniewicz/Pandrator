@@ -12,7 +12,6 @@ from pydantic import ValidationError
 from pandrator_mcp.catalog import ACTION_CATALOG, RiskClass
 from pandrator_mcp.clients.application import ApplicationClient
 from pandrator_mcp.errors import PandratorMcpError
-from pandrator_mcp.schemas.e2e import PlanExportVariantInput
 from pandrator_mcp.schemas.generation import AssembleGenerationRunInput, ListGenerationSegmentsInput
 from pandrator_mcp.schemas.generation_recast import (
     PreviewRecastInput,
@@ -20,7 +19,7 @@ from pandrator_mcp.schemas.generation_recast import (
     RecastVoicesInput,
     UndoRecastInput,
 )
-from pandrator_mcp.tools.e2e import plan_export_variant
+from pandrator_mcp.schemas.workflow import PlanWorkflowInput
 from pandrator_mcp.tools.generation import assemble_generation_run, list_generation_segments
 from pandrator_mcp.tools.generation_recast import (
     preview_recast,
@@ -28,6 +27,7 @@ from pandrator_mcp.tools.generation_recast import (
     recast_voices,
     undo_recast,
 )
+from pandrator_mcp.tools.workflow import plan_workflow
 
 KEY = "recast:fixture:1"
 RUN = {
@@ -176,6 +176,7 @@ def test_previews_keep_compact_metadata_and_bound_segments():
             if key not in {"segments", "settings_snapshot"}
         },
         "segments": preview["segments"][:50],
+        "segments_total": 80,
     }
     assert application.generation_recast_request.call_args.args == (
         "preview",
@@ -187,7 +188,19 @@ def test_previews_keep_compact_metadata_and_bound_segments():
             "include_missing": False,
         },
     )
-    assert not outcome.next_actions
+    # The next call asks for the same selection that was previewed.
+    [recast] = outcome.next_actions
+    assert recast.tool == "pandrator_recast_voices"
+    key = recast.arguments["idempotency_key"]
+    assert RecastVoicesInput(**recast.arguments) == RecastVoicesInput(
+        session_id="session-1", expected_selection_hash="hash", idempotency_key=key
+    )
+    # A recast that was cancelled is begun anew, not answered with its old receipt.
+    [again] = preview_recast(runtime, PreviewRecastInput(session_id="session-1")).next_actions
+    assert again.arguments["idempotency_key"] != key
+    for nothing_to_do in ({"generate_count": 0}, {"blocked_reason": "Finish the run first."}):
+        runtime, _ = _runtime({**preview, **nothing_to_do})
+        assert not preview_recast(runtime, PreviewRecastInput(session_id="session-1")).next_actions
 
     undo_preview = {
         "generation_run_id": "run-1",
@@ -219,7 +232,7 @@ def test_writes_return_compact_run_and_version_receipts_without_another_fetch():
     assert "before_take_ids" not in outcome.result["audio_version"]
     assert "settings_snapshot" not in outcome.result and "media" not in outcome.result
     assert outcome.work.id == "job-1"
-    assert not outcome.next_actions
+    assert [action.arguments["work_id"] for action in outcome.next_actions] == ["job-1"]
     assert len(application.mock_calls) == 1
     application.generation_recast_request.assert_called_once()
 
@@ -334,8 +347,12 @@ def test_portable_inputs_reject_bad_guards_and_preserve_null_defaults():
 
 @pytest.mark.parametrize("side", ["before", "after", None])
 @pytest.mark.parametrize("audio_mode", [None, "dubbing_only"])
-def test_export_variant_forwards_explicit_and_default_version_side(side, audio_mode):
-    arguments = {"session_id": "session-1", "generation_run_id": "run-1"}
+def test_export_plan_forwards_explicit_version_side_and_omits_the_rest(side, audio_mode):
+    arguments = {
+        "session_id": "session-1",
+        "target_stage": "export",
+        "generation_run_id": "run-1",
+    }
     if side is not None:
         arguments["audio_version_side"] = side
     if audio_mode is not None:
@@ -344,19 +361,14 @@ def test_export_variant_forwards_explicit_and_default_version_side(side, audio_m
     application.create_workflow_plan.return_value = {"id": "plan-1"}
     runtime = SimpleNamespace(require_application=lambda: application)
     # Plans come back in the compact summary view unless view="full" is asked for.
-    assert plan_export_variant(runtime, PlanExportVariantInput(**arguments)).result == {
+    assert plan_workflow(runtime, PlanWorkflowInput(**arguments)).result == {
         "id": "plan-1",
         "view": "summary",
         "omitted": [],
     }
-    expected_output = {
-        "generation_run_id": "run-1",
-        "audio_version_side": side or "after",
-        "export_mode": "media",
-        "subtitle_mode": "none",
-        "subtitle_text_source": "current",
-        "subtitle_format": "srt",
-    }
+    expected_output = {"generation_run_id": "run-1"}
+    if side is not None:
+        expected_output["audio_version_side"] = side
     if audio_mode is not None:
         expected_output["audio_mode"] = audio_mode
     application.create_workflow_plan.assert_called_once_with(
@@ -365,32 +377,35 @@ def test_export_variant_forwards_explicit_and_default_version_side(side, audio_m
         overrides={"output": expected_output},
         expires_in_minutes=30,
         continuation=False,
+        reuse_stages=[],
+        rerun_stages=[],
     )
 
 
-def test_export_variant_audio_mode_is_optional_and_defaults_to_none():
-    assert PlanExportVariantInput(session_id="session-1").audio_mode is None
+def test_export_plan_audio_mode_is_optional_and_defaults_to_none():
+    export = {"session_id": "session-1", "target_stage": "export"}
+    assert PlanWorkflowInput(**export).audio_mode is None
     for value in ("preserve", "mixed", "dubbing_only"):
-        assert PlanExportVariantInput(session_id="session-1", audio_mode=value).audio_mode == value
+        assert PlanWorkflowInput(**export, audio_mode=value).audio_mode == value
     with pytest.raises(ValidationError):
-        PlanExportVariantInput(session_id="session-1", audio_mode="dubbed")
+        PlanWorkflowInput(**export, audio_mode="dubbed")
 
 
 @pytest.mark.parametrize("source", ["generation_run", "selected_artifact"])
-def test_export_variant_forwards_and_validates_subtitle_text_source(source):
+def test_export_plan_forwards_and_validates_subtitle_text_source(source):
     application = Mock()
     application.create_workflow_plan.return_value = {"id": "plan-1"}
     runtime = SimpleNamespace(require_application=lambda: application)
-    arguments = PlanExportVariantInput(session_id="session-1", subtitle_text_source=source)
+    export = {"session_id": "session-1", "target_stage": "export"}
 
-    plan_export_variant(runtime, arguments)
+    plan_workflow(runtime, PlanWorkflowInput(**export, subtitle_text_source=source))
 
     output = application.create_workflow_plan.call_args.kwargs["overrides"]["output"]
     assert output["subtitle_text_source"] == source
-    assert PlanExportVariantInput(session_id="session-1").subtitle_text_source == "current"
-    for invalid in (None, "history"):
+    assert PlanWorkflowInput(**export).subtitle_text_source is None
+    for invalid in ("", "history"):
         with pytest.raises(ValidationError):
-            PlanExportVariantInput(session_id="session-1", subtitle_text_source=invalid)
+            PlanWorkflowInput(**export, subtitle_text_source=invalid)
 
 
 def test_native_export_selector_omission_and_explicit_choices():
@@ -401,35 +416,44 @@ def test_native_export_selector_omission_and_explicit_choices():
     async def exercise():
         runtime, application = _runtime(RUN)
         application.create_workflow_plan.return_value = {"id": "plan-1"}
-        application.get_session.return_value = {"id": "session/a", "workflow_kind": "voiceover"}
+        application.get_session.return_value = {
+            "id": "session/a",
+            "workflow_kind": "voiceover",
+            "target_language": "pl",
+        }
         application.get_workflow.return_value = {"stages": []}
         async with Client(build_server(runtime), mode="auto", raise_exceptions=True) as client:
             tools = {tool.name: tool for tool in (await client.list_tools()).tools}
-            for name in ("pandrator_plan_export_variant", "pandrator_plan_orchestrated_workflow"):
-                schema = tools[name].input_schema["properties"]["subtitle_selection"]
-                assert schema["default"] is None
-                assert next(branch["enum"] for branch in schema["anyOf"] if "enum" in branch) == [
-                    "auto",
-                    "source",
-                    "translation",
-                    "dual",
-                ]
+            schema = tools["pandrator_plan_workflow"].input_schema["properties"][
+                "subtitle_selection"
+            ]
+            assert "default" not in schema
+            assert schema["enum"] == [
+                "auto",
+                "source",
+                "translation",
+                "dual",
+            ]
+            for passive in (False, True):
                 for selection in (None, "auto", "source", "translation", "dual"):
-                    arguments = {"session_id": "session/a", "response_mode": "structured"}
-                    if "orchestrated" in name:
-                        arguments["goal"] = "Export existing media"
+                    arguments = {
+                        "session_id": "session/a",
+                        "target_stage": "export",
+                        "response_mode": "structured",
+                    }
+                    if passive:
+                        arguments["passive_stages"] = ["translation"]
                     if selection is not None:
                         arguments["subtitle_selection"] = selection
-                    result = await client.call_tool(name, arguments)
+                    result = await client.call_tool("pandrator_plan_workflow", arguments)
                     assert not result.is_error
-                    if "orchestrated" in name:
-                        output = result.structured_content["result"]["phases"][0]["arguments"][
+                    if passive:
+                        overrides = result.structured_content["result"]["phases"][-1]["arguments"][
                             "overrides"
-                        ]["output"]
-                    else:
-                        output = application.create_workflow_plan.call_args.kwargs["overrides"][
-                            "output"
                         ]
+                    else:
+                        overrides = application.create_workflow_plan.call_args.kwargs["overrides"]
+                    output = overrides.get("output", {})
                     if selection is None:
                         assert "subtitle_selection" not in output
                     else:
@@ -461,10 +485,8 @@ def test_native_transport_exposes_flat_schemas_preserves_nulls_and_forwards_side
                 assert spec.risk == (RiskClass.READ if "preview" in name else RiskClass.WRITE)
                 assert spec.requires_idempotency == ("preview" not in name)
             props = tools["pandrator_preview_recast"].input_schema["properties"]
-            assert {branch["type"] for branch in props["selector_keys"]["anyOf"]} == {
-                "array",
-                "null",
-            }
+            # A null is taken as well, below; the list of tools does not spend words on it.
+            assert props["selector_keys"]["type"] == "array"
             for selected in (None, [], ["narrator"]):
                 result = await client.call_tool(
                     "pandrator_recast_voices",
@@ -501,38 +523,31 @@ def test_native_transport_exposes_flat_schemas_preserves_nulls_and_forwards_side
                     )
                     assert method.call_args.kwargs["audio_version_side"] == side
 
-            export_schema = tools["pandrator_plan_export_variant"].input_schema["properties"]
-            assert export_schema["audio_version_side"]["enum"] == ["before", "after"]
-            assert export_schema["audio_version_side"]["default"] == "after"
-            assert export_schema["subtitle_text_source"]["enum"] == [
-                "current",
-                "generation_run",
-                "selected_artifact",
-            ]
-            assert export_schema["subtitle_text_source"]["default"] == "current"
-            orchestrated_schema = tools["pandrator_plan_orchestrated_workflow"].input_schema[
-                "properties"
-            ]
-            assert orchestrated_schema["subtitle_text_source"]["enum"] == [
-                "current",
-                "generation_run",
-                "selected_artifact",
-            ]
-            assert orchestrated_schema["subtitle_text_source"]["default"] == "current"
+            export_schema = tools["pandrator_plan_workflow"].input_schema["properties"]
+            for field, values in (
+                ("audio_version_side", ["before", "after"]),
+                ("subtitle_text_source", ["current", "generation_run", "selected_artifact"]),
+            ):
+                assert "default" not in export_schema[field]
+                assert export_schema[field]["enum"] == values
             for side in ("before", "after", None):
-                for source in ("current", "selected_artifact"):
-                    args = {"session_id": "session/a", "generation_run_id": "run-1"}
+                for source in (None, "current", "selected_artifact"):
+                    args = {
+                        "session_id": "session/a",
+                        "target_stage": "export",
+                        "generation_run_id": "run-1",
+                    }
                     if side is not None:
                         args["audio_version_side"] = side
-                    if source != "current":
+                    if source is not None:
                         args["subtitle_text_source"] = source
-                    result = await client.call_tool("pandrator_plan_export_variant", args)
+                    result = await client.call_tool("pandrator_plan_workflow", args)
                     assert not result.is_error
                     output = application.create_workflow_plan.call_args.kwargs["overrides"][
                         "output"
                     ]
                     assert output["generation_run_id"] == "run-1"
-                    assert output["audio_version_side"] == (side or "after")
-                    assert output["subtitle_text_source"] == source
+                    assert output.get("audio_version_side") == side
+                    assert output.get("subtitle_text_source") == source
 
     asyncio.run(exercise())

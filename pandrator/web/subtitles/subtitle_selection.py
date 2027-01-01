@@ -4,19 +4,13 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..settings.settings_policy import normalize_subtitle_selection
+
 
 class SubtitleSelectionUnavailable(ValueError):
     """A binding subtitle choice cannot be satisfied by the captured inputs."""
 
     code = "subtitle_document_unavailable"
-
-
-def normalize_subtitle_selection(value: Any = "auto") -> str:
-    selection = str(value).strip().lower() if isinstance(value, str) else ""
-    selection = {"both": "dual"}.get(selection, selection)
-    if selection not in {"auto", "source", "translation", "dual"}:
-        raise ValueError("subtitle_selection must be auto, source, translation, or dual.")
-    return selection
 
 
 def export_requires_captions(

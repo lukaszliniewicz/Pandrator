@@ -5,6 +5,7 @@ import json
 import pytest
 
 from pandrator.web.settings.parameter_definitions import (
+    _UNSAVED_DEFAULTS,
     DOCUMENTED_SECTIONS,
     PARAMETER_DEFINITIONS,
     describe_parameters,
@@ -20,13 +21,14 @@ def test_registry_covers_every_default_in_every_setting_section():
     assert set(PARAMETER_DEFINITIONS) == set(DOCUMENTED_SECTIONS)
     assert DOCUMENTED_SECTIONS == SETTING_SECTIONS
     for section in DOCUMENTED_SECTIONS:
-        assert list(PARAMETER_DEFINITIONS[section]) == list(BUILTIN_DEFAULTS[section])
+        defaults = {**BUILTIN_DEFAULTS[section], **_UNSAVED_DEFAULTS.get(section, {})}
+        assert list(PARAMETER_DEFINITIONS[section]) == list(defaults)
         for name, definition in PARAMETER_DEFINITIONS[section].items():
             assert definition["section"] == section
             assert definition["name"] == name
             assert definition["label"]
             assert definition["description"]
-            assert definition["default"] == BUILTIN_DEFAULTS[section][name]
+            assert definition["default"] == defaults[name]
             assert definition["value_type"] in {
                 "boolean",
                 "integer",

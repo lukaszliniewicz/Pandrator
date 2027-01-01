@@ -78,9 +78,11 @@ SUBTITLE_FIELDS = {
     "subtitle_automatic_profiles": {"ja": True},
     "subtitle_profile_scope": "target",
 }
+PATCH = "pandrator_patch_session_settings"
+# The application call each write makes: replace=true swaps the whole override.
 WRITES = [
-    ("pandrator_update_session_settings", "update_session_settings", "UpdateSessionSettingsInput"),
-    ("pandrator_patch_session_settings", "patch_session_settings", "PatchSessionSettingsInput"),
+    (PATCH, "update_session_settings", "PatchSessionSettingsInput"),
+    (PATCH, "patch_session_settings", "PatchSessionSettingsInput"),
 ]
 
 
@@ -195,6 +197,12 @@ CASES = [
 assert len(CASES) == 22
 
 
+def tool_arguments(case: Case) -> dict[str, Any]:
+    if case.method == "update_session_settings":
+        return {**case.arguments, "replace": True}
+    return case.arguments
+
+
 def observe_context() -> dict[str, Any]:
     return {
         "request_id": _REQUEST_ID.get(),
@@ -259,7 +267,7 @@ def trace_handlers(monkeypatch: pytest.MonkeyPatch, observations: list[dict[str,
 
         return trace
 
-    for name in ["get_session_settings", "update_session_settings", "patch_session_settings"]:
+    for name in ["get_session_settings", "patch_session_settings"]:
         original = getattr(registration_owner, name)
         monkeypatch.setattr(registration_owner, name, trace_for(name, original))
 
@@ -268,7 +276,7 @@ async def invoke(runtime: McpRuntime, protocol: str, case: Case) -> Any:
     async with Client(
         adapter.build_server(runtime), mode=protocol, raise_exceptions=False
     ) as client:
-        return await client.call_tool(case.tool, case.arguments)
+        return await client.call_tool(case.tool, tool_arguments(case))
 
 
 def record_native(
@@ -374,7 +382,14 @@ def test_native_session_settings_registration(
             "expected_revision": 0,
             "idempotency_key": KEY,
         }
-        fields = {"session_id", "section", "value", "expected_revision", "idempotency_key"}
+        fields = {
+            "session_id",
+            "section",
+            "value",
+            "expected_revision",
+            "idempotency_key",
+            "replace",
+        }
     assert application.mock_calls == [getattr(call, case.method)(*expected_args, **expected_kwargs)]
     assert len(calls) == len(observations) == 1
     observed = calls[0]
@@ -382,8 +397,12 @@ def test_native_session_settings_registration(
     assert observed["args"] == expected_args
     assert observed["kwargs"] == expected_kwargs
     typed = observations[0]
-    assert typed["handler"] == case.method and typed["model"] == case.model
-    assert typed["model_json"] == case.arguments
+    handler = case.tool.removeprefix("pandrator_")
+    assert typed["handler"] == handler and typed["model"] == case.model
+    expected_model = dict(case.arguments)
+    if case.method != "get_session_settings":
+        expected_model["replace"] = case.method == "update_session_settings"
+    assert typed["model_json"] == expected_model
     assert typed["model_fields_set"] == sorted(fields)
     assert_context(observed, value["request_id"])
     assert_context(typed, value["request_id"])

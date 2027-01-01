@@ -11,37 +11,23 @@ from ..context import McpRuntime
 from ..native_enums import NativeNullableEnum
 from ..schemas.common import IdempotencyKey
 from ..schemas.source_cleaning_dispatch import (
-    ClaimSourceCleaningDispatchBatchInput,
     CreateSourceCleaningDispatchRunInput,
-    GetSourceCleaningDispatchRunInput,
     InspectSourceCleaningDispatchExtractionInput,
-    ListSourceCleaningDispatchRunsInput,
-    ReleaseSourceCleaningDispatchBatchInput,
-    RenewSourceCleaningDispatchBatchInput,
     SourceCleaningDispatchResultInput,
     SubmitSourceCleaningDispatchBatchInput,
 )
-from ..schemas.workflow_controls import TerminateSourceCleaningDispatchRunInput
 from ..tools.source_cleaning_dispatch import (
-    claim_source_cleaning_dispatch_batch,
     create_source_cleaning_dispatch_run,
-    get_source_cleaning_dispatch_run,
     inspect_source_cleaning_dispatch_extraction,
-    list_source_cleaning_dispatch_runs,
-    release_source_cleaning_dispatch_batch,
-    renew_source_cleaning_dispatch_batch,
     submit_source_cleaning_dispatch_batch,
 )
-from ..tools.workflow_controls import terminate_source_cleaning_dispatch_run
 
 
 def register_source_cleaning_dispatch_tools(
     server: Any,
     runtime: McpRuntime,
     _call_with_validated_input: Callable[..., dict[str, Any]],
-    _response: Callable[..., Any],
     *,
-    read_only: Any,
     write_action: Any,
 ) -> None:
     """Register source-cleaning dispatch tools at their existing inventory position."""
@@ -93,117 +79,6 @@ def register_source_cleaning_dispatch_tools(
                 "pdf_remove_repeated_marginals": pdf_remove_repeated_marginals,
                 "epub_table_mode": epub_table_mode,
                 "epub_image_mode": epub_image_mode,
-                "idempotency_key": idempotency_key,
-            },
-        )
-
-    @server.tool(
-        name="pandrator_list_source_cleaning_dispatch_runs",
-        title="List passive PDF/EPUB cleanup runs",
-        annotations=read_only,
-    )
-    def source_cleaning_dispatch_list_tool(
-        session_id: str,
-        limit: Annotated[int, Field(ge=1, le=100)] = 50,
-    ) -> dict[str, Any]:
-        """List run metadata without exposing book text or phase evidence."""
-
-        return _call_with_validated_input(
-            list_source_cleaning_dispatch_runs,
-            runtime,
-            ListSourceCleaningDispatchRunsInput,
-            {
-                "session_id": session_id,
-                "limit": limit,
-            },
-        )
-
-    @server.tool(
-        name="pandrator_get_source_cleaning_dispatch_run",
-        title="Inspect a passive PDF/EPUB cleanup run",
-        annotations=read_only,
-    )
-    def source_cleaning_dispatch_get_tool(run_id: str) -> dict[str, Any]:
-        """Inspect preparation, progress, validation, and final artifact metadata."""
-
-        return _call_with_validated_input(
-            get_source_cleaning_dispatch_run,
-            runtime,
-            GetSourceCleaningDispatchRunInput,
-            {
-                "run_id": run_id,
-            },
-        )
-
-    @server.tool(
-        name="pandrator_claim_source_cleaning_dispatch_batch",
-        title="Claim a PDF/EPUB cleanup phase",
-        annotations=write_action,
-    )
-    def source_cleaning_dispatch_claim_tool(
-        run_id: str,
-        idempotency_key: IdempotencyKey,
-        lease_seconds: Annotated[int, Field(ge=30, le=3_600)] = 900,
-        response_mode: Literal["standard", "structured"] = "standard",
-    ) -> dict[str, Any]:
-        """Claim one rich editorial packet with bounded book evidence."""
-
-        envelope = _call_with_validated_input(
-            claim_source_cleaning_dispatch_batch,
-            runtime,
-            ClaimSourceCleaningDispatchBatchInput,
-            {
-                "run_id": run_id,
-                "lease_seconds": lease_seconds,
-                "idempotency_key": idempotency_key,
-            },
-        )
-        return _response(envelope, response_mode)
-
-    @server.tool(
-        name="pandrator_renew_source_cleaning_dispatch_batch",
-        title="Renew a PDF/EPUB cleanup lease",
-        annotations=write_action,
-    )
-    def source_cleaning_dispatch_renew_tool(
-        batch_id: str,
-        lease_token: Annotated[str, Field(min_length=1, max_length=160)],
-        idempotency_key: IdempotencyKey,
-        lease_seconds: Annotated[int, Field(ge=30, le=3_600)] = 900,
-    ) -> dict[str, Any]:
-        """Renew only the matching editorial phase lease."""
-
-        return _call_with_validated_input(
-            renew_source_cleaning_dispatch_batch,
-            runtime,
-            RenewSourceCleaningDispatchBatchInput,
-            {
-                "batch_id": batch_id,
-                "lease_token": lease_token,
-                "lease_seconds": lease_seconds,
-                "idempotency_key": idempotency_key,
-            },
-        )
-
-    @server.tool(
-        name="pandrator_release_source_cleaning_dispatch_batch",
-        title="Release a PDF/EPUB cleanup lease",
-        annotations=write_action,
-    )
-    def source_cleaning_dispatch_release_tool(
-        batch_id: str,
-        lease_token: Annotated[str, Field(min_length=1, max_length=160)],
-        idempotency_key: IdempotencyKey,
-    ) -> dict[str, Any]:
-        """Return an unfinished editorial phase to the ready queue."""
-
-        return _call_with_validated_input(
-            release_source_cleaning_dispatch_batch,
-            runtime,
-            ReleaseSourceCleaningDispatchBatchInput,
-            {
-                "batch_id": batch_id,
-                "lease_token": lease_token,
                 "idempotency_key": idempotency_key,
             },
         )
@@ -277,38 +152,5 @@ def register_source_cleaning_dispatch_tools(
                 "lease_token": lease_token,
                 "result": result,
                 "idempotency_key": idempotency_key,
-            },
-        )
-
-    @server.tool(
-        name="pandrator_terminate_source_cleaning_dispatch_run",
-        title="Cancel or supersede a passive source-cleaning run",
-        annotations=write_action,
-    )
-    def source_cleaning_dispatch_terminate_tool(
-        run_id: str,
-        idempotency_key: IdempotencyKey,
-        expected_status: str | None = None,
-        action: Literal["cancelled", "superseded"] = "cancelled",
-        reason: str = "Cancelled.",
-        replacement_run_id: str | None = None,
-    ) -> dict[str, Any]:
-        """Terminate an open source-cleaning run, releasing its leased phases."""
-
-        return _call_with_validated_input(
-            terminate_source_cleaning_dispatch_run,
-            runtime,
-            TerminateSourceCleaningDispatchRunInput,
-            {
-                "run_id": run_id,
-                "idempotency_key": idempotency_key,
-                **({"expected_status": expected_status} if expected_status is not None else {}),
-                **({"action": action} if action != "cancelled" else {}),
-                **({"reason": reason} if reason != "Cancelled." else {}),
-                **(
-                    {"replacement_run_id": replacement_run_id}
-                    if replacement_run_id is not None
-                    else {}
-                ),
             },
         )

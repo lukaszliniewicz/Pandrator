@@ -21,6 +21,7 @@ from ..voices.pronunciations import (
     ReviewedPronunciationCache,
     normalize_backend,
     pronunciation_backend,
+    reviewed_replacements,
 )
 from .generation_performance_snapshot import performance_enabled
 from .speech_plan_state import plan_is_reviewed
@@ -42,6 +43,28 @@ def _pairs(spans: Iterable[Mapping[str, Any]]) -> list[list[str]]:
             (str(span.get("text") or ""), str(span.get("spoken") or "")) for span in spans
         }
     )
+
+
+def respell(pieces: Iterable[str], pairs: Iterable[Iterable[str]]) -> list[str]:
+    """The pieces of a passage with the replacements its mark names.
+
+    What is replaced is found in the whole passage, so that the edge of a piece does not
+    count as the edge of a word. What lies in two pieces stays as it is written.
+    """
+    spoken_pieces = list(pieces)
+    found = reviewed_replacements(
+        "".join(spoken_pieces),
+        [{"source_form": written, "phonetic": spoken} for written, spoken in pairs],
+    )
+    end = sum(map(len, spoken_pieces))
+    for index in reversed(range(len(spoken_pieces))):
+        piece = spoken_pieces[index]
+        begin = end - len(piece)
+        for start, stop, spoken in reversed(found):
+            if begin <= start and stop <= end:
+                piece = piece[: start - begin] + spoken + piece[stop - begin :]
+        spoken_pieces[index], end = piece, begin
+    return spoken_pieces
 
 
 def _as_spoken(pairs: list) -> list[list[str]]:

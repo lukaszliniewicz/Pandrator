@@ -156,9 +156,11 @@ Discover the current server schemas; do not reuse a schema from a prior build.
 | --- | --- |
 | `pandrator_sound_catalogue` | Separate effects/music models, capabilities and runtime availability. |
 | `pandrator_generate_sound` | Queue a candidate with model, kind, lyrics and validated controls; returns work and resolved settings. |
-| `pandrator_sound_library` | `list`, `get`, `candidates`, `candidate`, `save`, `update`, `discard`. |
+| `pandrator_sound_library` | Reads: `list`, `get`, `candidates`, `candidate`. |
+| `pandrator_edit_sound_library` | Changes: `save`, `update`, `discard`. |
 | `pandrator_import_audio_reference` | Typed approved-root import, targeting `sound` or `voice_reference`. |
-| `pandrator_project_sounds` | `get`, `status`, `add`, `update`, `remove`, `restore`, `resolve`, `render`. |
+| `pandrator_project_sounds` | Reads: `get`, `status`. |
+| `pandrator_edit_project_sounds` | Changes: `add`, `update`, `remove`, `restore`, `resolve`, `render`. |
 
 Writes require idempotency keys; item/cue edits additionally use their current
 revision. Use `pandrator_get_work` for durable jobs. Lists are bounded and omit

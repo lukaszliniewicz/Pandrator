@@ -1,16 +1,31 @@
 # Connect an agent to Pandrator
 
-Pandrator supports two MCP connection shapes. Use the managed HTTP service when
-the agent and Pandrator run for the same local user. Use stdio when the MCP
-process must run beside an agent on another workstation, when a host has no
-Streamable HTTP support, or when you need an explicitly named remote target.
+On the computer where Pandrator is installed, open **Settings**, **AI
+assistants**, and copy the line for your program. Claude Code, Codex and
+OpenCode take one line in a terminal; Claude Desktop, Cursor, VS Code and
+Antigravity take an entry in a file of yours. The page shows which assistants
+have called and when. No key is shown or stored: the entry starts a small
+bridge that finds the installed Pandrator when it runs, so it survives updates.
 
-| Situation | Recommended transport | Why |
-| --- | --- | --- |
-| Pandrator and agent on the same computer | Manager-owned Streamable HTTP | One persistent service; the Manager starts, monitors, and reports it |
-| Agent on another computer | Local stdio beside the agent | Local file access belongs to the agent computer; only bounded API traffic crosses the network |
-| Older MCP host | Stdio | Preserves the maintained initialization and process transport |
-| Headless Pandrator server | Stdio on the agent workstation to a fixed HTTPS target | Does not expose a second public automation listener |
+The same line or entry comes from a terminal:
+
+```console
+pandrator-manager --workspace /path/to/parent mcp-config claude-code
+pandrator-manager --workspace /path/to/parent mcp-config codex
+```
+
+Use `opencode`, `antigravity`, `claude-desktop`, `cursor` or `vscode` in the
+same way. The workspace is the parent folder selected in the launcher, not its
+inner `Pandrator` directory. Start Pandrator once first; the bridge needs the
+Python environment that the first start creates. OpenCode reads every tool
+before the first word, so its entry loads only those for the work itself
+(`PANDRATOR_MCP_TOOLSETS=work`); the OpenCode line needs OpenCode 2 or newer.
+
+| Situation | Connection |
+| --- | --- |
+| Agent on the same computer | The line above |
+| Program that can only use an HTTP address | The managed service, with its key |
+| Agent on another computer | Stdio beside the agent, to a fixed address |
 
 ## Teams and named accounts
 
@@ -31,50 +46,34 @@ configuring team access.
 
 ## Managed HTTP on the same computer
 
-An application bundle with Pandrator's automation extra registers the optional
-`pandrator.mcp` service. The Manager starts it after the application and worker,
-monitors `GET /health`, and reports its state in `GET /v1/application` and
-`GET /v1/services`. An MCP failure is visible there and in the service log, but
-does not prevent the browser application from starting.
+An application bundle with Pandrator's automation extra also registers the
+optional `pandrator.mcp` service. The Manager starts it after the application
+and worker, monitors `GET /health`, and reports its state in
+`GET /v1/application` and `GET /v1/services`. An MCP failure is visible there
+and in the service log, but does not prevent the browser application from
+starting.
 
-The service listens only on `127.0.0.1:8099`. Its MCP endpoint is:
-
-```text
-http://127.0.0.1:8099/mcp
-```
-
+The service listens only on `127.0.0.1:8099`, at `http://127.0.0.1:8099/mcp`.
 Every protocol request requires the separate bearer stored at
 `<workspace>/Pandrator/state/mcp.secret`. The Manager creates that file with
 owner-only protection. It is not the Manager client credential or an
 application token, and it must not be placed in a prompt, repository, project
 configuration, or MCP tool argument.
 
-Generate a host fragment only from a private local terminal. The explicit flag
-acknowledges that the output contains the bearer:
+For a program that needs the address, add `--include-credential` to
+`mcp-config`. The output then contains the bearer: merge it into the program's
+private user configuration, keep that file owner-readable, and do not paste it
+into chat or commit it. If `mcp-paths` says the target is not initialised while
+Pandrator is running, start the service with
+`pandrator-manager --workspace /path/to/parent runtime-start pandrator.mcp`.
 
-```console
-pandrator-manager --workspace /path/to/parent mcp-config codex --include-credential
-pandrator-manager --workspace /path/to/parent mcp-config opencode --include-credential
-pandrator-manager --workspace /path/to/parent mcp-config claude-code --include-credential
-pandrator-manager --workspace /path/to/parent mcp-config antigravity --include-credential
-```
+## Files the assistant may use
 
-Start Pandrator once before asking for the fragment; it needs the application's
-own Python environment, which the first start creates. If `mcp-paths` says the
-target is not initialised while Pandrator is running, start the assistant
-service with `pandrator-manager --workspace /path/to/parent runtime-start
-pandrator.mcp`.
-
-The workspace is the parent selected in the launcher, not its inner
-`Pandrator` directory. Merge the generated entry into the host's private user
-configuration and keep that file owner-readable. Do not paste the fragment
-into chat or commit it.
-
-The managed service uses a non-secret target named `managed-local` in
+Both connections use a non-secret target named `managed-local` in
 `<workspace>/Pandrator/state/mcp-targets.json`. New installations expose the
 current user's home directory as source root `home` and use
-`<workspace>/exports` as the output root. These paths can be changed from the
-application Settings page or through the Manager CLI:
+`<workspace>/exports` as the output root. Change these in the application's
+Settings or through the Manager:
 
 ```console
 pandrator-manager --workspace /path/to/parent mcp-paths source-add \
@@ -85,54 +84,10 @@ pandrator-manager --workspace /path/to/parent mcp-paths list
 ```
 
 On Windows, use absolute Windows paths and the corresponding workspace path.
-The model sees only the approved root names and relative entries. Managed path
-changes are reloaded on the next browse/import/download operation, so an
-application restart is unnecessary. The lower-level `pandrator-mcp target`
-commands remain available to development and custom installations.
-
-## Claude Desktop, Cursor and VS Code
-
-The commands below use the managed local setup. For a remote target, run
-`pandrator-mcp host-config <program> --target NAME` instead and place the entry
-in the same file.
-
-### Claude Desktop
-
-```console
-pandrator-manager --workspace /path/to/parent mcp-config claude-desktop
-```
-
-Open `claude_desktop_config.json` in `%APPDATA%\Claude\` on Windows,
-`~/.config/Claude/` on Linux, or `~/Library/Application Support/Claude/` on
-macOS. In the program, Settings, Developer, Edit Config opens the same file.
-Add the `mcpServers` entry beside the servers already there; do not replace the
-file. Quit Claude Desktop completely and start it again. The entry starts a
-small bridge that finds the installed Pandrator when it runs, so it needs no
-key and keeps working after updates. Details:
-<https://modelcontextprotocol.io/docs/develop/connect-local-servers>.
-
-### Cursor (now Grok Build)
-
-```console
-pandrator-manager --workspace /path/to/parent mcp-config cursor --include-credential
-```
-
-Open `~/.cursor/mcp.json` for all projects, or `.cursor/mcp.json` in one
-project. Add the `mcpServers` entry beside the servers already there; do not
-replace the file. Restart Cursor. Details:
-<https://docs.grok.com/build/agents-window/mcp>.
-
-### VS Code
-
-```console
-pandrator-manager --workspace /path/to/parent mcp-config vscode --include-credential
-```
-
-Open your own `mcp.json` with the command "MCP: Open User Configuration", or
-`.vscode/mcp.json` in one project. Add the `servers` entry beside the servers
-already there; do not replace the file. Use "Start" above the entry, or restart
-VS Code. Details:
-<https://code.visualstudio.com/docs/agents/reference/mcp-configuration>.
+The model sees only the approved root names and relative entries. Hidden files
+and folders, such as `.ssh` or `AppData`, are neither listed nor imported; to
+use one, approve that folder itself. Changes apply to the next
+browse/import/download operation without a restart.
 
 ## Stdio and remote targets
 

@@ -37,6 +37,7 @@ from pandrator_manager.daemon import ManagerAlreadyRunning, ManagerInstanceLock
 from pandrator_manager.launcher_runtime import LauncherRuntime
 from pandrator_manager.models import (
     API_VERSION,
+    ComponentState,
     DesiredComponentState,
     HealthProbeSpec,
     ManagedProcessSpec,
@@ -895,6 +896,25 @@ class ApiContractTests(unittest.TestCase):
             403,
         )
 
+    def test_the_assistant_command_holds_no_key_and_says_why_it_is_not_ready(self):
+        self.assertEqual(401, self.client.get("/v1/automation/assistant-command").status_code)
+        payload = self.client.get("/v1/automation/assistant-command", headers=self.auth).get_json()
+        self.assertEqual({"server_name", "command", "args", "ready", "reason"}, set(payload))
+        self.assertEqual("pandrator", payload["server_name"])
+        self.assertEqual("mcp-stdio", payload["args"][-1])
+        self.assertIs(False, payload["ready"])
+        self.assertIn("Pandrator", payload["reason"])
+
+        # A packaged Manager is started by its launcher; its own file takes no arguments of Python.
+        with mock.patch.object(sys, "frozen", True, create=True):
+            packaged = self.client.get("/v1/automation/assistant-command", headers=self.auth)
+        self.assertIs(False, packaged.get_json()["ready"])
+        self.assertIn("launcher is missing", packaged.get_json()["reason"])
+
+        document = self.client.get("/v1/openapi.json", headers=self.auth).get_json()
+        operation = document["paths"]["/v1/automation/assistant-command"]["get"]
+        self.assertIn({"managerAutomationBearer": ["manager.read"]}, operation["security"])
+
     def test_authenticated_inventory_has_exact_contract_and_openapi_scope(self):
         components = [{"definition": {"id": "fixture"}}]
         with (
@@ -1488,13 +1508,8 @@ class ApiContractTests(unittest.TestCase):
         with (
             mock.patch.object(
                 self.application,
-                "list_components",
-                return_value=[
-                    {
-                        "definition": {"id": "pandrator"},
-                        "inspection": {"state": "present"},
-                    }
-                ],
+                "inspect_component",
+                return_value=SimpleNamespace(state=ComponentState.PRESENT),
             ),
             mock.patch.object(
                 self.supervisor,
@@ -1551,13 +1566,8 @@ class ApiContractTests(unittest.TestCase):
         with (
             mock.patch.object(
                 self.application,
-                "list_components",
-                return_value=[
-                    {
-                        "definition": {"id": "pandrator"},
-                        "inspection": {"state": "present"},
-                    }
-                ],
+                "inspect_component",
+                return_value=SimpleNamespace(state=ComponentState.PRESENT),
             ),
             mock.patch.object(
                 self.supervisor,
@@ -1594,10 +1604,8 @@ class ApiContractTests(unittest.TestCase):
         with (
             mock.patch.object(
                 self.application,
-                "list_components",
-                return_value=[
-                    {"definition": {"id": "pandrator"}, "inspection": {"state": "present"}}
-                ],
+                "inspect_component",
+                return_value=SimpleNamespace(state=ComponentState.PRESENT),
             ),
             mock.patch.object(
                 self.supervisor,
@@ -1644,13 +1652,8 @@ class ApiContractTests(unittest.TestCase):
         with (
             mock.patch.object(
                 self.application,
-                "list_components",
-                return_value=[
-                    {
-                        "definition": {"id": "pandrator"},
-                        "inspection": {"state": "present"},
-                    }
-                ],
+                "inspect_component",
+                return_value=SimpleNamespace(state=ComponentState.PRESENT),
             ),
             mock.patch.object(
                 self.supervisor,

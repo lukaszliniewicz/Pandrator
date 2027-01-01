@@ -364,10 +364,11 @@ For passive analysis:
 1. Inspect the selected speech-plan revision and full model capabilities.
 2. Call `pandrator_create_performance_plan` with `mode="passive"` and the exact
    `expected_plan_revision_id`.
-3. Claim with `pandrator_claim_performance_batch`. Follow its schema, actionable
+3. Claim with `pandrator_claim_dispatch_batch` (`kind="performance"`, the plan as
+   `run_id`). Follow its schema, actionable
    IDs and read-only context; return every ID exactly once and in order.
 4. Submit with `pandrator_submit_performance_batch`, retaining the lease token.
-   Renew or release the lease when needed. Completed results are checkpointed;
+   Renew or release the lease with `pandrator_update_dispatch_lease` when needed. Completed results are checkpointed;
    an expired lease must be reclaimed.
 5. Inspect with `pandrator_get_performance_plan`, preview with
    `pandrator_preview_performance_plan`, and use guarded edits where needed.

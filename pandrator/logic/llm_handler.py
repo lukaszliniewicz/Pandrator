@@ -3,7 +3,7 @@ import logging
 import math
 import os
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from threading import Lock
@@ -647,6 +647,28 @@ def _normalize_model_id(raw_model: str, provider: str) -> str:
     return normalized
 
 
+def _names_provider(provider_config: Mapping[str, Any]) -> str:
+    """The maker whose name may be taken off this connection's models; empty for a gateway.
+
+    A server of one's own that speaks OpenAI's language lists models of many makers, such as
+    "openai/gpt-oss-20b", and knows them only by the whole name.
+    """
+    provider = str(provider_config.get("provider") or "openai")
+    api_base = str(provider_config.get("api_base") or "")
+    try:
+        host = urlsplit(api_base).hostname or ""
+    except ValueError:  # An address that is none; its own requests say so.
+        host = ""
+    if (
+        provider_config.get("is_custom")
+        and _normalize_provider_key(provider) == "openai"
+        and api_base
+        and host != "api.openai.com"
+    ):
+        return ""
+    return provider
+
+
 def _to_litellm_model_name(provider: str, model_id: str) -> str:
     normalized_provider = _normalize_provider_key(provider) or "openai"
     normalized_model = str(model_id or "").strip()
@@ -770,6 +792,9 @@ def _coerce_provider_record(item: Any) -> dict[str, Any] | None:
 
     api_base = _normalize_base_url(item.get("api_base") or item.get("base_url") or "")
 
+    names = _names_provider(
+        {"provider": explicit_provider, "api_base": api_base, "is_custom": True}
+    )
     return {
         "id": provider_id,
         "name": str(item.get("name") or raw_id or provider_id).strip() or provider_id,
@@ -778,7 +803,7 @@ def _coerce_provider_record(item: Any) -> dict[str, Any] | None:
         "api_key_env": str(item.get("api_key_env") or "").strip(),
         "api_key": str(item.get("api_key") or "").strip(),
         "is_custom": True,
-        "models": normalize_model_records(item.get("models", []), explicit_provider or "openai"),
+        "models": normalize_model_records(item.get("models", []), names),
         "models_explicit": True,
         "request_options": strip_output_limit_options(item.get("request_options")),
         "network_reach": item.get("network_reach"),
@@ -825,7 +850,7 @@ def get_provider_configs(llm_settings: Any | None = None) -> list[dict[str, Any]
         provider["api_key"] = str(provider.get("api_key") or "").strip()
         provider["request_options"] = strip_output_limit_options(provider.get("request_options"))
 
-        models = normalize_model_records(provider.get("models", []), provider["provider"])
+        models = normalize_model_records(provider.get("models", []), _names_provider(provider))
         if models:
             provider["models"] = models
         elif provider["id"] in BUILTIN_PROVIDER_CONFIGS and not provider.get(
@@ -1050,7 +1075,7 @@ def discover_provider_models(
 ) -> ModelDiscoveryResult:
     fallback_models = _parse_models(
         provider_config.get("models", []),
-        provider_config.get("provider", ""),
+        _names_provider(provider_config),
     )
     provider = _normalize_provider_key(provider_config.get("provider"))
     if not provider:
@@ -1088,7 +1113,7 @@ def discover_provider_models(
                     "Existing and manually added models were preserved."
                 ),
             )
-        normalized = _normalize_detected_models(discovered_models, provider)
+        normalized = _normalize_detected_models(discovered_models, _names_provider(provider_config))
         if normalized:
             return ModelDiscoveryResult(
                 models=tuple(normalized),
@@ -1158,7 +1183,7 @@ def discover_provider_models(
 
 
 def _provider_models_for_catalog(provider_config: dict[str, Any]) -> list[str]:
-    provider = provider_config.get("provider") or "openai"
+    provider = _names_provider(provider_config)
     models = _parse_models(provider_config.get("models", []), provider)
     if models:
         return models
@@ -1177,7 +1202,7 @@ def _find_model_record(
 ) -> dict[str, Any] | None:
     if not provider_config:
         return None
-    provider = str(provider_config.get("provider") or "openai")
+    provider = _names_provider(provider_config)
     normalized_id = _normalize_model_id(model_id, provider)
     for record in normalize_model_records(provider_config.get("models", []), provider):
         if record["id"] == normalized_id:
@@ -1304,13 +1329,19 @@ def _resolve_model_request_details(
             )
 
         custom_provider_key = _normalize_provider_key(provider.get("provider")) or "openai"
-        custom_model_id = _normalize_model_id(normalized_model, custom_provider_key)
+        custom_model_id = _normalize_model_id(normalized_model, _names_provider(provider))
         if not custom_model_id:
             raise ValueError(
                 f"Custom provider '{custom_provider_id}' has an invalid model identifier."
             )
 
-        resolved_model = _to_litellm_model_name(custom_provider_key, custom_model_id)
+        # "openai/" chooses the language that is spoken; the server gets all that follows it.
+        # A maker in the model's own name must not choose another one.
+        resolved_model = (
+            f"openai/{custom_model_id}"
+            if custom_provider_key == "openai"
+            else _to_litellm_model_name(custom_provider_key, custom_model_id)
+        )
         api_base = str(provider.get("api_base") or "").strip()
         if custom_provider_key == "openai" and not api_base:
             raise ValueError(f"Custom provider '{custom_provider_id}' is missing an API base URL.")

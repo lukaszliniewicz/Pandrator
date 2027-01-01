@@ -14,7 +14,7 @@ class ListArtifactsInput(ToolInput):
     session_id: str | None = Field(default=None, max_length=80)
     kind: str | None = Field(default=None, max_length=80)
     role: str | None = Field(default=None, max_length=120)
-    limit: int = Field(default=50, ge=1, le=100)
+    limit: int = Field(default=20, ge=1, le=100)
     offset: int = Field(default=0, ge=0, le=MAX_ARTIFACT_LIST_OFFSET)
 
 

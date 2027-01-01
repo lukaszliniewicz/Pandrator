@@ -344,17 +344,18 @@ touches are shown as needing new audio instead.
 
 ## Passive MCP workflow
 
-For a direct edit, use `pandrator_preview_speech_selection` with the current
-`revision_id`, `segment_id`, `expected_segment_revision`, and half-open `start`
-and `end` offsets in Unicode codepoints. Select `0` through the codepoint length
+For a direct edit, use `pandrator_preview_speech_selection_batch` with one or more
+`changes`, each with the current `revision_id`, `segment_id`,
+`expected_segment_revision`, and half-open `start` and `end` offsets in Unicode
+codepoints. Select `0` through the codepoint length
 for a whole segment, or a smaller range for a phrase. For a cursor, use equal
 `start` and `end` and a `vocal_event`; omit speaker, character, voice, delivery
 and XML fields entirely. Cursor context resolves the following span, or the
 preceding span at block end. Pass a partial `delivery`
 object (`instruction`, `emotion`, `pace`, `cadence`, `emphasis`) and optional
 speaker/voice changes. Omitted fields stay unchanged; explicit `null` clears a
-voice or delivery field. Inspect the preview, then send the same edit through
-`pandrator_apply_speech_selection` with its `expected_preview_revision` and a
+voice or delivery field. Inspect the preview, then send the same changes through
+`pandrator_apply_speech_selection_batch` with their `expected_preview_revision` and a
 fresh idempotency key. Stale previews and locked directions are rejected; set
 `unlock_locked` only when deliberately changing a lock. Enable casting or
 performance explicitly if the edited directions should affect generation.
@@ -379,8 +380,9 @@ the UI calls the stage **Speakers & delivery**.
    `changes.voice_category` to edit a managed voice's category.
 2. Create `pandrator_create_speech_optimization_dispatch_run` with
    `annotation_mode: "dialogue"` or `"speakers"`. Set `annotation_only: true`
-   to retain every spoken word. Claim, renew, or release work through the
-   corresponding `pandrator_*_speech_optimization_dispatch_batch` tools.
+   to retain every spoken word. Claim work with
+   `pandrator_claim_dispatch_batch` and `kind: "speech_optimization"`; keep or
+   give back a batch with `pandrator_update_dispatch_lease`.
 3. Submit each actionable unit once and in order using
    `pandrator_submit_speech_optimization_dispatch_batch`. Supply
    `result: {"kind":"speech_optimization","items":[{"unit_id":1,"speech_xml":"…"}]}`.
@@ -392,9 +394,9 @@ the UI calls the stage **Speakers & delivery**.
 4. Review the resulting artifact and prepare its speech plan. If delivery
    analysis is wanted, create `pandrator_create_performance_plan` with
    `mode: "passive"`, `annotation_format: "xml"`, and the current
-   `expected_plan_revision_id`. Claim and submit through
-   `pandrator_claim_performance_batch` and
-   `pandrator_submit_performance_batch`. Those submissions may add delivery
+   `expected_plan_revision_id`. Claim with
+   `pandrator_claim_dispatch_batch` (`kind="performance"`, the plan as `run_id`) and
+   submit with `pandrator_submit_performance_batch`. Those submissions may add delivery
    intent while preserving the supplied transcript and speaker structure.
 5. Inspect/filter with `pandrator_get_performance_plan`, manually edit or lock
    with `pandrator_edit_performance_plan`, and compile without audio with

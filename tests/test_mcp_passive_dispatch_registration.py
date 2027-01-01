@@ -14,6 +14,7 @@ import pytest
 from mcp import Client
 from mcp.types import TextContent
 
+from pandrator_mcp.catalog import ACTION_CATALOG
 from pandrator_mcp.context import McpRuntime
 from pandrator_mcp.errors import PandratorMcpError
 from pandrator_mcp.request_context import _REQUEST_ID, _TRACE_ID, correlation_headers
@@ -56,30 +57,36 @@ CASES = [
         },
     ),
     Case(
-        "pandrator_list_source_cleaning_dispatch_runs",
+        "pandrator_list_dispatch_runs",
         "list_source_cleaning_dispatch_runs",
-        {"session_id": "session-1"},
+        {"kind": "source_cleaning", "session_id": "session-1"},
         ("session-1",),
         {"limit": 50},
     ),
     Case(
-        "pandrator_get_source_cleaning_dispatch_run",
+        "pandrator_get_dispatch_run",
         "get_source_cleaning_dispatch_run",
-        {"run_id": "run-1"},
+        {"kind": "source_cleaning", "run_id": "run-1"},
         ("run-1",),
         {},
     ),
     Case(
-        "pandrator_claim_source_cleaning_dispatch_batch",
+        "pandrator_claim_dispatch_batch",
         "claim_source_cleaning_dispatch_batch",
-        {"run_id": "run-1", "idempotency_key": "registration:dispatch:1"},
+        {
+            "kind": "source_cleaning",
+            "run_id": "run-1",
+            "idempotency_key": "registration:dispatch:1",
+        },
         ("run-1",),
         {"lease_seconds": 900, "idempotency_key": "registration:dispatch:1"},
     ),
     Case(
-        "pandrator_renew_source_cleaning_dispatch_batch",
+        "pandrator_update_dispatch_lease",
         "renew_source_cleaning_dispatch_batch",
         {
+            "action": "renew",
+            "kind": "source_cleaning",
             "batch_id": "batch-1",
             "lease_token": "fixture-lease",
             "idempotency_key": "registration:dispatch:1",
@@ -92,9 +99,11 @@ CASES = [
         },
     ),
     Case(
-        "pandrator_release_source_cleaning_dispatch_batch",
+        "pandrator_update_dispatch_lease",
         "release_source_cleaning_dispatch_batch",
         {
+            "action": "release",
+            "kind": "source_cleaning",
             "batch_id": "batch-1",
             "lease_token": "fixture-lease",
             "idempotency_key": "registration:dispatch:1",
@@ -176,23 +185,24 @@ CASES = [
         },
     ),
     Case(
-        "pandrator_list_speech_optimization_dispatch_runs",
+        "pandrator_list_dispatch_runs",
         "list_speech_optimization_dispatch_runs",
-        {"session_id": "session-1"},
+        {"kind": "speech_optimization", "session_id": "session-1"},
         ("session-1",),
         {"limit": 50},
     ),
     Case(
-        "pandrator_get_speech_optimization_dispatch_run",
+        "pandrator_get_dispatch_run",
         "get_speech_optimization_dispatch_run",
-        {"run_id": "run-1"},
+        {"kind": "speech_optimization", "run_id": "run-1"},
         ("run-1",),
         {},
     ),
     Case(
-        "pandrator_claim_speech_optimization_dispatch_batch",
+        "pandrator_claim_dispatch_batch",
         "claim_speech_optimization_dispatch_batch",
         {
+            "kind": "speech_optimization",
             "run_id": "run-1",
             "idempotency_key": "registration:dispatch:1",
             "packet_format": "standard",
@@ -201,9 +211,11 @@ CASES = [
         {"lease_seconds": 900, "idempotency_key": "registration:dispatch:1"},
     ),
     Case(
-        "pandrator_renew_speech_optimization_dispatch_batch",
+        "pandrator_update_dispatch_lease",
         "renew_speech_optimization_dispatch_batch",
         {
+            "action": "renew",
+            "kind": "speech_optimization",
             "batch_id": "batch-1",
             "lease_token": "fixture-lease",
             "idempotency_key": "registration:dispatch:1",
@@ -216,9 +228,11 @@ CASES = [
         },
     ),
     Case(
-        "pandrator_release_speech_optimization_dispatch_batch",
+        "pandrator_update_dispatch_lease",
         "release_speech_optimization_dispatch_batch",
         {
+            "action": "release",
+            "kind": "speech_optimization",
             "batch_id": "batch-1",
             "lease_token": "fixture-lease",
             "idempotency_key": "registration:dispatch:1",
@@ -261,6 +275,28 @@ CASES = [
             "character_proposals": [],
             "idempotency_key": "registration:dispatch:1",
         },
+    ),
+    Case(
+        "pandrator_terminate_dispatch_run",
+        "terminate_source_cleaning_dispatch_run",
+        {
+            "run_id": "run-1",
+            "kind": "source_cleaning",
+            "idempotency_key": "registration:dispatch:1",
+        },
+        (),
+        {"run_id": "run-1", "idempotency_key": "registration:dispatch:1"},
+    ),
+    Case(
+        "pandrator_terminate_dispatch_run",
+        "terminate_speech_optimization_dispatch_run",
+        {
+            "run_id": "run-1",
+            "kind": "speech_optimization",
+            "idempotency_key": "registration:dispatch:1",
+        },
+        (),
+        {"run_id": "run-1", "idempotency_key": "registration:dispatch:1"},
     ),
 ]
 
@@ -337,6 +373,8 @@ EXTRAS = [
             "character_proposals": [{"character_key": "alice", "name": "Alice"}],
         },
     ),
+    extra(CASES[4], {"run_id": "run-1", "session_id": "session-1"}, {}),
+    extra(CASES[5], {"run_id": "run-1", "session_id": "session-1"}, {}),
 ]
 TIMEOUTS = [CASES[2], CASES[14]]
 
@@ -487,7 +525,7 @@ def assert_stdio(capsys: pytest.CaptureFixture[str], count: int) -> None:
     assert captured.out.count(SENTINEL) == count
 
 
-@pytest.mark.parametrize("case", CASES, ids=lambda case: case.name)
+@pytest.mark.parametrize("case", CASES, ids=lambda case: case.method)
 def test_native_passive_dispatch_valid(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], case: Case
 ) -> None:
@@ -495,7 +533,7 @@ def test_native_passive_dispatch_valid(
     assert_stdio(capsys, 1)
 
 
-@pytest.mark.parametrize("case", CASES, ids=lambda case: case.name)
+@pytest.mark.parametrize("case", CASES, ids=lambda case: case.method)
 def test_native_passive_dispatch_invalid(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], case: Case
 ) -> None:
@@ -503,7 +541,7 @@ def test_native_passive_dispatch_invalid(
     assert_stdio(capsys, 0)
 
 
-@pytest.mark.parametrize("case", TIMEOUTS, ids=lambda case: case.name)
+@pytest.mark.parametrize("case", TIMEOUTS, ids=lambda case: case.method)
 def test_native_passive_dispatch_timeout(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], case: Case
 ) -> None:
@@ -511,7 +549,7 @@ def test_native_passive_dispatch_timeout(
     assert_stdio(capsys, 1)
 
 
-@pytest.mark.parametrize("case", EXTRAS, ids=lambda case: case.name)
+@pytest.mark.parametrize("case", EXTRAS, ids=lambda case: case.method)
 def test_native_passive_dispatch_extra(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], case: Case
 ) -> None:
@@ -524,9 +562,11 @@ async def tool_metadata(root: Path) -> dict[str, Any]:
     async with Client(build_server(runtime), mode="auto", raise_exceptions=False) as client:
         metadata = (await client.list_tools()).model_dump(mode="json", by_alias=True)
     assert calls == application.mock_calls == []
-    assert len(metadata["tools"]) == 241
+    assert {tool["name"] for tool in metadata["tools"]} == {
+        action.name for action in ACTION_CATALOG.list() if action.enabled
+    }
     selected = [tool for tool in metadata["tools"] if tool["name"] in {case.name for case in CASES}]
-    assert [tool["name"] for tool in selected] == [case.name for case in CASES]
+    assert sorted(tool["name"] for tool in selected) == sorted({case.name for case in CASES})
     for tool in selected:
         read_only = tool["name"] in {CASES[index].name for index in (1, 2, 9, 10)}
         assert tool["annotations"]["readOnlyHint"] is read_only

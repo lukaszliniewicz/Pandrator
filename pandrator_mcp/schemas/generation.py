@@ -39,6 +39,10 @@ class ListGenerationSegmentsInput(ToolInput):
     radius: int = Field(default=2, ge=0, le=25)
     audio_version_side: Literal["before", "after"] = "after"
     operation: Literal["summary", "full"] = "summary"
+    search: str | None = Field(default=None, min_length=1, max_length=1000, pattern=r"\S")
+    match_case: bool = False
+    whole_word: bool = False
+    text_field: Literal["text", "spoken"] = "text"
 
     @model_validator(mode="after")
     def validate_projection(self):
@@ -48,6 +52,10 @@ class ListGenerationSegmentsInput(ToolInput):
             self.limit = min(self.limit, 100)
         if self.view != "review" and self.doubtful_only:
             raise ValueError("doubtful_only needs view=review.")
+        if self.search is None and (
+            self.match_case or self.whole_word or self.text_field != "text"
+        ):
+            raise ValueError("match_case, whole_word and text_field belong to search.")
         if self.view == "review" and self.fields is not None:
             raise ValueError("The review view has its own fields; leave out fields.")
         if self.fields is not None and len(set(self.fields)) != len(self.fields):
@@ -59,55 +67,6 @@ class ListGenerationSegmentsInput(ToolInput):
                 raise ValueError("Each segment ID must contain 1–80 characters.")
             if self.around_ordinal is not None or self.source_cue_id is not None:
                 raise ValueError("segment_ids cannot be combined with a neighbourhood selector.")
-        return self
-
-
-class GenerationSegmentChangesInput(ToolInput):
-    text: str | None = Field(
-        default=None,
-        min_length=1,
-        max_length=2000,
-        pattern=r"\S",
-    )
-    optimized_text: str | None = Field(default=None, max_length=2000)
-    removed: bool | None = None
-    voice_id: str | None = Field(default=None, max_length=100)
-    voice: str | None = Field(default=None, max_length=100)
-    language: str | None = Field(default=None, max_length=20)
-    silence_after_ms: int | None = Field(
-        default=None, ge=0, le=MAX_SEGMENT_PAUSE_MS, description=SEGMENT_PAUSE_DESCRIPTION
-    )
-
-    @field_validator("text")
-    @classmethod
-    def validate_nonblank_text(cls, value: str | None) -> str | None:
-        if value is not None and not value.strip():
-            raise ValueError("text must not be blank.")
-        return value
-
-
-class UpdateGenerationSegmentInput(GenerationSegmentChangesInput):
-    session_id: str = Field(min_length=1, max_length=80)
-    segment_id: str = Field(min_length=1, max_length=80)
-    expected_revision: int = Field(ge=0)
-    idempotency_key: IdempotencyKey
-    clear_voice_override: bool = Field(
-        default=False,
-        description="Set true to inherit the project voice. Leave voice and voice_id unset; null by itself keeps the existing value.",
-    )
-    clear_silence_after: bool = Field(
-        default=False,
-        description=CLEAR_SEGMENT_PAUSE_DESCRIPTION,
-    )
-
-    @model_validator(mode="after")
-    def validate_voice_override_clear(self):
-        if self.clear_voice_override and (self.voice is not None or self.voice_id is not None):
-            raise ValueError("clear_voice_override cannot be combined with voice or voice_id.")
-        if self.clear_silence_after and self.silence_after_ms is not None:
-            raise ValueError(
-                "clear_silence_after cannot be combined with silence_after_ms. Send one of them."
-            )
         return self
 
 
@@ -133,8 +92,16 @@ class GenerationSegmentBatchChangesInput(ToolInput):
         default=None,
         json_schema_extra={"anyOf": [{"type": "boolean"}]},
     )
-    voice_id: str | None = Field(default=None, max_length=100)
-    voice: str | None = Field(default=None, max_length=100)
+    voice_id: str | None = Field(
+        default=None,
+        max_length=100,
+        description="A voice of the library for this block; an explicit null takes it off again.",
+    )
+    voice: str | None = Field(
+        default=None,
+        max_length=100,
+        description="A voice of the speech service; an explicit null takes it off again.",
+    )
     language: str | None = Field(default=None, max_length=20)
     silence_after_ms: int | None = Field(
         default=None,

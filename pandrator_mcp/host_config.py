@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
+
+from .toolsets import parse_toolsets
 
 HostKind = Literal[
     "codex",
@@ -19,6 +23,7 @@ HostKind = Literal[
     "vscode",
 ]
 HostTransport = Literal["stdio", "http"]
+BridgeSystem = Literal["linux", "macos", "windows"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,6 +33,8 @@ class HostProgram:
     file: str
     format: Literal["toml", "json"]
     transports: tuple[HostTransport, ...]
+    #: It reads every tool before the first word, so it gets those for the work itself.
+    reads_every_tool: bool = False
 
 
 HOST_PROGRAMS: tuple[HostProgram, ...] = (
@@ -51,6 +58,7 @@ HOST_PROGRAMS: tuple[HostProgram, ...] = (
         file="opencode.json",
         format="json",
         transports=("stdio", "http"),
+        reads_every_tool=True,
     ),
     HostProgram(
         id="antigravity",
@@ -131,6 +139,7 @@ def _stdio_command(
     target: str,
     configuration_path: Path,
     executable: str,
+    toolsets: str,
 ) -> tuple[str, list[str]]:
     selected_executable = str(executable or "").strip()
     if not selected_executable:
@@ -145,8 +154,22 @@ def _stdio_command(
             selected_target,
             "--config",
             str(path),
+            *(("--toolsets", toolsets) if toolsets else ()),
         ],
     )
+
+
+def _toolsets(program: HostProgram, chosen: str | None) -> str:
+    """The sets to write down: those that were asked for, or what suits the program.
+
+    Empty where nothing needs to be said. "all" that was asked for is written down, since
+    the program may hand on a PANDRATOR_MCP_TOOLSETS of its own.
+    """
+
+    if chosen is None:
+        return "work" if program.reads_every_tool else ""
+    parse_toolsets(chosen)
+    return chosen
 
 
 def _content_type(program: HostProgram) -> str:
@@ -160,6 +183,7 @@ def render_host_config(
     configuration_path: Path,
     executable: str = "pandrator-mcp",
     server_name: str | None = None,
+    toolsets: str | None = None,
 ) -> HostConfig:
     """Render one pasteable host fragment without target credentials."""
 
@@ -171,67 +195,199 @@ def render_host_config(
         target=target,
         configuration_path=configuration_path,
         executable=executable,
+        toolsets=_toolsets(program, toolsets),
     )
-
-    if host == "codex":
-        quoted_name = json.dumps(selected_name, ensure_ascii=False)
-        quoted_command = json.dumps(command, ensure_ascii=False)
-        quoted_arguments = ", ".join(json.dumps(item, ensure_ascii=False) for item in arguments)
-        content = (
-            f"[mcp_servers.{quoted_name}]\n"
-            f"command = {quoted_command}\n"
-            f"args = [{quoted_arguments}]\n"
-            "enabled = true\n"
-            'default_tools_approval_mode = "writes"\n'
-            "startup_timeout_sec = 20\n"
-            "tool_timeout_sec = 120\n"
-        )
-        return HostConfig(
-            host=host,
-            server_name=selected_name,
-            content_type=_content_type(program),
-            suggested_filename=program.file,
-            content=content,
-        )
-
-    if host == "opencode":
-        payload = {
-            "$schema": "https://opencode.ai/config.json",
-            "mcp": {
-                selected_name: {
-                    "type": "local",
-                    "command": [command, *arguments],
-                }
-            },
-        }
-    elif host in {"claude-code", "cursor", "vscode"}:
-        server: dict[str, object] = {
-            "type": "stdio",
-            "command": command,
-            "args": arguments,
-        }
-        top_level = "servers" if host == "vscode" else "mcpServers"
-        payload = {top_level: {selected_name: server}}
-    else:
-        server = {
-            "command": command,
-            "args": arguments,
-        }
-        payload = {"mcpServers": {selected_name: server}}
 
     return HostConfig(
         host=host,
         server_name=selected_name,
         content_type=_content_type(program),
         suggested_filename=program.file,
-        content=(
-            json.dumps(
-                payload,
-                ensure_ascii=False,
-                indent=2,
-            )
-            + "\n"
-        ),
+        content=_stdio_entry(program, selected_name, command, arguments),
+    )
+
+
+def _stdio_entry(
+    program: HostProgram,
+    name: str,
+    command: str,
+    arguments: list[str],
+    environment: dict[str, str] | None = None,
+    *,
+    nested: bool = False,
+) -> str:
+    """The entry that starts a program over standard input, in the host's own format.
+
+    ``nested``: that of OpenCode 2, which reads the servers one level deeper than OpenCode 1.
+    """
+
+    if program.id == "codex":
+        quoted_name = json.dumps(name, ensure_ascii=False)
+        quoted_arguments = ", ".join(json.dumps(item, ensure_ascii=False) for item in arguments)
+        return (
+            f"[mcp_servers.{quoted_name}]\n"
+            f"command = {json.dumps(command, ensure_ascii=False)}\n"
+            f"args = [{quoted_arguments}]\n"
+            "enabled = true\n"
+            'default_tools_approval_mode = "writes"\n'
+            "startup_timeout_sec = 20\n"
+            "tool_timeout_sec = 120\n"
+        )
+
+    server: dict[str, object]
+    if program.id == "opencode":
+        server = {"type": "local", "command": [command, *arguments]}
+        if environment:
+            server["environment"] = environment
+        payload: dict[str, object] = {
+            "$schema": "https://opencode.ai/config.json",
+            "mcp": {"servers": {name: server}} if nested else {name: server},
+        }
+    else:
+        server = {"command": command, "args": arguments}
+        if program.id in {"claude-code", "cursor", "vscode"}:
+            server = {"type": "stdio", **server}
+        if environment:
+            server["env"] = environment
+        payload = {"servers" if program.id == "vscode" else "mcpServers": {name: server}}
+    return json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+
+
+@dataclass(frozen=True, slots=True)
+class BridgeConfig:
+    """How one program is connected to the bridge of this computer; no key in it."""
+
+    host: HostKind
+    name: str
+    #: ``command``: one line for a terminal. ``file``: an entry for the person's own file.
+    kind: Literal["command", "file"]
+    text: str
+    file: str | None
+    after: str
+
+
+#: Where each program keeps the person's own configuration, below the home folder.
+_PERSONAL_FILES: dict[HostKind, str] = {
+    "codex": ".codex/config.toml",
+    "claude-code": ".claude.json",
+    "opencode": ".config/opencode/opencode.json",
+    "antigravity": ".gemini/config/mcp_config.json",
+    "cursor": ".cursor/mcp.json",
+}
+_APPLICATION_FILES: dict[HostKind, str] = {
+    "claude-desktop": "Claude/claude_desktop_config.json",
+    "vscode": "Code/User/mcp.json",
+}
+
+
+def this_system() -> BridgeSystem:
+    if sys.platform == "win32":
+        return "windows"
+    return "macos" if sys.platform == "darwin" else "linux"
+
+
+def personal_file(host: HostKind, system: BridgeSystem) -> str:
+    """The file of the person's own configuration, as they would write it."""
+
+    if host in _APPLICATION_FILES:
+        base = {
+            "linux": "~/.config",
+            "macos": "~/Library/Application Support",
+            "windows": "%APPDATA%",
+        }[system]
+        path = f"{base}/{_APPLICATION_FILES[host]}"
+    else:
+        home = "%USERPROFILE%" if system == "windows" else "~"
+        path = f"{home}/{_PERSONAL_FILES[host]}"
+    return path.replace("/", "\\") if system == "windows" else path
+
+
+def _terminal_arguments(
+    host: HostKind, name: str, command: str, arguments: list[str]
+) -> list[str] | None:
+    """The program's own command that adds a server, if it is one for a terminal."""
+
+    bridge = ["--", command, *arguments]
+    if host == "claude-code":
+        return ["claude", "mcp", "add", "--scope", "user", name, *bridge]
+    if host == "codex":
+        return ["codex", "mcp", "add", name, *bridge]
+    if host == "opencode":
+        environment = f"PANDRATOR_MCP_TOOLSETS={_work_toolsets()}"
+        return ["opencode", "mcp", "add", name, "--global", "--env", environment, *bridge]
+    return None
+
+
+def _work_toolsets() -> str:
+    return _toolsets(_program("opencode"), None)
+
+
+#: What cmd and PowerShell both take as written.
+_WINDOWS_PLAIN = re.compile(r"[A-Za-z0-9_\\/:.-]+")
+#: Inside double quotes PowerShell still reads these, and takes curly quotes for quotes.
+_WINDOWS_UNSAFE = re.compile('["$`\u201c\u201d\u201e\\x00-\\x1f]')
+
+
+def _windows_line(arguments: list[str]) -> str | None:
+    """One line that cmd and PowerShell read alike, or None if there is none."""
+
+    # cmd replaces %NAME% even inside quotes, also across two arguments.
+    if sum(item.count("%") for item in arguments) > 1:
+        return None
+    quoted = []
+    for item in arguments:
+        if _WINDOWS_UNSAFE.search(item):
+            return None
+        # A bare -- is PowerShell's own, and a program installed by npm would lose it.
+        if item != "--" and _WINDOWS_PLAIN.fullmatch(item):
+            quoted.append(item)
+            continue
+        # Backslashes before the closing quote would otherwise take it along.
+        trailing = len(item) - len(item.rstrip("\\"))
+        quoted.append('"' + item + "\\" * trailing + '"')
+    return " ".join(quoted)
+
+
+def render_bridge(
+    host: HostKind,
+    command: str,
+    args: list[str],
+    server_name: str,
+    system: BridgeSystem,
+) -> BridgeConfig:
+    """Connect a program to a command that finds the installation itself."""
+
+    program = _program(host)
+    name = _validated_name(server_name)
+    arguments = [str(item) for item in args]
+    terminal = _terminal_arguments(host, name, command, arguments)
+    if terminal is not None:
+        line = _windows_line(terminal) if system == "windows" else shlex.join(terminal)
+        if line is not None:
+            after = f"Run the line in a terminal, then start {program.name} again."
+            if host == "opencode":
+                after += " The command needs OpenCode 2 or newer."
+            return BridgeConfig(host, name, "command", line, None, after)
+    environment = {"PANDRATOR_MCP_TOOLSETS": _work_toolsets()} if program.reads_every_tool else None
+    restart = {
+        "claude-desktop": "quit Claude Desktop completely and start it again",
+        "vscode": 'use "Start" above the entry, or restart VS Code',
+    }.get(host, f"restart {program.name}")
+    after = (
+        "Add the entry to the file beside what is already there; do not replace the file. "
+        f"Then {restart}."
+    )
+    if host == "vscode":
+        after += ' The command "MCP: Open User Configuration" opens the file.'
+    elif host == "opencode":
+        after += " The entry needs OpenCode 2 or newer."
+    return BridgeConfig(
+        host,
+        name,
+        "file",
+        _stdio_entry(program, name, command, arguments, environment, nested=True),
+        personal_file(host, system),
+        after,
     )
 
 
@@ -241,6 +397,7 @@ def render_http_host_config(
     endpoint: str,
     bearer_token: str,
     server_name: str = "pandrator",
+    toolsets: str | None = None,
 ) -> HostConfig:
     """Render an explicitly secret-bearing local HTTP host configuration."""
 
@@ -262,6 +419,11 @@ def render_http_host_config(
         or parsed.fragment
     ):
         raise ValueError("Managed MCP host configuration requires the loopback HTTP /mcp endpoint.")
+    chosen = _toolsets(program, toolsets) or "all"
+    if chosen not in {"all", "work"}:
+        raise ValueError("The managed service offers all tools, or those of 'work'.")
+    if chosen == "work":
+        selected_endpoint += "/work"
     token = str(bearer_token or "").strip()
     if len(token) < 43 or len(token) > 4096 or any(character.isspace() for character in token):
         raise ValueError("The managed MCP bearer credential is invalid.")

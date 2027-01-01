@@ -7,10 +7,18 @@ import json
 import re
 from typing import Any
 
+from ..briefly import known
 from ..compact_packets import compact_manifest_packet
 from ..context import McpRuntime
 from ..errors import NextAction
-from ..next_steps import what_is_next
+from ..next_steps import (
+    A_KEY_FOR_EACH_WORKER,
+    IF_THE_MANIFEST_IS_KNOWN,
+    after_claim,
+    finish_run,
+    submit_batch,
+    what_is_next,
+)
 from ..results import ToolOutcome
 from ..schemas import (
     ClaimDispatchBatchInput,
@@ -338,6 +346,64 @@ def _turn_table(cues: list[dict[str, Any]]) -> tuple[list[Any], list[int | None]
     return turns, cue_indexes
 
 
+#: The task speaks of the full form of a batch. What the compact form looks like instead.
+_COMPACT_WORDING = (
+    ("submit results only for `batch.cues`", "submit results only for `batch.cue_rows`"),
+    ("The optional `speaker` and `timing` objects are", "The optional `speaker` and the times are"),
+    ("`timing.overlap_with_previous_ms`", "`overlap_with_previous_ms`"),
+    (
+        "Each cue's optional `timing` object contains `start_ms`, `end_ms`, and its gap from "
+        "or overlap with the preceding cue.",
+        "`start_ms`, `end_ms`, `gap_from_previous_ms` and `overlap_with_previous_ms` place "
+        "each cue in time.",
+    ),
+    ("same source `turn_id`", "same `turn_index`"),
+    ("preserved turn_id boundaries", "different `turn_index` values"),
+    (
+        "You will receive an array of subtitle cues in JSON format. Each cue has a stable "
+        "`cue_id` and a `text` field.",
+        "Each cue is a row of `batch.cue_rows`.",
+    ),
+)
+_COMPACT_FORM = (
+    "`batch.cue_columns` names the values of each row of `batch.cue_rows` in order. A column "
+    "that is not there is empty in the whole batch; without `evidence_cue_ids`, use the `cue_id`.\n"
+)
+
+
+def _compact_quality(policy: dict[str, Any]) -> dict[str, Any]:
+    """The ways to hear a passage again that work now; the others by name.
+
+    ``pandrator_get_subtitle_evidence_routes`` says what those need.
+    """
+
+    catalog = policy.get("route_catalog")
+    if not isinstance(catalog, list):
+        return policy
+    routes = [route for route in catalog if isinstance(route, dict)]
+    waiting = [route.get("route") for route in routes if route.get("ready") is False]
+    usable = [
+        known(
+            {
+                key: value
+                for key, value in route.items()
+                if key not in {"supported_languages", "languages"}
+            }
+        )
+        for route in routes
+        if route.get("ready") is not False
+    ]
+    # The names of the usable ones stand in the catalogue as well.
+    unneeded = {"available_routes"}
+    if not policy.get("audio_witness_models"):
+        unneeded.add("audio_witness_policy")
+    rest = {key: value for key, value in policy.items() if key not in unneeded}
+    return known(
+        {**rest, "route_catalog": usable, "routes_not_ready": waiting}
+        | {key: policy[key] for key in ("deletion_allowed",) if key in policy}
+    )
+
+
 def _compact_claim(
     projected: dict[str, Any],
     *,
@@ -348,28 +414,28 @@ def _compact_claim(
     task = projected.get("task")
     manifest = _project_fields(task, _COMPACT_MANIFEST_KEYS) if isinstance(task, dict) else {}
     quality_policy = manifest.get("quality_policy")
-    if (
-        isinstance(task, dict)
-        and task.get("kind") == "correction"
-        and isinstance(quality_policy, dict)
-    ):
-        route_catalog = quality_policy.get("route_catalog")
-        if isinstance(route_catalog, list):
-            compact_quality_policy = dict(quality_policy)
-            compact_quality_policy["route_catalog"] = [
-                {
-                    key: value
-                    for key, value in route.items()
-                    if key not in {"supported_languages", "languages"}
-                }
-                if isinstance(route, dict)
-                else route
-                for route in route_catalog
-            ]
-            manifest["quality_policy"] = compact_quality_policy
+    if isinstance(quality_policy, dict):
+        manifest["quality_policy"] = _compact_quality(quality_policy)
+    if isinstance(manifest.get("instructions"), str):
+        instructions = manifest["instructions"]
+        for full, compact in _COMPACT_WORDING:
+            instructions = instructions.replace(full, compact)
+        manifest["instructions"] = _COMPACT_FORM + instructions
+    if manifest.get("kind") == "translation" and manifest.get("instructions"):
+        # Every point of it is in the instructions; the correction's names more fields.
+        manifest.pop("result_contract", None)
+        manifest.pop("correction_style", None)
+    manifest = {key: value for key, value in manifest.items() if value is not None}
     result = compact_manifest_packet(projected, manifest, known_manifest_hash=known_manifest_hash)
     if isinstance(task, dict):
         result["task"] = _project_fields(task, _COMPACT_TASK_KEYS)
+        # What it is checked against stays with the server.
+        result["task"].pop("source_content_hash", None)
+    if isinstance(projected.get("delegation"), dict):
+        delegation = dict(projected["delegation"])
+        if isinstance(delegation.get("context_capsule"), dict):
+            delegation["context_capsule"] = known(delegation["context_capsule"])
+        result["delegation"] = known(delegation)
 
     batch = projected.get("batch")
     if isinstance(batch, dict):
@@ -399,10 +465,23 @@ def _compact_claim(
                         ),
                     ]
                 )
-            compact_batch.pop("cues", None)
-            compact_batch["cue_columns"] = list(_COMPACT_CUE_COLUMNS)
-            compact_batch["cue_rows"] = rows
-            compact_batch["turns"] = turns
+            own = _COMPACT_CUE_COLUMNS.index("evidence_cue_ids")
+            if all(row[own] in (None, [], [row[0]]) for row in rows):
+                for row in rows:
+                    row[own] = None
+            columns = [
+                index
+                for index, name in enumerate(_COMPACT_CUE_COLUMNS)
+                if name in {"cue_id", "text"} or any(row[index] is not None for row in rows)
+            ]
+            for key in ("cues", "valid_cue_ids"):
+                compact_batch.pop(key, None)
+            compact_batch["cue_columns"] = [_COMPACT_CUE_COLUMNS[index] for index in columns]
+            compact_batch["cue_rows"] = [[row[index] for index in columns] for row in rows]
+            if turns:
+                compact_batch["turns"] = turns
+        if isinstance(compact_batch.get("context"), dict):
+            compact_batch["context"] = known(compact_batch["context"])
         result["batch"] = compact_batch
     return result
 
@@ -507,17 +586,19 @@ def _claim_next_action(
     run_id: str,
     *,
     sequence: str = "next",
+    note: str = "",
 ) -> NextAction:
     return NextAction(
         tool="pandrator_claim_dispatch_batch",
         arguments={
             "run_id": run_id,
+            "kind": "subtitles",
             "lease_seconds": 900,
             "idempotency_key": _action_key(f"claim:{sequence}", run_id),
         },
         reason=(
             "Pull the next available batch. Keep its lease token scoped to "
-            "the matching batch renew, release, or submit call."
+            "the matching batch renew, release, or submit call." + (f" {note}" if note else "")
         ),
     )
 
@@ -525,7 +606,7 @@ def _claim_next_action(
 def _get_next_action(run_id: str) -> NextAction:
     return NextAction(
         tool="pandrator_get_dispatch_run",
-        arguments={"run_id": run_id},
+        arguments={"run_id": run_id, "kind": "subtitles"},
         reason="Inspect the completed run metadata and final artifact.",
     )
 
@@ -612,7 +693,18 @@ def create_dispatch_run(
         idempotency_key=arguments.idempotency_key,
     )
     run_id = _run_id(result)
-    next_actions = [_claim_next_action(run_id, sequence="first")] if run_id else []
+    parallel = arguments.execution_mode == "parallel"
+    next_actions = (
+        [
+            _claim_next_action(
+                run_id,
+                sequence="first",
+                note=A_KEY_FOR_EACH_WORKER if parallel else "",
+            )
+        ]
+        if run_id
+        else []
+    )
     warnings = [
         WarningMessage(code="source_on_pre_edit_timeline", message=str(item))
         for item in result.get("warnings") or []
@@ -643,7 +735,13 @@ def get_dispatch_run(
 ) -> ToolOutcome:
     payload = runtime.require_application().get_dispatch_run(arguments.run_id)
     actions = [action for action in (_filler_action(payload),) if action is not None]
-    if not actions and _status(payload) == "completed" and payload.get("session_id"):
+    state = _status(payload)
+    if state in {"ready", "running", "finalizing"}:
+        claim = _claim_next_action(
+            arguments.run_id, sequence=str(payload.get("completed_batch_count") or 0)
+        )
+        actions.append(finish_run(claim) if state == "finalizing" else claim)
+    elif not actions and state == "completed" and payload.get("session_id"):
         actions = [what_is_next(str(payload["session_id"]))]
     return ToolOutcome(result=_metadata(payload), next_actions=actions)
 
@@ -663,6 +761,8 @@ def claim_dispatch_batch(
         lease_seconds=arguments.lease_seconds,
         idempotency_key=arguments.idempotency_key,
     )
+    if not isinstance(result.get("batch"), dict):
+        return _receipt(arguments.run_id, result, sequence=after_claim(arguments.idempotency_key))
     projected = _claim(result)
     if arguments.packet_format == "compact":
         projected = _compact_claim(
@@ -678,6 +778,18 @@ def claim_dispatch_batch(
                 arguments.run_id,
                 sequence=str(result.get("batch_id") or "completed"),
             )
+        )
+    else:
+        rows = (
+            "translations"
+            if (result.get("task") or {}).get("kind") == "translation"
+            else "operations"
+        )
+        next_actions += submit_batch(
+            "pandrator_submit_dispatch_batch",
+            result,
+            f'result={{"kind": "{"translation" if rows == "translations" else "correction"}", '
+            f'"{rows}": [...]}}',
         )
     return ToolOutcome(result=projected, next_actions=next_actions)
 
@@ -721,17 +833,26 @@ def submit_dispatch_batch(
         context_delta=arguments.context_delta.model_dump(mode="json"),
         idempotency_key=arguments.idempotency_key,
     )
+    # A refused batch comes back, so its ID alone would repeat an old claim.
+    lease = hashlib.sha256(arguments.lease_token.encode()).hexdigest()[:12]
+    return _receipt(_run_id(result), result, sequence=f"{arguments.batch_id}:{lease}")
+
+
+def _receipt(run_id: str | None, result: dict[str, Any], *, sequence: str) -> ToolOutcome:
+    """What a batch or a finished run brought, and what comes after it."""
+
     projected = _submission(result)
-    run_id = _run_id(result)
     next_actions: list[NextAction] = []
     filler = _filler_action(result)
     if filler is not None:
         next_actions.append(filler)
     if _is_completed(result) and run_id:
         next_actions.append(_get_next_action(run_id))
+    elif run_id and result.get("run_status") == "finalizing":
+        next_actions.append(finish_run(_claim_next_action(run_id, sequence=sequence)))
     # A running run has a batch to claim, be it the next one or this one again.
     elif run_id and (_is_accepted(result) or result.get("run_status") == "running"):
-        # A refused batch comes back, so its ID alone would repeat an old claim.
-        lease = hashlib.sha256(arguments.lease_token.encode()).hexdigest()[:12]
-        next_actions.append(_claim_next_action(run_id, sequence=f"{arguments.batch_id}:{lease}"))
+        next_actions.append(
+            _claim_next_action(run_id, sequence=sequence, note=IF_THE_MANIFEST_IS_KNOWN)
+        )
     return ToolOutcome(result=projected, next_actions=next_actions)

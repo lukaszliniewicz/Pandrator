@@ -84,6 +84,7 @@ def require_project_access(
                 WorkspaceMembership.role.label("workspace_membership_role"),
                 ProjectMembership.role.label("project_membership_role"),
                 shared_project_source_clause().label("guest_source_available"),
+                Project.source_session_id,
             )
             .join(Workspace, Workspace.id == Project.workspace_id)
             .outerjoin(
@@ -115,6 +116,7 @@ def require_project_access(
         workspace_role_raw,
         project_role_raw,
         guest_source_available,
+        source_session_id,
     ) = row
     if state != "active":
         raise ProjectNotFound()
@@ -148,6 +150,7 @@ def require_project_access(
         workspace_role=workspace_role,
         project_role=project_role,
         allowed_actions=allowed_actions,
+        source_session_id=source_session_id,
     )
 
 

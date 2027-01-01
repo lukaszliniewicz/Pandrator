@@ -14,7 +14,7 @@ class ListWorkInput(ToolInput):
     session_id: str | None = Field(default=None, max_length=80)
     kinds: tuple[str, ...] = Field(default=(), max_length=20)
     states: tuple[str, ...] = Field(default=(), max_length=10)
-    limit: int = Field(default=50, ge=1, le=100)
+    limit: int = Field(default=20, ge=1, le=100)
 
 
 class GetWorkInput(ToolInput):
@@ -22,6 +22,8 @@ class GetWorkInput(ToolInput):
     work_id: str = Field(min_length=1, max_length=120)
     include_events: bool = False
     event_limit: int = Field(default=50, ge=1, le=200)
+    events_after: int | None = Field(default=None, ge=0)
+    full_events: bool = False
     wait_seconds: int = Field(
         default=0,
         ge=0,
@@ -30,13 +32,6 @@ class GetWorkInput(ToolInput):
             "Optionally wait and poll this work item until terminal or timeout. " + WAIT_DESCRIPTION
         ),
     )
-
-
-class GetWorkLogInput(ToolInput):
-    work_type: Literal["job", "manager_operation"] = "job"
-    work_id: str = Field(min_length=1, max_length=120)
-    after: int = Field(default=0, ge=0)
-    limit: int = Field(default=50, ge=1, le=200)
 
 
 class CancelWorkInput(ToolInput):

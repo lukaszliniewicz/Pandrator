@@ -76,3 +76,39 @@ test('an empty list says what to do next', async ({ page }) => {
   await expect(page.getByLabel('Search projects or languages')).toHaveValue('');
   await expect(page.getByText('There are no projects yet.')).toBeVisible();
 });
+
+test('checking the files names those that are gone', async ({ page }) => {
+  const headers = await signIn(page);
+  const name = `Checked ${Date.now()}`;
+  const id = await addProject(page, headers, name);
+  await page.goto('/sessions');
+  await page.getByLabel('Search projects or languages').fill(name);
+  const check = page.getByRole('button', {
+    name: `Check the files of ${name}`
+  });
+  await check.click();
+  await expect(
+    page.getByText(
+      `All files of “${name}” are there, each with the size it was saved with.`
+    )
+  ).toBeVisible();
+
+  await page.route('**/reindex', (route) =>
+    route.fulfill({
+      json: {
+        session_id: id,
+        reports: [
+          { artifact_id: 'a', name: 'chapter-1.wav', status: 'missing' },
+          { artifact_id: 'b', name: 'book.epub', status: 'changed' }
+        ]
+      }
+    })
+  );
+  await check.click();
+  const said = page
+    .getByRole('status')
+    .filter({ hasText: 'gone from the data folder' });
+  await expect(said).toContainText('1 file is gone');
+  await expect(said).toContainText('chapter-1.wav');
+  await expect(said).toContainText('1 file is not as last saved');
+});

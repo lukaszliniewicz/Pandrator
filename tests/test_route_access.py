@@ -769,9 +769,9 @@ class Shared:
 
     def __init__(self, world: World, kind: str) -> None:
         self.world = world
-        record = _project(
-            world, world.people["owner"], "SECRET " + kind, world.ids["workspace_id"], kind
-        )
+        # Several tests of one file share this world, and a project's name is used once.
+        name = f"SECRET {kind} {m.new_id()}"
+        record = _project(world, world.people["owner"], name, world.ids["workspace_id"], kind)
         self.id, self.base = record.id, f"{PREFIX}/sessions/{record.id}"
         self.folder = world.services.paths.sessions / record.storage_key
         self.folder.mkdir(parents=True, exist_ok=True)
@@ -988,3 +988,30 @@ def test_timing_subtitles_needs_the_right_to_start_work(world: World) -> None:
     )
     assert response.status_code == 403
     assert response.get_json()["error"]["details"] == {"required_scopes": ["app.run"]}
+
+
+def test_who_may_end_an_assistants_work(world: World) -> None:
+    project = Shared(world, "voiceover")
+    text = project.file("talk.srt", SRT, "srt", "transcription")
+    world.services.workflow_handlers.subtitles.store_srt_document(project.id, text, "transcription")
+    project.work(
+        "POST",
+        project.base + "/dispatch-runs",
+        {"source_artifact_id": text.id, "kind": "correction"},
+    )
+    url = project.base + "/assistant-work"
+    for who, may_end in (("owner", True), ("member", True), ("viewer", False)):
+        answer = world.people[who].call("GET", url)
+        assert answer.status_code == 200, (who, answer.get_json())
+        assert [item["can_end"] for item in answer.get_json()["items"]] == [may_end], who
+    assert world.people["stranger"].call("GET", url).status_code == 404
+    # A link reaches its own project only, and may end what is there.
+    assert world.people["guest"].call("GET", url).status_code >= 400
+    own = world.people["guest"].call(
+        "GET", f"{PREFIX}/sessions/{world.ids['session_id']}/assistant-work"
+    )
+    assert own.status_code == 200, own.get_json()
+    assert own.get_json()["items"]
+    assert all(
+        item["can_end"] for item in own.get_json()["items"] if item["status"] != "finalizing"
+    )

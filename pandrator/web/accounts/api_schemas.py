@@ -65,6 +65,69 @@ class AccountResetRedeemRequest(AccountResetCheckRequest):
     new_password: StrictStr = Field(min_length=15, max_length=1024)
 
 
+class AccountSignOutRequest(_StrictModel):
+    expected_auth_revision: StrictInt = Field(ge=1)
+
+
+class PasswordChangeRequest(_StrictModel):
+    current_password: StrictStr = Field(min_length=1, max_length=1024)
+    new_password: StrictStr = Field(min_length=15, max_length=1024)
+    withdraw_access: StrictBool = False
+    stop_work: StrictBool = False
+
+
+class PasswordChangeResponse(_StrictModel):
+    authenticated: StrictBool
+    csrf_token: StrictStr
+    access_withdrawn: StrictBool
+    withdrawn_assistants: StrictInt
+    withdrawn_tokens: StrictInt
+    withdrawn_links: StrictInt
+
+
+class ApiTokenSummaryResponse(_StrictModel):
+    id: StrictStr
+    label: StrictStr
+    token_prefix: StrictStr
+    subject: StrictStr | None
+    scopes_json: list[StrictStr]
+    expires_at: datetime | None
+    principal_kind: StrictStr
+    created_by: StrictStr | None
+    client_id: StrictStr | None
+    target_instance_id: StrictStr | None
+    canonical_origin: StrictStr | None
+    created_at: datetime
+    last_used_at: datetime | None
+    revoked_at: datetime | None
+    current: StrictBool
+
+
+class ApiTokenListResponse(_StrictModel):
+    items: list[ApiTokenSummaryResponse]
+
+
+class AutomationClientSummaryResponse(_StrictModel):
+    id: StrictStr
+    name: StrictStr
+    kind: Literal["automation_client"]
+    subject: StrictStr
+    redirect_uris: list[StrictStr]
+    allowed_scopes: list[StrictStr]
+    target_instance_id: StrictStr
+    canonical_origin: StrictStr
+    created_by: StrictStr
+    created_at: datetime
+    last_used_at: datetime | None
+    expires_at: datetime | None
+    revoked_at: datetime | None
+    current: StrictBool
+
+
+class AutomationClientListResponse(_StrictModel):
+    items: list[AutomationClientSummaryResponse]
+
+
 class AccountSummaryResponse(_StrictModel):
     user_id: StrictStr
     login_name: StrictStr
@@ -103,6 +166,13 @@ __all__ = [
     "AccountResetIssueRequest",
     "AccountResetIssueResponse",
     "AccountResetRedeemRequest",
+    "AccountSignOutRequest",
     "AccountSummaryResponse",
     "AccountUpdateRequest",
+    "ApiTokenListResponse",
+    "ApiTokenSummaryResponse",
+    "AutomationClientListResponse",
+    "AutomationClientSummaryResponse",
+    "PasswordChangeRequest",
+    "PasswordChangeResponse",
 ]

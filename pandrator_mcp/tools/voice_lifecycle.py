@@ -8,11 +8,13 @@ from collections.abc import Sequence
 from itertools import islice
 from typing import Annotated, Any, Callable
 
+from ..briefly import known, languages
 from ..context import McpRuntime
 from ..errors import NextAction, PandratorMcpError
 from ..next_steps import follow_work, voice_in_catalog
 from ..results import ToolOutcome
 from ..schemas import VoiceCatalogInput
+from ..schemas.common import WarningMessage
 from ..schemas.voice_lifecycle import (
     VOICE_CATALOG_COMPACT_FIELDS,
     AuditionVoiceInput,
@@ -424,14 +426,45 @@ def _job_outcome(
     )
 
 
-def voice_catalog(runtime: McpRuntime, arguments: VoiceCatalogInput) -> dict[str, Any]:
+def _voice_line(voice: dict[str, Any]) -> dict[str, Any]:
+    """A voice in a list. What each of its models can do, fields=["compatibility"] tells."""
+
+    return known(voice) | {
+        "compatibility": [
+            known(
+                {
+                    **{
+                        key: item.get(key)
+                        for key in (
+                            "service_id",
+                            "model",
+                            "voice",
+                            "ready",
+                            "prepared",
+                            "status",
+                            "availability_reason",
+                        )
+                    },
+                    "languages": languages(item.get("supported_languages")),
+                }
+            )
+            for item in voice.get("compatibility") or []
+            if isinstance(item, dict)
+        ]
+    }
+
+
+def voice_catalog(
+    runtime: McpRuntime, arguments: VoiceCatalogInput
+) -> dict[str, Any] | ToolOutcome:
     forwarded_arguments = arguments.model_dump(mode="json", exclude_none=True)
     forwarded_arguments.pop("view", None)
     forwarded_arguments.pop("fields", None)
     payload = runtime.require_application().voice_catalog(**forwarded_arguments)
     is_legacy_full = arguments.view == "full" and arguments.fields is None
     fields = arguments.fields
-    if arguments.view == "compact" and fields is None:
+    short = arguments.view == "compact" and fields is None
+    if short:
         fields = list(VOICE_CATALOG_COMPACT_FIELDS)
     envelope_fields = ("facets", "taxonomy") if is_legacy_full else ()
     result = {
@@ -447,11 +480,12 @@ def voice_catalog(runtime: McpRuntime, arguments: VoiceCatalogInput) -> dict[str
         if key in payload
     }
     result["schema_version"] = str(result.get("schema_version") or "1")
-    result["items"] = [
+    items = [
         safe_voice_projection(item, fields)
         for item in (payload.get("items") or [])
         if isinstance(item, dict)
     ]
+    result["items"] = [_voice_line(item) for item in items] if short else items
     collections = payload.get("collections") if is_legacy_full else None
     if isinstance(collections, list):
         result["collections"] = [
@@ -463,7 +497,33 @@ def voice_catalog(runtime: McpRuntime, arguments: VoiceCatalogInput) -> dict[str
             for item in collections
             if isinstance(item, dict)
         ]
-    return result | safe_scope_projection(payload)
+    result |= safe_scope_projection(payload)
+    if not arguments.ready_only or payload.get("total") != 0:
+        return result
+    # A service that was not asked just now counts as unknown, however well it works.
+    # A cursor belongs to the filters it came from.
+    without = arguments.model_dump(
+        mode="json", exclude_defaults=True, exclude={"ready_only", "cursor"}
+    )
+    return ToolOutcome(
+        result=result,
+        warnings=[
+            WarningMessage(
+                code="no_service_known_ready",
+                message=(
+                    "ready_only keeps only voices whose service has just said that it is ready. "
+                    "Ask without it: a voice whose status is unknown may work as well."
+                ),
+            )
+        ],
+        next_actions=[
+            NextAction(
+                tool="pandrator_get_voice_catalog",
+                arguments=without,
+                reason="List the voices whatever is known about their services.",
+            )
+        ],
+    )
 
 
 def voice_catalog_capabilities(
@@ -517,9 +577,72 @@ def voice_catalog_capabilities(
                 if key in item
             }
         )
-    result["models"] = models
     result.setdefault("schema_version", "1")
-    return result | safe_scope_projection(payload)
+    return result | _capabilities_asked_for(models, arguments) | safe_scope_projection(payload)
+
+
+def _abilities(model: dict[str, Any]) -> list[str]:
+    modes = model.get("modes") or {}
+    return [
+        name
+        for name in (
+            "prebuilt",
+            "cloning",
+            "design",
+            "instructions",
+            "reference_with_instructions",
+            "vocal_events",
+        )
+        if modes.get(name) not in (None, False, "none", [])
+    ]
+
+
+def _capabilities_asked_for(
+    models: list[dict[str, Any]], arguments: VoiceCatalogCapabilitiesInput
+) -> dict[str, Any]:
+    """Everything about one model, a line for each of a service, or a line for each service."""
+
+    if arguments.model:
+        return {"models": models}
+    if arguments.service_id:
+        return {
+            "models": [
+                known(
+                    {
+                        "service_id": item.get("service_id"),
+                        "model": item.get("model"),
+                        "available": item.get("available"),
+                        "availability_reason": item.get("availability_reason"),
+                        "can": _abilities(item),
+                        "languages": languages(item.get("languages")),
+                        "commercial_use": (item.get("license") or {}).get("commercial_use"),
+                    }
+                )
+                for item in models
+            ],
+            "more": "Name a model for its languages, licence and voice modes.",
+        }
+    services: dict[str, list[dict[str, Any]]] = {}
+    for item in models:
+        services.setdefault(str(item.get("service_id")), []).append(item)
+    return {
+        "services": [
+            known(
+                {
+                    "service_id": service,
+                    "models": len(rows),
+                    "available": [row.get("model") for row in rows if row.get("available")][:20],
+                    "can": {
+                        ability: count
+                        for ability in ("prebuilt", "cloning", "design")
+                        if (count := sum(ability in _abilities(row) for row in rows))
+                    },
+                }
+            )
+            for service, rows in services.items()
+        ],
+        "more": "Name a service_id for its models, and a model for everything about it.",
+    }
 
 
 def create_voice(runtime: McpRuntime, arguments: VoiceCreateInput) -> ToolOutcome:
@@ -968,6 +1091,9 @@ def register_voice_lifecycle_tools(
         (
             "pandrator_get_voice_capabilities",
             "Inspect voice design and cloning capabilities",
+            "Find out what a speech service or model can do with voices here: clone from "
+            "a sample, design from a description, take directions. Ask before you create, "
+            "design or publish a voice.",
             voice_catalog_capabilities,
             VoiceCatalogCapabilitiesInput,
             read_only,
@@ -975,6 +1101,9 @@ def register_voice_lifecycle_tools(
         (
             "pandrator_create_voice",
             "Create a managed voice",
+            "Add an empty voice to the library: a name, language, category and notes. It "
+            "speaks only once it has a sample (pandrator_import_voice_reference) or a "
+            "design.",
             create_voice,
             VoiceCreateInput,
             write_action,
@@ -982,6 +1111,9 @@ def register_voice_lifecycle_tools(
         (
             "pandrator_design_google_voice",
             "Create and save a Gemini or Vertex designed voice",
+            "Have Gemini or Vertex make a voice from a description and save it in the "
+            "library. Answers with a job; the service charges for it. Listen with "
+            "pandrator_audition_voice.",
             design_google_voice,
             DesignGoogleVoiceInput,
             write_action,
@@ -989,6 +1121,8 @@ def register_voice_lifecycle_tools(
         (
             "pandrator_get_voice_samples",
             "Inspect managed voice samples",
+            "List the samples of a voice of the library with their transcripts, whether "
+            "those were reviewed, and where the voice is published.",
             get_voice_samples,
             GetVoiceSamplesInput,
             read_only,
@@ -996,6 +1130,8 @@ def register_voice_lifecycle_tools(
         (
             "pandrator_promote_voice_design",
             "Promote a reviewed voice-design preview",
+            "Make a design you have listened to the sample of its voice. artifact_id is "
+            "the preview, transcript the exact words spoken in it.",
             promote_voice_design,
             PromoteVoiceDesignInput,
             write_action,
@@ -1003,6 +1139,10 @@ def register_voice_lifecycle_tools(
         (
             "pandrator_import_voice_reference",
             "Import a reviewed managed voice reference",
+            "Give a voice of the library a sample to be cloned from. artifact_id comes "
+            "from pandrator_import_audio_reference with target=voice_reference; "
+            "start_seconds and end_seconds cut it. Set transcript_reviewed only if "
+            "somebody compared the words with the recording.",
             import_voice_reference,
             ImportVoiceReferenceInput,
             write_action,
@@ -1010,6 +1150,8 @@ def register_voice_lifecycle_tools(
         (
             "pandrator_transcribe_voice_sample",
             "Transcribe one managed voice sample",
+            "Write down what is said in a sample, as a job. Check the words against the "
+            "recording, then confirm them with pandrator_review_voice_transcript.",
             transcribe_voice_sample,
             TranscribeVoiceSampleInput,
             write_action,
@@ -1017,6 +1159,8 @@ def register_voice_lifecycle_tools(
         (
             "pandrator_review_voice_transcript",
             "Review one managed voice transcript",
+            "Confirm or correct the words of a sample after listening. Models that clone "
+            "from a sample need words that match it exactly.",
             review_voice_transcript,
             ReviewVoiceTranscriptInput,
             write_action,
@@ -1024,6 +1168,9 @@ def register_voice_lifecycle_tools(
         (
             "pandrator_publish_voice",
             "Publish one managed voice to a provider",
+            "Send a voice's sample to a speech service, so that its models can speak with "
+            "it. The recording leaves this computer if the service is in the cloud; have "
+            "the consent of the person whose voice it is. Answers with a job.",
             publish_voice,
             PublishVoiceInput,
             write_action,
@@ -1031,6 +1178,8 @@ def register_voice_lifecycle_tools(
         (
             "pandrator_unpublish_voice",
             "Remove one managed provider voice copy",
+            "Delete the copy of a voice at a speech service. The voice and its samples "
+            "stay in the library.",
             unpublish_voice,
             UnpublishVoiceInput,
             write_action,
@@ -1038,6 +1187,9 @@ def register_voice_lifecycle_tools(
         (
             "pandrator_audition_voice",
             "Queue one bounded voice audition",
+            "Let a voice speak up to 1,000 characters, to hear it before a long "
+            "narration. Give voice (the service's own) or voice_id (from the library). "
+            "Answers with a job; a cloud service charges for it.",
             audition_voice,
             AuditionVoiceInput,
             write_action,
@@ -1045,6 +1197,7 @@ def register_voice_lifecycle_tools(
         (
             "pandrator_list_voice_collections",
             "List voice collections",
+            "List the named groups of voices, with their members and revision.",
             list_voice_collections,
             ListVoiceCollectionsInput,
             read_only,
@@ -1052,6 +1205,8 @@ def register_voice_lifecycle_tools(
         (
             "pandrator_create_voice_collection",
             "Create a voice collection",
+            "Make an empty named group of voices, such as a cast or a shortlist. Fill it "
+            "with pandrator_update_voice_collection.",
             create_voice_collection,
             CreateVoiceCollectionInput,
             write_action,
@@ -1059,6 +1214,8 @@ def register_voice_lifecycle_tools(
         (
             "pandrator_update_voice_collection",
             "Update a voice collection",
+            "Rename a group of voices, or add and remove members: voices of the library "
+            "or ready-made ones of a service.",
             update_voice_collection,
             UpdateVoiceCollectionInput,
             write_action,
@@ -1066,12 +1223,15 @@ def register_voice_lifecycle_tools(
         (
             "pandrator_update_catalog_voice_metadata",
             "Update provider voice catalog metadata",
+            "Put your own name, category and notes on a service's ready-made voice, so "
+            "that pandrator_get_voice_catalog finds it by them. For a voice of the "
+            "library use pandrator_update_voice_metadata.",
             update_catalog_voice_metadata,
             UpdateCatalogVoiceMetadataInput,
             write_action,
         ),
     )
-    for name, title, function, model, tool_annotations in registrations:
+    for name, title, description, function, model, tool_annotations in registrations:
 
         def invoke(*, _function=function, _model=model, **values) -> dict[str, Any]:
             return validated_call(_function, runtime, _model, values)
@@ -1090,9 +1250,7 @@ def register_voice_lifecycle_tools(
                 )
             )
         invoke.__name__ = name
-        invoke.__doc__ = (
-            title + ". Provider credentials, settings, and raw job payloads are never returned."
-        )
+        invoke.__doc__ = description
         invoke.__annotations__ = signature_annotations
         invoke.__signature__ = inspect.Signature(parameters, return_annotation=dict[str, Any])
         server.tool(name=name, title=title, annotations=tool_annotations)(invoke)

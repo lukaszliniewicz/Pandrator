@@ -116,7 +116,6 @@ pandrator.web.settings.guest_run_choices -> pandrator.web.workflow.workflow_reso
 pandrator.web.settings.outcome_plans -> pandrator.web.artifacts.artifact_selection
 pandrator.web.settings.project_settings_policy -> pandrator.web.cast.speech_input_contracts
 pandrator.web.settings.settings_policy -> pandrator.web.plans.performance_schemas
-pandrator.web.settings.settings_policy -> pandrator.web.subtitles.subtitle_selection
 pandrator.web.settings.workflow_stages -> pandrator.web.artifacts.source_resolution
 pandrator.web.settings.workflow_stages -> pandrator.web.jobs.resource_keys
 pandrator.web.settings.workflow_stages -> pandrator.web.jobs.stt_resources

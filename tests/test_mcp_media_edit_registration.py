@@ -29,6 +29,7 @@ from pandrator_mcp.schemas import (
     SubmitMediaEditDispatchBatchInput,
 )
 from pandrator_mcp.schemas.media_edit import ProposeMediaEditArguments, RenderMediaEditArguments
+from pandrator_mcp.schemas.workflow_controls import TerminateMediaEditDispatchRunInput
 from pandrator_mcp.server import build_server
 from pandrator_mcp.settings import McpSettings
 
@@ -163,36 +164,36 @@ CASES = [
         {"revision": 2, "instructions": "Trim setup chatter.", "idempotency_key": KEY},
     ),
     Case(
-        "pandrator_list_media_edit_dispatch_runs",
-        BASE,
+        "pandrator_list_dispatch_runs",
+        {**BASE, "kind": "media_edit"},
         "list_media_edit_dispatch_runs",
         (SESSION,),
         {"limit": 50},
     ),
     Case(
-        "pandrator_get_media_edit_dispatch_run",
-        {"run_id": RUN},
+        "pandrator_get_dispatch_run",
+        {"run_id": RUN, "kind": "media_edit"},
         "get_media_edit_dispatch_run",
         (RUN,),
         {},
     ),
     Case(
-        "pandrator_claim_media_edit_dispatch_batch",
-        {"run_id": RUN, "idempotency_key": KEY},
+        "pandrator_claim_dispatch_batch",
+        {"run_id": RUN, "kind": "media_edit", "idempotency_key": KEY},
         "claim_media_edit_dispatch_batch",
         (RUN,),
         {"lease_seconds": 900, "idempotency_key": KEY},
     ),
     Case(
-        "pandrator_renew_media_edit_dispatch_batch",
-        BATCH_GUARD,
+        "pandrator_update_dispatch_lease",
+        {"action": "renew", "kind": "media_edit", **BATCH_GUARD},
         "renew_media_edit_dispatch_batch",
         (BATCH,),
         {"lease_token": LEASE, "lease_seconds": 900, "idempotency_key": KEY},
     ),
     Case(
-        "pandrator_release_media_edit_dispatch_batch",
-        BATCH_GUARD,
+        "pandrator_update_dispatch_lease",
+        {"action": "release", "kind": "media_edit", **BATCH_GUARD},
         "release_media_edit_dispatch_batch",
         (BATCH,),
         {"lease_token": LEASE, "idempotency_key": KEY},
@@ -203,6 +204,13 @@ CASES = [
         "submit_media_edit_dispatch_batch",
         (BATCH,),
         {"lease_token": LEASE, "result": EMPTY_RESULT, "idempotency_key": KEY},
+    ),
+    Case(
+        "pandrator_terminate_dispatch_run",
+        {"run_id": RUN, "kind": "media_edit", "idempotency_key": KEY},
+        "terminate_media_edit_dispatch_run",
+        (),
+        {"run_id": RUN, "idempotency_key": KEY},
     ),
 ]
 
@@ -274,6 +282,7 @@ PAYLOADS = {
     },
     "renew_media_edit_dispatch_batch": {"batch_id": BATCH, "status": "leased"},
     "release_media_edit_dispatch_batch": {"batch_id": BATCH, "status": "ready"},
+    "terminate_media_edit_dispatch_run": {"id": RUN, "status": "cancelled"},
     "submit_media_edit_dispatch_batch": {
         "run_id": RUN,
         "batch_id": BATCH,
@@ -296,6 +305,9 @@ EXTRAS = [
         arguments={**BATCH_GUARD, "result": CUT_RESULT},
         kwargs={"lease_token": LEASE, "result": FILLED_CUT_RESULT, "idempotency_key": KEY},
     ),
+    # A lease says which run it belongs to: what only performance needs is passed over.
+    replace(CASES[13], arguments={**CASES[13].arguments, "run_id": RUN, "session_id": SESSION}),
+    replace(CASES[14], arguments={**CASES[14].arguments, "run_id": RUN, "session_id": SESSION}),
 ]
 
 
@@ -403,10 +415,7 @@ def assert_projection(case: Case, value: dict[str, Any]) -> None:
                     "plan.keep_ranges",
                 ],
             }
-    if case.name in {
-        "pandrator_create_media_edit_dispatch_run",
-        "pandrator_get_media_edit_dispatch_run",
-    }:
+    if case.method in {"create_media_edit_dispatch_run", "get_media_edit_dispatch_run"}:
         assert result == {
             "schema_version": "1",
             "id": RUN,
@@ -414,7 +423,7 @@ def assert_projection(case: Case, value: dict[str, Any]) -> None:
             "status": "ready",
             "source_revision": 2,
         }
-    if case.name == "pandrator_list_media_edit_dispatch_runs":
+    if case.method == "list_media_edit_dispatch_runs":
         assert result == {
             "schema_version": "1",
             "items": [
@@ -427,7 +436,7 @@ def assert_projection(case: Case, value: dict[str, Any]) -> None:
                 }
             ],
         }
-    if case.name == "pandrator_claim_media_edit_dispatch_batch":
+    if case.method == "claim_media_edit_dispatch_batch":
         assert result == {
             "schema_version": "1",
             "run_id": RUN,
@@ -519,26 +528,26 @@ async def invoke_case(
     }
 
 
-@pytest.mark.parametrize("case", CASES, ids=lambda case: case.name)
+@pytest.mark.parametrize("case", CASES, ids=lambda case: case.method)
 def test_native_registered_media_edit_call(tmp_path: Path, capsys, case: Case) -> None:
     asyncio.run(invoke_case(tmp_path, case))
     captured = capsys.readouterr()
     assert SENTINEL in captured.out
 
 
-@pytest.mark.parametrize("case", CASES, ids=lambda case: case.name)
+@pytest.mark.parametrize("case", CASES, ids=lambda case: case.method)
 def test_native_registered_media_edit_invalid_input(tmp_path: Path, case: Case) -> None:
     asyncio.run(invoke_case(tmp_path, case, invalid=True))
 
 
-@pytest.mark.parametrize("case", EXTRAS, ids=lambda case: case.name)
+@pytest.mark.parametrize("case", EXTRAS, ids=lambda case: case.method)
 def test_native_media_edit_extra_contract(tmp_path: Path, capsys, case: Case) -> None:
     asyncio.run(invoke_case(tmp_path, case))
     captured = capsys.readouterr()
     assert SENTINEL in captured.out
 
 
-@pytest.mark.parametrize("case", [CASES[7], CASES[8]], ids=lambda case: case.name)
+@pytest.mark.parametrize("case", [CASES[7], CASES[8]], ids=lambda case: case.method)
 def test_native_media_edit_enqueue_timeout(tmp_path: Path, capsys, case: Case) -> None:
     asyncio.run(invoke_case(tmp_path, case, timeout=True))
     captured = capsys.readouterr()
@@ -569,13 +578,14 @@ async def capture_contract(root: Path) -> dict[str, Any]:
 
 
 DISPATCH_MODELS = {
-    "pandrator_create_media_edit_dispatch_run": CreateMediaEditDispatchRunInput,
-    "pandrator_list_media_edit_dispatch_runs": ListMediaEditDispatchRunsInput,
-    "pandrator_get_media_edit_dispatch_run": GetMediaEditDispatchRunInput,
-    "pandrator_claim_media_edit_dispatch_batch": ClaimMediaEditDispatchBatchInput,
-    "pandrator_renew_media_edit_dispatch_batch": RenewMediaEditDispatchBatchInput,
-    "pandrator_release_media_edit_dispatch_batch": ReleaseMediaEditDispatchBatchInput,
-    "pandrator_submit_media_edit_dispatch_batch": SubmitMediaEditDispatchBatchInput,
+    "create_media_edit_dispatch_run": CreateMediaEditDispatchRunInput,
+    "list_media_edit_dispatch_runs": ListMediaEditDispatchRunsInput,
+    "get_media_edit_dispatch_run": GetMediaEditDispatchRunInput,
+    "claim_media_edit_dispatch_batch": ClaimMediaEditDispatchBatchInput,
+    "renew_media_edit_dispatch_batch": RenewMediaEditDispatchBatchInput,
+    "release_media_edit_dispatch_batch": ReleaseMediaEditDispatchBatchInput,
+    "submit_media_edit_dispatch_batch": SubmitMediaEditDispatchBatchInput,
+    "terminate_media_edit_dispatch_run": TerminateMediaEditDispatchRunInput,
 }
 VALIDATION_CASES = [
     (case, field, value)
@@ -590,13 +600,13 @@ VALIDATION_CASES = [
 @pytest.mark.parametrize(
     ("case", "field", "value"),
     VALIDATION_CASES,
-    ids=[f"{case.name}-{field}-{len(value)}" for case, field, value in VALIDATION_CASES],
+    ids=[f"{case.method}-{field}-{len(value)}" for case, field, value in VALIDATION_CASES],
 )
 def test_dispatch_validation_is_guarded_and_actionable(
     tmp_path: Path, monkeypatch, capsys, case: Case, field: str, value: str
 ) -> None:
     runtime, calls, application = fixture_runtime(tmp_path)
-    model = DISPATCH_MODELS[case.name]
+    model = DISPATCH_MODELS[case.method]
     original_validate = model.model_validate
     observed = []
     sentinel = "dispatch validation fixture stdout"

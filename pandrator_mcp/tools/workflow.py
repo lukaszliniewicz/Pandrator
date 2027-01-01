@@ -19,10 +19,9 @@ from pandrator_mcp.schemas import (
     CreateDispatchRunInput,
     CreateSpeechOptimizationDispatchRunInput,
     ExecuteWorkflowPlanInput,
-    PlanOrchestratedWorkflowInput,
     PlanWorkflowInput,
 )
-from pandrator_mcp.waits import effective_wait_seconds
+from pandrator_mcp.waits import wait_ceiling
 from pandrator_mcp.work_mapping import application_work_reference
 from pandrator_mcp.workflow_results import workflow_plan_outcome
 
@@ -55,7 +54,6 @@ def _orchestrated_idempotency_key(
     session_id: str,
     session_revision: object,
     workflow_revision: object,
-    goal: str,
     passive_stages: tuple[str, ...],
     stage: str,
     create_arguments: dict[str, object],
@@ -68,7 +66,6 @@ def _orchestrated_idempotency_key(
         "session_id": session_id,
         "session_revision": _safe_revision(session_revision),
         "workflow_revision": _safe_revision(workflow_revision),
-        "goal": goal,
         "passive_stages": list(passive_stages),
         "stage": stage,
         "create_arguments": create_arguments,
@@ -247,7 +244,7 @@ def _validated_packet(
     )
 
 
-def _passive_override(arguments: PlanOrchestratedWorkflowInput, stage: str) -> object:
+def _passive_override(arguments: PlanWorkflowInput, stage: str) -> object:
     if stage in {"correction", "translation"}:
         return arguments.overrides.get(stage)
     text = arguments.overrides.get("text")
@@ -259,7 +256,7 @@ def _resolved_passive_packet(
     application: ApplicationClient,
     session: dict[str, object],
     workflow: dict[str, object],
-    arguments: PlanOrchestratedWorkflowInput,
+    arguments: PlanWorkflowInput,
     stage: str,
 ) -> tuple[str, dict[str, object]]:
     session_id = arguments.session_id
@@ -346,7 +343,6 @@ def _resolved_passive_packet(
         session_id=session_id,
         session_revision=session.get("revision"),
         workflow_revision=workflow.get("revision"),
-        goal=arguments.goal,
         passive_stages=arguments.passive_stages,
         stage=stage,
         create_arguments=resolved,
@@ -362,7 +358,6 @@ def _resolved_passive_packet(
 
 
 def _passive_phase(
-    session_id: str,
     stage: str,
     current_status: object,
     create_arguments: dict[str, object],
@@ -372,69 +367,50 @@ def _passive_phase(
     max_parallel_batches = (
         int(raw_parallel_batches) if isinstance(raw_parallel_batches, (str, int, float)) else 1
     )
-    if stage in {"correction", "translation"}:
-        create_tool = "pandrator_create_dispatch_run"
-        get_tool = "pandrator_get_dispatch_run"
-        claim_tool = "pandrator_claim_dispatch_batch"
-        submit_tool = "pandrator_submit_dispatch_batch"
-        completion_condition = (
-            "The dispatch run status is completed after every batch has been claimed, "
-            "processed, and submitted exactly once in the selected serial or bounded-"
-            "parallel mode; stop on a terminal failure."
-        )
-    else:
-        create_tool = "pandrator_create_speech_optimization_dispatch_run"
-        get_tool = "pandrator_get_speech_optimization_dispatch_run"
-        claim_tool = "pandrator_claim_speech_optimization_dispatch_batch"
-        submit_tool = "pandrator_submit_speech_optimization_dispatch_batch"
-        completion_condition = (
-            "The speech-optimization run status is completed after every batch has "
-            "been claimed, optimized, and submitted exactly once in the selected "
-            "serial or bounded-parallel mode; stop on a terminal failure."
-        )
-    create = {
-        "tool": create_tool,
-        "arguments": create_arguments,
-        "reason": f"Create the passive {stage} run for the model to process.",
-    }
-    loop = {
-        "get_tool": get_tool,
-        "claim_tool": claim_tool,
-        "submit_tool": submit_tool,
-        "execution_mode": execution_mode,
-        "max_parallel_batches": max_parallel_batches,
-        "claim_strategy": (
-            "Claim one batch, submit it, then claim the next so each batch receives "
-            "the accumulated capsule and prior accepted output."
-            if execution_mode == "serial"
-            else (
-                f"For each wave, claim up to {max_parallel_batches} sibling batches "
-                "with distinct idempotency keys before assigning them concurrently. "
-                "Every sibling receives the same pre-wave capsule; submit or release "
-                "every sibling before claiming the next wave."
-            )
-        ),
-        "context_strategy": (
-            "Treat delegation.context_capsule and boundary context as read-only. "
-            "Return only newly learned terminology, entities, style rules, decisions, "
-            "or notes in context_delta; Pandrator merges accepted deltas by source "
-            "ordinal rather than worker completion order."
-        ),
-        "completion_condition": completion_condition,
-    }
+    speech = stage == "speech_optimization"
     return {
         "stage": stage,
         "mode": "passive",
         "current_status": current_status,
-        "tool": create_tool,
-        "arguments": create_arguments,
-        "create_tool": create_tool,
+        "create_tool": (
+            "pandrator_create_speech_optimization_dispatch_run"
+            if speech
+            else "pandrator_create_dispatch_run"
+        ),
         "create_arguments": create_arguments,
-        "create": create,
-        "loop": loop,
-        "claim_tool": claim_tool,
-        "submit_tool": submit_tool,
-        "completion_condition": completion_condition,
+        "loop": {
+            "get_tool": "pandrator_get_dispatch_run",
+            "claim_tool": "pandrator_claim_dispatch_batch",
+            "submit_tool": (
+                "pandrator_submit_speech_optimization_dispatch_batch"
+                if speech
+                else "pandrator_submit_dispatch_batch"
+            ),
+            "kind": "speech_optimization" if speech else "subtitles",
+            "execution_mode": execution_mode,
+            "max_parallel_batches": max_parallel_batches,
+            "claim_strategy": (
+                "Claim one batch, submit it, then claim the next so each batch receives "
+                "the accumulated capsule and prior accepted output."
+                if execution_mode == "serial"
+                else (
+                    f"For each wave, claim up to {max_parallel_batches} sibling batches "
+                    "with distinct idempotency keys before assigning them concurrently. "
+                    "Every sibling receives the same pre-wave capsule; submit or release "
+                    "every sibling before claiming the next wave."
+                )
+            ),
+            "context_strategy": (
+                "Treat delegation.context_capsule and boundary context as read-only. "
+                "Return only newly learned terminology, entities, style rules, decisions, "
+                "or notes in context_delta; Pandrator merges accepted deltas by source "
+                "ordinal rather than worker completion order."
+            ),
+            "completion_condition": (
+                "The run's status is completed once every batch has been claimed, worked on "
+                "and submitted exactly once; stop on a terminal failure."
+            ),
+        },
     }
 
 
@@ -495,7 +471,7 @@ def _export_uses_generated_audio(workflow_kind: str, output: Mapping[str, Any]) 
 
 def _refuse_export_after_regeneration(
     application: Any,
-    arguments: PlanOrchestratedWorkflowInput,
+    arguments: PlanWorkflowInput,
     workflow_kind: str,
     output: Mapping[str, Any],
 ) -> None:
@@ -510,7 +486,7 @@ def _refuse_export_after_regeneration(
 
     # A named generation run is refused with passive stages by the input
     # schema, so only an export of the run the plan would produce is left.
-    if arguments.final_stage != "export" or not arguments.passive_stages:
+    if arguments.target_stage != "export" or not arguments.passive_stages:
         return
     effective = dict(output)
     # Only an absent mode falls back to the saved one: the application treats
@@ -527,7 +503,7 @@ def _refuse_export_after_regeneration(
         "This procedure runs passive stages that change the text speech is "
         "generated from, so its export plan would generate speech again, and "
         "an export cannot contain new takes: they are assembled only after "
-        "review. Run the passive stages with final_stage 'generate_audio', "
+        "review. Run the passive stages with target_stage 'generate_audio', "
         "review and assemble the new run, then export it with its "
         "generation_run_id. To export audio assembled earlier, plan that "
         "export on its own with the run's generation_run_id, or keep the "
@@ -540,11 +516,11 @@ def _refuse_export_after_regeneration(
     )
 
 
-def plan_orchestrated_workflow(
+def _plan_passive_work(
     runtime: McpRuntime,
-    arguments: PlanOrchestratedWorkflowInput,
+    arguments: PlanWorkflowInput,
 ) -> ToolOutcome:
-    """Build a safe procedure for passive stages followed by one native plan."""
+    """The order of the passive stages, and the plan to make when they are done."""
 
     application = runtime.require_application()
     session = application.get_session(arguments.session_id)
@@ -565,13 +541,13 @@ def plan_orchestrated_workflow(
                     "unsupported_passive_stages": unsupported,
                 },
             )
-    if workflow_kind == "subtitles" and arguments.final_stage == "generate_audio":
+    if workflow_kind == "subtitles" and arguments.target_stage == "generate_audio":
         raise PandratorMcpError(
             "validation_error",
             "Subtitle-only workflows cannot generate audio.",
-            details={"workflow_kind": workflow_kind, "final_stage": "generate_audio"},
+            details={"workflow_kind": workflow_kind, "target_stage": "generate_audio"},
         )
-    workflow = application.get_workflow(arguments.session_id)
+    workflow = application.get_workflow(arguments.session_id, summary=True)
     recovery = _subtitle_adoption_needed(workflow, arguments.session_id)
     if recovery is not None:
         return recovery
@@ -580,26 +556,10 @@ def plan_orchestrated_workflow(
         str(item["stage"]): item.get("status") for item in statuses if item.get("stage")
     }
 
-    safe_overrides = copy.deepcopy(arguments.overrides)
-    if arguments.final_stage == "export":
-        output = safe_overrides.get("output")
-        merged_output = dict(output) if isinstance(output, dict) else {}
-        merged_output.update(
-            {
-                "export_mode": arguments.export_mode,
-                "subtitle_mode": arguments.subtitle_mode,
-                "subtitle_text_source": arguments.subtitle_text_source,
-                "subtitle_format": arguments.subtitle_format,
-            }
-        )
-        if arguments.audio_mode is not None:
-            merged_output["audio_mode"] = arguments.audio_mode
-        if arguments.subtitle_selection is not None:
-            merged_output["subtitle_selection"] = arguments.subtitle_selection
-        if arguments.generation_run_id:
-            merged_output["generation_run_id"] = arguments.generation_run_id
-            merged_output["audio_version_side"] = arguments.audio_version_side
-        safe_overrides["output"] = merged_output
+    safe_overrides = _with_export_options(arguments)
+    if arguments.target_stage == "export":
+        merged_output = safe_overrides.get("output")
+        merged_output = merged_output if isinstance(merged_output, dict) else {}
         # The application flattens an export's sections in the order output,
         # audio, subtitles, then applies the flat override keys, and the typed
         # arguments sit in the output section, so later layers decide here too.
@@ -617,15 +577,18 @@ def plan_orchestrated_workflow(
 
     final_plan_arguments = {
         "session_id": arguments.session_id,
-        "target_stage": arguments.final_stage,
+        "target_stage": arguments.target_stage,
         "overrides": safe_overrides,
         "expires_in_minutes": arguments.expires_in_minutes,
+        # What was asked of the plan holds for the one made after your own work.
+        **arguments.model_dump(
+            mode="json",
+            include={"continuation", "reuse_stages", "rerun_stages", "view"},
+            exclude_defaults=True,
+        ),
     }
-    if arguments.generation_run_id:
-        final_plan_arguments["continuation"] = False
     phases = [
         _passive_phase(
-            arguments.session_id,
             stage,
             next(
                 (
@@ -646,13 +609,10 @@ def plan_orchestrated_workflow(
         for stage in arguments.passive_stages
     ]
     final_phase: dict[str, object] = {
-        "stage": arguments.final_stage,
-        "final_stage": arguments.final_stage,
+        "stage": arguments.target_stage,
         "mode": "native",
         "tool": "pandrator_plan_workflow",
         "arguments": final_plan_arguments,
-        "plan_tool": "pandrator_plan_workflow",
-        "plan_arguments": final_plan_arguments,
         "execute_tool": "pandrator_execute_workflow_plan",
         "execute": {
             "tool": "pandrator_execute_workflow_plan",
@@ -667,7 +627,7 @@ def plan_orchestrated_workflow(
             "work_type": "job",
             "work_id": "<work id returned by pandrator_execute_workflow_plan>",
             "include_events": False,
-            "wait_seconds": effective_wait_seconds(runtime, arguments.wait_seconds),
+            "wait_seconds": wait_ceiling(runtime),
         },
         "completion_condition": (
             "The returned durable work state is succeeded; inspect its error and "
@@ -675,61 +635,19 @@ def plan_orchestrated_workflow(
         ),
     }
     phases.append(final_phase)
-    if arguments.materialize:
-        phases.append(
-            {
-                "stage": "materialize",
-                "mode": "delivery",
-                "list_tool": "pandrator_list_artifacts",
-                "list_arguments": {
-                    "session_id": arguments.session_id,
-                    "role": "export",
-                    "limit": 100,
-                },
-                "selection": {
-                    "role": "export",
-                    "state": "current",
-                },
-                "download_tool": "pandrator_download_artifact",
-                "download_arguments": {
-                    "artifact_id": "<artifact id returned by pandrator_list_artifacts>",
-                    **({"filename": arguments.filename} if arguments.filename is not None else {}),
-                },
-                "completion_condition": (
-                    "Select the current export artifact, then download it with its "
-                    "returned id and a plain filename. The file is there only when "
-                    "state is completed; otherwise call again with the same arguments."
-                ),
-            }
-        )
-
     first_phase = phases[0]
-    if arguments.passive_stages:
-        create_arguments = first_phase["create_arguments"]
-        create = first_phase["create"]
-        assert isinstance(create_arguments, dict)
-        assert isinstance(create, dict)
-        first_action = NextAction(
-            tool=str(first_phase["create_tool"]),
-            arguments=dict(create_arguments),
-            reason=str(create.get("reason")),
-        )
-    else:
-        first_action = NextAction(
-            tool="pandrator_plan_workflow",
-            arguments=final_plan_arguments,
-            reason=(
-                "Create the exact native workflow plan only after reviewing this "
-                "procedural sequence and its current live state."
-            ),
-        )
+    create_arguments = first_phase["create_arguments"]
+    assert isinstance(create_arguments, dict)
+    first_action = NextAction(
+        tool=str(first_phase["create_tool"]),
+        arguments=dict(create_arguments),
+        reason=f"Create the passive {first_phase['stage']} run for the model to process.",
+    )
     result = {
         "schema_version": "1",
         "plan_type": "model_orchestrated_workflow",
-        "goal": arguments.goal,
         "session": _safe_session(session, arguments.session_id),
         "current_stage_statuses": statuses,
-        "current_stages": statuses,
         "phase_order": [str(phase["stage"]) for phase in phases],
         "phases": phases,
         "next_action": first_action.model_dump(mode="json"),
@@ -739,36 +657,26 @@ def plan_orchestrated_workflow(
             "artifacts change the state fingerprint."
         ),
     }
-    if arguments.packet_format == "compact":
-        result["packet_format"] = "compact-v1"
-        result.pop("current_stages")
-        for phase in phases:
-            if phase["mode"] == "passive":
-                for alias in (
-                    "tool",
-                    "arguments",
-                    "create",
-                    "claim_tool",
-                    "submit_tool",
-                    "completion_condition",
-                ):
-                    phase.pop(alias)
-                loop = phase["loop"]
-                assert isinstance(loop, dict)
-                loop["claim_arguments"] = {"packet_format": "compact"}
-            elif phase["mode"] == "native":
-                phase.pop("plan_tool")
-                phase.pop("plan_arguments")
     return ToolOutcome(result=result, next_actions=[first_action])
+
+
+def _with_export_options(arguments: PlanWorkflowInput) -> dict[str, Any]:
+    overrides = copy.deepcopy(arguments.overrides)
+    if options := arguments.export_options():
+        output = overrides.get("output")
+        overrides["output"] = {**(output if isinstance(output, dict) else {}), **options}
+    return overrides
 
 
 def plan_workflow(
     runtime: McpRuntime,
     arguments: PlanWorkflowInput,
 ) -> ToolOutcome:
+    if arguments.passive_stages:
+        return _plan_passive_work(runtime, arguments)
     application = runtime.require_application()
     recovery = _subtitle_adoption_needed(
-        application.get_workflow(arguments.session_id), arguments.session_id
+        application.get_workflow(arguments.session_id, summary=True), arguments.session_id
     )
     if recovery is not None:
         return recovery
@@ -776,15 +684,21 @@ def plan_workflow(
         plan = application.create_workflow_plan(
             arguments.session_id,
             target_stage=arguments.target_stage,
-            overrides=arguments.overrides,
+            overrides=_with_export_options(arguments),
             expires_in_minutes=arguments.expires_in_minutes,
-            continuation=arguments.continuation,
+            # Recordings that are named are there; nothing before them is made again.
+            continuation=arguments.continuation
+            and not (arguments.generation_run_id or arguments.current_recordings),
             reuse_stages=arguments.reuse_stages,
             rerun_stages=arguments.rerun_stages,
         )
     except PandratorMcpError as error:
         raise missing_input(
-            error, application, arguments.session_id, arguments.target_stage
+            error,
+            application,
+            arguments.session_id,
+            arguments.target_stage,
+            current_recordings=arguments.current_recordings,
         ) from error
     return workflow_plan_outcome(plan, view=arguments.view)
 

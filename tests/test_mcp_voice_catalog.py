@@ -6,6 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 from pandrator_mcp.clients.application import ApplicationClient
+from pandrator_mcp.results import ToolOutcome
 from pandrator_mcp.schemas import TtsCatalogInput, VoiceCatalogInput
 from pandrator_mcp.schemas.voice_lifecycle import VoiceCatalogCapabilitiesInput
 from pandrator_mcp.tools.e2e import tts_catalog
@@ -548,3 +549,20 @@ def test_unfiltered_tts_catalog_keeps_known_uninstalled_models():
         "design",
     ]
     assert result["services"][0]["model_voice_modes"]["design"] == "design"
+
+
+def test_no_ready_voice_is_not_told_as_no_voice() -> None:
+    application = Mock()
+    application.voice_catalog.return_value = {"schema_version": "1", "total": 0, "items": []}
+
+    told = voice_catalog(
+        _runtime(application),
+        VoiceCatalogInput(language="en", ready_only=True, cursor="page-2-of-the-ready-ones"),
+    )
+
+    assert isinstance(told, ToolOutcome)
+    assert told.result["total"] == 0
+    assert [warning.code for warning in told.warnings] == ["no_service_known_ready"]
+    (action,) = told.next_actions
+    assert action.tool == "pandrator_get_voice_catalog"
+    assert action.arguments == {"language": "en"}

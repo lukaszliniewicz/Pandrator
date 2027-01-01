@@ -7,6 +7,7 @@
     Sparkles
   } from '@lucide/svelte';
   import { remember, remembered } from './browser-storage';
+  import AssistantWork from './AssistantWork.svelte';
   import StageInputPicker from './StageInputPicker.svelte';
   import SessionSourceCard from './SessionSourceCard.svelte';
   import ProjectLanguageBoundary from './ProjectLanguageBoundary.svelte';
@@ -57,6 +58,7 @@
     type SpeechPlanState
   } from './session-flow';
   import { invalidationBus, invalidates } from './invalidation';
+  import { oneReading } from './one-reading';
   import type ArtifactPreview from './ArtifactPreview.svelte';
   import type SessionForkDialog from './SessionForkDialog.svelte';
   import type SubtitleReview from './SubtitleReview.svelte';
@@ -275,6 +277,7 @@
     await load();
   }
 
+  const readSpeechPlanAgain = oneReading(loadSpeechPlan);
   onMount(() =>
     invalidationBus.subscribe((change) => {
       if (
@@ -283,7 +286,7 @@
         (invalidates(change, 'generation', session.id) ||
           invalidates(change, 'workflow', session.id))
       )
-        void loadSpeechPlan();
+        void readSpeechPlanAgain();
     })
   );
 
@@ -1267,6 +1270,8 @@
           >{/if}</span
       >
     </div>{/if}
+
+  {#if active}<AssistantWork sessionId={session.id} />{/if}
 
   {#snippet stageInput(consumer: string)}
     {@const role = inputRole(consumer)}

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from typing import Any
 
@@ -28,17 +29,18 @@ def _action_key(prefix: str, identifier: str) -> str:
 
 def _get_action(run_id: str) -> NextAction:
     return NextAction(
-        tool="pandrator_get_media_edit_dispatch_run",
-        arguments={"run_id": run_id},
+        tool="pandrator_get_dispatch_run",
+        arguments={"run_id": run_id, "kind": "media_edit"},
         reason="Inspect durable passive media-edit finalization state.",
     )
 
 
 def _claim_action(run_id: str, sequence: str) -> NextAction:
     return NextAction(
-        tool="pandrator_claim_media_edit_dispatch_batch",
+        tool="pandrator_claim_dispatch_batch",
         arguments={
             "run_id": run_id,
+            "kind": "media_edit",
             "lease_seconds": 900,
             "idempotency_key": _action_key(f"claim:{sequence}", run_id),
         },
@@ -67,14 +69,22 @@ def _retry_submit_action(
     )
 
 
-def _renew_action(batch_id: str, lease_token: str) -> NextAction:
+def _lease_key(prefix: str, *lease: str) -> str:
+    """A key for one lease, or for one end of it: the next one is another request."""
+
+    return _action_key(prefix, hashlib.sha256("\0".join(lease).encode()).hexdigest())
+
+
+def _renew_action(batch_id: str, lease_token: str, expires_at: str) -> NextAction:
     return NextAction(
-        tool="pandrator_renew_media_edit_dispatch_batch",
+        tool="pandrator_update_dispatch_lease",
         arguments={
+            "action": "renew",
+            "kind": "media_edit",
             "batch_id": batch_id,
             "lease_token": lease_token,
             "lease_seconds": 900,
-            "idempotency_key": _action_key("renew", batch_id),
+            "idempotency_key": _lease_key("renew", batch_id, lease_token, expires_at),
         },
         reason="Renew the lease if global media-edit reasoning needs more time.",
     )
@@ -82,11 +92,13 @@ def _renew_action(batch_id: str, lease_token: str) -> NextAction:
 
 def _release_action(batch_id: str, lease_token: str) -> NextAction:
     return NextAction(
-        tool="pandrator_release_media_edit_dispatch_batch",
+        tool="pandrator_update_dispatch_lease",
         arguments={
+            "action": "release",
+            "kind": "media_edit",
             "batch_id": batch_id,
             "lease_token": lease_token,
-            "idempotency_key": _action_key("release", batch_id),
+            "idempotency_key": _lease_key("release", batch_id, lease_token),
         },
         reason="Release the batch when the agent cannot complete its global reasoning.",
     )
@@ -242,7 +254,7 @@ def claim_media_edit_dispatch_batch(
     lease_token = str(result.get("lease_token") or "")
     actions = (
         [
-            _renew_action(batch_id, lease_token),
+            _renew_action(batch_id, lease_token, str(result.get("lease_expires_at") or "")),
             _release_action(batch_id, lease_token),
         ]
         if batch_id and lease_token
@@ -254,14 +266,23 @@ def claim_media_edit_dispatch_batch(
 def renew_media_edit_dispatch_batch(
     runtime: McpRuntime,
     arguments: RenewMediaEditDispatchBatchInput,
-) -> dict[str, Any]:
+) -> ToolOutcome:
     payload = runtime.require_application().renew_media_edit_dispatch_batch(
         arguments.batch_id,
         lease_token=arguments.lease_token,
         lease_seconds=arguments.lease_seconds,
         idempotency_key=arguments.idempotency_key,
     )
-    return {"schema_version": "1", **payload}
+    return ToolOutcome(
+        result={"schema_version": "1", **payload},
+        next_actions=[
+            _renew_action(
+                arguments.batch_id,
+                arguments.lease_token,
+                str(payload.get("lease_expires_at") or ""),
+            )
+        ],
+    )
 
 
 def release_media_edit_dispatch_batch(

@@ -121,11 +121,11 @@ def flow(tmp_path, request):
     )
     files = tmp_path / "files"
     files.mkdir()
+    profile = SimpleNamespace(workspace=str(files), local_output_root=None, local_source_roots=[])
     runtime = SimpleNamespace(
         require_application=lambda: Application(client, {"X-CSRF-Token": csrf}),
-        profile=SimpleNamespace(
-            workspace=str(files), local_output_root=None, local_source_roots=[]
-        ),
+        profile=profile,
+        current_profile=lambda: profile,
     )
     return SimpleNamespace(
         services=services,
