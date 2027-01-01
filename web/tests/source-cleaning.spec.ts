@@ -163,6 +163,103 @@ test('the text is cleaned by the settings, and again only after a question', asy
   await expect.poll(() => started.length).toBe(3);
 });
 
+test('scanned pages that were not read offer to install what reads them', async ({
+  page
+}) => {
+  const warning =
+    'Text recognition (OCR) is not installed, so these pages were left as they are: 2. Install Text recognition in the Manager, under Local components.';
+  let installed = false;
+  let operation = {
+    id: 'operation-1',
+    state: 'running',
+    progress: 0.4,
+    current_task_id: 'text_recognition:stage'
+  };
+  const sent: unknown[] = [];
+  await page.route('**/api/v1/capabilities*', async (route) => {
+    const response = await route.fetch();
+    const found = await response.json();
+    if (installed) found.services.text_recognition = true;
+    await route.fulfill({ response, json: found });
+  });
+  await page.route('**/api/v1/manager/**', async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith('/status'))
+      return route.fulfill({
+        json: {
+          available: true,
+          configured: true,
+          status: { configuration_revision: 1, active_operation_id: null }
+        }
+      });
+    if (path.endsWith('/plans')) {
+      sent.push(route.request().postDataJSON());
+      return route.fulfill({
+        json: {
+          id: 'plan-1',
+          digest: 'digest-1',
+          kind: 'install',
+          tasks: [
+            { id: 'stage', label: 'Fetch Text recognition', kind: 'stage' }
+          ],
+          warnings: [],
+          confirmations: [],
+          estimated_download_bytes: 270_000_000,
+          estimated_disk_bytes: 630_000_000
+        }
+      });
+    }
+    if (route.request().method() === 'POST')
+      sent.push(route.request().postDataJSON());
+    return route.fulfill({ json: operation });
+  });
+  await openCleaning(page);
+  await page.route('**/api/v1/sessions/*/workflow', async (route) => {
+    const response = await route.fetch();
+    const workflow = await response.json();
+    workflow.stages.find(
+      (item: { key: string }) => item.key === 'clean_source'
+    ).artifact = {
+      id: 'text-1',
+      role: 'clean_text',
+      metadata_json: { source_warnings: [warning] }
+    };
+    await route.fulfill({ response, json: workflow });
+  });
+  await page.route('**/artifacts/text-1/left-out*', (route) =>
+    route.fulfill({ json: { entries: [], groups: [], kept: [] } })
+  );
+  await page.reload();
+
+  await expect(page.getByText(warning)).toBeVisible();
+  await page.getByRole('button', { name: 'Install text recognition' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('257 MB');
+  await dialog
+    .getByRole('button', { name: 'Install text recognition' })
+    .click();
+  await expect(
+    page.getByRole('button', { name: 'Installing…' })
+  ).toBeDisabled();
+  expect(sent).toEqual([
+    { kind: 'install', desired: { text_recognition: {} } },
+    {
+      plan_id: 'plan-1',
+      plan_digest: 'digest-1',
+      accepted_confirmations: []
+    }
+  ]);
+
+  installed = true;
+  operation = { ...operation, state: 'succeeded', progress: 1 };
+  await expect(
+    page.getByText('Text recognition is installed. Clean the text again')
+  ).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Install text recognition' })
+  ).toHaveCount(0);
+});
+
 test('a cleaning with a language model that fails says why', async ({
   page
 }) => {

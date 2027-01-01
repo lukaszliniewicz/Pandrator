@@ -1239,7 +1239,7 @@ def test_routes_strict_schema_idempotency_and_foreign_principal(case):
     for name, model in PROJECT_OPERATION_SCHEMAS.items():
         schema = model.model_json_schema(ref_template="#/components/schemas/{model}")
         assert schema["additionalProperties"] is False, name
-    assert len(project_operation_paths()) == 5
+    assert len(project_operation_paths()) == 6
 
 
 def test_missing_confirmations_and_invalid_branch_selection_enqueue_nothing(case):
@@ -1692,7 +1692,7 @@ def test_refresh_outputs_refusals_order_override_records_and_s7_outputs(case):
             case,
             branch,
             translated,
-            outputs=["subtitles"],
+            outputs=["dub_audio"],
             override_hold_ids=[hold["id"]],
             override_note="Reviewed head, override for this refresh.",
         ),
@@ -2097,7 +2097,7 @@ def test_refresh_execute_requires_disclosed_external_provider_confirmations(case
     branch = case.branches[0]
     _revision_id, translated = reviewed_plan(case, branch, reviewed=True)
     _token_record, headers = _refresh_headers(case)
-    body = _refresh_body(case, branch, translated, outputs=["subtitles"])
+    body = _refresh_body(case, branch, translated, outputs=["dub_audio"])
     preview_response = _refresh_preview(case, headers, body)
     assert preview_response.status_code == 201, preview_response.get_json()
     operation = preview_response.get_json()
@@ -2259,7 +2259,7 @@ def test_zero_generation_refresh_exports_its_new_assembly_and_stales_superseded(
     )
     _token_record, headers = _refresh_headers(case)
     first_preview = _refresh_preview(
-        case, headers, _refresh_body(case, branch, translated, outputs=["subtitles"])
+        case, headers, _refresh_body(case, branch, translated, outputs=["dub_audio"])
     )
     assert first_preview.status_code == 201, first_preview.get_json()
     first = first_preview.get_json()
@@ -2583,7 +2583,7 @@ def test_refresh_preview_discloses_provider_from_selection_snapshot(case, monkey
     response = _refresh_preview(
         case,
         headers,
-        _refresh_body(case, branch, translated, outputs=["subtitles"]),
+        _refresh_body(case, branch, translated, outputs=["dub_audio"]),
     )
     assert response.status_code == 201, response.get_json()
     assert changed == [True]
@@ -2851,7 +2851,7 @@ def test_storage_deferred_refresh_resumes_from_completed_inline_generation(case,
     preview_response = _refresh_preview(
         case,
         headers,
-        _refresh_body(case, branch, translated, outputs=["subtitles"]),
+        _refresh_body(case, branch, translated, outputs=["dub_audio"]),
     )
     assert preview_response.status_code == 201, preview_response.get_json()
     operation = preview_response.get_json()
@@ -4416,3 +4416,367 @@ def test_stage_snapshot_refuses_provider_overrides(section):
         stage_settings_from_snapshot(
             {section: {"provider": "a"}}, [section], {section: {"provider": "b"}}
         )
+
+
+def test_refreshing_only_subtitles_makes_no_speech_and_no_assembly(case):
+    branch = case.branches[0]
+    _revision_id, translated = reviewed_plan(case, branch, reviewed=True)
+    _token_record, headers = _refresh_headers(case)
+    looked = _refresh_preview(
+        case, headers, _refresh_body(case, branch, translated, outputs=["subtitles"])
+    )
+    assert looked.status_code == 201, looked.get_json()
+    operation = looked.get_json()
+    shown = operation["children"][0]["preview"]
+    assert (shown["blocks_total"], shown["blocks_to_generate"]) == (1, 0)
+    assert shown["estimate"] is None
+    # No text leaves the computer, so there is nothing to agree to.
+    assert shown["external_services"] == [] and shown["required_confirmations"] == []
+    assert _refresh_execute(case, headers, operation, accepted=[]).status_code == 202
+    (job,) = jobs(case)
+    assert job.resource_keys_json == [f"session:{branch['session_id']}"]
+    with patch.object(
+        case.services.workflow_handlers.tts_providers,
+        "synthesize",
+        side_effect=AssertionError("Nobody asked for speech"),
+    ):
+        worker = _refresh_worker(case, "subtitles-only-worker")
+        while worker.run_once():
+            pass
+    finished = case.client.get(
+        f"/api/v1/translation-project-operations/{operation['id']}", headers=headers
+    ).get_json()
+    child = finished["children"][0]
+    assert child["state"] == "completed", child
+    assert [item["kind"] for item in child["result"]["outputs"]] == ["subtitles"]
+    with case.database.session() as db:
+        sid = branch["session_id"]
+        for model in (m.GenerationRun, m.OutputAssembly):
+            assert not list(db.scalars(select(model).where(model.session_id == sid)))
+
+
+def test_a_translation_that_moved_names_the_new_one_and_the_way_on(case):
+    branch = case.branches[0]
+    _revision_id, translated = reviewed_plan(case, branch, reviewed=True)
+    _token_record, headers = _refresh_headers(case)
+    looked = _refresh_preview(
+        case, headers, _refresh_body(case, branch, translated, outputs=["dub_audio"])
+    )
+    operation = looked.get_json()
+    edited = artifact(case, branch)
+    started = _refresh_execute(case, headers, operation)
+    assert started.status_code == 202, started.get_json()
+    child = started.get_json()["children"][0]
+    assert child["state"] == "blocked"
+    assert child["error"]["code"] == "translation_moved"
+    assert child["error"]["details"]["selected_translation"]["artifact_id"] == edited.id
+    assert "new preview" in child["reason"]
+
+    refused = case.client.post(
+        f"/api/v1/translation-project-operations/{operation['id']}/retry-preview",
+        json={"expected_project_revision": case.project["revision"]},
+        headers={**headers, "Idempotency-Key": str(uuid.uuid4())},
+    )
+    assert refused.status_code == 409
+    error = refused.get_json()["error"]
+    assert error["code"] == "translation_moved"
+    assert error["details"]["selected_translation"]["artifact_id"] == edited.id
+    assert "new preview" in error["message"]
+
+
+def _time_passes(case, operation_id, *, minutes):
+    """Everything of one operation happened this much earlier."""
+    back = timedelta(minutes=minutes)
+    with case.database.immediate_session() as db:
+        row = db.get(m.TranslationProjectOperation, operation_id)
+        row.created_at, row.updated_at, row.expires_at = (
+            row.created_at - back,
+            row.updated_at - back,
+            row.expires_at - back,
+        )
+        for plan in db.scalars(select(m.WorkflowExecutionPlan)):
+            plan.expires_at -= back
+
+
+@pytest.mark.parametrize("action", ["translate", "refresh_outputs"])
+def test_a_start_accepted_in_time_reaches_every_language(case, monkeypatch, action):
+    branches = case.branches[:2]
+    _token_record, headers = _refresh_headers(case)
+    body = {
+        "selected_branch_ids": [branch["id"] for branch in branches],
+        "expected_project_revision": case.project["revision"],
+        "action": action,
+    }
+    if action == "refresh_outputs":
+        body["outputs"] = ["dub_audio"]
+        body["expected_translation_artifact_ids"] = {
+            branch["id"]: reviewed_plan(case, branch)[1].id for branch in branches
+        }
+    operation = _refresh_preview(case, headers, body).get_json()
+    original = TranslationProjectOperationService._link_child
+
+    def slowly(self, operation_id, *arguments):
+        original(self, operation_id, *arguments)
+        _time_passes(case, operation_id, minutes=31)
+
+    monkeypatch.setattr(TranslationProjectOperationService, "_link_child", slowly)
+    started = _refresh_execute(case, headers, operation)
+    assert started.status_code == 202, started.get_json()
+    children = started.get_json()["children"]
+    assert [child["state"] for child in children] == ["queued", "queued"], children
+
+
+def test_languages_a_stopped_server_never_reached_are_shown_as_not_started(case, monkeypatch):
+    _token_record, headers = _refresh_headers(case)
+    body = {
+        "selected_branch_ids": [branch["id"] for branch in case.branches],
+        "expected_project_revision": case.project["revision"],
+        "action": "translate",
+    }
+    operation = _refresh_preview(case, headers, body).get_json()
+    original = TranslationProjectOperationService._start_child
+
+    def stops_at_the_second(self, operation_id, child, *arguments):
+        if child["branch_id"] != case.branches[0]["id"]:
+            raise RuntimeError("the server stops")
+        return original(self, operation_id, child, *arguments)
+
+    with monkeypatch.context() as stopping:
+        stopping.setattr(TranslationProjectOperationService, "_start_child", stops_at_the_second)
+        with pytest.raises(RuntimeError, match="the server stops"):
+            _refresh_execute(case, headers, operation)
+
+    def read():
+        return case.client.get(
+            f"/api/v1/translation-project-operations/{operation['id']}", headers=headers
+        ).get_json()
+
+    # Until the preview runs out the same start can be sent again and go on.
+    assert [child["state"] for child in read()["children"]] == ["queued", "pending", "pending"]
+    # Just after it, a start accepted at the last moment may still be at work.
+    _time_passes(case, operation["id"], minutes=0)
+    with case.database.immediate_session() as db:
+        row = db.get(m.TranslationProjectOperation, operation["id"])
+        row.expires_at = m.utcnow() - timedelta(seconds=5)
+    assert [child["state"] for child in read()["children"]] == ["queued", "pending", "pending"]
+    _time_passes(case, operation["id"], minutes=31)
+    (job,) = jobs(case)
+    case.services.jobs.request_cancel(job.id)
+    shown = read()
+    assert [child["state"] for child in shown["children"]] == ["canceled", "blocked", "blocked"]
+    assert shown["status"] == "failed"
+    assert "did not get to this language" in shown["children"][1]["reason"]
+    again = case.client.post(
+        f"/api/v1/translation-project-operations/{operation['id']}/retry-preview",
+        json={"expected_project_revision": case.project["revision"]},
+        headers={**headers, "Idempotency-Key": str(uuid.uuid4())},
+    )
+    assert again.status_code == 201, again.get_json()
+    assert again.get_json()["eligible_count"] == 3
+
+
+def test_listing_subtitles_reads_no_recordings(case):
+    from sqlalchemy import event
+
+    branch = case.branches[0]
+    _revision_id, translated = reviewed_plan(case, branch, reviewed=True)
+    _token_record, headers = _refresh_headers(case)
+    operation = _refresh_preview(
+        case, headers, _refresh_body(case, branch, translated, outputs=["dub_audio", "subtitles"])
+    ).get_json()
+    assert _refresh_execute(case, headers, operation).status_code == 202
+    worker = _refresh_worker(case, "outputs-worker")
+    with (
+        patch.object(
+            case.services.workflow_handlers.tts_providers,
+            "synthesize",
+            side_effect=_silent_speech([]),
+        ),
+        patch.object(
+            case.services.workflow_handlers.tts_providers,
+            "synthesis_capabilities",
+            return_value=TtsCapabilities(batch_synthesis=False, streaming_batch=False),
+        ),
+    ):
+        while worker.run_once():
+            pass
+    read_roles: list[str] = []
+
+    def note(target, _context):
+        read_roles.append(target.role)
+
+    event.listen(m.Artifact, "load", note)
+    try:
+        for kind, others in (
+            ("subtitles", {"assembled_audio", "generation_take", "correction"}),
+            ("dub_audio", {"export_subtitle_translation", "correction"}),
+        ):
+            read_roles.clear()
+            answer = case.client.get(
+                f"/api/v1/translation-branches/{branch['id']}/outputs?kind={kind}", headers=headers
+            )
+            assert len(answer.get_json()["items"]) == 1, answer.get_json()
+            assert not others & set(read_roles), (kind, read_roles)
+    finally:
+        event.remove(m.Artifact, "load", note)
+
+
+@pytest.mark.parametrize(
+    "failure, status, code",
+    [
+        (
+            OSError(28, "No space left on device", "/home/somebody/data"),
+            507,
+            "insufficient_storage",
+        ),
+        (OSError(36, "File name too long", "/home/somebody/data"), 500, "storage_error"),
+        (FileNotFoundError(2, "No such file", "/home/somebody/data"), 409, "checkpoint_missing"),
+        ("integrity", 409, "revision_conflict"),
+    ],
+)
+def test_adding_a_language_names_what_went_wrong(case, monkeypatch, failure, status, code):
+    from sqlalchemy.exc import IntegrityError
+
+    from pandrator.web.sessions.fork_file_preparation import _PreparedForkFiles
+
+    if failure == "integrity":
+        failure = IntegrityError(
+            "INSERT INTO sessions VALUES (?)", ("secret",), Exception("UNIQUE")
+        )
+
+    def fails(_self):
+        raise failure
+
+    monkeypatch.setattr(_PreparedForkFiles, "materialize", fails)
+    answer = case.client.post(
+        f"/api/v1/translation-projects/{case.project['id']}/branches",
+        json={
+            "expected_revision": case.project["revision"],
+            "targets": [{"target_language": "fr"}],
+        },
+        headers={**case.headers, "Idempotency-Key": str(uuid.uuid4())},
+    )
+    assert answer.status_code == status, answer.get_json()
+    error = answer.get_json()["error"]
+    assert error["code"] == code
+    for told in ("/home/somebody", "INSERT", "secret", "Errno"):
+        assert told not in error["message"]
+
+
+def test_a_refreshed_dub_video_names_the_translation_it_was_made_from(case, tmp_path):
+    """Through the real renderer: only the speech is a stand-in."""
+    import subprocess
+
+    branch = case.branches[0]
+    _revision_id, translated = reviewed_plan(case, branch, reviewed=True)
+    _give_translation_revision(case, translated)
+    film = tmp_path / "film.mp4"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=black:s=64x64:r=25:d=2"]
+        + ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "2"]
+        + ["-pix_fmt", "yuv420p", str(film)],
+        check=True,
+        capture_output=True,
+        timeout=120,
+    )
+    _attach_media_file(case, branch, filename="film.mp4", content=film.read_bytes())
+    _token_record, headers = _refresh_headers(case)
+    looked = _refresh_preview(
+        case, headers, _refresh_body(case, branch, translated, outputs=["dub_video"])
+    )
+    assert looked.status_code == 201, looked.get_json()
+    operation = looked.get_json()
+    assert _refresh_execute(case, headers, operation).status_code == 202
+    worker = _refresh_worker(case, "real-render-worker")
+    with (
+        patch.object(
+            case.services.workflow_handlers.tts_providers,
+            "synthesize",
+            side_effect=_silent_speech([]),
+        ),
+        patch.object(
+            case.services.workflow_handlers.tts_providers,
+            "synthesis_capabilities",
+            return_value=TtsCapabilities(batch_synthesis=False, streaming_batch=False),
+        ),
+    ):
+        while worker.run_once():
+            pass
+    (job,) = [item for item in jobs(case) if item.kind == "outputs.refresh"]
+    assert job.status == "succeeded", job.error_message
+    answer = case.client.get(
+        f"/api/v1/translation-branches/{branch['id']}/outputs?kind=dub_video", headers=headers
+    )
+    (video,) = answer.get_json()["items"]
+    assert video["size_bytes"] > 0
+    assert video["source_translation_artifact_id"] == translated.id
+    assert video["source_translation_revision"] == 1
+    assert video["operation_id"] == operation["id"]
+
+
+def _listed(case, headers, query=""):
+    return case.client.get(
+        f"/api/v1/translation-projects/{case.project['id']}/operations{query}", headers=headers
+    )
+
+
+def test_operations_are_found_again_without_what_they_captured(case):
+    _token_record, headers = _refresh_headers(case)
+    body = {
+        "selected_branch_ids": [branch["id"] for branch in case.branches],
+        "expected_project_revision": case.project["revision"],
+        "action": "translate",
+    }
+    assert _listed(case, headers).get_json() == {"items": []}
+    begun = _refresh_preview(case, headers, body).get_json()
+    assert _refresh_execute(case, headers, begun).status_code == 202
+    ran_out = _refresh_preview(case, headers, {**body, "action": "export"}).get_json()
+    with case.database.immediate_session() as db:
+        db.get(m.TranslationProjectOperation, ran_out["id"]).expires_at = m.utcnow()
+    waiting = _refresh_preview(
+        case, headers, {**body, "selected_branch_ids": [case.branches[0]["id"]]}
+    ).get_json()
+
+    listed = _listed(case, headers)
+    assert listed.status_code == 200, listed.get_json()
+    newest, running = listed.get_json()["items"]
+    assert (newest["id"], newest["status"]) == (waiting["id"], "preview")
+    assert running == {
+        "id": begun["id"],
+        "action": "translate",
+        "status": "running",
+        "created_at": running["created_at"],
+        "expires_at": begun["expires_at"],
+        "finished_at": None,
+        "eligible_count": 3,
+        "skipped_count": 0,
+        "existing_count": 0,
+        "completed_count": 0,
+        "failed_count": 0,
+    }
+
+    # Done with one language, and the others are stopped.
+    good = artifact(case, case.branches[0])
+    finish_job(
+        case,
+        next(job.id for job in jobs(case) if job.session_id == case.branches[0]["session_id"]),
+        {"artifact_id": good.id},
+    )
+    for job in jobs(case):
+        if job.status == "queued":
+            case.services.jobs.request_cancel(job.id)
+    (_newest, ended) = _listed(case, headers).get_json()["items"]
+    single = case.client.get(
+        f"/api/v1/translation-project-operations/{begun['id']}", headers=headers
+    ).get_json()
+    assert ended["status"] == single["status"] == "partial"
+    assert ended["completed_count"] == 1
+    with case.database.session() as db:
+        last = max(job.finished_at for job in db.scalars(select(m.Job)))
+    assert ended["finished_at"][:19] == last.isoformat()[:19]
+    assert [item["id"] for item in _listed(case, headers, "?limit=1").get_json()["items"]] == [
+        waiting["id"]
+    ]
+    for wrong in ("0", "101", "many"):
+        refused = _listed(case, headers, f"?limit={wrong}")
+        assert refused.status_code == 422, refused.get_json()

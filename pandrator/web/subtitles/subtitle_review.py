@@ -35,7 +35,10 @@ from ..access.contracts import ProjectAction
 from ..access.current_session_policy import require_current_session_access
 from ..artifacts.artifact_selection import selected_artifacts
 from ..artifacts.artifacts import ArtifactService, PreparedArtifactRegistration, sha256_file
-from ..artifacts.document_roles import ARTIFACT_ROLE_TO_STAGE
+from ..artifacts.document_roles import (
+    ARTIFACT_ROLE_TO_STAGE,
+    document_stage_for_artifact_role,
+)
 from ..artifacts.source_resolution import PrimarySourceResolution, resolve_primary_source
 from ..db.database import Database
 from ..db.json_values import copy_json
@@ -1010,14 +1013,14 @@ def _review_passage_rows(
     return output, canonical_rows
 
 
-def _translation_sources(session, artifacts: Sequence[Any]) -> dict[str, str]:
+def translation_sources(session, artifacts: Sequence[Any]) -> dict[str, str]:
     """The transcription or correction that each translation was made from.
 
     A reviewed translation descends from the one before it, so the way up goes
     through every version, a level at a time and with one query for each.
     """
 
-    stages = {item.id: ARTIFACT_ROLE_TO_STAGE[item.role] for item in artifacts}
+    stages = {item.id: document_stage_for_artifact_role(item.role) for item in artifacts}
     translations = [key for key, stage in stages.items() if stage == "translation"]
     parents: dict[str, list[str]] = {}
     frontier = set(translations)
@@ -1518,7 +1521,7 @@ class SubtitleReviewService:
                 for revision, document, segment_count in rows
             }
 
-            sources = _translation_sources(session, artifacts)
+            sources = translation_sources(session, artifacts)
             role_versions: dict[str, int] = {}
             items: list[dict[str, Any]] = []
             for artifact in artifacts:

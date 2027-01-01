@@ -11,6 +11,8 @@
     type SubmissionDetail
   } from './public-link-api';
   import { appState } from './app-state.svelte';
+  import { artifactApi } from './domain-api';
+  import { sourceState } from './session-flow';
   import { errorMessage } from './errors';
   let {
     projectId,
@@ -42,6 +44,9 @@
   let label = $state('');
   let days = $state(7);
   let translation = $state('');
+  let showOriginal = $state(true);
+  let allowVideo = $state(false);
+  let hasVideo = $state(false);
   let error = $state('');
   let notice = $state('');
   let url = $state('');
@@ -69,6 +74,13 @@
     return apiTimestamp(link.expires_at) < Date.now()
       ? WHY_ENDED.expired
       : `Expires ${new Date(apiTimestamp(link.expires_at)).toLocaleString()}`;
+  }
+  function reviewAccess(link: ListedProjectLink) {
+    const shown = [
+      link.original_artifact_id && 'the original text',
+      link.video_artifact_id && 'the video'
+    ].filter(Boolean);
+    return `Translation review${shown.length ? ` with ${shown.join(' and ')}` : ''}`;
   }
   async function load() {
     const current = ++loads;
@@ -108,6 +120,13 @@
       translation = '';
     }
   }
+  async function loadVideo() {
+    try {
+      hasVideo = (await sourceState(sessionId)).subtitle.has_video;
+    } catch {
+      hasVideo = false;
+    }
+  }
   async function create() {
     busy = true;
     error = '';
@@ -119,7 +138,11 @@
         mode,
         expires_in_days: days,
         ...(mode === 'review_translation'
-          ? { target_artifact_id: translation }
+          ? {
+              target_artifact_id: translation,
+              show_original: showOriginal,
+              allow_video: hasVideo && allowVideo
+            }
           : {})
       };
       if (request.body !== JSON.stringify(body))
@@ -133,6 +156,11 @@
         ? 'Copy this link now. Its secret is shown only once.'
         : 'This request already created a link. Its secret cannot be recovered; revoke it and create a new one if necessary.';
       request = { body: '', key: '' };
+      // Every browser plays this copy; until it is ready the link plays the file.
+      if (result.link.video_artifact_id)
+        void artifactApi
+          .videoPreview(result.link.video_artifact_id)
+          .catch(() => undefined);
       await load();
     } catch (caught) {
       error = errorMessage(caught);
@@ -201,7 +229,10 @@
   }
   onMount(() => {
     void load();
-    if (canManage) void loadTranslation();
+    if (canManage) {
+      void loadTranslation();
+      void loadVideo();
+    }
   });
 </script>
 
@@ -300,6 +331,25 @@
               disabled={busy}
             /></label
           >
+          {#if mode === 'review_translation'}<div
+              class="flex flex-wrap gap-x-6 gap-y-2 text-sm sm:col-span-2"
+            >
+              <label class="flex items-center gap-2"
+                ><input
+                  type="checkbox"
+                  bind:checked={showOriginal}
+                  disabled={busy}
+                />Show the original text</label
+              ><label
+                class="flex items-center gap-2"
+                class:invisible={!hasVideo}
+                ><input
+                  type="checkbox"
+                  bind:checked={allowVideo}
+                  disabled={busy}
+                />Let them play the video</label
+              >
+            </div>{/if}
           <div class="self-end">
             <button
               class="btn btn-primary"
@@ -350,7 +400,7 @@
               <p class="muted text-sm">
                 {link.mode === 'manage_project'
                   ? 'Project management'
-                  : 'Translation review'} · {linkState(link)}
+                  : reviewAccess(link)} · {linkState(link)}
               </p>
             </div>
             {#if revoking === link.id}<div

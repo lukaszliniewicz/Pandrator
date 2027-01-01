@@ -51,6 +51,9 @@ class ProjectLink(Base):
     target_hash: Mapped[str | None] = mapped_column(String(128))
     target_revision_number: Mapped[int | None] = mapped_column(Integer)
     target_composition_hash: Mapped[str | None] = mapped_column(String(128))
+    # What else a reviewer gets, fixed when the link is made. Empty: not allowed.
+    original_artifact_id: Mapped[str | None] = mapped_column(String(36))
+    video_artifact_id: Mapped[str | None] = mapped_column(String(36))
     request_key: Mapped[str | None] = mapped_column(String(100))
     payload_hash: Mapped[str | None] = mapped_column(String(64))
     # Pin roots so moving a project or replacing its root cannot transfer a capability.

@@ -133,6 +133,16 @@ export class ProjectWorkspace {
       await this.scope(this.sourceId).record.load(false);
   }
 
+  /** The menu, the source and its languages show what this tab has just added. */
+  async languagesAdded() {
+    const source = this.source;
+    await Promise.allSettled([
+      appState.refreshSessions(),
+      source.record.load(true),
+      source.languages.load(true)
+    ]);
+  }
+
   /** Track stale cached scopes without loading inactive language histories. */
   connectCache() {
     return invalidationBus.subscribe((batch) => {

@@ -641,6 +641,11 @@ def refresh_video_tail_state(
     )
 
 
+def refresh_makes_speech(outputs: list[str]) -> bool:
+    """Whether these outputs contain the spoken translation; subtitles are only its text."""
+    return bool({"dub_audio", "dub_video"} & set(outputs))
+
+
 def refresh_estimate(
     services: Any,
     session_id: str,
@@ -933,7 +938,7 @@ def _export_payload_for(
     job_id: str,
     lease_generation: int,
     overrides: dict[str, Any],
-    assembly_artifact_id: str,
+    assembly_artifact_id: str | None,
     translation_id: str,
     translation_revision: int | None,
     branch_id: str,
@@ -993,7 +998,9 @@ def _export_payload_for(
         }
     settings = export_payload.get("settings")
     settings = settings if isinstance(settings, dict) else {}
-    if export_uses_generated_audio(workflow_kind=resolved.workflow_kind, settings=settings):
+    if assembly_artifact_id and export_uses_generated_audio(
+        workflow_kind=resolved.workflow_kind, settings=settings
+    ):
         export_payload["expected_assembly_artifact_id"] = assembly_artifact_id
     return export_payload
 
@@ -1076,18 +1083,18 @@ def _refresh_assembly_checkpoint(
         return None, None
 
 
-def run_refresh_outputs(
+def _refresh_speech(
     handler: Any,
     payload: dict[str, Any],
     progress: Callable[[float, str | None], None],
     cancel_event: threading.Event,
-) -> dict[str, Any]:
-    """Regenerate stale blocks, assemble dub audio and make requested exports."""
-    from ..access.delivery_execution_policy import (
-        capture_delivery_execution,
-        delivery_child_scope,
-    )
-    from ..db.job_execution import current_job_lease
+    *,
+    validated_settings: dict[str, Any],
+    translation_revision: int | None,
+    job_id: str,
+    lease_generation: int,
+) -> tuple[str | None, dict[str, Any]] | None:
+    """Generate what has no reusable recording and assemble it; None once cancelled."""
     from ..exports.output_assembly import OutputAssemblyService
     from ..generation.generation_service import GenerationService
     from ..settings.workspace_settings import WorkspaceSettingsService
@@ -1098,34 +1105,11 @@ def run_refresh_outputs(
     translation_id = str(payload.get("translation_artifact_id") or "")
     speech_plan_revision_id = str(payload.get("speech_plan_revision_id") or "")
     selection_hash = str(payload.get("selection_hash") or "")
-    outputs = list(payload.get("outputs") or [])
-    audio_mode = str(payload.get("audio_mode") or "")
-    if audio_mode not in {"dubbing_only", "mixed"}:
-        audio_mode = "dubbing_only"
-    lease = current_job_lease.get() or {}
-    job_id = str(payload.get("_job_id") or lease.get("job_id") or "")
-    raw_generation = payload.get("_lease_generation", lease.get("lease_generation"))
-    if not isinstance(raw_generation, int) or raw_generation <= 0:
-        raise ValueError("The refresh job lease is incomplete.")
-    lease_generation = raw_generation
-    if not job_id:
-        raise ValueError("The refresh job is missing its work identity.")
-
-    progress(0.01, "Checking the reviewed translation")
-    with handler.database.session() as session:
-        branch, translation, _plan_state = _validate_refresh_job_state(
-            session, payload, handler.paths
-        )
-        translation_revision = translation_revision_number(session, translation)
-    validated_settings = _validated_refresh_settings_snapshot(handler, session_id, payload)
-
     settings = WorkspaceSettingsService(handler.database)
     generation = GenerationService(
         handler.database, handler.jobs, settings, artifacts=handler.artifacts
     )
     assemblies = OutputAssemblyService(handler.database, handler.jobs, settings, handler.artifacts)
-    if cancel_event.is_set():
-        return {}
     generate_count = 0
     new_run_id: str | None = _load_refresh_generation_checkpoint(
         handler,
@@ -1176,7 +1160,7 @@ def run_refresh_outputs(
             raise RuntimeError("The refresh could not create its generation run.")
         new_run_id = str(run["id"])
         if cancel_event.is_set():
-            return {}
+            return None
         progress(0.08, "Generating only the blocks without reusable audio")
         generation_payload = {
             "generation_run_id": new_run_id,
@@ -1206,7 +1190,7 @@ def run_refresh_outputs(
                     run_row.status = "canceled" if cancel_event.is_set() else "failed"
             raise
         if cancel_event.is_set():
-            return {}
+            return None
         if str(generated.get("status") or "") != "completed":
             raise ValueError(
                 "Refresh speech generation did not complete: "
@@ -1215,7 +1199,7 @@ def run_refresh_outputs(
         _persist_refresh_generation_checkpoint(handler, job_id, new_run_id)
 
     if cancel_event.is_set():
-        return {}
+        return None
     assembly_settings_snapshot = _validated_refresh_settings_snapshot(handler, session_id, payload)
     queued_assembly_id, assembled = _refresh_assembly_checkpoint(
         handler,
@@ -1264,9 +1248,9 @@ def run_refresh_outputs(
             cancel_event,
         )
     if cancel_event.is_set():
-        return {}
+        return None
     assembly_artifact_id = str((assembled or {}).get("artifact_id") or "")
-    if not assembly_artifact_id:
+    if assembled is None or not assembly_artifact_id:
         raise ValueError("The refresh could not assemble dub audio.")
     stamp_refresh_output(
         handler.database,
@@ -1276,6 +1260,68 @@ def run_refresh_outputs(
         translation_revision=translation_revision,
         operation_id=operation_id,
     )
+    return new_run_id, assembled
+
+
+def run_refresh_outputs(
+    handler: Any,
+    payload: dict[str, Any],
+    progress: Callable[[float, str | None], None],
+    cancel_event: threading.Event,
+) -> dict[str, Any]:
+    """Make the requested outputs; speech is renewed only for those that contain it."""
+    from ..access.delivery_execution_policy import (
+        capture_delivery_execution,
+        delivery_child_scope,
+    )
+    from ..db.job_execution import current_job_lease
+    from ..settings.workspace_settings import WorkspaceSettingsService
+
+    session_id = str(payload.get("session_id") or "")
+    branch_id = str(payload.get("branch_id") or "")
+    operation_id = str(payload.get("operation_id") or "")
+    translation_id = str(payload.get("translation_artifact_id") or "")
+    outputs = list(payload.get("outputs") or [])
+    audio_mode = str(payload.get("audio_mode") or "")
+    if audio_mode not in {"dubbing_only", "mixed"}:
+        audio_mode = "dubbing_only"
+    lease = current_job_lease.get() or {}
+    job_id = str(payload.get("_job_id") or lease.get("job_id") or "")
+    raw_generation = payload.get("_lease_generation", lease.get("lease_generation"))
+    if not isinstance(raw_generation, int) or raw_generation <= 0:
+        raise ValueError("The refresh job lease is incomplete.")
+    lease_generation = raw_generation
+    if not job_id:
+        raise ValueError("The refresh job is missing its work identity.")
+
+    progress(0.01, "Checking the reviewed translation")
+    with handler.database.session() as session:
+        branch, translation, _plan_state = _validate_refresh_job_state(
+            session, payload, handler.paths
+        )
+        translation_revision = translation_revision_number(session, translation)
+    validated_settings = _validated_refresh_settings_snapshot(handler, session_id, payload)
+
+    if cancel_event.is_set():
+        return {}
+    new_run_id: str | None = None
+    assembled: dict[str, Any] | None = None
+    assembly_artifact_id: str | None = None
+    if refresh_makes_speech(outputs):
+        spoken = _refresh_speech(
+            handler,
+            payload,
+            progress,
+            cancel_event,
+            validated_settings=validated_settings,
+            translation_revision=translation_revision,
+            job_id=job_id,
+            lease_generation=lease_generation,
+        )
+        if spoken is None:
+            return {}
+        new_run_id, assembled = spoken
+        assembly_artifact_id = str(assembled["artifact_id"])
     if "dub_video" in outputs:
         actual_duration = assembled.get("duration_ms") if isinstance(assembled, dict) else None
         if not isinstance(actual_duration, int) or isinstance(actual_duration, bool):

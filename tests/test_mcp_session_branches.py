@@ -775,6 +775,27 @@ def test_operation_handlers_forward_explicit_confirmations_and_full_results():
     assert read.result["children"][0]["result"]["download_url"].endswith("/content")
 
 
+def test_an_assistant_lists_the_operations_of_a_project_with_the_same_tool():
+    from pydantic import ValidationError
+
+    from pandrator_mcp.schemas.session_branches import GetTranslationProjectOperationInput
+    from pandrator_mcp.tools.session_branches import get_translation_project_operation
+
+    application = Mock()
+    application.list_translation_project_operations.return_value = {"items": [{"id": "one"}]}
+    runtime = Mock()
+    runtime.require_application.return_value = application
+    listed = get_translation_project_operation(
+        runtime, GetTranslationProjectOperationInput(project_id="project-1")
+    )
+    assert listed.result == {"schema_version": "1", "items": [{"id": "one"}]}
+    application.list_translation_project_operations.assert_called_once_with("project-1")
+    application.get_translation_project_operation.assert_not_called()
+    for neither_or_both in ({}, {"project_id": "project-1", "operation_id": "one"}):
+        with pytest.raises(ValidationError, match="Give operation_id for one operation"):
+            GetTranslationProjectOperationInput.model_validate(neither_or_both)
+
+
 def test_operation_client_uses_fixed_http_paths_and_idempotency_headers():
     client = object.__new__(ApplicationClient)
     client._request_json = Mock(return_value={"id": "operation-1"})
@@ -813,6 +834,12 @@ def test_operation_client_uses_fixed_http_paths_and_idempotency_headers():
     client.get_translation_project_operation("operation/a")
     assert client._request_json.call_args.args == (
         "/api/v1/translation-project-operations/operation%2Fa",
+    )
+    assert client._request_json.call_args.kwargs == {}
+
+    client.list_translation_project_operations("project/a")
+    assert client._request_json.call_args.args == (
+        "/api/v1/translation-projects/project%2Fa/operations",
     )
     assert client._request_json.call_args.kwargs == {}
 

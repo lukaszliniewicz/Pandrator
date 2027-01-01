@@ -62,140 +62,129 @@ async function openLanguages(page: Page) {
         }
       })
   );
+  await page.route(
+    '**/api/v1/translation-projects/project-1/operations',
+    (route) => route.fulfill({ json: { items: [] } })
+  );
   return { session, branch };
 }
 
-test('a tab keeps its latest export through a restart and forgets a deleted one', async ({
+test('the newest work that runs is open, and the earlier ones open on a click', async ({
   page
 }) => {
   const { session, branch } = await openLanguages(page);
-  const operation = {
-    id: 'operation-1',
+  const operation = (id: string, action: string, status: string) => ({
+    id,
     project_id: 'project-1',
-    action: 'export',
+    action,
     export_kind: 'subtitles',
-    status: 'completed',
+    status,
     preview_digest: 'b'.repeat(64),
     expired: false,
     expires_at: '2026-12-14T09:30:00+00:00',
     child_job_count: 1,
-    eligible_count: 0,
+    eligible_count: 1,
     children: [
       {
         branch_id: branch.id,
         session_id: branch.session_id,
         target_language: 'de',
-        state: 'completed',
-        eligible: false
+        state: status,
+        eligible: true
       }
     ]
-  };
-  await page.route(
-    `**/api/v1/translation-projects/${operation.project_id}/operations/preview`,
-    async (route) => {
-      await previewHeld;
-      if (refusePreview)
-        return route.fulfill({
-          status: 409,
-          json: { error: { code: 'conflict', message: 'Preview refused.' } }
-        });
-      await route.fulfill({
-        status: 201,
-        json: { ...operation, id: previewed }
-      });
-    }
+  });
+  const line = (id: string, action: string, status: string, ended = true) => ({
+    id,
+    action,
+    status,
+    created_at: '2026-12-14T09:00:00+00:00',
+    expires_at: '2026-12-14T09:30:00+00:00',
+    finished_at: ended ? new Date().toISOString() : null,
+    eligible_count: 3,
+    skipped_count: 0,
+    existing_count: 0,
+    completed_count: 0,
+    failed_count: 0
+  });
+  let items = [
+    line('look', 'export', 'preview', false),
+    line('now', 'generate', 'running', false),
+    line('before', 'translate', 'running', false),
+    line('partly', 'translate', 'partial'),
+    line('stopped', 'refresh_outputs', 'canceled'),
+    line('done', 'export', 'completed')
+  ];
+  let listing: 'answer' | 'refuse' = 'answer';
+  const list = '**/api/v1/translation-projects/project-1/operations';
+  await page.route(list, (route) =>
+    listing === 'answer'
+      ? route.fulfill({ json: { items } })
+      : route.fulfill({
+          status: 503,
+          json: {
+            error: { code: 'unavailable', message: 'Pandrator is updating.' }
+          }
+        })
   );
-  let previewed = operation.id;
-  let previewHeld = Promise.resolve();
-  let refusePreview = false;
-  let answer: 'ready' | 'updating' | 'deleted' = 'updating';
-  let release = () => {};
-  let held = Promise.resolve();
-  await page.route(
-    `**/api/v1/translation-project-operations/${operation.id}`,
-    async (route) => {
-      await held;
-      if (answer === 'ready') return route.fulfill({ json: operation });
-      const [status, code, message] =
-        answer === 'updating'
-          ? ([503, 'unavailable', 'Pandrator is updating.'] as const)
-          : ([404, 'not_found', 'Project operation not found.'] as const);
-      return route.fulfill({ status, json: { error: { code, message } } });
-    }
+  let running = operation('now', 'generate', 'running');
+  await page.route('**/api/v1/translation-project-operations/now', (route) =>
+    route.fulfill({ json: running })
+  );
+  await page.route('**/api/v1/translation-project-operations/done', (route) =>
+    route.fulfill({ json: operation('done', 'export', 'completed') })
   );
 
-  const remembered = () =>
-    page.evaluate(() =>
-      Object.values(sessionStorage).filter((id) => id.startsWith('operation-'))
-    );
-  const collect = page.getByRole('heading', { name: 'Collect outputs' });
   await page.goto(`/sessions/${session.id}/languages`);
-  await page.getByLabel('Select German').check();
-  await page.getByRole('button', { name: 'Export selected' }).click();
-  await expect(collect).toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: 'Speech: running' })
+  ).toBeVisible();
+  const earlier = page
+    .getByRole('listitem')
+    .getByRole('button', { name: / languages · / });
+  await expect(earlier).toHaveText([
+    'Export 3 languages · not started yet',
+    'Translate 3 languages · running',
+    /^Translate 3 languages · partly finished \d\d[:.]\d\d/,
+    /^Renew the outputs of 3 languages · cancelled \d\d[:.]\d\d/,
+    /^Export 3 languages · finished \d\d[:.]\d\d/
+  ]);
 
-  await page.reload();
-  await expect(page.getByText('Pandrator is updating.')).toBeVisible();
-  await expect(collect).toHaveCount(0);
-
-  answer = 'ready';
-  await page.reload();
-  await expect(collect).toBeVisible();
-
-  // An export started while the earlier one is still loading stays.
-  held = new Promise((resolve) => (release = resolve));
-  await page.reload();
-  previewed = 'operation-2';
-  await page.getByLabel('Select German').check();
-  await page.getByRole('button', { name: 'Export selected' }).click();
-  await expect.poll(remembered).toEqual(['operation-2']);
-  const late = page.waitForResponse((response) =>
-    response.url().endsWith(`/${operation.id}`)
+  // The one that was open takes its place in the list.
+  await earlier.last().click();
+  await expect(
+    page.getByRole('heading', { name: 'Export: done' })
+  ).toBeFocused();
+  await expect(
+    page.getByRole('heading', { name: 'Collect outputs' })
+  ).toBeVisible();
+  await expect(earlier.nth(1)).toHaveText(
+    'Generate speech in 3 languages · running'
   );
-  release();
-  await (await late).finished();
-  await page.waitForTimeout(250);
-  expect(await remembered()).toEqual(['operation-2']);
+  await expect(earlier).toHaveCount(5);
 
-  previewed = operation.id;
-  await page.getByRole('button', { name: 'Export selected' }).click();
-  await expect.poll(remembered).toEqual([operation.id]);
-
-  // A lookup refused while a new export is being previewed leaves no message.
-  answer = 'updating';
-  let releasePreview = () => {};
-  previewHeld = new Promise((resolve) => (releasePreview = resolve));
-  held = new Promise((resolve) => (release = resolve));
+  // After the restart nothing runs any more, and nothing is open.
+  running = operation('now', 'generate', 'completed');
+  items = items.map((item) =>
+    item.finished_at || item.status === 'preview'
+      ? item
+      : { ...item, status: 'completed', finished_at: '2026-12-14T09:10:00Z' }
+  );
   await page.reload();
-  previewed = 'operation-2';
-  await page.getByLabel('Select German').check();
-  await page.getByRole('button', { name: 'Export selected' }).click();
-  release();
+  await expect(earlier).toHaveCount(6);
+  await expect(earlier.nth(1)).toHaveText(/ · finished .*Dec.*\d\d[:.]\d\d/);
+  await expect(
+    page.getByRole('heading', { name: /^(Speech|Export):/ })
+  ).toHaveCount(0);
+
+  // A reading that failed says so, and is no empty list.
+  listing = 'refuse';
+  await page.getByRole('button', { name: 'Refresh' }).click();
   await expect(page.getByText('Pandrator is updating.')).toBeVisible();
-  releasePreview();
-  await expect(collect).toBeVisible();
+  await expect(earlier).toHaveCount(6);
+  listing = 'answer';
+  await page.getByRole('button', { name: 'Refresh' }).click();
   await expect(page.getByText('Pandrator is updating.')).toHaveCount(0);
-
-  previewHeld = Promise.resolve();
-  previewed = operation.id;
-  await page.getByRole('button', { name: 'Export selected' }).click();
-  await expect.poll(remembered).toEqual([operation.id]);
-
-  // A preview refused while the earlier operation loads keeps its message.
-  answer = 'ready';
-  refusePreview = true;
-  held = new Promise((resolve) => (release = resolve));
-  await page.reload();
-  await page.getByLabel('Select German').check();
-  await page.getByRole('button', { name: 'Export selected' }).click();
-  await expect(page.getByText('Preview refused.')).toBeVisible();
-  release();
-  await expect(collect).toBeVisible();
-  await expect(page.getByText('Preview refused.')).toBeVisible();
-
-  answer = 'deleted';
-  await page.reload();
-  await expect.poll(remembered).toEqual([]);
 });
 
 test('a ZIP is prepared again after a failure and a stop, and can be deleted', async ({
@@ -245,8 +234,10 @@ test('a ZIP is prepared again after a failure and a stop, and can be deleted', a
   let zips: (typeof zip)[] = [];
   let job = { id: 'job-0', status: 'queued', error_message: '' };
   const asked: string[] = [];
+  let lost = 0;
   await page.route(`${operationUrl}/exports/bundle`, async (route) => {
     asked.push(route.request().headers()['idempotency-key']);
+    if (job.status === 'succeeded' && lost++ === 0) return route.abort();
     if (job.status === 'succeeded') {
       zips = [zip];
       return route.fulfill({
@@ -308,9 +299,10 @@ test('a ZIP is prepared again after a failure and a stop, and can be deleted', a
   await expect(prepare).toBeDisabled();
   job.status = 'succeeded';
   await expect(page.getByRole('link', { name: 'Download ZIP' })).toBeVisible();
-  // One question for each press, and one more when it was ready: the rest went to the job.
-  expect(asked).toHaveLength(4);
-  expect(new Set(asked).size).toBe(4);
+  // One question for each press, and when it was ready one that was lost on
+  // its way and one that arrived: the rest went to the job.
+  expect(asked).toHaveLength(5);
+  expect(new Set(asked).size).toBe(5);
 
   await expect(page.getByText('3.0 MB')).toBeVisible();
   page.once('dialog', (dialog) => dialog.accept());

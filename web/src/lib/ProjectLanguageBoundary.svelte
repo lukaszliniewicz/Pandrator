@@ -3,7 +3,7 @@
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
   import { Languages, LoaderCircle, Plus, X } from '@lucide/svelte';
-  import { createId } from './api';
+  import { createId, wasAnswered } from './api';
   import {
     PROJECT_WORKSPACE,
     type ProjectWorkspace
@@ -208,7 +208,7 @@
         },
         keys.addKey
       );
-      await Promise.all([store.load(true), workspace.source.record.load(true)]);
+      await workspace.languagesAdded();
       adding = false;
       pending = null;
       const next = result.project?.branches.find((branch) =>
@@ -217,8 +217,13 @@
       if (next) select(next.session_id);
     } catch (caught) {
       error = errorMessage(caught);
-      // A created empty project remains recoverable after a branch-creation failure.
-      await store.load(true).catch(() => undefined);
+      // A created empty project remains recoverable after a branch-creation failure,
+      // and after a refusal the next attempt starts from the project as it is now.
+      await Promise.allSettled([
+        store.load(true),
+        workspace.source.record.load(true)
+      ]);
+      if (wasAnswered(caught)) pending = null;
     } finally {
       busy = false;
     }

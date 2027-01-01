@@ -15,7 +15,14 @@ Open the project and choose **Share → Access links**. Only the personal projec
 | Access | Recipient can do |
 | --- | --- |
 | Manage project | Edit and process this project, start recordings with the voices the owner has chosen for it, manage its language versions and export results using its configured resources. This can spend money through configured providers. They cannot change which services and models the project uses, or give it a voice other than those already chosen for it and those built into its speech model. They hear the results, but cannot download the recording a voice was made from. Moving the project itself to the trash, installation administration, accounts, model acquisition, private workspace libraries (your own voices included), further sharing and creating unrelated projects remain outside the grant. A language version can be moved to the trash and restored. |
-| Review this translation | Read the selected translation in the currently open language version, correct passage text and submit changes for project-editor review. Timing and speakers are read-only; source media and other project files are not included. |
+| Review this translation | Read the selected translation in the currently open language version, correct passage text and submit changes for project-editor review. Timing and speakers are read-only. The original text and the video are included only if you allow them when you make the link. No other file of the project is. |
+
+A link for reviewing a translation has two more choices:
+
+- **Show the original text** is on. Above each passage the reviewer reads what is said in the source language at that time.
+- **Let them play the video** is off, and is offered only where the project has a video. The reviewer can then watch the whole film, and with it may keep a copy.
+
+Both are fixed when the link is made: the link keeps to the captions that the translation was made from and to the video of that day, also if you correct the captions or replace the video later. The list of issued links says what each one shows. To allow more or less, make a new link and revoke the old one. Links made before these choices existed show the translation only, and so does a link made by an assistant.
 
 The complete URL is shown only once. Copy it and send it privately. Anyone holding it can use its stated authority until expiry or revocation. It cannot be recovered from the issued-links list; revoke and replace it if necessary. Use a separate link for each intended recipient, and do not put capability URLs in public logs or documents.
 
@@ -32,7 +39,7 @@ account.
 
 Open the complete link and select **Open shared work**. The secret is removed from the address bar before API requests. Review does not sign you into the owner's account or expose installation controls.
 
-Edit passage text and move through the pages. Changes across pages remain in the draft until you finish and choose **Submit corrections**. A passage may correspond to several displayed subtitle cues; the owner's existing subtitle profile controls the final formatting. A supplied name is an unverified review label.
+The video, if the link includes it, stands above the passages, and the original text above each one. Edit passage text and move through the pages. Changes across pages remain in the draft until you finish and choose **Submit corrections**. A passage may correspond to several displayed subtitle cues; the owner's existing subtitle profile controls the final formatting. A supplied name is an unverified review label.
 
 A successful submission creates pending corrections. It does not change the selected subtitles, generate speech or publish output. After submission you receive a confirmation and can leave or close the window. Failed submissions retain the draft for retry. Leaving through the application with unsaved changes offers submitting, discarding or continuing to edit; closing the browser window uses its native unsaved-changes warning.
 

@@ -126,6 +126,11 @@ class ApplicationProjectMethods(ApplicationRequests):
             f"/api/v1/translation-project-operations/{quote(operation_id, safe='')}"
         )
 
+    def list_translation_project_operations(self, project_id: str) -> dict[str, Any]:
+        return self._request_json(
+            f"/api/v1/translation-projects/{quote(project_id, safe='')}/operations"
+        )
+
     def execute_translation_project_operation(
         self,
         operation_id: str,

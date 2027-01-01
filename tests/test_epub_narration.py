@@ -631,3 +631,36 @@ def test_structured_quoted_rows_do_not_merge_in_audiobook_preprocessing(tmp_path
     assert len(row_segments) == 2
     assert "First quotation" in row_segments[0] and "Second quotation" not in row_segments[0]
     assert "Second quotation" in row_segments[1] and "First quotation" not in row_segments[1]
+
+
+def _label_rows(rows: int) -> str:
+    body = "".join(
+        f"<tr><th>Label {row}</th><td>Value {row}</td><td>Unit {row}</td></tr>"
+        for row in range(rows)
+    )
+    return f"<table>{body}</table>"
+
+
+def _find_parent_calls(markup: str) -> int:
+    from bs4.element import Tag
+
+    original = Tag.find_parent
+    calls = 0
+
+    def counting(self, *args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return original(self, *args, **kwargs)
+
+    with patch.object(Tag, "find_parent", counting):
+        blocks(markup)
+    return calls
+
+
+def test_row_header_lookups_grow_with_the_rows_not_with_their_square():
+    # Every cell used to look at every header: doubling the rows quadrupled the
+    # lookups. One lookup per header and cell doubles them. The sizes stay modest
+    # because the old quadratic walk is slow to run.
+    small = _find_parent_calls(_label_rows(250))
+    large = _find_parent_calls(_label_rows(500))
+    assert large <= 2.5 * small

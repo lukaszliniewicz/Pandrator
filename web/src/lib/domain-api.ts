@@ -311,6 +311,14 @@ export const translationProjectApi = {
         body: JSON.stringify(body)
       }
     ),
+  operations: (projectId: string) =>
+    typedApiJson<
+      '/api/v1/translation-projects/{projectId}/operations',
+      'get',
+      ApiSchema<'ProjectOperationsResponse'>
+    >('/api/v1/translation-projects/{projectId}/operations', 'get', {
+      path: { projectId }
+    }),
   operation: (id: string) =>
     apiJson<ProjectOperation>(
       `/translation-project-operations/${encodeURIComponent(id)}`
@@ -1017,6 +1025,40 @@ export const sessionApi = {
         body: JSON.stringify(body)
       }
     ).then(flattenSubtitleEvidence),
+  /** The captions of one stage as they are now, or nothing when it has none. */
+  subtitleStage: async (sessionId: string, stage: string) => {
+    type Stage = {
+      revision_id: string;
+      revision: number;
+      segments: { start_ms: number | null }[];
+    };
+    const query = new URLSearchParams({ stage, rows: 'false' });
+    const { stages } = await apiJson<{ stages: Record<string, Stage> }>(
+      `/api/v1/sessions/${encodeURIComponent(sessionId)}/subtitles?${query}`
+    );
+    return stages[stage] as Stage | undefined;
+  },
+  /** What saving would do. It stores nothing. */
+  checkSubtitleReview: (
+    sessionId: string,
+    stage: string,
+    body: ApiSchema<'SubtitleReviewRequest'>
+  ) => {
+    type Listed = { count: number; first_numbers: number[] };
+    return typedApiJson<
+      '/api/v1/sessions/{sessionId}/subtitles/{stage}/review',
+      'post',
+      {
+        mismatches?: {
+          captions_without_source: Listed;
+          source_captions_without_translation: Listed;
+        };
+      }
+    >('/api/v1/sessions/{sessionId}/subtitles/{stage}/review', 'post', {
+      path: { sessionId, stage },
+      body: { ...body, dry_run: true }
+    });
+  },
   saveSubtitleReview: (
     sessionId: string,
     stage: string,

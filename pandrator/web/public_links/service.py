@@ -38,6 +38,7 @@ from .contracts import (
     RedeemedProjectLink,
 )
 from .models import ProjectLink, ProjectLinkSession
+from .review_material import original_of, video_of
 from .withdrawal import revoke_link_sessions
 
 if TYPE_CHECKING:
@@ -227,6 +228,8 @@ class PublicLinkService:
                 "target_hash",
                 "target_revision_number",
                 "target_composition_hash",
+                "original_artifact_id",
+                "video_artifact_id",
             )
         } | {
             "expires_at": aware(link.expires_at).isoformat(),
@@ -295,6 +298,8 @@ class PublicLinkService:
         mode: str,
         expires_in_days: int = 7,
         target_artifact_id: str | None = None,
+        show_original: bool = False,
+        allow_video: bool = False,
         request_key: str | None = None,
     ) -> dict[str, Any]:
         label = _label(label)
@@ -302,6 +307,9 @@ class PublicLinkService:
             mode not in LINK_SCOPES
             or type(expires_in_days) is not int
             or not 1 <= expires_in_days <= 30
+            or type(show_original) is not bool
+            or type(allow_video) is not bool
+            or (mode != "review_translation" and (show_original or allow_video))
         ):
             raise PublicLinkError("invalid_link_options")
         if request_key is not None and (
@@ -313,9 +321,10 @@ class PublicLinkService:
             raise PublicLinkError("invalid_request_key")
         if mode == "manage_project" and target_artifact_id is not None:
             raise PublicLinkError("invalid_translation_target")
-        payload_hash = digest(
-            json.dumps([label, mode, expires_in_days, target_artifact_id], separators=(",", ":"))
-        )
+        options = [label, mode, expires_in_days, target_artifact_id]
+        if show_original or allow_video:
+            options += [show_original, allow_video]
+        payload_hash = digest(json.dumps(options, separators=(",", ":")))
         with self.database.immediate_session() as session:
             workspace_id, root_id = self._manager(session, context, project_id, write=True)
             settings = self._settings(session)
@@ -357,6 +366,11 @@ class PublicLinkService:
                         sections=["subtitles"],
                     )
                 target["target_composition_hash"] = composition_hash
+                translation = session.get_one(Artifact, target["target_artifact_id"])
+                if show_original:
+                    target["original_artifact_id"] = original_of(session, translation)
+                if allow_video:
+                    target["video_artifact_id"] = video_of(session, translation)
             secret = secrets.token_urlsafe(32)
             link = ProjectLink(
                 project_id=project_id,

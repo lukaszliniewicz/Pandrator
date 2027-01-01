@@ -316,6 +316,8 @@ def test_project_routes_have_scoped_authority_and_strict_bounded_bodies(http):
         "mode": "manage_project",
         "expires_in_days": 7,
         "target_artifact_id": None,
+        "show_original": False,
+        "allow_video": False,
         "request_key": body["request_key"],
     }
     assert (

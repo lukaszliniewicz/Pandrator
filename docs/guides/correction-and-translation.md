@@ -160,7 +160,20 @@ shared library source.
 
 ## Importing an approved translation
 
-A translation reviewed outside Pandrator can be imported as a `.srt` or `.vtt`
+On the **Languages** page every language has **Import subtitles…**. Choose a
+`.srt` or `.vtt` file (UTF-8) and say whether it is the source text or the
+translation into that language. Before anything is stored, the dialog says how
+many captions the file has, which of them have no source text at their time and
+which source captions have no translation, by number and time, and what the file
+would replace. What it replaces stays under **Subtitles** as an earlier version.
+A new source text is for that language only; the other languages keep theirs.
+
+If you have a video and its subtitles from the start, give both to the dialog for
+a new subtitle or voiceover project: the subtitles become the text and nothing is
+transcribed. Subtitles that you add to a project with a recording later do the same,
+and the recording stays in the project.
+
+An assistant can import a translation as a `.srt` or `.vtt`
 file from an approved folder, using `pandrator_import_subtitles` with
 `stage: "translation"`. Every caption keeps its text, times and line breaks
 (the files Pandrator writes are numbered from 1), and exports write it unchanged (overlap clamping, if you switch it on,

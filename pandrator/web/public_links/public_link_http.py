@@ -25,6 +25,8 @@ from ..db.database import Database
 from ..http.change_feed import note_changed_session
 from ..sounds.sound_project_models import ProjectSoundCue, ProjectSoundPlan
 from .contracts import LINK_SCOPES, ProjectLinkContext, PublicLinkError
+from .models import ProjectLink
+from .review_material import playable_files
 
 
 def _uuid(value: object) -> str:
@@ -522,6 +524,12 @@ def request_allowed(request: Any, link_context: ProjectLinkContext, db: Database
         )
     )
     suffix = rule[len(_PREFIX) :]
+    # Reviewers may play the one video that their link names, proved below.
+    reviewed_video = (
+        mode == "review_translation"
+        and suffix == "/artifacts/<artifact_id>/content"
+        and method == "GET"
+    )
     session_methods = (
         _SESSION_RULES.get(rule[len(_SESSION_PREFIX) :])
         if rule.startswith(_SESSION_PREFIX)
@@ -536,7 +544,7 @@ def request_allowed(request: Any, link_context: ProjectLinkContext, db: Database
         and arguments.get("kind") in {"tts", "stt"}
     ) or (suffix == "/subtitle-evidence/routes" and method == "GET")
     upload = suffix in {"/uploads", "/uploads/init"} and method == "POST"
-    if not common and not review:
+    if not common and not review and not reviewed_video:
         if mode != "manage_project" or not (
             (session_methods is not None and method in session_methods)
             or (item is not None and method in item[1])
@@ -550,6 +558,10 @@ def request_allowed(request: Any, link_context: ProjectLinkContext, db: Database
     try:
         with db.snapshot_session() as session:
             require_actor_in_session(session, link_context.actor, required_scopes={"app.read"})
+            if reviewed_video:
+                link = session.get(ProjectLink, link_context.link["id"], populate_existing=True)
+                if link is None or arguments["artifact_id"] not in playable_files(session, link):
+                    raise _denied()
             primary_session = None
             if (
                 session_methods is not None

@@ -73,12 +73,13 @@ class SubtitleFirstWorkflowTests(unittest.TestCase):
         with self.database.session() as session:
             return subtitle_source_status_in_session(session, session_id)
 
-    def create_session(self, kind="voiceover"):
+    def create_session(self, kind="voiceover", **fields):
         response = self.client.post(
             "/api/v1/sessions",
             json={
                 "name": f"Subtitle-first regression {uuid.uuid4().hex[:8]}",
                 "workflow_kind": kind,
+                **fields,
             },
             headers=self.headers,
         )
@@ -792,6 +793,199 @@ class SubtitleFirstWorkflowTests(unittest.TestCase):
             self.assertEqual(
                 resolve_primary_source(session, session_id).artifact.id, uploaded["artifact_id"]
             )
+
+    def recording_and_text(self, session_id):
+        answer = self.client.get(f"/api/v1/sessions/{session_id}/sources/status").get_json()
+        media = answer["media"] or (None if answer["subtitle"]["supported"] else answer["primary"])
+        return media and media["filename"], answer["primary"]["filename"]
+
+    def use_source(self, session_id, uploaded, role="primary"):
+        revision = self.client.get(f"/api/v1/sessions/{session_id}").get_json()["revision"]
+        attached = self.client.post(
+            f"/api/v1/sessions/{session_id}/sources",
+            json={"source_asset_id": uploaded["source_asset_id"], "role": role},
+            headers={**self.headers, "If-Match": f'"{revision}"'},
+        )
+        self.assertEqual(attached.status_code, 201, attached.get_json())
+
+    def test_captions_added_to_a_project_leave_its_video_in_it(self):
+        for name in ("film.mp4", "talk.wav"):
+            with self.subTest(name):
+                session_id = self.create_session()
+                film = self.upload(session_id, "not really a film", name)
+                history = self.seed_recording_history(session_id, "", film["artifact_id"])
+
+                self.upload(session_id, SRT, "film.srt")
+
+                self.assertEqual(self.recording_and_text(session_id), (name, "film.srt"))
+                with self.database.session() as session:
+                    # It is the same recording, so what was made from it holds.
+                    assembly = session.get(OutputAssembly, history["assembly_id"])
+                    self.assertEqual(assembly.status, "completed")
+                settings = self.client.get(f"/api/v1/sessions/{session_id}/settings/output")
+                self.assertEqual(
+                    settings.get_json()["context"]["has_source_video"], name == "film.mp4"
+                )
+                # Corrected captions later on do not push it out either.
+                self.upload(session_id, CORRECTED_SRT, "corrected.srt")
+                self.assertEqual(self.recording_and_text(session_id), (name, "corrected.srt"))
+
+    def test_another_recording_takes_the_place_of_the_one_that_was_kept(self):
+        session_id = self.create_session()
+        first = self.upload(session_id, "first cut", "first.mp4")
+        self.upload(session_id, SRT, "film.srt")
+        self.upload(session_id, "second cut", "second.mp4")
+        self.assertEqual(self.recording_and_text(session_id), ("second.mp4", "second.mp4"))
+        # The way back on the Sources page.
+        self.use_source(session_id, first)
+        self.assertEqual(self.recording_and_text(session_id), ("first.mp4", "first.mp4"))
+
+    def test_a_recording_chosen_for_captions_is_not_replaced_by_a_source(self):
+        session_id = self.create_session()
+        self.upload(session_id, SRT, "film.srt")
+        self.attach_media(session_id, "chosen.mp4")
+        self.upload(session_id, "clean sound", "sound.wav")
+        self.assertEqual(self.recording_and_text(session_id), ("chosen.mp4", "sound.wav"))
+        self.upload(session_id, CORRECTED_SRT, "corrected.srt")
+        self.assertEqual(self.recording_and_text(session_id), ("chosen.mp4", "corrected.srt"))
+
+    def test_captions_that_replace_the_source_do_not_keep_the_video(self):
+        session_id = self.create_session()
+        self.upload(session_id, "a film", "film.mp4")
+        captions = self.client.post(
+            "/api/v1/uploads",
+            data={"file": (io.BytesIO(SRT.encode()), "film.srt")},
+            headers=self.headers,
+        ).get_json()
+        path = f"/api/v1/sessions/{session_id}/sources"
+        choice = {"role": "primary", "new_source_asset_id": captions["source_asset_id"]}
+        impact = self.client.post(f"{path}/change-preview", json=choice, headers=self.headers)
+        self.assertEqual(impact.status_code, 200, impact.get_json())
+        changed = self.client.post(
+            f"{path}/change",
+            json={
+                **choice,
+                "expected_revision": impact.get_json()["session_revision"],
+                "impact_token": impact.get_json()["impact_token"],
+            },
+            headers={**self.headers, "Idempotency-Key": uuid.uuid4().hex},
+        )
+        self.assertEqual(changed.status_code, 200, changed.get_json())
+        self.assertEqual(self.recording_and_text(session_id), (None, "film.srt"))
+
+    def test_one_language_gets_its_source_text_and_translation_from_files(self):
+        """The requests of the Languages page, for a film with its captions."""
+
+        def keyed():
+            return {**self.headers, "Idempotency-Key": uuid.uuid4().hex}
+
+        def segments(text):
+            return [
+                {"start_ms": 1000, "end_ms": 3000, "text": f"{text} one."},
+                {"start_ms": 4000, "end_ms": 6000, "text": f"{text} two."},
+            ]
+
+        def stage(session_id, name):
+            answer = self.client.get(
+                f"/api/v1/sessions/{session_id}/subtitles?stage={name}&rows=false"
+            )
+            return answer.get_json()["stages"][name]
+
+        def review(session_id, name, body):
+            path = f"/api/v1/sessions/{session_id}/subtitles/{name}/review"
+            checked = self.client.post(path, json={**body, "dry_run": True}, headers=self.headers)
+            self.assertEqual(checked.status_code, 200, checked.get_json())
+            saved = self.client.post(path, json=body, headers=keyed())
+            self.assertEqual(saved.status_code, 201, saved.get_json())
+            return saved.get_json()["artifact_id"]
+
+        session_id = self.create_session(source_language="en")
+        self.upload(session_id, "a film", "film.mp4")
+        text = self.upload(session_id, SRT, "film.srt")
+        created = self.client.post(
+            f"/api/v1/sessions/{session_id}/translation-project",
+            json={
+                "name": "Film",
+                "checkpoint_artifact_id": text["attachment"]["subtitle_revision"]["artifact_id"],
+                "expected_revision": self.client.get(f"/api/v1/sessions/{session_id}").get_json()[
+                    "revision"
+                ],
+            },
+            headers=keyed(),
+        )
+        self.assertEqual(created.status_code, 200, created.get_json())
+        project = created.get_json()["project"]
+        added = self.client.post(
+            f"/api/v1/translation-projects/{project['id']}/branches",
+            json={
+                "expected_revision": project["revision"],
+                "targets": [{"target_language": "de"}, {"target_language": "fr"}],
+            },
+            headers=keyed(),
+        )
+        self.assertEqual(added.status_code, 200, added.get_json())
+        german, french = (
+            branch["session_id"] for branch in added.get_json()["project"]["branches"]
+        )
+        before = stage(german, "transcription")
+        first = review(
+            german,
+            "translation",
+            {
+                "expected_revision": 0,
+                "translation_of_artifact_id": self.current(german, "transcription"),
+                "segments": segments("Deutsch"),
+            },
+        )
+        source = review(
+            german,
+            "transcription",
+            {
+                "expected_revision": before["revision"],
+                "replace_document": True,
+                "segments": segments("Better"),
+            },
+        )
+        # The next translation starts from the new text, the old one is out of date.
+        self.assertEqual(self.current(german, "transcription"), source)
+        workflows = self.services["workflows"]
+        step = workflows.resolve_stage(
+            german, "translate", {"target_language": "de", "model": "fixture"}
+        )
+        self.assertEqual(step.payload["source_artifact_id"], source)
+        self.assertIsNone(self.current(german, "translation"))
+        self.assertEqual(
+            [cue["text"] for cue in stage(french, "transcription")["segments"]],
+            [cue["text"] for cue in before["segments"]],
+        )
+        second = review(
+            german,
+            "translation",
+            {
+                "expected_revision": 1,
+                "translation_of_artifact_id": source,
+                "segments": segments("Besser"),
+            },
+        )
+        self.assertEqual(self.current(german, "translation"), second)
+        kept = self.client.get(f"/api/v1/sessions/{german}/subtitles/catalog").get_json()["items"]
+        self.assertIn(first, [item["artifact_id"] for item in kept])
+        # The language has the film that its source has.
+        status = self.client.get(f"/api/v1/sessions/{german}/sources/status").get_json()
+        self.assertTrue(status["subtitle"]["has_video"], status)
+
+    def current(self, session_id, stage):
+        items = self.client.get(f"/api/v1/sessions/{session_id}/subtitles/catalog").get_json()[
+            "items"
+        ]
+        return next(
+            (
+                item["artifact_id"]
+                for item in items
+                if item["stage"] == stage and item["state"] == "current"
+            ),
+            None,
+        )
 
     def test_alignment_requires_media_and_pins_authoritative_text(self):
         session_id = self.create_session()

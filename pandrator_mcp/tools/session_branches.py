@@ -259,7 +259,12 @@ def get_translation_project_operation(
     runtime: McpRuntime,
     arguments: GetTranslationProjectOperationInput,
 ) -> ToolOutcome:
-    result = runtime.require_application().get_translation_project_operation(arguments.operation_id)
+    application = runtime.require_application()
+    if arguments.project_id is not None:
+        result = application.list_translation_project_operations(arguments.project_id)
+    else:
+        assert arguments.operation_id is not None
+        result = application.get_translation_project_operation(arguments.operation_id)
     return ToolOutcome(result={"schema_version": "1", **result})
 
 
@@ -469,7 +474,9 @@ def register_session_branch_tools(
             "pandrator_get_translation_project_operation",
             "Inspect a translation-project operation",
             "Read the complete redacted operation and child outcomes, including passive "
-            "dispatch state, manual-resume requirements and produced artifact downloads.",
+            "dispatch state, manual-resume requirements and produced artifact downloads. "
+            "With project_id instead of operation_id, list the operations you began in that "
+            "project, newest first, with action, state, times and counts.",
             read_only,
         ),
         (
@@ -496,7 +503,9 @@ def register_session_branch_tools(
             "pandrator_retry_translation_project_operation_preview",
             "Preview retries for a translation-project operation",
             "Build a fresh guarded preview for retryable children without executing them. "
-            "Completed children remain retained and active or partial passive work requires manual resume.",
+            "Completed children remain retained and active or partial passive work requires manual resume. "
+            "For refresh_outputs it names the same translations again: after translation_moved make a new "
+            "preview with the current translation IDs instead.",
             write_action,
         ),
         (

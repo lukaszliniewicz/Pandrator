@@ -1,4 +1,5 @@
 import { getContext } from 'svelte';
+import { ApiError } from './api';
 import { sessionApi } from './domain-api';
 import type { SessionRecord } from './api-models';
 import { errorMessage } from './errors';
@@ -47,6 +48,9 @@ export class ProjectInterface {
       await this.reload();
     } catch (caught) {
       this.error = errorMessage(caught);
+      // The next attempt has to start from the project as it is now.
+      if (caught instanceof ApiError && caught.status === 409)
+        await this.reload().catch(() => undefined);
     } finally {
       this.pending = false;
     }

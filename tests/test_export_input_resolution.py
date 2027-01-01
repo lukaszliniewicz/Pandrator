@@ -446,6 +446,24 @@ class ExportInputResolutionTests(unittest.TestCase):
         _exported, output = self.artifacts.resolve(result["artifact_ids"][0])
         self.assertEqual(second.read_bytes(), output.read_bytes())
         self.assertNotEqual(first.read_bytes(), output.read_bytes())
+        # A refresh of outputs made its own assembly and asks for exactly that one.
+        with self.database.session() as session:
+            session.scalar(
+                select(OutputAssembly).where(OutputAssembly.artifact_id == older.id)
+            ).settings_json = {"plan_revision_id": revisions[1]}
+        pin = {"branch_id": "branch", "translation_artifact_id": "translation"}
+        for wanted, heard in ((older, first), (current, second)):
+            result = self.handlers.export(
+                {
+                    **payload,
+                    "expected_assembly_artifact_id": wanted.id,
+                    "refresh_translation_pin": pin,
+                },
+                mock.Mock(),
+                threading.Event(),
+            )
+            _exported, output = self.artifacts.resolve(result["artifact_ids"][0])
+            self.assertEqual(heard.read_bytes(), output.read_bytes())
 
     def test_audiobook_exports_with_valid_contract_or_legacy_payload(self):
         original = self.prepare_audiobook()

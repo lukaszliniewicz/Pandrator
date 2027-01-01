@@ -29,16 +29,21 @@ const bundle = await build({
     {
       name: 'project-interface-api',
       setup(builder) {
-        builder.onResolve({ filter: /^\.\/(domain-api|errors)$/ }, (args) => ({
-          path: args.path,
-          namespace: 'interface-mock'
-        }));
+        builder.onResolve(
+          { filter: /^\.\/(api|domain-api|errors)$/ },
+          (args) => ({
+            path: args.path,
+            namespace: 'interface-mock'
+          })
+        );
         builder.onLoad(
           { filter: /.*/, namespace: 'interface-mock' },
           (args) => ({
             contents: args.path.endsWith('errors')
               ? 'export const errorMessage = error => error.message;'
-              : 'export const sessionApi = { update: (...args) => globalThis.interfaceFixture.update(...args) };',
+              : args.path === './api'
+                ? 'export class ApiError extends Error { constructor(status) { super("Changed elsewhere"); this.status = status; } }; globalThis.interfaceApiError = ApiError;'
+                : 'export const sessionApi = { update: (...args) => globalThis.interfaceFixture.update(...args) };',
             loader: 'js'
           })
         );
@@ -137,6 +142,20 @@ test('a failed preference save remains visible without discarding the current mo
   assert.equal(f.state.error, 'Revision conflict');
   assert.equal(f.state.pending, false);
   assert.equal(f.reloads(), 0);
+});
+
+test('after a conflict the project is read again, so the next attempt can succeed', async () => {
+  const f = fixture('advanced');
+  const save = globalThis.interfaceFixture.update;
+  globalThis.interfaceFixture.update = async () => {
+    throw new globalThis.interfaceApiError(409);
+  };
+  await f.state.change('simple');
+  assert.equal(f.state.error, 'Changed elsewhere');
+  assert.equal(f.reloads(), 1);
+  globalThis.interfaceFixture.update = save;
+  await f.state.change('simple');
+  assert.equal(f.state.mode, 'simple');
 });
 
 test('navigation during an editor guard does not apply the old choice to the newly opened project', async () => {

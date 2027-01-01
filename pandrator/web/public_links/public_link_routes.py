@@ -71,7 +71,7 @@ def register_public_link_routes(
             except PublicLinkError as error:
                 return guards.error_response(
                     error.code,
-                    error.code.replace("_", " "),
+                    str(error),
                     error.status_code,
                 )
             except ValidationError as error:
@@ -246,6 +246,8 @@ def register_public_link_routes(
                     if payload.target_artifact_id is not None
                     else None
                 ),
+                show_original=payload.show_original,
+                allow_video=payload.allow_video,
                 request_key=parse_uuid(payload.request_key),
             )
         )
