@@ -70,6 +70,7 @@ def build_openapi(*, session_cookie: str) -> dict:
             "post",
             "exchangeManagerAutomationEnrollmentGrant",
         ),
+        "/v1/automation/assistant-command": ("get", "getAssistantCommand"),
         "/v1/automation/principal": (
             "get",
             "getManagerAutomationPrincipal",
@@ -117,6 +118,7 @@ def build_openapi(*, session_cookie: str) -> dict:
         ("get", "/v1/activity"): "manager.read",
         ("get", "/v1/computer"): "manager.read",
         ("get", "/v1/updates"): "manager.read",
+        ("get", "/v1/automation/assistant-command"): "manager.read",
         ("post", "/v1/operations/{operation_id}/retry"): "manager.read",
         ("post", "/v1/application/start"): "manager.runtime",
         ("post", "/v1/application/stop"): "manager.runtime",

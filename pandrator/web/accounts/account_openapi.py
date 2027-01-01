@@ -14,8 +14,15 @@ from .api_schemas import (
     AccountResetIssueRequest,
     AccountResetIssueResponse,
     AccountResetRedeemRequest,
+    AccountSignOutRequest,
     AccountSummaryResponse,
     AccountUpdateRequest,
+    ApiTokenListResponse,
+    ApiTokenSummaryResponse,
+    AutomationClientListResponse,
+    AutomationClientSummaryResponse,
+    PasswordChangeRequest,
+    PasswordChangeResponse,
 )
 from .auth_contracts import PrincipalKind
 from .workspace_schemas import InstallationModeResponse
@@ -43,6 +50,7 @@ class AuthStatusResponse(BaseModel):
     remote_access: bool
     secure_transport: bool
     security_warning: str
+    can_change_password: bool
 
 
 ACCOUNT_SCHEMAS = {
@@ -58,6 +66,13 @@ ACCOUNT_SCHEMAS = {
         AccountListResponse,
         AccountResetIssueResponse,
         AuthStatusResponse,
+        AccountSignOutRequest,
+        ApiTokenListResponse,
+        ApiTokenSummaryResponse,
+        AutomationClientListResponse,
+        AutomationClientSummaryResponse,
+        PasswordChangeRequest,
+        PasswordChangeResponse,
     )
 }
 
@@ -143,6 +158,14 @@ def account_paths() -> dict[str, Any]:
                 request_schema="AccountResetIssueRequest",
                 response_schema="AccountResetIssueResponse",
                 description="Issue a one-use password setup link, valid for a day for a first password and for 30 minutes afterwards. Returned only in this response; never stored in idempotency responses. Reissuing invalidates earlier links. Deliver the link privately; existing passwords change only on redemption.",
+            ),
+        },
+        "/api/v1/admin/users/{userId}/sign-out": {
+            "post": operation(
+                "signOutUser",
+                request_schema="AccountSignOutRequest",
+                response_schema="AccountSummaryResponse",
+                description="End every browser session of another account and withdraw its tokens, assistants and unused password links, at the expected authentication revision. The account stays active and keeps its password. Refused for the caller's own account. The person's queued and running work stops being authorised, and project links they made stop working.",
             ),
         },
         "/api/v1/auth/password-reset/check": {

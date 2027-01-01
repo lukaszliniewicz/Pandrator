@@ -16,6 +16,7 @@
   import { useProjectInterface } from './project-interface.svelte';
   import { useSessionContext } from './session-context';
   import { invalidationBus, invalidates } from './invalidation';
+  import { oneReading } from './one-reading';
   import PassageSplitDialog from './PassageSplitDialog.svelte';
   import PassageActionsPopover from './PassageActionsPopover.svelte';
   import SpeechInspector from './SpeechInspector.svelte';
@@ -2999,6 +3000,8 @@
       }
     };
     document.addEventListener('visibilitychange', visible);
+    const readSettingsAgain = oneReading(() => speechOptions.refreshSettings());
+    const readSpeakerNamesAgain = oneReading(loadSpeakerNames);
     const disconnectSpeechOptions = invalidationBus.subscribe((batch) => {
       if (
         (invalidates(batch, 'sessions', sessionId) ||
@@ -3007,8 +3010,8 @@
           (event) => !event.job_id && !event.type.startsWith('job.')
         )
       ) {
-        void speechOptions.refreshSettings();
-        void loadSpeakerNames();
+        void readSettingsAgain();
+        void readSpeakerNamesAgain();
       }
     });
     const disconnect = generationStore.connect(

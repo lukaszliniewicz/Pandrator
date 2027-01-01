@@ -1,4 +1,11 @@
-import { typedApiJson, type ApiMutationAttempt, type ApiSchema } from './api';
+import {
+  apiJson,
+  setCsrfToken,
+  typedApiJson,
+  type ApiMutationAttempt,
+  type ApiSchema
+} from './api';
+import type { ApiTokenRow, AssistantClientRow } from './account-access';
 
 export type AccountRole = 'user' | 'administrator';
 
@@ -59,5 +66,48 @@ export const accountApi = {
       '/api/v1/auth/password-reset',
       'post',
       { body: { token, new_password: newPassword } }
+    ),
+  assistants: () =>
+    apiJson<{ items: AssistantClientRow[] }>('/api/v1/auth/automation-clients'),
+  tokens: () => apiJson<{ items: ApiTokenRow[] }>('/api/v1/auth/tokens'),
+  withdrawAssistant: (clientId: string) =>
+    apiJson<void>(
+      `/api/v1/auth/automation-clients/${encodeURIComponent(clientId)}`,
+      { method: 'DELETE' }
+    ),
+  withdrawToken: (tokenId: string) =>
+    apiJson<void>(`/api/v1/auth/tokens/${encodeURIComponent(tokenId)}`, {
+      method: 'DELETE'
+    }),
+  /** This browser stays signed in, with a new key for what it changes. */
+  changePassword: async (body: {
+    current_password: string;
+    new_password: string;
+    withdraw_access: boolean;
+    /** Work under way stops with a new password; without this it is refused. */
+    stop_work?: boolean;
+  }) => {
+    const answer = await apiJson<{
+      csrf_token: string;
+      access_withdrawn: boolean;
+      withdrawn_assistants: number;
+      withdrawn_tokens: number;
+      withdrawn_links: number;
+    }>('/api/v1/auth/password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    setCsrfToken(answer.csrf_token);
+    return answer;
+  },
+  signOutEverywhere: (userId: string, expectedAuthRevision: number) =>
+    apiJson<AccountRecord>(
+      `/api/v1/admin/users/${encodeURIComponent(userId)}/sign-out`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ expected_auth_revision: expectedAuthRevision })
+      }
     )
 };

@@ -11,7 +11,6 @@
   import LibraryBackup from '$lib/LibraryBackup.svelte';
   import LibraryFileSize from '$lib/LibraryFileSize.svelte';
   import SessionTrashPolicy from '$lib/SessionTrashPolicy.svelte';
-  import McpLocalPathsPanel from '$lib/McpLocalPathsPanel.svelte';
   import type PublicSharingSettings from '$lib/PublicSharingSettings.svelte';
 
   let wizardVisible = $state(false);
@@ -180,6 +179,10 @@
     >
       {message}
     </p>{/if}
+  <nav class="mt-5 flex flex-wrap gap-2" aria-label="More settings">
+    <a class="btn btn-secondary" href="/settings/account">Your account</a>
+    <a class="btn btn-secondary" href="/settings/assistants">AI assistants</a>
+  </nav>
   <DialogError message={saveError} />
   {#if saveError && !preferencesLoaded}<button
       class="btn btn-secondary mt-2"
@@ -373,7 +376,6 @@
           >{/if}
       </section>
     </div>
-    <McpLocalPathsPanel />
   {:else}<p class="muted mt-6 text-sm">
       An Administrator manages installation settings and user accounts.
     </p>{/if}

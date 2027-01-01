@@ -17,6 +17,7 @@ import pytest
 from sqlalchemy import event, func, select, update
 
 from pandrator.web.accounts.actor_models import AuditActorRecord
+from pandrator.web.accounts.assistant_calls import AssistantCalls
 from pandrator.web.accounts.audit import _EVENT_FIELDS, AuditService, _PendingAudit
 from pandrator.web.accounts.auth import API_TOKEN_ACTIVITY_INTERVAL, AuthService, Principal
 from pandrator.web.accounts.auth_contracts import ALL_SCOPES
@@ -808,3 +809,21 @@ def test_a_batch_prunes_when_any_of_its_ids_is_a_multiple_of_100(case: ActorCase
         )
     assert ids == list(range(floor + 1, floor + count + 1))
     assert (floor + 2) % 100 == 0
+
+
+def test_an_assistant_s_name_is_written_once_in_ten_minutes(case: ActorCase) -> None:
+    """The one write a routine read may add: when an assistant of this account last called."""
+    calls = AssistantCalls(case.database)
+    with _capture_sql(case) as statements:
+        for _ in range(50):
+            calls.record(case.user_id, "claude-code/1")
+    assert _begin_immediates(statements) == 1
+    with (
+        closing(sqlite3.connect(case.database.path)) as writer,
+        _capture_sql(case) as statements,
+    ):
+        writer.execute("BEGIN IMMEDIATE")
+        # A busy writer costs a new name its place in the list, never the request.
+        calls.record(case.user_id, "codex/1")
+        writer.rollback()
+    assert [item["name"] for item in calls.read(case.user_id)] == ["claude-code"]

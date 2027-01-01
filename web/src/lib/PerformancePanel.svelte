@@ -11,6 +11,7 @@
   import WorkspacePane from './WorkspacePane.svelte';
   let blocksOpen = $state(false);
   import { invalidationBus, invalidates } from './invalidation';
+  import { oneReading } from './one-reading';
   import GenerationCastPanel from './GenerationCastPanel.svelte';
   import ParameterLabel from './ParameterLabel.svelte';
   import type { Character } from './generation-controls';
@@ -406,8 +407,7 @@
         !change.progressOnly &&
         (invalidates(change, 'generation', sessionId) ||
           invalidates(change, 'workflow', sessionId) ||
-          invalidates(change, 'voices') ||
-          invalidates(change, 'capabilities'))
+          invalidates(change, 'voices'))
       ) {
         externalRevision++;
         if (pending) changedMeanwhile = true;
@@ -603,7 +603,7 @@
     void loadQuietly();
   }
   /** Something changed elsewhere: read again without taking the page away. */
-  const loadQuietly = () => load(undefined, offset, true, true);
+  const loadQuietly = oneReading(() => load(undefined, offset, true, true));
   async function action<T>(
     path: string,
     body: unknown,

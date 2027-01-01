@@ -21,6 +21,7 @@ _EVENTS = frozenset(
     {
         "authentication_failed",
         "authentication_throttled",
+        "password_changed",
         "project_link_redemption_failed",
         "project_link_redemption_throttled",
     }

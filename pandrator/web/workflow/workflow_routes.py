@@ -16,6 +16,7 @@ from ..access.session_policy import require_session_access
 from ..accounts.execution_actor import execution_actor_scope
 from ..db.database import Database
 from ..db.models import Job
+from ..http.change_feed import note_changed_session
 from ..http.domain_blueprints import DomainBlueprints
 from ..http.schemas import StageSelectionUpdate
 from ..plans.speech_plan_state import PreparationSettingsChanged
@@ -328,4 +329,5 @@ def register_workflow_job_routes(
             return error_response("not_found", "Job not found.", 404)
         except ValueError as error:
             return error_response("export_conflict", str(error), 409)
+        note_changed_session(job.session_id)
         return context.jsonify(context.job_payload(job)), 200 if body["action"] == "stop" else 202

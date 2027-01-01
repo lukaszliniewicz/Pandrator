@@ -1420,6 +1420,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--expires-in-days",
         type=int,
         choices=range(1, 366),
+        metavar="DAYS",
     )
     token_create.set_defaults(handler=command_auth_token_create)
     token_list = token_commands.add_parser("list")

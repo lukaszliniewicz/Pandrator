@@ -32,6 +32,7 @@ from ..access.upload_policy import (
 )
 from ..db.database import Database
 from ..db.models import UploadSessionRecord, utcnow
+from ..http.change_feed import note_changed_session
 from ..ownership.upload_identity import (
     upload_creation_ownership,
     upload_ownership,
@@ -709,6 +710,7 @@ class ChunkUploadService:
                 if destination.exists():
                     os.replace(destination, assembled)
                 raise
+            note_changed_session(record.session_id)
             # Registration has committed. Cleanup failures must preserve its artifact.
             with self.database.session() as session:
                 try:

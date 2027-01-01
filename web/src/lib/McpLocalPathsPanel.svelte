@@ -55,8 +55,7 @@
       });
       roots = (payload.source_roots ?? []).map((item) => ({ ...item }));
       outputRoot = payload.output_root ?? '';
-      message =
-        'Local MCP paths saved. Running MCP tools will pick them up automatically.';
+      message = 'Saved. It holds for assistants that are connected already.';
       failed = false;
     } catch (caught) {
       failed = true;
@@ -72,13 +71,11 @@
 <section class="surface mt-6 rounded-2xl p-6">
   <div class="flex flex-wrap items-start justify-between gap-4">
     <div>
-      <h2 class="mt-2 text-xl font-semibold">Local MCP filesystem access</h2>
+      <h2 class="text-xl font-semibold">Folders for assistants</h2>
       <p class="muted mt-2 max-w-3xl text-sm leading-relaxed">
-        These directories are the only local files an MCP client may browse and
-        import. New managed installations expose the current user's home
-        directory as <code>home</code>
-        by default. Paths must be absolute. The output directory is where requested
-        artifacts can be materialized.
+        An assistant can look for books, recordings and subtitles in these
+        folders of this computer and nowhere else. It sees the names given here
+        and what is below them, not where they lie. Hidden files stay hidden.
       </p>
     </div>
     <button
@@ -86,12 +83,12 @@
       onclick={save}
       disabled={!appState.isAdministrator || !loaded || loading || saving}
     >
-      <Save size={15} />{saving ? 'Saving…' : 'Save MCP paths'}
+      <Save size={15} />{saving ? 'Saving…' : 'Save folders'}
     </button>
   </div>
 
   {#if !appState.isAdministrator}<p class="muted mt-4 text-sm">
-      An Administrator manages local MCP filesystem access.
+      An Administrator chooses these folders.
     </p>{/if}
 
   {#if message}
@@ -106,25 +103,25 @@
   {/if}
 
   {#if loading}
-    <p class="muted mt-5 text-sm">Loading approved paths…</p>
+    <p class="muted mt-5 text-sm">Reading the folders…</p>
   {:else if !loaded}
     <button class="btn btn-secondary mt-5" onclick={load}>Try again</button>
   {:else}
     <div class="mt-5 space-y-3">
       <div class="flex items-center justify-between gap-3">
-        <h3 class="text-sm font-semibold">Source roots</h3>
+        <h3 class="text-sm font-semibold">Where it may read</h3>
         <button
           class="btn btn-secondary"
           onclick={addRoot}
           disabled={!appState.isAdministrator}
-          ><FolderPlus size={15} /> Add root</button
+          ><FolderPlus size={15} /> Add a folder</button
         >
       </div>
       {#if roots.length === 0}
         <p
           class="muted rounded-xl border border-dashed border-[var(--line)] p-4 text-sm"
         >
-          No local source directory is currently exposed to MCP clients.
+          None: an assistant can read no files of this computer.
         </p>
       {/if}
       {#each roots as root, index}
@@ -141,7 +138,7 @@
             />
           </label>
           <label class="text-xs font-semibold">
-            Absolute path
+            Folder, with its full path
             <input
               class="input mt-1 w-full"
               bind:value={root.path}
@@ -151,7 +148,7 @@
           </label>
           <button
             class="btn btn-secondary self-end"
-            aria-label={`Remove ${root.name || 'source root'}`}
+            aria-label={`Remove ${root.name || 'folder'}`}
             disabled={!appState.isAdministrator}
             onclick={() => removeRoot(index)}><Trash2 size={15} /></button
           >
@@ -160,7 +157,7 @@
     </div>
 
     <label class="mt-6 block text-sm font-semibold">
-      Artifact output directory
+      Where it puts finished files
       <input
         class="input mt-2 w-full"
         bind:value={outputRoot}
@@ -168,9 +165,7 @@
         placeholder="/path/to/Pandrator/exports or C:\\Users\\me\\Pandrator\\exports"
       />
       <small class="muted mt-2 block font-normal">
-        Leave empty to disable local artifact downloads. Changing these paths
-        does not expose their absolute values to the language model: MCP
-        browsing uses the configured root names and relative paths.
+        Leave empty if assistants should not save files on this computer.
       </small>
     </label>
   {/if}

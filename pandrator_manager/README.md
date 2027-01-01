@@ -150,25 +150,19 @@ Manager's component definition has a supported recipe; see
 
 ### Connect a local agent
 
-When the installed application includes Pandrator's automation support, the
-Manager supervises an authenticated MCP service on the local computer. Generate
-the configuration fragment for the agent host in a private terminal:
+On the computer of the installation, **Settings**, **AI assistants** shows a
+line or an entry for each program. The same comes from a terminal:
 
 ```bash
-pandrator-manager --workspace /path/to/parent mcp-config codex --include-credential
+pandrator-manager --workspace /path/to/parent mcp-config claude-code
 ```
 
-Replace `codex` with `claude-code`, `opencode`, `antigravity`, `cursor`, or
-`vscode` as needed. The explicit flag is required because those fragments
-contain an owner credential; never paste one into a prompt or commit it.
-Claude Desktop uses a key-free stdio entry instead:
-
-```bash
-pandrator-manager --workspace /path/to/parent mcp-config claude-desktop
-```
-
-The printed entry starts `pandrator-manager mcp-stdio`, which finds the
-installed application when it runs and keeps working after updates. The guide
+Use `codex`, `opencode`, `antigravity`, `claude-desktop`, `cursor`, or `vscode`
+in the same way. It holds no key: it starts `pandrator-manager mcp-stdio`, which
+finds the installed application when it runs and keeps working after updates.
+A program that needs the address of the authenticated MCP service which the
+Manager supervises takes `--include-credential`; that output contains a secret,
+so never paste it into a prompt or commit it. The guide
 [Connect an assistant to a remote Pandrator](https://github.com/lukaszliniewicz/Pandrator/blob/main/docs/operations/agent-connections.md)
 shows which file to add each entry to and how to finish the setup in the
 program.

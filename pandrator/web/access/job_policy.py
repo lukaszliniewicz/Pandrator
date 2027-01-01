@@ -244,6 +244,11 @@ def _policy_clause(
     )
 
 
+def require_job_reader(session: Session, context: AccessContext) -> None:
+    """Refuse an account that may not ask about jobs at all, whichever they are."""
+    _fresh_actor(session, context, JobAction.READ)
+
+
 def job_visibility_clause(session: Session, context: AccessContext) -> ColumnElement[bool]:
     _fresh_actor(session, context, JobAction.READ)
     return _policy_clause(session, context, JobAction.READ, private_action=PrivateWorkAction.READ)
@@ -291,4 +296,5 @@ __all__ = [
     "job_cancellation_clause",
     "job_visibility_clause",
     "require_job_access",
+    "require_job_reader",
 ]

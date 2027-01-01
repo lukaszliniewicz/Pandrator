@@ -70,30 +70,6 @@ class ListGenerationSegmentsInput(ToolInput):
         return self
 
 
-class GenerationSegmentChangesInput(ToolInput):
-    text: str | None = Field(
-        default=None,
-        min_length=1,
-        max_length=2000,
-        pattern=r"\S",
-    )
-    optimized_text: str | None = Field(default=None, max_length=2000)
-    removed: bool | None = None
-    voice_id: str | None = Field(default=None, max_length=100)
-    voice: str | None = Field(default=None, max_length=100)
-    language: str | None = Field(default=None, max_length=20)
-    silence_after_ms: int | None = Field(
-        default=None, ge=0, le=MAX_SEGMENT_PAUSE_MS, description=SEGMENT_PAUSE_DESCRIPTION
-    )
-
-    @field_validator("text")
-    @classmethod
-    def validate_nonblank_text(cls, value: str | None) -> str | None:
-        if value is not None and not value.strip():
-            raise ValueError("text must not be blank.")
-        return value
-
-
 class GenerationSegmentBatchChangesInput(ToolInput):
     text: str | None = Field(
         default=None,

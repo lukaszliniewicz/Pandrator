@@ -18,6 +18,7 @@ from ..accounts.auth import Principal
 from ..credentials.credentials import SecretRedactor
 from ..db.database import Database
 from ..db.models import ApiIdempotency, utcnow
+from .change_feed import note_replayed_answer
 
 _KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$")
 
@@ -111,6 +112,7 @@ class IdempotencyService:
                 "This idempotency key was already used with different arguments."
             )
         if existing.state in {"completed", "failed"}:
+            note_replayed_answer()
             return IdempotencyReservation(existing, replayed=True)
         stale_after = _aware(existing.created_at) + timedelta(minutes=self.in_progress_minutes)
         if stale_after > now:

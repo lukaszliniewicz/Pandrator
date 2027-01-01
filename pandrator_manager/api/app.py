@@ -32,6 +32,7 @@ from .._version import __version__
 from ..application import ManagerApplication
 from ..application_runtime import ApplicationRuntime
 from ..application_work import WAIT_SECONDS, concerns_pandrator
+from ..assistant_bridge import stdio_entry, stdio_unavailable
 from ..auth import (
     ManagerAutomationRateLimiter,
     ManagerAutomationService,
@@ -56,6 +57,7 @@ from ..runtime_specs import (
     PANDRATOR_MCP_SERVICE,
     PANDRATOR_SERVICE_STOP_ORDER,
     PANDRATOR_WORKER_SERVICES,
+    runtime_python,
 )
 from ..supervisor import READ_WAIT_SECONDS, ProcessSupervisor
 from .consent import SCOPE_WORDS, consent_page, duration_words
@@ -201,6 +203,7 @@ def create_api(
         "status",
         "computer",
         "updates",
+        "assistant_command",
         "inventory",
         "capabilities",
         "components",
@@ -835,6 +838,23 @@ def create_api(
                 400,
             )
         return jsonify(result)
+
+    @api.get("/v1/automation/assistant-command")
+    def assistant_command():
+        """The command an assistant on this computer starts; it holds no key."""
+
+        layout = application.context.layout
+        command, arguments = stdio_entry(layout)
+        reason = stdio_unavailable(layout, runtime_python(layout))
+        if not Path(command).is_file():
+            reason = "The Manager's launcher is missing; repair the installation."
+        return jsonify(
+            server_name="pandrator",
+            command=command,
+            args=arguments,
+            ready=reason is None,
+            reason=reason,
+        )
 
     @api.get("/v1/automation/principal")
     def automation_principal():

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import socket
-import time
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -1249,22 +1248,9 @@ def test_private_jobs_and_global_events_are_filtered_in_sql_before_limits(
         assert all(identifier in serialized for identifier in owned_job_ids)
         assert all(identifier not in serialized for identifier in hidden_job_ids)
 
-    monkeypatch.setattr(time, "sleep", lambda *_args, **_kwargs: None)
-    stream = case.owner_client.get(
-        "/api/v1/events?after=0",
-        headers=case.owner_headers,
-        buffered=False,
-    )
-    chunks: list[str] = []
-    try:
-        for _ in range(4):
-            chunk = next(stream.response).decode("utf-8")
-            chunks.append(chunk)
-            if any(marker in chunk for marker in allowed_payloads):
-                break
-    finally:
-        stream.close()
-    serialized_stream = "".join(chunks)
+    serialized_stream = case.owner_client.get(
+        "/api/v1/events?after=0", headers=case.owner_headers
+    ).get_data(as_text=True)
     assert any(marker in serialized_stream for marker in allowed_payloads)
     assert all(marker not in serialized_stream for marker in hidden_event_payloads)
     assert "omitted-job-log-" not in serialized_stream
@@ -1406,7 +1392,6 @@ def test_stale_orm_rows_do_not_grant_private_transcription_access(
 
 def test_event_stream_stops_after_api_revocation_before_next_private_batch(
     private_case: Any,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     case = private_case
     api = _api_credential(
@@ -1430,39 +1415,21 @@ def test_event_stream_stops_after_api_revocation_before_next_private_batch(
         {"detail": "first-authorized-private-batch", "progress": 0.25},
     )
 
-    monkeypatch.setattr(time, "sleep", lambda *_args, **_kwargs: None)
-    stream = api.client.get(
-        f"/api/v1/events?after={first_event_id - 1}",
-        headers=api.headers,
-        buffered=False,
-    )
-    observed: list[str] = []
-    try:
-        first_chunk = next(stream.response).decode("utf-8")
-        observed.append(first_chunk)
-        assert "first-authorized-private-batch" in first_chunk
+    address = f"/api/v1/events?after={first_event_id - 1}"
+    first = api.client.get(address, headers=api.headers)
+    assert "first-authorized-private-batch" in first.get_data(as_text=True)
 
-        with case.database.immediate_session() as session:
-            session.execute(
-                update(ApiToken).where(ApiToken.id == api.token.id).values(revoked_at=utcnow())
-            )
-        _add_job_event(
-            case,
-            job_id,
-            "job.progress",
-            {"detail": "must-not-cross-revocation", "progress": 0.75},
+    with case.database.immediate_session() as session:
+        session.execute(
+            update(ApiToken).where(ApiToken.id == api.token.id).values(revoked_at=utcnow())
         )
+    _add_job_event(
+        case,
+        job_id,
+        "job.progress",
+        {"detail": "must-not-cross-revocation", "progress": 0.75},
+    )
 
-        closed = False
-        for _ in range(3):
-            try:
-                chunk = next(stream.response).decode("utf-8")
-            except StopIteration:
-                closed = True
-                break
-            observed.append(chunk)
-        assert closed is True
-    finally:
-        stream.close()
-
-    assert "must-not-cross-revocation" not in "".join(observed)
+    refused = api.client.get(address, headers=api.headers)
+    assert refused.status_code == 401
+    assert "must-not-cross-revocation" not in refused.get_data(as_text=True)

@@ -16,6 +16,7 @@ from ..artifacts.uploads import (
     safe_upload_filename,
     upload_display_name,
 )
+from ..http.change_feed import note_changed_session
 from ..http.domain_blueprints import DomainBlueprints
 from ..http.http_idempotency import MutationIdempotency
 from ..http.idempotency import IdempotencyConflict, IdempotencyInProgress
@@ -78,6 +79,7 @@ def register_upload_routes(app: DomainBlueprints, context: RouteContext) -> None
             return error_response(
                 "validation_error", "Staged source uploads require an explicit project.", 422
             )
+        note_changed_session(requested_session_id)
         try:
             with database.snapshot_session() as unit:
                 require_upload_creation_access(

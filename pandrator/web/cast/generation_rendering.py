@@ -686,6 +686,24 @@ def build_render_parts(
     return result
 
 
+def words_for_voices(
+    parts: list[dict[str, Any]], words: str, respell: Callable[[str], str]
+) -> tuple[list[dict[str, Any]], str]:
+    """Give each voice its share as it is spoken, and the passage these make together.
+
+    The parts are planned over the words the cast was frozen with. ``words`` are what the
+    passage speaks: one voice says them all. Where several share the passage, each share is
+    respelled by itself; a name that begins with one voice and ends with the next has no
+    speaker of its own and stays as written.
+    """
+    shares = [words] if len(parts) == 1 else [respell(str(part["text"])) for part in parts]
+    spoken, end = [], 0
+    for part, share in zip(parts, shares, strict=True):
+        spoken.append({**part, "text": share, "start": end, "end": end + len(share)})
+        end += len(share)
+    return spoken, "".join(shares)
+
+
 def execute_render_parts(
     parts: list[dict[str, Any]],
     *,

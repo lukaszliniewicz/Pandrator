@@ -7,7 +7,8 @@ import {
   exchangeBootstrapToken,
   keepPageWhileStarting,
   renewCsrfTokenWith,
-  setCsrfToken
+  setCsrfToken,
+  tabId
 } from './api';
 import { appApi } from './domain-api';
 import type {
@@ -18,15 +19,19 @@ import type {
   SessionRecord
 } from './api-models';
 import {
+  ChangeGatherer,
   InvalidationCoordinator,
   INVALIDATION_RESOURCES,
   invalidationBus,
+  withLanguageVersions,
   type InvalidationBatch,
   type InvalidationResource,
   type PandratorServerEvent
 } from './invalidation';
+import { oneReading } from './one-reading';
 import { ResourceState } from './resource-state.svelte';
 import { ConnectionWatch } from './connection-watch';
+import { SharedEvents, type StreamEvent } from './shared-events';
 import { browserStorageKey, setBrowserIdentity } from './browser-identity';
 import type { WorkspaceRecord } from './workspace-api';
 import {
@@ -35,7 +40,9 @@ import {
   projectLinkUrl
 } from './project-link-context';
 
+const DATA_CHANGED = 'data.changed';
 const EVENT_TYPES = [
+  DATA_CHANGED,
   'job.queued',
   'job.started',
   'job.reclaimed',
@@ -60,6 +67,7 @@ class AppState {
   publicLinksConfigured = $state(false);
   linkContext = $state<ReturnType<typeof activeProjectLink>>(null);
   administratorPasswordConfigured = $state(false);
+  canChangePassword = $state(false);
   workspaces = $state<WorkspaceRecord[]>([]);
   activeWorkspaceId = $state('');
   workspacesReady = $state(false);
@@ -85,8 +93,8 @@ class AppState {
   } | null>(null);
   setupReturnVisible = $state(false);
   setupGuidance = $state('');
-  private events?: EventSource;
-  private eventCursor = 0;
+  private events?: SharedEvents;
+  private eventCursor = '0';
   private unhealthyTimer?: number;
   /** Where the open page stands with the server, for the bar at its top. */
   connection = $state<'open' | 'away' | 'starting' | 'updated'>('open');
@@ -107,6 +115,13 @@ class AppState {
   private invalidations = new InvalidationCoordinator((batch) =>
     this.flushInvalidations(batch)
   );
+  private changes = new ChangeGatherer((batch) =>
+    this.flushInvalidations(
+      withLanguageVersions(batch, this.sessionsResource.value)
+    )
+  );
+  private readonly readJobsAgain = oneReading(() => this.refreshJobs());
+  private readonly readSessionsAgain = oneReading(() => this.refreshSessions());
 
   get sessions() {
     return this.collaborationEnabled && this.activeWorkspaceId
@@ -252,6 +267,7 @@ class AppState {
     this.publicLinksEnabled = Boolean(status.public_links?.enabled);
     this.publicLinksConfigured = Boolean(status.public_links?.configured);
     this.administratorPasswordConfigured = Boolean(status.initialized);
+    this.canChangePassword = Boolean(status.can_change_password);
     setBrowserIdentity(
       this.instanceId,
       this.projectLink ? `link:${this.projectLink.id}` : (next?.user_id ?? ''),
@@ -454,7 +470,7 @@ class AppState {
       snapshot.jobs.items.length === 0
     );
     this.capabilitiesResource.replace(snapshot.capabilities);
-    this.eventCursor = Number(snapshot.cursor || 0);
+    this.eventCursor = String(snapshot.event_cursor ?? snapshot.cursor ?? 0);
     const { version = '' } = (snapshot.capabilities.application ?? {}) as {
       version?: string;
     };
@@ -535,10 +551,10 @@ class AppState {
       ].includes(event.type)
     );
     if (refreshJobSnapshot && batch.resources.includes('jobs')) {
-      this.refreshJobs().catch(() => undefined);
+      void this.readJobsAgain();
     }
     if (batch.resources.includes('sessions')) {
-      this.refreshSessions().catch(() => undefined);
+      void this.readSessionsAgain();
     }
     invalidationBus.publish(batch);
   }
@@ -576,10 +592,10 @@ class AppState {
     }
   }
 
-  private deferEventsUnhealthy(source: EventSource) {
-    if (this.unhealthyTimer) window.clearTimeout(this.unhealthyTimer);
-    this.unhealthyTimer = window.setTimeout(() => {
-      if (this.events !== source) return;
+  private deferEventsUnhealthy() {
+    // The browser reports each attempt that fails: the first one counts.
+    this.unhealthyTimer ??= window.setTimeout(() => {
+      this.unhealthyTimer = undefined;
       this.eventsHealthy = false;
       this.watch.start();
     }, 3000);
@@ -611,20 +627,22 @@ class AppState {
       await this.synchronizeAuthenticatedState(revision);
       return;
     }
-    before?.close();
+    before?.pause();
     if (!(await this.loadEventSnapshot(revision))) return;
     this.error = '';
     this.catchUp = true;
     this.connectEvents(this.eventCursor);
   }
 
-  private async resynchronizeEvents(source: EventSource) {
-    if (this.events !== source || this.resyncing) return;
+  /** The server cannot tell what this page missed: read everything again. */
+  private async resynchronizeEvents() {
+    if (this.resyncing) return;
     this.resyncing = true;
-    source.close();
     try {
-      if (await this.loadEventSnapshot(this.authenticationRevision))
+      if (await this.loadEventSnapshot(this.authenticationRevision)) {
+        this.catchUp = true;
         this.connectEvents(this.eventCursor);
+      }
     } catch {
       this.eventsHealthy = false;
       this.watch.start();
@@ -633,57 +651,84 @@ class AppState {
     }
   }
 
+  /** Another tab has signed out, or in with another account. */
+  private async followSignOut() {
+    this.events = undefined;
+    this.eventsHealthy = false;
+    const revision = this.authenticationRevision;
+    try {
+      await this.refreshIdentity();
+      if (this.authenticated && revision === this.authenticationRevision)
+        await this.synchronizeAuthenticatedState(revision);
+    } catch {
+      this.watch.start();
+    }
+  }
+
+  /** Nobody is signed in any more, or somebody else: true for all tabs. */
   private disconnectEvents() {
-    this.events?.close();
+    this.events?.end();
     this.events = undefined;
     if (this.unhealthyTimer) window.clearTimeout(this.unhealthyTimer);
     this.watch.stop();
     this.unhealthyTimer = undefined;
     this.eventsHealthy = false;
     this.invalidations.dispose();
+    this.changes.dispose();
   }
 
-  private connectEvents(cursor: number) {
-    this.events?.close();
-    const source = new EventSource(
-      projectLinkUrl(`/api/v1/events?after=${encodeURIComponent(cursor)}`)
-    );
-    this.events = source;
-    source.onopen = () => this.markEventsHealthy();
-    source.onerror = () => this.deferEventsUnhealthy(source);
-    source.addEventListener('stream.reset', () => {
-      this.resynchronizeEvents(source).catch(() => undefined);
-    });
-    for (const type of EVENT_TYPES) {
-      source.addEventListener(type, (event) => {
-        this.markEventsHealthy();
-        const message = event as MessageEvent;
-        const parsedCursor = Number(message.lastEventId || 0);
-        if (Number.isFinite(parsedCursor) && parsedCursor > this.eventCursor) {
-          this.eventCursor = parsedCursor;
+  private connectEvents(cursor: string) {
+    const name = `pandrator-events:${this.identityKey}`;
+    if (this.events?.name !== name) {
+      this.events?.close();
+      this.events = new SharedEvents(
+        name,
+        (after) =>
+          projectLinkUrl(`/api/v1/events?after=${encodeURIComponent(after)}`),
+        EVENT_TYPES,
+        {
+          opened: () => this.markEventsHealthy(),
+          lost: () => this.deferEventsUnhealthy(),
+          event: (event) => this.receive(event),
+          reset: () => void this.resynchronizeEvents(),
+          ended: () => void this.followSignOut()
         }
-        const detail: PandratorServerEvent = { type };
-        try {
-          const parsed = JSON.parse(message.data || '{}') as unknown;
-          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-            for (const [key, value] of Object.entries(parsed))
-              detail[key] = value;
-            if (Array.isArray(detail.changed_entities)) {
-              detail.changed_entities = detail.changed_entities.filter(
-                (value): value is InvalidationResource =>
-                  typeof value === 'string' && KNOWN_INVALIDATIONS.has(value)
-              );
-            } else {
-              delete detail.changed_entities;
-            }
-          }
-        } catch {
-          /* retain the event type if an older server sent no JSON */
-        }
-        this.patchJob(detail);
-        this.invalidations.enqueue(detail);
-      });
+      );
     }
+    this.events.start(cursor);
+  }
+
+  /** The tab came into view: what others changed meanwhile is read now. */
+  readWaitingChanges() {
+    this.changes.resume();
+  }
+
+  private receive({ type, data }: StreamEvent) {
+    this.markEventsHealthy();
+    const detail: PandratorServerEvent = { type };
+    try {
+      const parsed = JSON.parse(data || '{}') as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        for (const [key, value] of Object.entries(parsed)) detail[key] = value;
+        if (Array.isArray(detail.changed_entities)) {
+          detail.changed_entities = detail.changed_entities.filter(
+            (value): value is InvalidationResource =>
+              typeof value === 'string' && KNOWN_INVALIDATIONS.has(value)
+          );
+        } else {
+          delete detail.changed_entities;
+        }
+      }
+    } catch {
+      /* retain the event type if an older server sent no JSON */
+    }
+    if (type === DATA_CHANGED) {
+      // What this page changed itself it has read already.
+      if (detail.from !== tabId) this.changes.add(detail);
+      return;
+    }
+    this.patchJob(detail);
+    this.invalidations.enqueue(detail);
   }
 }
 

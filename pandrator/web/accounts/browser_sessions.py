@@ -100,6 +100,35 @@ class BrowserSessionStore:
         absolute_seconds: int = 604800,
         resource_grants: CredentialResources | None = None,
     ) -> IssuedBrowserSession:
+        with self.database.immediate_session() as session:
+            return self.issue_in_session(
+                session,
+                actor_id,
+                auth_revision,
+                subject=subject,
+                principal_kind=principal_kind,
+                scopes=scopes,
+                client_id=client_id,
+                idle_seconds=idle_seconds,
+                absolute_seconds=absolute_seconds,
+                resource_grants=resource_grants,
+            )
+
+    def issue_in_session(
+        self,
+        session: Session,
+        actor_id: str,
+        auth_revision: int,
+        *,
+        subject: str,
+        principal_kind: str,
+        scopes: object,
+        client_id: str | None = None,
+        idle_seconds: int = 43200,
+        absolute_seconds: int = 604800,
+        resource_grants: CredentialResources | None = None,
+    ) -> IssuedBrowserSession:
+        """Issue a session in a caller-owned transaction."""
         actor_id = _validated_identifier(actor_id, "user ID", 36)
         if type(auth_revision) is not int or auth_revision < 1:
             raise ValueError("The browser session authentication revision is invalid.")
@@ -129,101 +158,96 @@ class BrowserSessionStore:
         raw_token = secrets.token_urlsafe(32)
         token_hash = _token_hash(raw_token)
         expires_at: datetime
-        with self.database.immediate_session() as session:
-            row = session.execute(
-                select(User, UserCredential)
-                .join(UserCredential, UserCredential.user_id == User.id)
+        row = session.execute(
+            select(User, UserCredential)
+            .join(UserCredential, UserCredential.user_id == User.id)
+            .where(
+                User.id == actor_id,
+                User.is_active.is_(True),
+                UserCredential.auth_revision == auth_revision,
+            )
+            .execution_options(populate_existing=True)
+        ).one_or_none()
+        if row is None:
+            raise ValueError(
+                "The browser session user is inactive or its authentication revision is stale."
+            )
+        user, _credential = row
+        if "app.admin" in selected_scopes and not user.is_instance_admin:
+            raise ValueError("Only a current instance administrator may receive app.admin.")
+        if client_id is not None and client_id not in _MANAGER_PROVENANCE_CLIENT_IDS:
+            client = session.scalar(
+                select(AutomationClient)
                 .where(
-                    User.id == actor_id,
-                    User.is_active.is_(True),
-                    UserCredential.auth_revision == auth_revision,
+                    AutomationClient.id == client_id,
+                    AutomationClient.user_id == actor_id,
+                    AutomationClient.user_auth_revision == auth_revision,
+                    AutomationClient.revoked_at.is_(None),
                 )
                 .execution_options(populate_existing=True)
-            ).one_or_none()
-            if row is None:
-                raise ValueError(
-                    "The browser session user is inactive or its authentication revision is stale."
-                )
-            user, _credential = row
-            if "app.admin" in selected_scopes and not user.is_instance_admin:
-                raise ValueError("Only a current instance administrator may receive app.admin.")
-            if client_id is not None and client_id not in _MANAGER_PROVENANCE_CLIENT_IDS:
-                client = session.scalar(
-                    select(AutomationClient)
-                    .where(
-                        AutomationClient.id == client_id,
-                        AutomationClient.user_id == actor_id,
-                        AutomationClient.user_auth_revision == auth_revision,
-                        AutomationClient.revoked_at.is_(None),
-                    )
-                    .execution_options(populate_existing=True)
-                )
-                if client is None:
-                    raise ValueError(
-                        "The browser session client is missing, revoked, or belongs to another user epoch."
-                    )
-                approved_scopes = _approved_client_scopes(client.allowed_scopes_json)
-                if not selected_scopes <= approved_scopes:
-                    raise ValueError(
-                        "The browser session scopes exceed the client's approved scopes."
-                    )
-            selected_resources = None
-            if not interactive:
-                ceiling = (
-                    resources_for_owner(session, CredentialOwner.CLIENT, client_id)
-                    if client_id is not None and client_id not in _MANAGER_PROVENANCE_CLIENT_IDS
-                    else default_personal_resources(session, actor_id)
-                )
-                if principal_kind == "project_link":
-                    from ..public_links.authorization import require_project_link_governance
-
-                    if (
-                        client_id is not None
-                        or resource_grants is None
-                        or resource_grants.workspace_ids
-                        or len(resource_grants.project_ids) != 1
-                    ):
-                        raise ValueError(
-                            "Project link sessions require exactly one explicit project."
-                        )
-                    require_project_link_governance(
-                        session,
-                        actor_id,
-                        auth_revision,
-                        next(iter(resource_grants.project_ids)),
-                    )
-                    ceiling = resource_grants
-                selected_resources = ceiling if resource_grants is None else resource_grants
-                try:
-                    selected_resources = validate_resources_for_user(
-                        session, actor_id, selected_resources
-                    )
-                    require_resources_within(session, selected_resources, ceiling)
-                except CredentialResourcesDenied as error:
-                    raise ValueError(
-                        "The browser session resource approval is no longer available."
-                    ) from error
-            created_at = utcnow()
-            expires_at = created_at + timedelta(seconds=absolute_seconds)
-            idle_expires_at = min(created_at + timedelta(seconds=idle_seconds), expires_at)
-            record = BrowserAuthSession(
-                user_id=actor_id,
-                token_hash=token_hash,
-                auth_revision=auth_revision,
-                subject=subject,
-                principal_kind=principal_kind,
-                scopes_json=sorted(selected_scopes),
-                client_id=client_id,
-                created_at=created_at,
-                last_seen_at=created_at,
-                idle_expires_at=idle_expires_at,
-                expires_at=expires_at,
             )
-            session.add(record)
-            session.flush()
-            record_id = record.id
-            if selected_resources is not None:
-                record_resources(session, CredentialOwner.BROWSER, record_id, selected_resources)
+            if client is None:
+                raise ValueError(
+                    "The browser session client is missing, revoked, or belongs to another user epoch."
+                )
+            approved_scopes = _approved_client_scopes(client.allowed_scopes_json)
+            if not selected_scopes <= approved_scopes:
+                raise ValueError("The browser session scopes exceed the client's approved scopes.")
+        selected_resources = None
+        if not interactive:
+            ceiling = (
+                resources_for_owner(session, CredentialOwner.CLIENT, client_id)
+                if client_id is not None and client_id not in _MANAGER_PROVENANCE_CLIENT_IDS
+                else default_personal_resources(session, actor_id)
+            )
+            if principal_kind == "project_link":
+                from ..public_links.authorization import require_project_link_governance
+
+                if (
+                    client_id is not None
+                    or resource_grants is None
+                    or resource_grants.workspace_ids
+                    or len(resource_grants.project_ids) != 1
+                ):
+                    raise ValueError("Project link sessions require exactly one explicit project.")
+                require_project_link_governance(
+                    session,
+                    actor_id,
+                    auth_revision,
+                    next(iter(resource_grants.project_ids)),
+                )
+                ceiling = resource_grants
+            selected_resources = ceiling if resource_grants is None else resource_grants
+            try:
+                selected_resources = validate_resources_for_user(
+                    session, actor_id, selected_resources
+                )
+                require_resources_within(session, selected_resources, ceiling)
+            except CredentialResourcesDenied as error:
+                raise ValueError(
+                    "The browser session resource approval is no longer available."
+                ) from error
+        created_at = utcnow()
+        expires_at = created_at + timedelta(seconds=absolute_seconds)
+        idle_expires_at = min(created_at + timedelta(seconds=idle_seconds), expires_at)
+        record = BrowserAuthSession(
+            user_id=actor_id,
+            token_hash=token_hash,
+            auth_revision=auth_revision,
+            subject=subject,
+            principal_kind=principal_kind,
+            scopes_json=sorted(selected_scopes),
+            client_id=client_id,
+            created_at=created_at,
+            last_seen_at=created_at,
+            idle_expires_at=idle_expires_at,
+            expires_at=expires_at,
+        )
+        session.add(record)
+        session.flush()
+        record_id = record.id
+        if selected_resources is not None:
+            record_resources(session, CredentialOwner.BROWSER, record_id, selected_resources)
         return IssuedBrowserSession(record_id, raw_token, expires_at)
 
     def resolve(self, raw_token: str) -> BrowserSessionPrincipal | None:

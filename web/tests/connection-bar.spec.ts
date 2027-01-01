@@ -50,6 +50,7 @@ async function rememberStreams(page: Page) {
       constructor(url: string | URL, options?: EventSourceInit) {
         super(url, options);
         window.__eventSources!.push(this);
+        this.addEventListener('open', () => (window.__streamOpened = true));
       }
     };
   });
@@ -58,11 +59,9 @@ async function rememberStreams(page: Page) {
 const streams = (page: Page) =>
   page.evaluate(() => window.__eventSources?.length ?? 0);
 
-/** Until the stream is open, its opening would undo an error made up here. */
+/** Until the stream has opened, its opening would undo an error made up here. */
 const openStream = (page: Page) =>
-  expect
-    .poll(() => page.evaluate(() => window.__eventSources?.at(-1)?.readyState))
-    .toBe(1);
+  expect.poll(() => page.evaluate(() => window.__streamOpened)).toBe(true);
 
 // A page that closes drops requests that a route is still answering.
 test.afterEach(({ page }) => page.unrouteAll({ behavior: 'ignoreErrors' }));
@@ -79,6 +78,7 @@ async function dropStream(page: Page) {
 declare global {
   interface Window {
     __eventSources?: EventSource[];
+    __streamOpened?: boolean;
   }
 }
 

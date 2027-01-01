@@ -33,6 +33,7 @@
   } from '$lib/project-interface.svelte';
   import { errorMessage } from '$lib/errors';
   import { invalidates, invalidationBus } from '$lib/invalidation';
+  import { oneReading } from '$lib/one-reading';
   import { loadLazyModule } from '$lib/lazy-module';
   import {
     SESSION_CONTEXT,
@@ -493,12 +494,13 @@
         };
       void goto(`${target}?mode=editing`);
     });
+    const readSourceProfileAgain = oneReading(() => loadSourceProfile(true));
     const disconnectSourceProfile = invalidationBus.subscribe((batch) => {
       if (
         invalidates(batch, 'sources', workspace.sourceId) ||
         invalidates(batch, 'workflow', workspace.sourceId)
       )
-        void loadSourceProfile(true);
+        void readSourceProfileAgain();
     });
     return () => {
       mounted = false;

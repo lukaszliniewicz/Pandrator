@@ -22,6 +22,7 @@ from ..access.session_policy import require_session_access
 from ..accounts.actor_authorization import require_actor_in_session
 from ..db import models as m
 from ..db.database import Database
+from ..http.change_feed import note_changed_session
 from ..sounds.sound_project_models import ProjectSoundCue, ProjectSoundPlan
 from .contracts import LINK_SCOPES, ProjectLinkContext, PublicLinkError
 
@@ -163,6 +164,7 @@ _SESSION_RULES: dict[str, frozenset[str]] = {
     "/workflow-inputs/speech-optimization": frozenset({"POST"}),
     "/workflow-plans": frozenset({"POST"}),
     "/translation-project": frozenset({"GET", "POST"}),
+    "/assistant-work": frozenset({"GET"}),
     "/dispatch-runs": frozenset({"GET", "POST"}),
     "/speech-optimization-dispatch-runs": frozenset({"GET", "POST"}),
     "/source-cleaning-dispatch-runs": frozenset({"GET", "POST"}),
@@ -625,4 +627,5 @@ def request_allowed(request: Any, link_context: ProjectLinkContext, db: Database
                 raise _denied()
     except (PermissionError, KeyError, TypeError, ValueError):
         raise _denied() from None
+    note_changed_session(primary_session)
     return True

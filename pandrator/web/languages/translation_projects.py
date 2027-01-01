@@ -19,7 +19,6 @@ from pandrator.runtime import DataPaths
 from ..artifacts.artifacts import sha256_file
 from ..db.models import (
     Artifact,
-    DispatchRun,
     Document,
     DocumentRevision,
     Job,
@@ -33,6 +32,7 @@ from ..db.models import (
     TranslationProjectBranch,
     utcnow,
 )
+from ..dispatch.assistant_work import translation_runs
 from ..jobs.review_holds import live_holds_for_branch
 from ..projects.identity import session_project, sync_project_name
 from ..sessions.fork_file_preparation import _PreparedForkFiles
@@ -335,15 +335,8 @@ def _branch_payload(session: Session, branch: TranslationProjectBranch) -> dict[
         .where(Artifact.session_id == branch.session_id, Artifact.role == "translation")
         .limit(1)
     )
-    active_run = session.scalar(
-        select(DispatchRun)
-        .where(
-            DispatchRun.session_id == branch.session_id,
-            DispatchRun.kind == "translation",
-            DispatchRun.status.in_(("ready", "running", "finalizing")),
-        )
-        .order_by(DispatchRun.created_at.desc(), DispatchRun.id.desc())
-        .limit(1)
+    active_run_id, idle_run_ids = translation_runs(session, [branch.session_id]).get(
+        branch.session_id, (None, [])
     )
     active_job = session.scalar(
         select(Job.id)
@@ -356,7 +349,7 @@ def _branch_payload(session: Session, branch: TranslationProjectBranch) -> dict[
     )
     translation_status = (
         "running"
-        if active_run or active_job
+        if active_run_id or active_job
         else "completed"
         if current_id
         else "stale"
@@ -381,7 +374,8 @@ def _branch_payload(session: Session, branch: TranslationProjectBranch) -> dict[
         "selected_translation": selected_translation_payload(session, selected),
         "holds": live_holds_for_branch(session, branch.id),
         "translation_status": translation_status,
-        "active_translation_run_id": active_run.id if active_run else None,
+        "active_translation_run_id": active_run_id,
+        "idle_dispatch_run_id": idle_run_ids[0] if idle_run_ids else None,
         "created_at": branch.created_at.isoformat(),
     }
 

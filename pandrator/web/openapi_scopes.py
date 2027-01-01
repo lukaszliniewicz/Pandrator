@@ -53,6 +53,7 @@ _SCOPES: dict[str, tuple[tuple[str, str], ...]] = {
     "app.write": (
         ("post", "/api/v1/artifacts/{artifactId}/optimization-review"),
         ("post", "/api/v1/auth/logout"),
+        ("post", "/api/v1/auth/password"),
         ("patch", "/api/v1/generation-segments/{segmentId}"),
         ("post", "/api/v1/generation-segments/{segmentId}/takes/{takeId}/select"),
         ("post", "/api/v1/pronunciations"),

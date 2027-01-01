@@ -38,6 +38,7 @@ from .credentials.credentials import (
 from .credentials.managed_services import binding_for_provider, normalize_tts_provider_id
 from .credentials.manager_credential import is_loopback_address as _is_loopback_address
 from .credentials.manager_proxy import register_manager_routes
+from .dispatch.assistant_work_routes import register_assistant_work_routes
 from .dispatch.dispatch_routes import register_dispatch_routes
 from .dispatch.media_edit_dispatch_routes import register_media_edit_dispatch_routes
 from .dispatch.source_cleaning_dispatch_routes import (
@@ -87,6 +88,7 @@ from .sessions.session_routes import (
     register_session_list_routes,
 )
 from .sessions.session_settings_routes import register_session_settings_routes
+from .settings.assistant_routes import register_assistant_routes
 from .settings.library_file_routes import register_library_file_routes
 from .settings.parameter_definitions import describe_parameters
 from .settings.settings_routes import register_settings_routes
@@ -261,6 +263,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
     register_workspace_routes(app, context)
     register_workspace_recovery_routes(app, context)
     register_automation_routes(app, context)
+    register_assistant_routes(app, context)
     register_workflow_plan_routes(app, context)
     register_media_edit_routes(app, context)
     register_media_edit_dispatch_routes(app, context)
@@ -268,6 +271,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
     register_workflow_improvements_routes(app, context)
     register_source_cleaning_dispatch_routes(app, context)
     register_speech_optimization_dispatch_routes(app, context)
+    register_assistant_work_routes(app, context)
 
     register_performance_routes(app, context)
 

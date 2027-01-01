@@ -31,7 +31,7 @@ async function seed(page: Page, prefix = 'Scrooge') {
     }
   });
   expect(response.ok()).toBeTruthy();
-  return { name, voice: await response.json() };
+  return { name, headers, voice: await response.json() };
 }
 
 test('catalog profiles, dirty-state protection and collections persist', async ({
@@ -157,6 +157,8 @@ test('a list that changed starts again instead of showing voices twice', async (
   page
 }) => {
   const { name } = await seed(page, 'Restart');
+  // Opened anew, so that the voice made just now is not told to the page as a change.
+  await page.reload();
   let further = 0;
   await page.route('**/api/v1/voice-catalog?*', async (route) => {
     const response = await route.fetch({
@@ -192,4 +194,37 @@ test('a list that changed starts again instead of showing voices twice', async (
   ).toHaveCount(1);
   await expect(voice).toHaveCount(0);
   expect(further).toBe(1);
+});
+
+test('further voices stay open when a voice is added elsewhere', async ({
+  page
+}) => {
+  const { name, headers } = await seed(page, 'Further');
+  await page.route('**/api/v1/voice-catalog?*', async (route) => {
+    const wanted = new URL(route.request().url());
+    const further = wanted.searchParams.has('cursor');
+    wanted.searchParams.delete('cursor');
+    const response = await route.fetch({ url: wanted.toString() });
+    const body = await response.json();
+    // Pages of one voice: the one that was added last, then an older one.
+    body.items = further
+      ? [{ ...body.items[0], key: 'older', id: 'older', name: `${name} older` }]
+      : body.items.slice(-1);
+    body.next_cursor = further ? null : 'older';
+    await route.fulfill({ response, json: body });
+  });
+  await page.reload();
+  await page.getByLabel('Search voices', { exact: true }).fill(name);
+  const voice = (label: string) =>
+    page.getByRole('button', { name: label, exact: true });
+  await expect(voice(name)).toHaveCount(1);
+  await page.getByRole('button', { name: 'Load more voices' }).click();
+  await expect(voice(`${name} older`)).toBeVisible();
+  const added = await page.request.post('/api/v1/voices', {
+    headers,
+    data: { name: `${name} added`, language: 'en' }
+  });
+  expect(added.ok()).toBeTruthy();
+  await expect(voice(`${name} added`)).toBeVisible();
+  await expect(voice(`${name} older`)).toBeVisible();
 });
