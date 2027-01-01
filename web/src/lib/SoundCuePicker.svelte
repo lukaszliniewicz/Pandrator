@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { apiTimestamp } from './run-metrics';
   import { X, Search } from '@lucide/svelte';
   import { onMount, onDestroy, untrack } from 'svelte';
   import { modalFocus } from './modal-focus';
@@ -296,7 +297,7 @@
           <option value="">Choose a variant</option>
           {#each visibleVariants as variant}<option value={variant.id}
               >{variant.duration_seconds?.toFixed(1)} s · {new Date(
-                variant.created_at
+                apiTimestamp(variant.created_at)
               ).toLocaleString()}{variant.id === detail.preferred_variant?.id
                 ? ' · preferred'
                 : ''}</option

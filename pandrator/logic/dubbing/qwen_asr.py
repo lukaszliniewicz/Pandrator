@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import threading
 import time
+import wave
 from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
@@ -22,8 +23,14 @@ import pandrator.logic.dubbing.qwen_alignment as qwen_alignment
 from ..audio_cpp_assets import AudioAssetsError
 from ..audio_cpp_assets import resolve_executable as resolve_audio_cpp_executable
 from ..audio_cpp_execution import native_audio_cpp_guard
-from ..audio_cpp_processing import native_error_tail
 from ..cancellable_process import ProcessCancelled, run_cancellable
+from .engine_messages import (
+    RECOGNITION_TEXT,
+    Bar,
+    engine_log,
+    failure_reason,
+    recognition_listener,
+)
 from .stt_languages import PARAKEET_V3_LANGUAGE_CODES, alias_stt_language
 
 logger = logging.getLogger(__name__)
@@ -279,9 +286,22 @@ def _normalize_max_tokens(settings: dict) -> int:
     return value
 
 
+_DEFAULT_TIMEOUT_SECONDS = 3600.0
+
+
+def _time_limit(chosen: float, audio: Path) -> float:
+    """One run hears the whole recording, so the usual limit grows with its length."""
+    if chosen != _DEFAULT_TIMEOUT_SECONDS:
+        return chosen
+    try:
+        with wave.open(str(audio), "rb") as source:
+            return max(chosen, 3.0 * source.getnframes() / source.getframerate())
+    except (OSError, EOFError, wave.Error, ZeroDivisionError):
+        return chosen
+
+
 def _normalize_timeout_seconds(settings: dict) -> float:
-    # Finite watchdog per native call; bounded chunks finish far sooner.
-    raw = _setting(settings, "qwen_asr_timeout_seconds", 3600)
+    raw = _setting(settings, "qwen_asr_timeout_seconds", _DEFAULT_TIMEOUT_SECONDS)
     try:
         value = float(raw)
     except (TypeError, ValueError) as error:
@@ -381,9 +401,15 @@ def ensure_asr_model(
         ) from error
 
 
-def ensure_aligner_model(settings: dict, cancel_event: threading.Event | None = None) -> Path:
+def ensure_aligner_model(
+    settings: dict,
+    cancel_event: threading.Event | None = None,
+    progress: Callable[..., None] | None = None,
+) -> Path:
     try:
-        return crispasr_qwen_assets.ensure_asset("qwen3_forced_aligner", settings, cancel_event)
+        return crispasr_qwen_assets.ensure_asset(
+            "qwen3_forced_aligner", settings, cancel_event, progress
+        )
     except ProcessCancelled:
         raise
     except Exception as error:
@@ -404,6 +430,7 @@ def _run_tool(
     backend: str = "auto",
     guard_executable: str | os.PathLike[str] | None = None,
     before_io: Callable[[], None] | None = None,
+    on_stderr: Callable[[str], None] | None = None,
 ) -> Any:
     """Run CrispASR through the shared cancellable child and finite watchdog."""
 
@@ -445,8 +472,13 @@ def _run_tool(
             with native_audio_cpp_guard([str(guard_executable), "--backend", backend], combined):
                 if before_io is not None:
                     before_io()
+                listening: dict[str, Any] = {} if on_stderr is None else {"on_stderr": on_stderr}
                 return run_cancellable(
-                    command, cancel_event=combined, check=True, capture_output=True
+                    command,
+                    cancel_event=combined,
+                    check=True,
+                    capture_output=True,
+                    **listening,
                 )
         if before_io is not None:
             before_io()
@@ -463,10 +495,6 @@ def _run_tool(
     finally:
         stop.set()
         watcher.join(timeout=2.0)
-
-
-def _native_error_tail(error: BaseException, *, max_chars: int = 600) -> str:
-    return native_error_tail(error, max_chars=max_chars)
 
 
 def capabilities(settings: dict | None = None) -> dict:
@@ -596,23 +624,42 @@ def transcribe(
         before_io()
     if run_func is subprocess.run:
         _verify_qwen_runtime(cli)
-    if progress_callback is not None:
-        progress_callback(0.0, "Preparing Qwen3 ASR")
+    bar = Bar(progress_callback) if progress_callback is not None else None
+    if bar is not None:
+        bar.say("Preparing Qwen3 ASR")
+
+    def downloading(end: float, asset: str) -> dict[str, Any]:
+        if bar is None:
+            return {}
+        step, name = bar.step(end), crispasr_qwen_assets.ASSETS[asset].filename
+        return {
+            "progress": lambda _stage, done, total: step(done / total, f"Downloading {name}"),
+        }
+
     if before_io is not None:
         before_io()
-    model = ensure_asr_model(validated["model_id"], options, cancel_event)
+    model = ensure_asr_model(
+        validated["model_id"],
+        options,
+        cancel_event,
+        **downloading(0.25, validated["model_id"]),
+    )
     check_cancelled(cancel_event)
     aligner: Path | str | None = None
     if before_io is not None:
         before_io()
     if require_word_timestamps:
         if timing_plan_for_language(validated["language"]) == "qwen3_forced_aligner":
-            aligner = ensure_aligner_model(options, cancel_event)
+            aligner = ensure_aligner_model(
+                options, cancel_event, **downloading(0.33, "qwen3_forced_aligner")
+            )
         else:
             cached = crispasr._cached_artifact_path(options, crispasr.DEFAULT_CTC_ALIGNER_ARTIFACT)
             aligner = cached or "canary-ctc-aligner"
-    if progress_callback is not None:
-        progress_callback(0.15, "Running Qwen3 ASR")
+    listening: dict[str, Any] = {}
+    if bar is not None:
+        bar.say(RECOGNITION_TEXT)
+        listening["on_stderr"] = recognition_listener(bar.step(1.0))
 
     mode = validated["chunk_mode"]
     effective = {
@@ -628,24 +675,25 @@ def transcribe(
         ),
     }
 
+    time_limit = _time_limit(validated["timeout"], source)
+
     def bounded_run(command: list[str], **_kwargs: Any) -> Any:
         try:
             return _run_tool(
                 command,
                 run_func=run_func,
                 cancel_event=cancel_event,
-                timeout=validated["timeout"],
+                timeout=time_limit,
                 backend=validated["backend"],
                 guard_executable=guard_executable,
                 **hook_options,
+                **listening,
             )
         except (FileNotFoundError, subprocess.CalledProcessError) as error:
-            reason = _native_error_tail(error) or type(error).__name__
-            if "no speech detected" in reason.lower():
+            reason, log = failure_reason("Qwen3 ASR", error), engine_log(error)
+            if "no speech detected" in log.lower():
                 raise QwenASRError("Qwen3 ASR detected no speech in this audio.") from error
-            if "unknown" in reason.lower() and any(
-                flag in reason for flag in ("strict-pipeline", "require-word-timestamps")
-            ):
+            if re.search(r"(?i)unknown.*(strict-pipeline|require-word-timestamps)", log):
                 reason += " Update CrispASR to v0.8.36 or later with Qwen timing support."
             raise QwenASRError(
                 f"Qwen3 ASR CrispASR execution failed: {reason}. No partial transcript was kept."
@@ -659,6 +707,8 @@ def transcribe(
             settings=effective,
             executable=cli,
             run_func=bounded_run,
+            # The limits and messages of ``bounded_run`` are for Qwen alone.
+            speaker_run_func=run_func,
             cancel_event=cancel_event,
             model_path=model,
             aligner_model_path=aligner,
@@ -672,6 +722,6 @@ def transcribe(
     if before_io is not None:
         before_io()
     check_cancelled(cancel_event)
-    if progress_callback is not None:
-        progress_callback(1.0, "Qwen3 ASR complete")
+    if bar is not None:
+        bar.show(1.0, "Qwen3 ASR complete")
     return result

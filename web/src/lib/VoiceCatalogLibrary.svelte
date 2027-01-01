@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { apiTimestamp } from './run-metrics';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { page as route } from '$app/state';
   import {
@@ -931,7 +932,7 @@
                   </p>
                   {#if binding.health_checked_at}<p class="muted mt-1 text-xs">
                       Availability checked {new Date(
-                        binding.health_checked_at
+                        apiTimestamp(binding.health_checked_at)
                       ).toLocaleTimeString()}{binding.availability_reason
                         ? ` · ${binding.availability_reason}`
                         : ''}
@@ -939,7 +940,7 @@
                   {#if binding.catalogue}<p class="muted mt-1 text-xs">
                       {#if binding.catalogue.checked_at}
                         Model list checked {new Date(
-                          binding.catalogue.checked_at
+                          apiTimestamp(binding.catalogue.checked_at)
                         ).toLocaleTimeString()}{binding.catalogue.source ===
                         'cache'
                           ? ' · cached'

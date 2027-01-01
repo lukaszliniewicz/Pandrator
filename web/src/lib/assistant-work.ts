@@ -1,3 +1,4 @@
+import { apiTimestamp } from './run-metrics';
 import { apiJson } from './api';
 import { languageLabel } from './language-registry';
 
@@ -68,7 +69,7 @@ const count = (value: number, unit: string) =>
 
 /** "40 minutes", "3 hours", "2 days"; empty for less than two minutes. */
 function elapsed(moment: string, now: number): string {
-  const minutes = Math.round((now - Date.parse(moment)) / 60_000);
+  const minutes = Math.round((now - apiTimestamp(moment)) / 60_000);
   if (!Number.isFinite(minutes) || minutes < 2) return '';
   if (minutes < 60) return count(minutes, 'minute');
   const hours = Math.round(minutes / 60);

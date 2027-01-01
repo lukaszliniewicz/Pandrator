@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { apiTimestamp } from '$lib/run-metrics';
   import { projectLinkUrl } from '$lib/project-link-context';
   import { page } from '$app/state';
   import {
@@ -210,7 +211,9 @@
               <span class="muted hidden text-right text-xs sm:block"
                 ><Clock3 class="inline" size={13} />
                 {new Date(
-                  document.revisions[0]?.created_at ?? document.created_at
+                  apiTimestamp(
+                    document.revisions[0]?.created_at ?? document.created_at
+                  )
                 ).toLocaleString()}</span
               >
             </summary>
@@ -228,7 +231,9 @@
                     </div>
                     <div class="muted mt-1 flex flex-wrap gap-x-2 text-xs">
                       <time datetime={revision.created_at}
-                        >{new Date(revision.created_at).toLocaleString()}</time
+                        >{new Date(
+                          apiTimestamp(revision.created_at)
+                        ).toLocaleString()}</time
                       ><span>· {revision.segment_count} segment(s)</span
                       >{#if revision.duration_ms}<span
                           >· {duration(revision.duration_ms)}</span

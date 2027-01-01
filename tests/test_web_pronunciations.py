@@ -1,24 +1,42 @@
+import itertools
 import tempfile
 import threading
 import unittest
+
+from sqlalchemy import select, update
 
 from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.execution_actor import execution_actor_scope
 from pandrator.web.api import create_app
 from pandrator.web.db.database import Database
+from pandrator.web.db.models import GenerationSegment, PronunciationEntry
 from pandrator.web.sessions.sessions import SessionService
 from pandrator.web.voices.pronunciations import (
     PronunciationLibrary,
+    ReviewedPronunciationCache,
     apply_reviewed_pronunciations,
     render_respelling,
     validate_respelling,
 )
 from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
+from tests.support.phase0 import QueryCounter
 from tests.support.run_wording import optimize_in_run
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_evidence_access_routes import body, headers, team
 from tests.test_provider_workspace_access import scoped_token
 from tests.web_test_support import prepare_web_test_data_root
+
+
+def _letters(index: int) -> str:
+    return "".join(chr(97 + (index // 26**place) % 26) for place in range(3))
+
+
+def _word(index: int) -> str:
+    return "w" + _letters(index)
+
+
+def _sound(index: int) -> str:
+    return "ee-" + _letters(index)
 
 
 class PronunciationLibraryTests(unittest.TestCase):
@@ -224,6 +242,127 @@ class PronunciationLibraryTests(unittest.TestCase):
             ),
         )
 
+    def _entry(self, source_form, phonetic, language, **values):
+        return self.library.create(
+            {
+                "source_form": source_form,
+                "phonetic": phonetic,
+                "language": language,
+                "status": "reviewed",
+                **values,
+            }
+        )
+
+    def _held(self, text, language, *, session_id=None):
+        return [
+            item["id"]
+            for item in self.library.resolve(text, session_id=session_id, language=language)
+        ]
+
+    def test_an_entry_for_a_language_holds_for_its_regions_in_every_order(self):
+        respellings = {"und": "tee-und", "en": "tee-en", "en-gb": "tee-gb"}
+        # The entry of the passage's own tag wins, then the plain language, then und.
+        winners = {"en": "en", "en-GB": "en-gb", "en-US": "en", "de": "und"}
+        for order in itertools.permutations(respellings):
+            created = [self._entry("Tea", respellings[language], language) for language in order]
+            for passage, winner in winners.items():
+                with self.subTest(order=order, passage=passage):
+                    found = self.library.resolve(
+                        "Tea is served.", session_id=None, language=passage
+                    )
+                    self.assertEqual([respellings[winner]], [item["phonetic"] for item in found])
+            for entry in created:
+                self.library.delete(entry["id"], entry["revision"])
+
+    def test_a_project_entry_for_en_counts_before_a_global_entry_for_en_gb(self):
+        global_entry = self._entry("Tea", "tee-gb", "en-gb")
+        project_entry = self._entry(
+            "Tea", "tee-en", "en", scope="session", session_id=self.first.id
+        )
+        self.assertEqual(
+            [project_entry["id"]],
+            self._held("Tea is served.", "en-GB", session_id=self.first.id),
+        )
+        self.assertEqual(
+            [global_entry["id"]],
+            self._held("Tea is served.", "en-GB", session_id=self.second.id),
+        )
+
+    def test_a_regional_entry_does_not_hold_for_the_plain_language_or_another_region(self):
+        self._entry("Tea", "tee-gb", "en-gb")
+        for passage in ("en", "en-US", "de"):
+            with self.subTest(passage=passage):
+                self.assertEqual([], self._held("Tea is served.", passage))
+
+    def test_a_named_service_outranks_the_wildcard_service_for_the_same_word(self):
+        phonetics = {"*": "tee-any", "xtts": "tee-xtts"}
+        for order in itertools.permutations(phonetics):
+            created = [
+                self._entry("Tea", phonetics[backend], "en", backend=backend) for backend in order
+            ]
+            with self.subTest(order=order):
+                self.assertEqual(
+                    ["tee-xtts"],
+                    [
+                        item["phonetic"]
+                        for item in self.library.resolve(
+                            "Tea is served.", session_id=None, language="en", backend="xtts"
+                        )
+                    ],
+                )
+                self.assertEqual(
+                    ["tee-any"],
+                    [
+                        item["phonetic"]
+                        for item in self.library.resolve(
+                            "Tea is served.", session_id=None, language="en", backend="chatterbox"
+                        )
+                    ],
+                )
+            for entry in created:
+                self.library.delete(entry["id"], entry["revision"])
+
+    def test_a_script_and_region_fall_back_one_step_at_a_time(self):
+        hant = self._entry("Tea", "cha-hant", "zh-hant")
+        plain = self._entry("Tea", "cha", "zh")
+        self.assertEqual([hant["id"]], self._held("Tea is served.", "zh-hant-tw"))
+        self.library.delete(hant["id"], hant["revision"])
+        self.assertEqual([plain["id"]], self._held("Tea is served.", "zh-hant-tw"))
+
+    def test_a_language_name_or_three_letter_code_is_stored_and_matched_as_its_tag(self):
+        named = self._entry("Tea", "tee", "English")
+        self.assertEqual("en", named["language"])
+        self.assertEqual([named["id"]], self._held("Tea is served.", "eng"))
+        self.assertEqual([named["id"]], self._held("Tea is served.", "en-GB"))
+
+    def test_an_entry_stored_under_the_old_alias_still_holds_for_its_passages(self):
+        # Entries written before aliases were resolved kept the form typed; Traditional
+        # Chinese blocks are labelled zh-tw. Such an entry must keep working.
+        entry = self._entry("Tea", "cha", "zh")
+        with self.database.immediate_session() as session:
+            session.execute(
+                update(PronunciationEntry)
+                .where(PronunciationEntry.id == entry["id"])
+                .values(language="zh-tw")
+            )
+        self.assertEqual([entry["id"]], self._held("Tea is served.", "zh-tw"))
+
+    def test_the_dictionary_is_read_once_for_any_number_of_passages(self):
+        for index in range(200):
+            self._entry(_word(index), _sound(index), "en")
+
+        def statements(passages):
+            with self.database.session() as session:
+                cache = ReviewedPronunciationCache(session, session_id=None)
+                with QueryCounter(self.database) as counter:
+                    for text in passages:
+                        cache.resolve(text, language="en")
+            return len(counter.statements)
+
+        few = statements([f"{_word(index)} waits." for index in range(5)])
+        many = statements([f"{_word(index % 200)} waits." for index in range(500)])
+        self.assertEqual(few, many)
+
 
 class PronunciationApiTests(unittest.TestCase):
     def setUp(self):
@@ -304,6 +443,112 @@ class PronunciationApiTests(unittest.TestCase):
         self.assertEqual(422, response.status_code)
         self.assertIn("lowercase Unicode", response.get_json()["error"]["message"])
 
+    def _library(self) -> PronunciationLibrary:
+        return PronunciationLibrary(self.app.extensions["pandrator"]["database"])
+
+    def _pages(self, query: str, cursor: str | None = None) -> list[dict]:
+        pages = []
+        while True:
+            suffix = f"&cursor={cursor}" if cursor else ""
+            page = self.client.get(f"/api/v1/pronunciations?{query}{suffix}").get_json()
+            pages.append(page)
+            cursor = page.get("next_cursor")
+            if cursor is None:
+                return pages
+
+    def test_list_pages_reach_every_entry_once_and_count_each_state(self):
+        library = self._library()
+        statuses = ["proposed"] * 200 + ["reviewed"] * 300 + ["disabled"] * 100
+        created = [
+            library.create(
+                {
+                    "source_form": _word(index),
+                    "phonetic": _sound(index),
+                    "language": "en",
+                    "status": status,
+                }
+            )
+            for index, status in enumerate(statuses)
+        ]
+        pages = self._pages("limit=100")
+        seen = [item["id"] for page in pages for item in page["items"]]
+        self.assertEqual(6, len(pages))
+        self.assertEqual(sorted(entry["id"] for entry in created), sorted(seen))
+        counts = {"proposed": 200, "reviewed": 300, "disabled": 100, "global": 600}
+        self.assertEqual(600, pages[0]["total"])
+        self.assertEqual(counts, pages[0]["counts"])
+        filtered = self.client.get("/api/v1/pronunciations?status=reviewed&limit=1").get_json()
+        self.assertEqual(300, filtered["total"])
+        self.assertEqual(counts, filtered["counts"])
+
+    def test_an_entry_approved_between_two_pages_is_neither_lost_nor_shown_twice(self):
+        library = self._library()
+        created = [
+            library.create(
+                {
+                    "source_form": _word(index),
+                    "phonetic": _sound(index),
+                    "language": "en",
+                    "status": "proposed",
+                }
+            )
+            for index in range(50)
+        ]
+        first = self.client.get("/api/v1/pronunciations?limit=20").get_json()
+        shown = {item["id"] for item in first["items"]}
+        unseen = next(entry for entry in created if entry["id"] not in shown)
+        response = self.client.patch(
+            f"/api/v1/pronunciations/{unseen['id']}",
+            json={"status": "reviewed"},
+            headers={**self.headers, "If-Match": f'"{unseen["revision"]}"'},
+        )
+        self.assertEqual(200, response.status_code)
+        later = self._pages("limit=20", first["next_cursor"])
+        seen = [item["id"] for item in first["items"]] + [
+            item["id"] for page in later for item in page["items"]
+        ]
+        self.assertEqual(sorted(entry["id"] for entry in created), sorted(seen))
+
+    def test_a_list_costs_the_same_statements_for_fifty_and_five_hundred_entries(self):
+        database = self.app.extensions["pandrator"]["database"]
+        project_session = SessionService(database).create("Listed")
+        library = self._library()
+
+        def add(start, stop):
+            for index in range(start, stop):
+                if index % 2:
+                    library.propose(
+                        session_id=project_session.id,
+                        source_form=_word(index),
+                        phonetic=_sound(index),
+                        language="en",
+                    )
+                else:
+                    library.create(
+                        {
+                            "source_form": _word(index),
+                            "phonetic": _sound(index),
+                            "language": "en",
+                            "status": "reviewed",
+                        }
+                    )
+
+        def statements():
+            self.client.get("/api/v1/pronunciations?limit=500")
+            with QueryCounter(database) as counter:
+                response = self.client.get("/api/v1/pronunciations?limit=500")
+            self.assertEqual(200, response.status_code)
+            return len(counter.statements)
+
+        add(0, 50)
+        fifty = statements()
+        add(50, 500)
+        self.assertEqual(fifty, statements())
+
+    def test_a_malformed_cursor_is_refused_with_a_validation_error(self):
+        response = self.client.get("/api/v1/pronunciations?cursor=not-a-cursor")
+        self.assertEqual(422, response.status_code)
+
 
 if __name__ == "__main__":
     unittest.main()
@@ -359,6 +604,58 @@ class ReviewedPronunciationLanguageTests(unittest.TestCase):
         )
 
         self.assertEqual(["shivawn paid for the tee."], optimized)
+
+    def test_a_cancel_during_the_saved_wording_walk_ends_it_and_writes_nothing(self):
+        texts = [f"Siobhan paid bill number {index}." for index in range(300)]
+        self.library.create(
+            {
+                "source_form": "Siobhan",
+                "phonetic": "shivawn",
+                "language": "und",
+                "status": "reviewed",
+            }
+        )
+        _revision_id, segment_ids = self.handlers._store_generation_plan(
+            self.session.id, [{"text": text} for text in texts], settings={}
+        )
+
+        def stored_rows():
+            with self.database.session() as session:
+                return [
+                    (row.id, row.optimized_text, row.optimization_status, row.updated_at)
+                    for row in session.scalars(
+                        select(GenerationSegment).where(GenerationSegment.id.in_(segment_ids))
+                    ).all()
+                ]
+
+        before = stored_rows()
+        cancel = threading.Event()
+        reports: list[str] = []
+
+        def progress(_fraction, message):
+            reports.append(message)
+            if len(reports) == 2:
+                cancel.set()
+
+        optimized, _model = optimize_in_run(
+            self.handlers,
+            self.session.id,
+            segment_ids,
+            texts,
+            {
+                "llm_tts_optimization": False,
+                "apply_reviewed_pronunciations": True,
+                "language": "en",
+                "service": "XTTS",
+            },
+            cancel,
+            progress,
+        )
+        changed = sum(1 for text, spoken in zip(texts, optimized, strict=True) if spoken != text)
+        self.assertTrue(any("of 300" in message for message in reports), reports)
+        self.assertLess(changed, len(texts))
+        self.assertEqual(texts[-1], optimized[-1])
+        self.assertEqual(before, stored_rows())
 
 
 def test_pronunciation_search_folds_letters_outside_ascii_and_keeps_wildcards_literal(

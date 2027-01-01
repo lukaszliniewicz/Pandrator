@@ -781,8 +781,7 @@ def transcribe_source_file_with_metadata(
             cancel_event=cancel_event,
             require_word_timestamps=require_word_timestamps,
             progress_callback=(
-                # It reports its downloads only; the recognition comes after them.
-                (lambda v, d=None: progress_callback(0.22 + 0.20 * v, d))
+                (lambda v, d=None: progress_callback(0.22 + 0.60 * v, d))
                 if progress_callback is not None
                 else None
             ),

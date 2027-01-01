@@ -706,6 +706,12 @@ def build_openapi_document() -> dict:
                             },
                         },
                         {
+                            "name": "cursor",
+                            "in": "query",
+                            "schema": {"type": "string"},
+                            "description": "The next_cursor of the page before; older jobs follow it.",
+                        },
+                        {
                             "name": "view",
                             "in": "query",
                             "schema": {
@@ -718,7 +724,7 @@ def build_openapi_document() -> dict:
                     ],
                     "responses": {
                         "200": {"description": "Jobs"},
-                        "422": {"description": "Unknown view"},
+                        "422": {"description": "Unknown view or cursor"},
                     },
                 },
                 "post": {

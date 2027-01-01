@@ -16943,6 +16943,8 @@ export interface operations {
                 session_id?: string;
                 kind?: string;
                 limit?: number;
+                /** @description The next_cursor of the page before; older jobs follow it. */
+                cursor?: string;
                 /** @description Compact keeps job status and errors; full includes job inputs and results. */
                 view?: "full" | "compact";
             };
@@ -16959,7 +16961,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Unknown view */
+            /** @description Unknown view or cursor */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -17065,6 +17067,8 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
+                /** @description Progress lines too. */
+                include_progress?: boolean;
             };
             header?: never;
             path: {
@@ -19298,6 +19302,8 @@ export interface operations {
                 language?: string;
                 status?: string;
                 scope?: string;
+                /** @description The next_cursor of the page before, to continue the list. */
+                cursor?: string;
                 limit?: number;
             };
             header?: never;

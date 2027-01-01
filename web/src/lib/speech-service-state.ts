@@ -1,3 +1,4 @@
+import { apiTimestamp } from './run-metrics';
 import type { TtsService } from './api-models';
 
 export type SpeechServiceState = {
@@ -29,7 +30,7 @@ export function speechServiceState(service: TtsService): SpeechServiceState {
 
 /** "14:05" today, with the date before that. */
 export function checkedLabel(checkedAt: string, now = new Date()): string {
-  const time = new Date(checkedAt);
+  const time = new Date(apiTimestamp(checkedAt));
   if (Number.isNaN(time.getTime())) return '';
   const clock = time.toLocaleTimeString([], {
     hour: '2-digit',

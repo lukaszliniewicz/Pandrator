@@ -274,13 +274,13 @@ class SpeechPlanStartsTests(unittest.TestCase):
         self.assertEqual(0, reuse["reused_audio_count"])
         self.assertEqual({"synthesized_text_changed": 1}, reuse["reason_counts"])
 
-    def _speak_two_passages(self) -> list[str]:
+    def _speak_two_passages(self, language: str = "en") -> list[str]:
         plan = self.client.post(
             f"/api/v1/sessions/{self.session_id}/generation-plan",
             json={
                 "segments": [
-                    {"text": "Siobhan paid the bill.", "language": "en"},
-                    {"text": "The waiter thanked her.", "language": "en"},
+                    {"text": "Siobhan paid the bill.", "language": language},
+                    {"text": "The waiter thanked her.", "language": language},
                 ]
             },
             headers=self.headers,
@@ -354,6 +354,29 @@ class SpeechPlanStartsTests(unittest.TestCase):
         self.patch_settings("text", {"apply_reviewed_pronunciations": False})
         self.assertEqual(["Siobhan paid the bill."], self._speak_what_changed())
         self.assertEqual(0, self._changed()["generate_count"])
+
+    def test_an_entry_for_en_offers_en_gb_passages_as_a_new_entry_does(self):
+        # Voiced while pronunciations were off, as a book was before an entry for en applied
+        # to en-GB passages.
+        self.patch_settings("text", {"apply_reviewed_pronunciations": False})
+        self.assertEqual(
+            ["Siobhan paid the bill.", "The waiter thanked her."],
+            self._speak_two_passages(language="en-GB"),
+        )
+        PronunciationLibrary(self.services["database"]).create(
+            {
+                "source_form": "Siobhan",
+                "phonetic": "shivawn",
+                "language": "en",
+                "status": "reviewed",
+            }
+        )
+        self.patch_settings("text", {"apply_reviewed_pronunciations": True})
+        version = self._active_version()
+        self.assertEqual(1, self._changed()["generate_count"])
+        self.assertEqual(["pronunciation_changed", "reusable"], self._reuse_reasons())
+        self.assertEqual(version, self._active_version())
+        self.assertEqual(["shivawn paid the bill."], self._speak_what_changed())
 
     def test_the_list_reads_the_text_settings_when_no_run_is_chosen(self):
         self.patch_settings("text", {"apply_reviewed_pronunciations": False})

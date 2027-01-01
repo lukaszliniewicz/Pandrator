@@ -16,6 +16,7 @@ from ..ownership.pronunciation_identity import (
     PronunciationScopeInvalid,
     require_pronunciation_workspace,
 )
+from .pronunciations import PronunciationCursorInvalid
 
 
 def register_pronunciation_routes(app: DomainBlueprints, context: RouteContext) -> None:
@@ -30,7 +31,7 @@ def register_pronunciation_routes(app: DomainBlueprints, context: RouteContext) 
         def wrapped(*args, **kwargs):
             try:
                 return function(*args, **kwargs)
-            except PronunciationScopeInvalid as error:
+            except (PronunciationScopeInvalid, PronunciationCursorInvalid) as error:
                 return error_response("validation_error", str(error), 422)
             except (WorkspaceNotFound, ProjectNotFound, SessionNotFound):
                 return error_response("not_found", "Pronunciation workspace not found.", 404)
@@ -48,17 +49,19 @@ def register_pronunciation_routes(app: DomainBlueprints, context: RouteContext) 
                 request.args.get("workspace_id"),
                 session_id=request.args.get("session_id"),
             )
+        page = pronunciations.page(
+            query=str(request.args.get("q") or ""),
+            language=str(request.args.get("language") or ""),
+            status=str(request.args.get("status") or ""),
+            scope=str(request.args.get("scope") or ""),
+            session_id=str(request.args.get("session_id") or ""),
+            limit=request.args.get("limit", 500, type=int),
+            cursor=request.args.get("cursor") or None,
+            workspace_id=access.id,
+        )
         return jsonify(
             {
-                "items": pronunciations.list(
-                    query=str(request.args.get("q") or ""),
-                    language=str(request.args.get("language") or ""),
-                    status=str(request.args.get("status") or ""),
-                    scope=str(request.args.get("scope") or ""),
-                    session_id=str(request.args.get("session_id") or ""),
-                    limit=request.args.get("limit", 500, type=int),
-                    workspace_id=access.id,
-                ),
+                **page,
                 "workspace_id": access.id,
                 "can_edit": WorkspaceAction.EDIT in access.allowed_actions,
             }

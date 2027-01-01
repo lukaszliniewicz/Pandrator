@@ -10,7 +10,7 @@ from urllib.parse import quote
 from .application_requests import ApplicationRequests
 
 _LIST_FIELDS = frozenset(
-    {"query", "language", "status", "scope", "session_id", "workspace_id", "limit"}
+    {"query", "language", "status", "scope", "session_id", "workspace_id", "cursor", "limit"}
 )
 _ENTRY_FIELDS = frozenset(
     {
@@ -175,7 +175,7 @@ class ApplicationPronunciationMethods(ApplicationRequests):
             if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 101:
                 raise ValueError("Pronunciation list limit must be between 1 and 101.")
             parameters: dict[str, Any] = {"limit": limit}
-            for field in ("query", "language", "status", "scope", "session_id"):
+            for field in ("query", "language", "status", "scope", "session_id", "cursor"):
                 value = values.get(field)
                 if value is None or value == "":
                     continue

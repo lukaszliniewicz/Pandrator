@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { apiTimestamp } from './run-metrics';
   import { errorMessage } from './errors';
   import {
     ArrowLeft,
@@ -1124,7 +1125,7 @@
               >
               <p class="muted mt-1 text-xs">
                 It was last updated {new Date(
-                  duplicateSession.updated_at
+                  apiTimestamp(duplicateSession.updated_at)
                 ).toLocaleString()}. Replacing it moves the older project to
                 recoverable Trash before creating this project.
               </p>

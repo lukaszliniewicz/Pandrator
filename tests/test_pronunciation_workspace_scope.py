@@ -107,6 +107,31 @@ def test_global_keys_and_sql_limits_are_scoped_before_projection(
         case.create("alpha_second")
 
 
+def test_a_listing_keeps_the_other_projects_of_a_workspace_and_leaves_out_other_workspaces(
+    dictionary_case: DictionaryCase,
+) -> None:
+    case = dictionary_case
+    own = case.create("alpha")
+    own_project = case.create("alpha", scoped=True, phonetic="mee-rah-one")
+    other_project = case.create("alpha_second", scoped=True, phonetic="mee-rah-two")
+    foreign = case.create("beta", phonetic="my-rah")
+    assert {row["id"] for row in case.library.list(workspace_id=case.workspaces["alpha"])} == {
+        own["id"],
+        own_project["id"],
+        other_project["id"],
+    }
+    assert {row["id"] for row in case.library.list(workspace_id=case.workspaces["beta"])} == {
+        foreign["id"]
+    }
+    assert [
+        row["id"]
+        for row in case.library.list(
+            workspace_id=case.workspaces["alpha"],
+            session_id=case.sessions["alpha_second"].id,
+        )
+    ] == [other_project["id"]]
+
+
 @pytest.mark.parametrize("action", ("update", "delete"))
 def test_foreign_ids_are_missing_before_revision_checks(
     dictionary_case: DictionaryCase, action: str

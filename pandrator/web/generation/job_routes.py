@@ -2,17 +2,39 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
+from datetime import datetime
+
 from flask import g, jsonify, request
 
 from ..access.contracts import ProjectAction
 from ..access.job_policy import JobAction
 from ..credentials.credentials import redact_inline_secrets
+from ..db.model_base import as_utc
 from ..http.domain_blueprints import DomainBlueprints
 from ..http.http_serialization import job_payload as _job_payload
 from ..http.http_serialization import job_projects
 from ..http.http_session_access import require_session_action
 from ..http.idempotency import IdempotencyConflict, IdempotencyInProgress
 from ..http.route_context import RouteContext
+
+
+def _cursor(job) -> str:
+    place = f"{as_utc(job.created_at).isoformat()}|{job.id}"
+    return base64.urlsafe_b64encode(place.encode()).decode()
+
+
+def _cursor_place(cursor: str) -> tuple[datetime, str]:
+    """Raise ValueError for anything this list did not hand out."""
+    try:
+        moment, job_id = base64.urlsafe_b64decode(cursor.encode()).decode().split("|", 1)
+        created_at = as_utc(datetime.fromisoformat(moment))
+    except (binascii.Error, UnicodeError) as error:
+        raise ValueError("Unreadable cursor.") from error
+    if not job_id:
+        raise ValueError("Unreadable cursor.")
+    return created_at.replace(tzinfo=None), job_id
 
 
 def register_job_routes(app: DomainBlueprints, context: RouteContext) -> None:
@@ -29,14 +51,36 @@ def register_job_routes(app: DomainBlueprints, context: RouteContext) -> None:
         view = request.args.get("view", "full")
         if view not in {"full", "compact"}:
             return error_response("validation_error", "Unknown job list view.", 422)
+        cursor = request.args.get("cursor")
+        try:
+            after = _cursor_place(cursor) if cursor is not None else None
+        except ValueError:
+            return error_response(
+                "validation_error",
+                "This page of the list can no longer be read. Reload the page.",
+                422,
+            )
+        limit = max(1, min(request.args.get("limit", 100, type=int), 500))
+        session_id = request.args.get("session_id")
+        kind = request.args.get("kind")
         with database.snapshot_session() as db_session:
+            # One more than asked for tells whether another page follows.
             items = work.diagnostic_list_in_session(
                 db_session,
                 context.guards.access_context(),
-                request.args.get("limit", 100, type=int),
-                session_id=request.args.get("session_id"),
-                kind=request.args.get("kind"),
+                limit + 1,
+                session_id=session_id,
+                kind=kind,
                 include_details=view != "compact",
+                after=after,
+            )
+            next_cursor = _cursor(items[limit - 1]) if len(items) > limit else None
+            items = items[:limit]
+            counts = work.diagnostic_counts_in_session(
+                db_session,
+                context.guards.access_context(),
+                session_id=session_id,
+                kind=kind,
             )
             waiting_for_jobs = work.waiting_for_jobs_in_session(
                 db_session, context.guards.access_context(), items
@@ -54,7 +98,9 @@ def register_job_routes(app: DomainBlueprints, context: RouteContext) -> None:
                             generation_run_id=run_ids.get(item.id),
                         )
                         for item in items
-                    ]
+                    ],
+                    "next_cursor": next_cursor,
+                    "counts": counts,
                 }
             )
 
@@ -86,11 +132,12 @@ def register_job_routes(app: DomainBlueprints, context: RouteContext) -> None:
         """Return the job's durable event and captured worker-log timeline."""
         try:
             with database.snapshot_session() as db_session:
-                events = work.diagnostic_events_in_session(
+                events, truncated = work.diagnostic_events_in_session(
                     db_session,
                     context.guards.access_context(),
                     job_id,
                     request.args.get("limit", 1000, type=int),
+                    include_progress=request.args.get("include_progress") == "true",
                 )
                 payload = [
                     redact_inline_secrets(
@@ -98,14 +145,14 @@ def register_job_routes(app: DomainBlueprints, context: RouteContext) -> None:
                             "id": event.id,
                             "event_type": event.event_type,
                             "payload_json": event.payload_json,
-                            "created_at": event.created_at.isoformat(),
+                            "created_at": as_utc(event.created_at).isoformat(),
                         }
                     )
                     for event in events
                 ]
         except KeyError:
             return error_response("not_found", "Job not found.", 404)
-        return jsonify({"items": payload})
+        return jsonify({"items": payload, "truncated": truncated})
 
     def _query_values(name: str) -> tuple[str, ...]:
         values: list[str] = []

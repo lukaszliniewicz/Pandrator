@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { apiTimestamp } from '$lib/run-metrics';
   import { errorMessage } from '$lib/errors';
   import { page } from '$app/state';
   import { Check, Play, Square } from '@lucide/svelte';
@@ -269,7 +270,9 @@
             class:active={selectedRun?.id === item.id}
             class="run"
             ><strong>{STATUS_LABELS[item.status] ?? item.status}</strong><span
-              >{new Date(item.created_at ?? '').toLocaleString()}</span
+              >{new Date(
+                apiTimestamp(item.created_at ?? '')
+              ).toLocaleString()}</span
             ></button
           >{/each}
       </aside>

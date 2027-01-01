@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { apiTimestamp } from './run-metrics';
   import { onMount, untrack } from 'svelte';
   import ReviewWorkspace from './ReviewWorkspace.svelte';
   import { ApiMutationAttempt, createId, apiJson } from './api';
@@ -65,9 +66,9 @@
   };
   function linkState(link: ListedProjectLink): string {
     if (link.ended) return WHY_ENDED[link.ended];
-    return Date.parse(link.expires_at) < Date.now()
+    return apiTimestamp(link.expires_at) < Date.now()
       ? WHY_ENDED.expired
-      : `Expires ${new Date(link.expires_at).toLocaleString()}`;
+      : `Expires ${new Date(apiTimestamp(link.expires_at)).toLocaleString()}`;
   }
   async function load() {
     const current = ++loads;
@@ -510,7 +511,7 @@
               >
               <p class="muted text-sm">
                 {submission.change_count} changes · {new Date(
-                  submission.created_at
+                  apiTimestamp(submission.created_at)
                 ).toLocaleString()} · {submission.status}
               </p>
             </div>

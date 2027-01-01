@@ -8,6 +8,7 @@
 </script>
 
 <script lang="ts">
+  import { apiTimestamp } from '$lib/run-metrics';
   import { ApiError, createId, wasAnswered } from '$lib/api';
   import LanguageSelect from '$lib/LanguageSelect.svelte';
   import { sttLanguageOptions } from '$lib/stt-language-policy';
@@ -703,7 +704,7 @@
   </section>
   {#if earlier && !busy && !unsent}<p class="muted text-sm">
       Your earlier transcript can be opened until {new Date(
-        earlier.expires_at
+        apiTimestamp(earlier.expires_at)
       ).toLocaleTimeString([], { timeStyle: 'short' })}.
       <button
         type="button"
@@ -768,7 +769,7 @@
           >
           <span class="muted text-xs"
             >Available until {new Date(
-              job.expires_at
+              apiTimestamp(job.expires_at)
             ).toLocaleTimeString()}</span
           >
         </div>

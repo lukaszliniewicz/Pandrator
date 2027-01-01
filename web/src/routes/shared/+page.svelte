@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { apiTimestamp } from '$lib/run-metrics';
   import { onDestroy, onMount } from 'svelte';
   import { ArrowRight, Search } from '@lucide/svelte';
   import { appState } from '$lib/app-state.svelte';
@@ -109,7 +110,9 @@
                   )} · Can view
                 </p>
                 <p class="muted mt-2 text-xs">
-                  Updated {new Date(project.updated_at).toLocaleDateString()}
+                  Updated {new Date(
+                    apiTimestamp(project.updated_at)
+                  ).toLocaleDateString()}
                 </p>
               </div>
               <ArrowRight

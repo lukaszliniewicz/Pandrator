@@ -60,6 +60,12 @@
       ? appState.mobileSessionNavigation
       : null
   );
+  // A section's address may carry a folder or a language: compare the paths.
+  const sectionShown = $derived(
+    mobileSession?.items.find(
+      (item) => item.href.split('?')[0] === page.url.pathname
+    )?.href ?? ''
+  );
   const applicationVersion = $derived(
     String(
       (appState.capabilities.application as { version?: unknown } | undefined)
@@ -133,7 +139,7 @@
       const section =
         mobileSession?.items.find((item) => item.href.split('?')[0] === path)
           ?.label ?? PROJECT_PAGES[path.split('/')[3] ?? ''];
-      return [section, mobileSession?.title].filter(Boolean).join(' · ');
+      return [mobileSession?.title, section].filter(Boolean).join(' · ');
     }
     return (
       SETTINGS_PAGES[path] ??
@@ -383,10 +389,10 @@
           <select
             aria-label="Project section"
             class="block w-full min-w-0 bg-transparent py-1 text-base font-semibold"
-            value={page.url.pathname}
+            value={sectionShown}
             onchange={(event) => {
               const destination = event.currentTarget.value;
-              event.currentTarget.value = page.url.pathname;
+              event.currentTarget.value = sectionShown;
               void goto(destination);
             }}
           >

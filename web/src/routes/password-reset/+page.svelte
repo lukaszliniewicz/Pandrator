@@ -108,7 +108,7 @@
   }
 </script>
 
-<svelte:head><title>Set your password — Pandrator</title></svelte:head>
+<svelte:head><title>Set your password · Pandrator</title></svelte:head>
 
 <main class="grid min-h-screen place-items-center p-5">
   <section

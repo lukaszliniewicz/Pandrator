@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { apiTimestamp } from '$lib/run-metrics';
   import { onMount, tick } from 'svelte';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
@@ -608,7 +609,7 @@
       <p class="muted mt-1 text-sm">
         {latestSubmission.submission.change_count} passages · Status:
         {latestSubmission.submission.status} · {new Date(
-          latestSubmission.submission.created_at
+          apiTimestamp(latestSubmission.submission.created_at)
         ).toLocaleString()}
       </p>
       {#if latestSubmission.submission.status === 'rejected' && latestSubmission.submission.rejection_note}<p

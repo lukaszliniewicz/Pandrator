@@ -1,0 +1,1 @@
+import{a as t}from"./Cxn5LnwC.js";function o(r,i=""){if(r.status==="queued"){const e=r.waiting_for_job;return e?`Queued — waiting for ${t(e.kind)}${e.progress_detail?`: ${e.progress_detail}`:"."}`:r.progress_detail||"Queued — waiting for an available worker."}return r.progress_detail||i}export{o as j};

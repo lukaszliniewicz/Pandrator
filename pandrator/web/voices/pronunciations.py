@@ -2,22 +2,26 @@
 
 from __future__ import annotations
 
+import base64
+import json
 import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, TypeVar
 
 import regex as unicode_regex
-from sqlalchemy import or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy.orm import Session, aliased
 from sqlalchemy.sql.elements import ColumnElement
 
 from pandrator.logic.dubbing.text_units import pronunciation_pattern
+from pandrator.logic.language_capabilities import canonical_language_tag
 
+from ..accounts.models import Workspace
 from ..db.database import Database
-from ..db.models import PronunciationEntry, SessionRecord, utcnow
+from ..db.models import PronunciationEntry, SessionRecord, TranslationProject, utcnow
 from ..db.text_search import name_contains
 from ..ownership.pronunciation_identity import (
     pronunciation_creation_ownership,
@@ -41,9 +45,48 @@ def normalize_source_form(value: object) -> str:
     return " ".join(text.casefold().split())
 
 
+def _plain_language(value: object) -> str:
+    """A language as it was written, in lower case: the form entries had before names resolved."""
+    return str(value or "und").strip().replace("_", "-").lower() or "und"
+
+
 def normalize_language(value: object) -> str:
-    normalized = str(value or "und").strip().replace("_", "-").lower()
-    return normalized or "und"
+    """One form for a language: its tag, or the tag a registry name or code resolves to."""
+    plain = _plain_language(value)
+    if plain == "und":
+        return plain
+    try:
+        return canonical_language_tag(plain) or "und"
+    except ValueError:
+        return plain
+
+
+def _language_steps(tag: str) -> list[str]:
+    parts = tag.split("-")
+    return ["-".join(parts[:count]) for count in range(len(parts), 0, -1)]
+
+
+def language_fallbacks(language: object) -> tuple[str, ...]:
+    """The stored language tags that hold for a passage in ``language``, the best first.
+
+    A region or script falls back one step at a time to the plain language (en-gb, then en;
+    zh-hant-tw, zh-hant, zh). An entry for a region never holds for the plain language or for
+    another region. ``und`` holds for every language and comes last. A language stored as it
+    was written, before names resolved, is the same language.
+    """
+    bases = [
+        base
+        for base in dict.fromkeys((normalize_language(language), _plain_language(language)))
+        if base != "und"
+    ]
+    chains = [_language_steps(base) for base in bases]
+    ordered: list[str] = []
+    for depth in range(max((len(chain) for chain in chains), default=0)):
+        for chain in chains:
+            if depth < len(chain) and chain[depth] not in ordered:
+                ordered.append(chain[depth])
+    ordered.append("und")
+    return tuple(ordered)
 
 
 def normalize_backend(value: object) -> str:
@@ -213,14 +256,17 @@ def _matching_pronunciations(
     text: str,
     *,
     session_id: str | None,
-    normalized_language: str,
+    language: str,
     normalized_backend: str,
 ) -> list[_Candidate]:
+    # The stored languages that hold for this passage, best first: a project entry before a
+    # global one, then the language, then the service, then what counts today.
+    rank = {tag: position for position, tag in enumerate(language_fallbacks(language))}
     ranked = sorted(
-        entries,
+        (entry for entry in entries if entry.language in rank),
         key=lambda item: (
             item.session_id == session_id and bool(session_id),
-            item.language == normalized_language,
+            -rank[item.language],
             item.backend == normalized_backend,
             len(item.source_form),
             item.updated_at,
@@ -241,6 +287,105 @@ def _matching_pronunciations(
         chosen.values(),
         key=lambda item: (-len(item.normalized_form), item.normalized_form),
     )
+
+
+class PronunciationCursorInvalid(ValueError):
+    def __init__(self) -> None:
+        super().__init__("Invalid pronunciation cursor.")
+
+
+_CURSOR_FIELDS = frozenset({"state", "updated_at", "source_form", "id"})
+
+
+def _naive_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value
+    return value.astimezone(UTC).replace(tzinfo=None)
+
+
+def _state_rank() -> ColumnElement[int]:
+    """Proposals come first, as the list has always shown them; the rest follow in one group."""
+    return case((PronunciationEntry.status == "proposed", 0), else_=1)
+
+
+def _encode_list_cursor(entry: PronunciationEntry) -> str:
+    payload = json.dumps(
+        {
+            "state": 0 if entry.status == "proposed" else 1,
+            "updated_at": _naive_utc(entry.updated_at).isoformat(),
+            "source_form": entry.source_form,
+            "id": entry.id,
+        },
+        ensure_ascii=False,
+        separators=(",", ":"),
+        sort_keys=True,
+    ).encode("utf-8")
+    return base64.urlsafe_b64encode(payload).decode("ascii").rstrip("=")
+
+
+def _decode_list_cursor(value: str) -> tuple[int, datetime, str, str]:
+    try:
+        padded = value + "=" * (-len(value) % 4)
+        parsed = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+        if not isinstance(parsed, dict) or set(parsed) != _CURSOR_FIELDS:
+            raise ValueError("not a cursor")
+        state, updated_text = parsed["state"], parsed["updated_at"]
+        source_form, entry_id = parsed["source_form"], parsed["id"]
+        if (
+            type(state) is not int
+            or state not in (0, 1)
+            or not isinstance(updated_text, str)
+            or not isinstance(source_form, str)
+            or not isinstance(entry_id, str)
+            or not entry_id
+        ):
+            raise ValueError("not a cursor")
+        return state, _naive_utc(datetime.fromisoformat(updated_text)), source_form, entry_id
+    except (ValueError, TypeError, UnicodeError) as error:
+        raise PronunciationCursorInvalid() from error
+
+
+def _after_cursor(position: tuple[int, datetime, str, str]) -> ColumnElement[bool]:
+    """The entries that come after a cursor in the order of the list."""
+    state, updated_at, source_form, entry_id = position
+    rank = _state_rank()
+    return or_(
+        rank > state,
+        and_(rank == state, PronunciationEntry.updated_at < updated_at),
+        and_(
+            rank == state,
+            PronunciationEntry.updated_at == updated_at,
+            PronunciationEntry.source_form > source_form,
+        ),
+        and_(
+            rank == state,
+            PronunciationEntry.updated_at == updated_at,
+            PronunciationEntry.source_form == source_form,
+            PronunciationEntry.id > entry_id,
+        ),
+    )
+
+
+def _empty_page() -> dict[str, Any]:
+    counts = {**dict.fromkeys(sorted(VALID_STATUSES), 0), "global": 0}
+    return {"items": [], "total": 0, "counts": counts, "next_cursor": None}
+
+
+def _check_stored_owner(row: Any, workspace_id: str) -> None:
+    """What ``pronunciation_ownership`` asks of one entry, from the row of the page's query."""
+    entry = row[0]
+    if entry.scope == "global":
+        consistent = entry.session_id is None and entry.project_id is None
+    else:
+        consistent = (
+            entry.scope == "session"
+            and row.project_workspace == workspace_id
+            and row.project_workspace_state == "active"
+            and entry.project_id == row.project_row == row.source_project
+            and not row.root_conflict
+        )
+    if not consistent:
+        raise ValueError("The pronunciation's stored ownership disagrees with its session.")
 
 
 class PronunciationLibrary:
@@ -342,6 +487,39 @@ class PronunciationLibrary:
         limit: int = 500,
         workspace_id: str | None = None,
     ) -> list[dict[str, Any]]:
+        return self.page(
+            query=query,
+            language=language,
+            status=status,
+            scope=scope,
+            session_id=session_id,
+            limit=limit,
+            workspace_id=workspace_id,
+        )["items"]
+
+    def page(
+        self,
+        *,
+        query: str = "",
+        language: str = "",
+        status: str = "",
+        scope: str = "",
+        session_id: str = "",
+        limit: int = 500,
+        cursor: str | None = None,
+        workspace_id: str | None = None,
+    ) -> dict[str, Any]:
+        """A page of the entries one may see, with the totals the page shows.
+
+        ``counts`` counts each state under the other filters (not the state filter), so that
+        filtering on one state does not zero the rest; ``global`` counts the global entries.
+        ``next_cursor`` names the place after the page's last entry. An entry approved or added
+        between two pages is not skipped; one approved after it was shown can come again.
+        """
+        page_size = max(1, min(limit, 1000))
+        after = _decode_list_cursor(cursor) if cursor else None
+        project_workspace = aliased(Workspace)
+        source_session = aliased(SessionRecord)
         with self.database.session() as session:
             selected = pronunciation_creation_ownership(
                 session,
@@ -358,12 +536,12 @@ class PronunciationLibrary:
                     .where(SessionRecord.id == selected_session_id)
                 ).one_or_none()
                 if session_root is None:
-                    return []
+                    return _empty_page()
                 if (
                     session_root.workspace_id is not None
                     and session_root.workspace_id != selected.workspace_id
                 ):
-                    return []
+                    return _empty_page()
                 try:
                     session_owner = pronunciation_creation_ownership(
                         session,
@@ -374,20 +552,14 @@ class PronunciationLibrary:
                         require_writable=False,
                     )
                 except KeyError:
-                    return []
+                    return _empty_page()
                 if session_owner.workspace_id != selected.workspace_id:
-                    return []
-            statement = (
-                select(PronunciationEntry)
-                .order_by(
-                    PronunciationEntry.status != "proposed",
-                    PronunciationEntry.updated_at.desc(),
-                    PronunciationEntry.source_form,
-                )
-                .where(PronunciationEntry.workspace_id == selected.workspace_id)
-            )
+                    return _empty_page()
+            filters: list[ColumnElement[bool]] = [
+                PronunciationEntry.workspace_id == selected.workspace_id
+            ]
             if query.strip():
-                statement = statement.where(
+                filters.append(
                     name_contains(
                         query.strip(),
                         PronunciationEntry.source_form,
@@ -396,43 +568,85 @@ class PronunciationLibrary:
                     )
                 )
             if language.strip():
-                statement = statement.where(
-                    PronunciationEntry.language == normalize_language(language)
-                )
-            if status.strip():
-                statement = statement.where(PronunciationEntry.status == status.strip().lower())
-            if scope.strip():
-                statement = statement.where(PronunciationEntry.scope == scope.strip().lower())
-            if selected_session_id:
-                statement = statement.where(PronunciationEntry.session_id == selected_session_id)
-            entries = list(session.scalars(statement.limit(max(1, min(limit, 1000)))).all())
-            for item in entries:
-                pronunciation_ownership(session, item, require_writable=False)
-            session_ids = {item.session_id for item in entries if item.session_id}
-            session_names = (
-                {
-                    record_id: name
-                    for record_id, name in session.execute(
-                        select(SessionRecord.id, SessionRecord.name)
-                        .join(Project, SessionRecord.project_id == Project.id)
-                        .where(
-                            SessionRecord.id.in_(session_ids),
-                            Project.workspace_id == selected.workspace_id,
+                filters.append(
+                    PronunciationEntry.language.in_(
+                        tuple(
+                            dict.fromkeys((normalize_language(language), _plain_language(language)))
                         )
-                    ).all()
-                }
-                if session_ids
-                else {}
-            )
-            return [
-                self.payload(
-                    item,
-                    session_name=(
-                        session_names.get(item.session_id) if item.session_id is not None else None
-                    ),
+                    )
                 )
-                for item in entries
+            if scope.strip():
+                filters.append(PronunciationEntry.scope == scope.strip().lower())
+            if selected_session_id:
+                filters.append(PronunciationEntry.session_id == selected_session_id)
+            state = status.strip().lower()
+            grouped = session.execute(
+                select(
+                    PronunciationEntry.status,
+                    func.count(),
+                    func.sum(case((PronunciationEntry.scope == "global", 1), else_=0)),
+                )
+                .where(*filters)
+                .group_by(PronunciationEntry.status)
+            ).all()
+            by_status = {row_state: int(entries) for row_state, entries, _ in grouped}
+            global_count = sum(int(global_entries or 0) for _, _, global_entries in grouped)
+            counts = {
+                **dict.fromkeys(sorted(VALID_STATUSES), 0),
+                **by_status,
+                "global": global_count,
+            }
+            total = by_status.get(state, 0) if state else sum(by_status.values())
+            # One statement for the whole page: each entry's session, project, workspace, the
+            # source session, and whether a translation root disagrees with the project.
+            roots_conflict = (
+                select(func.count())
+                .select_from(TranslationProject)
+                .where(
+                    TranslationProject.source_session_id == source_session.id,
+                    TranslationProject.project_root_id.is_not(None),
+                    TranslationProject.project_root_id != Project.id,
+                )
+                .scalar_subquery()
+            )
+            statement = (
+                select(
+                    PronunciationEntry,
+                    SessionRecord.name.label("session_name"),
+                    Project.id.label("project_row"),
+                    Project.workspace_id.label("project_workspace"),
+                    project_workspace.state.label("project_workspace_state"),
+                    source_session.project_id.label("source_project"),
+                    roots_conflict.label("root_conflict"),
+                )
+                .select_from(PronunciationEntry)
+                .outerjoin(SessionRecord, SessionRecord.id == PronunciationEntry.session_id)
+                .outerjoin(Project, Project.id == SessionRecord.project_id)
+                .outerjoin(project_workspace, project_workspace.id == Project.workspace_id)
+                .outerjoin(source_session, source_session.id == Project.source_session_id)
+                .where(*filters, *([PronunciationEntry.status == state] if state else []))
+                .order_by(
+                    _state_rank(),
+                    PronunciationEntry.updated_at.desc(),
+                    PronunciationEntry.source_form,
+                    PronunciationEntry.id,
+                )
+            )
+            if after is not None:
+                statement = statement.where(_after_cursor(after))
+            rows = list(session.execute(statement.limit(page_size + 1)).all())
+            visible = rows[:page_size]
+            for row in visible:
+                _check_stored_owner(row, selected.workspace_id)
+            items = [
+                self.payload(
+                    row[0],
+                    session_name=row.session_name if row[0].session_id is not None else None,
+                )
+                for row in visible
             ]
+            next_cursor = _encode_list_cursor(visible[-1][0]) if len(rows) > page_size else None
+        return {"items": items, "total": total, "counts": counts, "next_cursor": next_cursor}
 
     def create(
         self,
@@ -569,7 +783,7 @@ class PronunciationLibrary:
                 entries,
                 text,
                 session_id=session_id,
-                normalized_language=normalize_language(language),
+                language=language,
                 normalized_backend=normalize_backend(backend),
             )
         ]
@@ -733,7 +947,6 @@ def _reviewed_entries_in_session(
     predicate: ColumnElement[bool] | None = None,
     any_language_and_backend: bool = False,
 ) -> list[PronunciationEntry]:
-    normalized_language = normalize_language(language)
     normalized_backend = normalize_backend(backend)
     owner = pronunciation_creation_ownership(
         session,
@@ -760,9 +973,7 @@ def _reviewed_entries_in_session(
                     []
                     if any_language_and_backend
                     else [
-                        PronunciationEntry.language.in_(
-                            tuple(dict.fromkeys((normalized_language, "und")))
-                        ),
+                        PronunciationEntry.language.in_(language_fallbacks(language)),
                         PronunciationEntry.backend.in_(
                             tuple(dict.fromkeys((normalized_backend, "*")))
                         ),
@@ -823,7 +1034,7 @@ def _match_reviewed_candidates(
             candidates,
             text,
             session_id=session_id,
-            normalized_language=normalize_language(language),
+            language=language,
             normalized_backend=normalize_backend(backend),
         )
     ]
@@ -840,7 +1051,9 @@ class ReviewedPronunciationCache:
     ) -> None:
         self.session = session
         self.session_id = session_id
-        self._candidates: dict[tuple[str, str], list[PronunciationCandidate]] = {}
+        # Keyed by the tags that hold for the language: two spellings of one language then
+        # share candidates, and a language with other tags never reuses them.
+        self._candidates: dict[tuple[tuple[str, ...], str], list[PronunciationCandidate]] = {}
         self._all_candidates: list[PronunciationCandidate] | None = None
 
     def matches_any_reviewed_entry(self, text: str) -> bool:
@@ -863,7 +1076,7 @@ class ReviewedPronunciationCache:
         )
 
     def resolve(self, text: str, *, language: str, backend: str = "*") -> list[dict[str, Any]]:
-        key = (normalize_language(language), normalize_backend(backend))
+        key = (language_fallbacks(language), normalize_backend(backend))
         if key not in self._candidates:
             self._candidates[key] = _reviewed_candidates_in_session(
                 self.session,

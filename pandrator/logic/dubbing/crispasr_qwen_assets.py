@@ -2,18 +2,15 @@
 
 from __future__ import annotations
 
-import hashlib
 import os
-import tempfile
 import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import quote
-from urllib.request import Request, urlopen
+from urllib.request import urlopen
 
-from ..cancellable_process import ProcessCancelled
-from ..model_acquisition import require_model_acquisition
+import pandrator.logic.dubbing.pinned_models as pinned_models
 
 
 @dataclass(frozen=True)
@@ -72,82 +69,29 @@ def cache_path(asset: PinnedAsset, settings: dict[str, Any]) -> Path:
     return root / asset.filename
 
 
-def _check_cancelled(event: threading.Event | None) -> None:
-    if event is not None and event.is_set():
-        raise ProcessCancelled("Qwen3 ASR model acquisition was canceled.")
-
-
-def _valid(path: Path, asset: PinnedAsset, event: threading.Event | None) -> bool:
-    if not path.is_file() or path.stat().st_size != asset.size:
-        return False
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        while chunk := stream.read(1024 * 1024):
-            _check_cancelled(event)
-            digest.update(chunk)
-    return digest.hexdigest() == asset.sha256
+def _pinned(key: str) -> pinned_models.PinnedModel:
+    asset = ASSETS[key]
+    return pinned_models.PinnedModel(
+        f"Qwen asset {key}", asset.url, asset.size, asset.sha256, with_token=True
+    )
 
 
 def cached_path(
     key: str, settings: dict[str, Any], cancel_event: threading.Event | None = None
 ) -> Path | None:
-    asset = ASSETS[key]
-    path = cache_path(asset, settings)
-    return path if _valid(path, asset, cancel_event) else None
+    return pinned_models.cached(_pinned(key), cache_path(ASSETS[key], settings), cancel_event)
 
 
 def ensure_asset(
     key: str,
     settings: dict[str, Any],
     cancel_event: threading.Event | None = None,
-    progress: Callable[..., None] | None = None,
+    progress: pinned_models.Progress | None = None,
     *,
     opener: Callable[..., Any] = urlopen,
 ) -> Path:
-    """Stream to a sibling temporary file and publish only a verified GGUF."""
+    """Return the verified GGUF, fetching it first if it is missing."""
 
-    asset = ASSETS[key]
-    _check_cancelled(cancel_event)
-    existing = cached_path(key, settings, cancel_event)
-    if existing is not None:
-        return existing
-    target = cache_path(asset, settings)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    require_model_acquisition()
-    temporary_path: Path | None = None
-    headers = {"Accept": "application/octet-stream", "User-Agent": "Pandrator/Qwen3-ASR"}
-    token = os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
-    try:
-        request = Request(asset.url, headers=headers)
-        with (
-            opener(request, timeout=60) as response,
-            tempfile.NamedTemporaryFile(
-                mode="wb", prefix=f"{asset.filename}.part-", dir=target.parent, delete=False
-            ) as stream,
-        ):
-            temporary_path = Path(stream.name)
-            digest = hashlib.sha256()
-            downloaded = 0
-            while True:
-                _check_cancelled(cancel_event)
-                chunk = response.read(1024 * 1024)
-                if not chunk:
-                    break
-                downloaded += len(chunk)
-                if downloaded > asset.size:
-                    raise ValueError(f"Qwen asset {key} exceeded its pinned size.")
-                stream.write(chunk)
-                digest.update(chunk)
-                if progress is not None:
-                    progress("download", downloaded, asset.size)
-        _check_cancelled(cancel_event)
-        if downloaded != asset.size or digest.hexdigest() != asset.sha256:
-            raise ValueError(f"Qwen asset {key} failed pinned size/SHA-256 verification.")
-        os.replace(temporary_path, target)
-        temporary_path = None
-        return target
-    finally:
-        if temporary_path is not None:
-            temporary_path.unlink(missing_ok=True)
+    return pinned_models.ensure(
+        _pinned(key), cache_path(ASSETS[key], settings), cancel_event, progress, opener=opener
+    )
