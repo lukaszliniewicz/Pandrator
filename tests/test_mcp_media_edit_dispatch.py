@@ -1,10 +1,15 @@
+import asyncio
 import json
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 
+from mcp import Client
 from pydantic import ValidationError
 
 from pandrator_mcp.clients.application import ApplicationClient
+from pandrator_mcp.context import build_runtime
 from pandrator_mcp.credentials import CredentialResolver
 from pandrator_mcp.schemas import (
     ClaimMediaEditDispatchBatchInput,
@@ -13,6 +18,8 @@ from pandrator_mcp.schemas import (
     MediaEditDispatchResultInput,
     SubmitMediaEditDispatchBatchInput,
 )
+from pandrator_mcp.server import build_server
+from pandrator_mcp.settings import McpSettings
 from pandrator_mcp.tools.media_edit_dispatch import (
     claim_media_edit_dispatch_batch,
     create_media_edit_dispatch_run,
@@ -147,8 +154,8 @@ class MediaEditDispatchMcpToolTests(unittest.TestCase):
             ),
         )
         self.assertEqual(
-            "pandrator_claim_media_edit_dispatch_batch",
-            created.next_actions[0].tool,
+            ("pandrator_claim_dispatch_batch", "media_edit"),
+            (created.next_actions[0].tool, created.next_actions[0].arguments["kind"]),
         )
         self.assertNotIn("settings_json", created.result)
         claimed = claim_media_edit_dispatch_batch(
@@ -159,10 +166,13 @@ class MediaEditDispatchMcpToolTests(unittest.TestCase):
         self.assertNotIn("words", json.dumps(claimed.result))
         self.assertEqual(
             {
-                "pandrator_renew_media_edit_dispatch_batch",
-                "pandrator_release_media_edit_dispatch_batch",
+                ("pandrator_update_dispatch_lease", "renew", "media_edit"),
+                ("pandrator_update_dispatch_lease", "release", "media_edit"),
             },
-            {action.tool for action in claimed.next_actions},
+            {
+                (action.tool, action.arguments["action"], action.arguments["kind"])
+                for action in claimed.next_actions
+            },
         )
         submitted = submit_media_edit_dispatch_batch(
             self.runtime,
@@ -307,6 +317,42 @@ class MediaEditDispatchApplicationClientTests(unittest.TestCase):
         self.assertTrue(
             speech["url"].endswith("/api/v1/speech-optimization-dispatch-runs/run-5/terminate")
         )
+
+    def test_ending_a_run_through_the_shared_tool_sends_no_unknown_fields(self):
+        kinds = ("media_edit", "source_cleaning", "speech_optimization")
+        session = _client_tests.FakeSession(
+            [_client_tests.FakeResponse(200, {"status": "cancelled"}) for _ in kinds]
+        )
+        client = ApplicationClient(
+            _client_tests.local_registry("http://127.0.0.1:8097").bind("local"),
+            CredentialResolver(()),
+            session=session,
+            local_bootstrap=lambda _target, _session: "csrf-value",
+        )
+
+        async def end(directory):
+            runtime = build_runtime(
+                McpSettings(
+                    target_name="unconfigured",
+                    configuration_path=Path(directory) / "missing-targets.json",
+                )
+            )
+            runtime.application = client
+            runtime.startup_error = None
+            async with Client(build_server(runtime), mode="auto") as mcp:
+                for kind in kinds:
+                    result = await mcp.call_tool(
+                        "pandrator_terminate_dispatch_run",
+                        {"kind": kind, "run_id": "run-1", "idempotency_key": f"end:{kind}:1"},
+                    )
+                    self.assertFalse(result.is_error, result.content)
+
+        with tempfile.TemporaryDirectory() as directory:
+            asyncio.run(end(directory))
+        self.assertEqual([{}, {}, {}], [json.loads(call["data"]) for call in session.calls])
+        for kind, call in zip(kinds, session.calls, strict=True):
+            path = f"/api/v1/{kind.replace('_', '-')}-dispatch-runs/run-1/terminate"
+            self.assertTrue(call["url"].endswith(path))
 
 
 if __name__ == "__main__":

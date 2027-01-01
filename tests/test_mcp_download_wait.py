@@ -116,16 +116,19 @@ def test_a_failure_is_told_to_the_next_call_and_then_forgotten(setup):
 
 def test_only_four_downloads_run_and_one_file_name_has_one(setup):
     runtime, application = setup
+    # Four files: one artifact under four names would share the part that is still arriving.
     for number in range(4):
-        assert _download(runtime, filename=f"{number}.mp4")["state"] == "downloading"
+        begun = _download(runtime, artifact_id=f"artifact-{number}", filename=f"{number}.mp4")
+        assert begun["state"] == "downloading"
     with pytest.raises(PandratorMcpError) as busy:
-        _download(runtime, filename="fifth.mp4")
+        _download(runtime, artifact_id="artifact-5", filename="fifth.mp4")
     assert busy.value.code == "rate_limited"
     with pytest.raises(PandratorMcpError) as taken:
         _download(runtime, artifact_id="artifact-2", filename="0.mp4")
     assert taken.value.code == "state_conflict"
     application.release.set()
-    assert _download(runtime, filename="0.mp4", wait_seconds=10)["state"] == "completed"
+    done = _download(runtime, artifact_id="artifact-0", filename="0.mp4", wait_seconds=10)
+    assert done["state"] == "completed"
 
 
 def _finish_uncollected(runtime, application):

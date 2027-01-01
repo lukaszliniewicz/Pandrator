@@ -591,6 +591,7 @@ def _claim_next_action(
         tool="pandrator_claim_dispatch_batch",
         arguments={
             "run_id": run_id,
+            "kind": "subtitles",
             "lease_seconds": 900,
             "idempotency_key": _action_key(f"claim:{sequence}", run_id),
         },
@@ -604,7 +605,7 @@ def _claim_next_action(
 def _get_next_action(run_id: str) -> NextAction:
     return NextAction(
         tool="pandrator_get_dispatch_run",
-        arguments={"run_id": run_id},
+        arguments={"run_id": run_id, "kind": "subtitles"},
         reason="Inspect the completed run metadata and final artifact.",
     )
 

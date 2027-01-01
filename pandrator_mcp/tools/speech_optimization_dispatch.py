@@ -231,17 +231,18 @@ def _action_key(prefix: str, identifier: str) -> str:
 
 def _get_action(run_id: str) -> NextAction:
     return NextAction(
-        tool="pandrator_get_speech_optimization_dispatch_run",
-        arguments={"run_id": run_id},
+        tool="pandrator_get_dispatch_run",
+        arguments={"run_id": run_id, "kind": "speech_optimization"},
         reason="Inspect durable passive speech-optimization and finalization state.",
     )
 
 
 def _claim_action(run_id: str, sequence: str, note: str = "") -> NextAction:
     return NextAction(
-        tool="pandrator_claim_speech_optimization_dispatch_batch",
+        tool="pandrator_claim_dispatch_batch",
         arguments={
             "run_id": run_id,
+            "kind": "speech_optimization",
             "lease_seconds": 900,
             "idempotency_key": _action_key(f"claim:{sequence}", run_id),
         },

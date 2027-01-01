@@ -125,6 +125,8 @@ def _branch_summary(branch: dict[str, Any]) -> dict[str, Any]:
     current_ids = {
         "subtitle_artifact_id": branch.get("translation_artifact_id") or review.get("artifact_id"),
         "active_translation_run_id": branch.get("active_translation_run_id"),
+        # Left by an assistant: to be continued with a claim, or ended.
+        "idle_dispatch_run_id": branch.get("idle_dispatch_run_id"),
         "speech_plan_revision_id": speech_plan.get("revision_id"),
         "generation_run_id": generation.get("generation_run_id"),
     }

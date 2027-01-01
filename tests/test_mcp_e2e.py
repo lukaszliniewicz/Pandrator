@@ -21,7 +21,7 @@ from pandrator_mcp.schemas import (
     DownloadArtifactInput,
     ImportLocalSourceInput,
     ListGenerationRunsInput,
-    PlanExportVariantInput,
+    PlanWorkflowInput,
     TtsCatalogInput,
     TtsCatalogRefreshInput,
 )
@@ -36,10 +36,10 @@ from pandrator_mcp.tools.e2e import (
     download_artifact,
     import_local_source,
     list_generation_runs,
-    plan_export_variant,
     refresh_tts_catalog,
     tts_catalog,
 )
+from pandrator_mcp.tools.workflow import plan_workflow
 
 
 def test_audio_cpp_model_selectability_preserves_unknown_health_and_advertisement():
@@ -242,6 +242,9 @@ class _Application:
             ]
         }
 
+    def get_workflow(self, session_id, *, summary=False):
+        return {"stages": []}
+
     def create_workflow_plan(self, session_id, **kwargs):
         self.calls.append(("create_workflow_plan", {"session_id": session_id, **kwargs}))
         return {"id": "plan-1", **kwargs}
@@ -348,11 +351,11 @@ class McpEndToEndToolTests(unittest.TestCase):
             runtime, _application = _runtime(Path(temporary))
             for selection in (None, "auto", "source", "translation", "dual"):
                 with self.subTest(selection=selection):
-                    arguments = {"session_id": "session-1"}
+                    arguments = {"session_id": "session-1", "target_stage": "export"}
                     if selection is not None:
                         arguments["subtitle_selection"] = selection
-                    plan = plan_export_variant(runtime, PlanExportVariantInput(**arguments)).result
-                    output = plan["overrides"]["output"]
+                    plan = plan_workflow(runtime, PlanWorkflowInput(**arguments)).result
+                    output = plan["overrides"].get("output", {})
                     if selection is None:
                         self.assertNotIn("subtitle_selection", output)
                     else:
@@ -1283,10 +1286,11 @@ class McpEndToEndToolTests(unittest.TestCase):
                 ListGenerationRunsInput(session_id="session-1"),
             )
             self.assertNotIn("settings_snapshot", runs["items"][0])
-            plan = plan_export_variant(
+            plan = plan_workflow(
                 runtime,
-                PlanExportVariantInput(
+                PlanWorkflowInput(
                     session_id="session-1",
+                    target_stage="export",
                     generation_run_id="run-1",
                     subtitle_mode="burned",
                     subtitle_selection="translation",

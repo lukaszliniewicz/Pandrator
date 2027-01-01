@@ -1,111 +1,74 @@
-# Voice discovery, design, and casting
+# Finding, making and changing voices
 
-Use `pandrator_get_voice_capabilities` first. Without arguments it names the
-speech services and which of their models are available. With a `service_id` it
-lists that service's models and what each `can` do (prebuilt, cloning, design,
-instructions, reference_with_instructions); with a `model` as well it gives the
-languages, the licence and the exact voice modes. Known models are not necessarily installed or
-available. Check `available` and the reason; refresh the TTS catalog
-when readiness matters. Do not assume family names imply identical capabilities.
+## Finding a voice
 
-## Find and organise voices
+`pandrator_get_voice_catalog` searches the voices of the library and of the services: `language`,
+`query`, `voice_category`, `pitch`, `perceived_age`, `accent`, `use_case`, `service_id`, `model`.
+`ready_only=true` keeps only voices whose service has just said that it is ready; leave it out if
+that gives none. Each voice comes with its `reference`, the models it works with and, where there is
+one, a sample to download (`safe_artifact_id`).
+`view="full"` adds the profile. That a model speaks a language does not say that a voice has its
+accent.
 
-`pandrator_get_voice_catalog` shares the application's search: query, language,
-accent, voice_category, pitch, texture, use_case, collection_id, origin,
-service_id/model, ready_only, reviewed_only, sort, limit and cursor. Restart the
-query if its cursor is stale. Each result has a stable discriminated reference,
-profile, compatibility, readiness, match reasons, and an optional safe_artifact_id.
-Download that artifact through the ordinary artifact tool to listen; the file is
-there only when its `state` is `completed`, so call again otherwise.
+`pandrator_audition_voice(service_id, model, voice, text, language)` lets a voice speak up to 1,000
+characters. Use the person's own text and the same passage for each voice, and let the person
+listen. A cloud service charges for it, so agree on the number.
 
-Presentation is male/female/androgynous/unspecified. Pitch is low/mid/high;
-perceived age is childlike/youthful/adult/older. Texture, delivery presets, and
-suitability are independent multi-valued facets; retrieve `taxonomy` for their
-vocabulary. Languages have a code, optional locale, accent and detail, and
-optional evidence. A renderer's supported languages do not establish the voice's
-native language or accent. Unknown is preferable to an invented trait.
+Groups help with a cast or a shortlist: `pandrator_list_voice_collections`,
+`pandrator_create_voice_collection`, `pandrator_update_voice_collection`.
+`pandrator_update_voice_metadata` changes the notes on a voice of the library,
+`pandrator_update_catalog_voice_metadata` those on a service's voice. A `profile` you send replaces
+the old one. Write into it only what was heard or said, not what was wished for.
 
-`profile` has schema_version=1, pitch, perceived_age, textures, delivery_presets,
-use_cases, languages, tags, and evidence. Evidence records have source
-(user/provider/design_request/audition_review), status
-(described/requested/reviewed), and optional artifact_id/note. Design requests
-must remain requested. Reviewed traits require audition_review and an available
-audio artifact. Update a managed profile with `pandrator_update_voice_metadata`;
-provider profiles use `pandrator_update_catalog_voice_metadata`. These operations
-replace a supplied profile; retain fields you intend to preserve.
+## Making a voice from a description
 
-Create a project group with `pandrator_create_voice_collection`; add/remove
-members with `pandrator_update_voice_collection`, supplying its revision and an
-idempotency key. Members use either `{kind:"managed",voice_id:"…"}` or
-`{kind:"provider",service_id:"…",model:"…",voice:"…"}`. One voice may belong to
-several collections. Membership never duplicates the voice or changes its sound.
+`pandrator_get_voice_capabilities(service_id)` says which models can design. The model that designs
+may be another than the one that reads the book.
 
-## Create a reusable voice
+1. `pandrator_audition_voice` with `generation_prompt` (the description) and without `voice`. One
+   call makes one try.
+2. The person listens and chooses. Check that the words spoken are exactly the text.
+3. `pandrator_create_voice(name, language)`
+4. `pandrator_setup_designed_voice(voice_id, artifact_id, transcript, transcript_reviewed=true, service_id, expected_voice_revision)`
+   makes the try the voice's sample and prepares it for the service that will read. Follow its work
+   and next actions until `stage` is `ready`.
 
-For multivoice narration, identify speakers first and read the resulting
-`characters` from `pandrator_get_generation_controls`. Keep each character ID
-associated with its audition, managed voice, and ready reference receipt.
-Audition/design tools create reusable global voices; they do not bind a project
-role. The `multivoice-audiobooks` guide covers that complete sequence.
+`pandrator_promote_voice_design` and `pandrator_publish_voice` are the same two steps singly. With
+Gemini or Vertex `pandrator_design_google_voice` makes and saves the voice in one call; it is
+charged for, and after an uncertain answer look in the catalogue before you ask for another.
 
-After audition and transcript review, prefer `pandrator_setup_designed_voice`
-when advertised. It combines the promotion and renderer publication/link steps
-below and can reuse an already ready reference. Poll and follow its resume
-action until `stage="ready"`, then retain that receipt for the cast update.
-Use the individual tools for separate operations and recovery.
+## Making a voice from a recording
 
-1. Audition with `pandrator_audition_voice`: exact service_id/model, text,
-   language, optional voice, generation_prompt, seed, and idempotency_key.
-   For supported design models, omit voice and supply a voice description.
-   Generate one candidate per call; agree on a bounded audition budget.
-2. Follow `pandrator_get_work` to terminal state. Inspect the returned artifact,
-   listen, and compare candidates on the same passage. Successful synthesis
-   does not establish accent, intelligibility, or stable identity.
-3. `pandrator_create_voice` stores a name, language, description, presentation
-   and optional profile. Keep desired traits as design_request/requested.
-4. `pandrator_promote_voice_design` takes the chosen preview artifact, its exact
-   complete transcript, language, voice_id, current expected_voice_revision and
-   an idempotency key. It checks preview provenance and content hash and queues
-   normalization into a reusable reference. Poll to completion.
-5. Alternatively, `pandrator_import_voice_reference` imports an existing managed
-   audio artifact. Supply a transcript when available; transcript_reviewed=false
-   preserves it as a draft. `pandrator_transcribe_voice_sample` can propose a
-   transcript; inspect its work result and explicitly accept exact words with
-   `pandrator_review_voice_transcript`. ASR alone does not mark text reviewed.
-6. Inspect `pandrator_get_voice_samples`; publish/link the reference with
-   `pandrator_publish_voice` for the selected service and current voice revision.
-   Poll to readiness. Use the returned reference receipt; re-query the catalogue
-   only if it lacks the renderer/readiness information needed for casting.
+Have the consent of the person whose voice it is.
 
-Reuse the same idempotency key and identical request after an uncertain response.
-A changed request needs a new key. Never create a replacement voice just because
-a job is still queued. Metadata revisions and work IDs are distinct.
+1. `pandrator_import_audio_reference(root_name, relative_path, target="voice_reference")`
+2. `pandrator_create_voice(name, language)`
+3. `pandrator_import_voice_reference(voice_id, artifact_id, expected_voice_revision)`;
+   `start_seconds` and `end_seconds` cut it.
+4. The words: `pandrator_transcribe_voice_sample` proposes them, `pandrator_get_voice_samples` shows
+   them, and `pandrator_review_voice_transcript` confirms them once somebody has compared them with
+   the recording. Models that clone need them exact.
+5. `pandrator_publish_voice(voice_id, service_id, expected_revision)` makes it ready for that
+   service. With a cloud service the recording leaves this computer. `pandrator_unpublish_voice`
+   deletes the copy there.
 
-Qwen VoiceDesign creates a reference; Qwen Base clones it without directions on
-this route. Breeze can design, clone, or clone with instructions when advertised.
-Save the chosen audio reference before casting recurring characters. Reusing a
-free-form description alone is not evidence of stable voice identity. Scottish
-accent support must be auditioned; neither English support nor a prompt proves it.
+The library's voices belong to no project: a cast names them (`multivoice-audiobooks`).
 
-## Cast and process the book passively
+## A voice after the recording
 
-Read `generation-controls` for canonical XML, character identity, precedence,
-preview and passive annotation. Keep character identities separate from global
-voices. Assign stable managed voice IDs or exact provider voices, then freeze
-and review the cast. A generation run uses one renderer; design may use another
-model beforehand. The cast picker and MCP use the same catalog.
+In a project with several voices, change the cast with `pandrator_update_generation_controls`, then:
 
-For A Christmas Carol, distinguish Scrooge from Marley even where the narration
-says people call Scrooge by Marley's name. Cast a Scottish Scrooge only after
-listening to a reference and separated lines. Process Stave I with
-annotation_mode=speakers and annotation_only=true, preserve every word and
-integral unit, review attribution and boundary choices, compile an early
-Scrooge/nephew exchange, and audition it before the complete chapter. Narrator
-asides must return to the narrator. Directions are optional; an instruction-free
-renderer still uses dialogue structure and the cast.
+1. `pandrator_preview_recast(session_id)` shows who has a changed voice and how many blocks will be
+   made again (`generate_count`). `selector_keys` chooses roles, such as `["narrator"]`;
+   `force=true` records them again also without a change; `include_missing=true` adds blocks without
+   a recording. `blocked_reason` says what stands in the way.
+2. `pandrator_recast_voices` with the same arguments and `expected_selection_hash`. Follow its job
+   with `pandrator_get_work`, and export its run.
 
-Inspect the selected speech plan's revision/signature, record review, then use
-`pandrator_generate_speech_plan`. Follow durable work, inspect takes, repair
-specific segments, assemble, and export. Report structural and acoustic results
-separately. Vocal events are capability-dependent; environmental sound effects
-are not part of this speech renderer contract.
+To go back: `pandrator_preview_undo_recast(generation_run_id)`, then `pandrator_undo_recast` with
+its `selection_hash` as `expected_selection_hash`. For a single file from before the change, plan
+the export (`pandrator_plan_workflow`) with that run and `audio_version_side="before"`.
+
+With one voice, choose the new one with `pandrator_configure_tts` and call
+`pandrator_generate_speech_plan(stale_only=true)`: it makes the blocks whose voice is another now.
+For one block, set `voice` or `voice_id` with `pandrator_update_generation_segments`.

@@ -458,7 +458,8 @@ def test_registered_catalogue_tools_publish_bounds_and_reject_before_requests(tm
     assert read_tool.annotations.read_only_hint is True
     assert refresh_tool.annotations is not None
     assert refresh_tool.annotations.read_only_hint is False
-    assert refresh_tool.annotations.destructive_hint is True
+    # It asks the services again; nobody has to be asked before that.
+    assert refresh_tool.annotations.destructive_hint is False
     assert refresh_tool.annotations.idempotent_hint is True
 
     for tool, scope_lengths in (

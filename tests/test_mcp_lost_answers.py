@@ -99,7 +99,7 @@ def test_a_preview_that_takes_long_changed_nothing() -> None:
     application, session = client(*late)
     for preview in (
         lambda: application.preview_speech_segment("project", revision_id="r", segment_id="s"),
-        lambda: application.preview_speech_selection("project", body={}),
+        lambda: application.preview_speech_selection_batch("project", body={}),
         lambda: application.get_speech_selection_context("project", body={}),
         lambda: application.inspect_dispatch_split_boundaries("batch", lease_token="t", cue_id=1),
     ):
@@ -203,10 +203,18 @@ def test_each_renewal_of_a_lease_is_a_request_of_its_own() -> None:
     releases = [outcome.next_actions[1].arguments["idempotency_key"]]
     for _ in range(2):
         renew = outcome.next_actions[0]
-        assert renew.tool == "pandrator_renew_media_edit_dispatch_batch"
+        assert renew.tool == "pandrator_update_dispatch_lease"
+        assert (renew.arguments["action"], renew.arguments["kind"]) == ("renew", "media_edit")
         keys.append(renew.arguments["idempotency_key"])
         outcome = renew_media_edit_dispatch_batch(
-            runtime, RenewMediaEditDispatchBatchInput.model_validate(renew.arguments)
+            runtime,
+            RenewMediaEditDispatchBatchInput.model_validate(
+                {
+                    key: value
+                    for key, value in renew.arguments.items()
+                    if key in RenewMediaEditDispatchBatchInput.model_fields
+                }
+            ),
         )
     keys.append(outcome.next_actions[0].arguments["idempotency_key"])
     outcome = claim()

@@ -222,7 +222,7 @@ def test_http_finalize_compact_hash_and_proposal_rollback(web):
             run_id=run["id"],
             idempotency_key="span-claim-compact",
         ),
-    )
+    ).result
     assert compact["batch"]["units"][0]["source_sha256"] == source_text_sha256(text)
     assert "never UTF-16" in compact["manifest"]["result_contract"]["annotations"]["offsets"]
     endpoint = f"/api/v1/speech-optimization-dispatch-batches/{claimed['batch_id']}/submit"

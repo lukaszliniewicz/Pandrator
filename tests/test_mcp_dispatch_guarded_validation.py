@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +13,7 @@ from mcp import Client
 from mcp.types import TextContent
 from pydantic import model_validator
 
-import pandrator_mcp.registrations.source_cleaning_dispatch as source_registrations
+import pandrator_mcp.registrations.dispatch_shared as dispatch_shared
 import pandrator_mcp.server as adapter
 from pandrator_mcp.context import McpRuntime
 from pandrator_mcp.request_context import _REQUEST_ID, _TRACE_ID, correlation_headers
@@ -45,21 +45,37 @@ CASES = [
         {"session_id": MARKER, "idempotency_key": KEY},
         "session_id",
     ),
-    Case("pandrator_list_source_cleaning_dispatch_runs", {"session_id": MARKER}, "session_id"),
-    Case("pandrator_get_source_cleaning_dispatch_run", {"run_id": MARKER}, "run_id"),
     Case(
-        "pandrator_claim_source_cleaning_dispatch_batch",
-        {"run_id": MARKER, "idempotency_key": KEY},
+        "pandrator_list_dispatch_runs",
+        {"kind": "source_cleaning", "session_id": MARKER},
+        "session_id",
+    ),
+    Case("pandrator_get_dispatch_run", {"kind": "source_cleaning", "run_id": MARKER}, "run_id"),
+    Case(
+        "pandrator_claim_dispatch_batch",
+        {"kind": "source_cleaning", "run_id": MARKER, "idempotency_key": KEY},
         "run_id",
     ),
     Case(
-        "pandrator_renew_source_cleaning_dispatch_batch",
-        {"batch_id": MARKER, "lease_token": LEASE, "idempotency_key": KEY},
+        "pandrator_update_dispatch_lease",
+        {
+            "action": "renew",
+            "kind": "source_cleaning",
+            "batch_id": MARKER,
+            "lease_token": LEASE,
+            "idempotency_key": KEY,
+        },
         "batch_id",
     ),
     Case(
-        "pandrator_release_source_cleaning_dispatch_batch",
-        {"batch_id": MARKER, "lease_token": LEASE, "idempotency_key": KEY},
+        "pandrator_update_dispatch_lease",
+        {
+            "action": "release",
+            "kind": "source_cleaning",
+            "batch_id": MARKER,
+            "lease_token": LEASE,
+            "idempotency_key": KEY,
+        },
         "batch_id",
     ),
     Case(
@@ -83,21 +99,37 @@ CASES = [
         },
         "batch_id",
     ),
-    Case("pandrator_list_speech_optimization_dispatch_runs", {"session_id": MARKER}, "session_id"),
-    Case("pandrator_get_speech_optimization_dispatch_run", {"run_id": MARKER}, "run_id"),
     Case(
-        "pandrator_claim_speech_optimization_dispatch_batch",
-        {"run_id": MARKER, "idempotency_key": KEY},
+        "pandrator_list_dispatch_runs",
+        {"kind": "speech_optimization", "session_id": MARKER},
+        "session_id",
+    ),
+    Case("pandrator_get_dispatch_run", {"kind": "speech_optimization", "run_id": MARKER}, "run_id"),
+    Case(
+        "pandrator_claim_dispatch_batch",
+        {"kind": "speech_optimization", "run_id": MARKER, "idempotency_key": KEY},
         "run_id",
     ),
     Case(
-        "pandrator_renew_speech_optimization_dispatch_batch",
-        {"batch_id": MARKER, "lease_token": LEASE, "idempotency_key": KEY},
+        "pandrator_update_dispatch_lease",
+        {
+            "action": "renew",
+            "kind": "speech_optimization",
+            "batch_id": MARKER,
+            "lease_token": LEASE,
+            "idempotency_key": KEY,
+        },
         "batch_id",
     ),
     Case(
-        "pandrator_release_speech_optimization_dispatch_batch",
-        {"batch_id": MARKER, "lease_token": LEASE, "idempotency_key": KEY},
+        "pandrator_update_dispatch_lease",
+        {
+            "action": "release",
+            "kind": "speech_optimization",
+            "batch_id": MARKER,
+            "lease_token": LEASE,
+            "idempotency_key": KEY,
+        },
         "batch_id",
     ),
     Case(
@@ -156,7 +188,21 @@ def safe_failure(result: Any, tool: str, field: str | None = None) -> dict[str, 
     return failure
 
 
-@pytest.mark.parametrize("case", CASES, ids=[f"{case.tool}-{case.field}" for case in CASES])
+@pytest.mark.parametrize(
+    "case",
+    CASES,
+    ids=[
+        "-".join(
+            [
+                case.tool,
+                case.arguments.get("kind", ""),
+                case.arguments.get("action", ""),
+                case.field,
+            ]
+        )
+        for case in CASES
+    ],
+)
 def test_native_dispatch_domain_validation_is_guarded(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], case: Case
 ) -> None:
@@ -185,10 +231,13 @@ def test_source_get_validation_print_and_correlation_are_guarded(
             observed.append(correlation_headers())
             raise ValueError("Fixture guard validation")
 
-    monkeypatch.setattr(source_registrations, "GetSourceCleaningDispatchRunInput", PrintingInput)
+    kind = dispatch_shared.KINDS["source_cleaning"]
+    monkeypatch.setitem(
+        dispatch_shared.KINDS, "source_cleaning", replace(kind, get=(kind.get[0], PrintingInput))
+    )
     before = (_REQUEST_ID.get(), _TRACE_ID.get())
-    tool = "pandrator_get_source_cleaning_dispatch_run"
-    result = asyncio.run(invoke(runtime, tool, {"run_id": "run-1"}))
+    tool = "pandrator_get_dispatch_run"
+    result = asyncio.run(invoke(runtime, tool, {"run_id": "run-1", "kind": "source_cleaning"}))
     assert calls == application.mock_calls == []
     assert (_REQUEST_ID.get(), _TRACE_ID.get()) == before
     failure = safe_failure(result, tool)

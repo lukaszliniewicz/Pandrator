@@ -1074,7 +1074,7 @@ class ApplicationClientTests(unittest.TestCase):
         self.assertEqual(120.0, request["timeout"])
         self.assertEqual("topology:batch:1", request["headers"]["Idempotency-Key"])
 
-    def test_generation_segment_single_remove_restore_and_atomic_batch_routes(self):
+    def test_generation_segment_remove_restore_and_atomic_batch_routes(self):
         origin = "http://127.0.0.1:8097"
         session = FakeSession(
             [
@@ -1090,16 +1090,14 @@ class ApplicationClientTests(unittest.TestCase):
             local_bootstrap=lambda _target, _session: "csrf-value",
         )
 
-        client.update_generation_segment(
-            "segment-1",
-            changes={"removed": True},
-            expected_revision=1,
+        client.update_generation_segments(
+            "session-1",
+            updates=[{"id": "segment-1", "revision": 1, "changes": {"removed": True}}],
             idempotency_key="segment-remove:1",
         )
-        client.update_generation_segment(
-            "segment-1",
-            changes={"removed": False},
-            expected_revision=2,
+        client.update_generation_segments(
+            "session-1",
+            updates=[{"id": "segment-1", "revision": 2, "changes": {"removed": False}}],
             idempotency_key="segment-restore:1",
         )
         updates = [
@@ -1113,11 +1111,18 @@ class ApplicationClientTests(unittest.TestCase):
 
         remove, restore, batch = session.calls
         self.assertEqual("PATCH", remove["method"])
-        self.assertTrue(remove["url"].endswith("/api/v1/generation-segments/segment-1"))
-        self.assertEqual({"removed": True}, json.loads(remove["data"]))
-        self.assertEqual('"1"', remove["headers"]["If-Match"])
+        self.assertTrue(remove["url"].endswith("/api/v1/sessions/session-1/generation-segments"))
+        self.assertEqual(
+            {"updates": [{"id": "segment-1", "revision": 1, "changes": {"removed": True}}]},
+            json.loads(remove["data"]),
+        )
+        self.assertEqual("segment-remove:1", remove["headers"]["Idempotency-Key"])
         self.assertEqual("PATCH", restore["method"])
-        self.assertEqual({"removed": False}, json.loads(restore["data"]))
+        self.assertEqual(
+            {"updates": [{"id": "segment-1", "revision": 2, "changes": {"removed": False}}]},
+            json.loads(restore["data"]),
+        )
+        self.assertEqual("segment-restore:1", restore["headers"]["Idempotency-Key"])
         self.assertEqual("PATCH", batch["method"])
         self.assertTrue(batch["url"].endswith("/api/v1/sessions/session-1/generation-segments"))
         self.assertEqual({"updates": updates}, json.loads(batch["data"]))
@@ -1599,7 +1604,7 @@ class ApplicationClientTests(unittest.TestCase):
 
     def test_expensive_generation_mutations_use_extended_timeout_and_idempotency(self):
         origin = "http://127.0.0.1:8097"
-        session = FakeSession([FakeResponse(200, {}) for _ in range(4)])
+        session = FakeSession([FakeResponse(200, {}) for _ in range(3)])
         client = ApplicationClient(
             local_registry(origin).bind("local"),
             CredentialResolver(()),
@@ -1614,12 +1619,6 @@ class ApplicationClientTests(unittest.TestCase):
             segment_id="segment-1",
             cursor=7,
             idempotency_key="topology:single:timeout-1",
-        )
-        client.update_generation_segment(
-            "segment-1",
-            changes={"removed": False},
-            expected_revision=3,
-            idempotency_key="segment:single:timeout-1",
         )
         client.update_generation_segments(
             "session-1",
@@ -1645,11 +1644,6 @@ class ApplicationClientTests(unittest.TestCase):
             ),
             (
                 "PATCH",
-                "/api/v1/generation-segments/segment-1",
-                "segment:single:timeout-1",
-            ),
-            (
-                "PATCH",
                 "/api/v1/sessions/session-1/generation-segments",
                 "segment:batch:timeout-1",
             ),
@@ -1659,7 +1653,7 @@ class ApplicationClientTests(unittest.TestCase):
                 "generation:run:timeout-1",
             ),
         ]
-        self.assertEqual(4, len(session.calls))
+        self.assertEqual(3, len(session.calls))
         for request, (method, path, idempotency_key) in zip(session.calls, expected, strict=True):
             with self.subTest(path=path):
                 self.assertEqual(method, request["method"])

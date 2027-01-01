@@ -32,7 +32,6 @@ from ..schemas import (
     RestoreSessionInput,
     TrashSessionInput,
     UpdateSessionInput,
-    UpdateSessionSettingsInput,
 )
 from ..schemas.common import WarningMessage, is_private_setting_name
 from ..waits import wait_ceiling
@@ -426,25 +425,15 @@ def create_session(
                 tool=(
                     "pandrator_get_translation_project"
                     if arguments.multilingual_setup
-                    else "pandrator_list_sources"
+                    else "pandrator_browse_local_sources"
                 ),
-                arguments=(
-                    {"session_id": result["id"]}
-                    if arguments.multilingual_setup
-                    else {
-                        "state": "current",
-                        "limit": 50,
-                        **(
-                            {"workspace_id": result["workspace_id"]}
-                            if result.get("workspace_id")
-                            else {}
-                        ),
-                    }
-                ),
+                arguments=({"session_id": result["id"]} if arguments.multilingual_setup else {}),
                 reason=(
                     "Inspect deferred language setup and correction readiness."
                     if arguments.multilingual_setup
-                    else "Inspect reusable sources before attaching one to the new session."
+                    else "Find the file to import. A text goes in with "
+                    "pandrator_create_text_source, a file the program has already with "
+                    "pandrator_attach_existing_source."
                 ),
             )
         ],
@@ -548,9 +537,7 @@ def attach_existing_source(
     )
 
 
-def _saved_settings(
-    arguments: UpdateSessionSettingsInput | PatchSessionSettingsInput, result: dict[str, Any]
-) -> ToolOutcome:
+def _saved_settings(arguments: PatchSessionSettingsInput, result: dict[str, Any]) -> ToolOutcome:
     override = result.get("override")
     unlisted = result.get("unlisted") or []
     return ToolOutcome(
@@ -586,29 +573,19 @@ def _saved_settings(
     )
 
 
-def update_session_settings(
-    runtime: McpRuntime,
-    arguments: UpdateSessionSettingsInput,
-) -> ToolOutcome:
-    return _saved_settings(
-        arguments,
-        runtime.require_application().update_session_settings(
-            arguments.session_id,
-            section=arguments.section,
-            value=arguments.value,
-            expected_revision=arguments.expected_revision,
-            idempotency_key=arguments.idempotency_key,
-        ),
-    )
-
-
 def patch_session_settings(
     runtime: McpRuntime,
     arguments: PatchSessionSettingsInput,
 ) -> ToolOutcome:
+    application = runtime.require_application()
+    save = (
+        application.update_session_settings
+        if arguments.replace
+        else application.patch_session_settings
+    )
     return _saved_settings(
         arguments,
-        runtime.require_application().patch_session_settings(
+        save(
             arguments.session_id,
             section=arguments.section,
             value=arguments.value,

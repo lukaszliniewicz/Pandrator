@@ -11,28 +11,18 @@ from ..context import McpRuntime
 from ..schemas.common import IdempotencyKey
 from ..schemas.delegation import DelegationContextCapsuleInput, DelegationContextDeltaInput
 from ..schemas.dispatch import (
-    ClaimDispatchBatchInput,
     CreateDispatchRunInput,
     DispatchStructuredResultInput,
-    GetDispatchRunInput,
     InspectDispatchSplitBoundariesInput,
-    ListDispatchRunsInput,
-    ReleaseDispatchBatchInput,
-    RenewDispatchBatchInput,
     SubmitDispatchBatchInput,
 )
-from ..schemas.workflow_controls import GetDispatchPreviewInput, TerminateDispatchRunInput
+from ..schemas.workflow_controls import GetDispatchPreviewInput
 from ..tools.dispatch import (
-    claim_dispatch_batch,
     create_dispatch_run,
-    get_dispatch_run,
     inspect_dispatch_split_boundaries,
-    list_dispatch_runs,
-    release_dispatch_batch,
-    renew_dispatch_batch,
     submit_dispatch_batch,
 )
-from ..tools.workflow_controls import get_dispatch_preview, terminate_dispatch_run
+from ..tools.workflow_controls import get_dispatch_preview
 
 
 def register_dispatch_lifecycle_tools(
@@ -41,7 +31,6 @@ def register_dispatch_lifecycle_tools(
     _call_with_validated_input: Callable[..., dict[str, Any]],
     *,
     read_only: Any,
-    write_action: Any,
 ) -> None:
     """Register subtitle preview and termination at their existing inventory position."""
 
@@ -68,38 +57,12 @@ def register_dispatch_lifecycle_tools(
             },
         )
 
-    @server.tool(
-        name="pandrator_terminate_dispatch_run",
-        title="Cancel or supersede a passive subtitle run",
-        annotations=write_action,
-    )
-    def dispatch_terminate_tool(
-        run_id: str,
-        expected_status: str,
-        action: Literal["cancelled", "superseded"],
-        reason: str,
-        idempotency_key: IdempotencyKey,
-        replacement_run_id: str | None = None,
-    ) -> dict[str, Any]:
-        """Terminate an open correction/translation run, retaining accepted work. Retry with the same key."""
-        return _call_with_validated_input(
-            terminate_dispatch_run,
-            runtime,
-            TerminateDispatchRunInput,
-            {
-                key: value
-                for key, value in locals().items()
-                if key in TerminateDispatchRunInput.model_fields
-            },
-        )
-
 
 def register_dispatch_run_tools(
     server: Any,
     runtime: McpRuntime,
     _call_with_validated_input: Callable[..., dict[str, Any]],
     *,
-    read_only: Any,
     write_action: Any,
 ) -> None:
     """Register subtitle-run tools at their existing inventory position."""
@@ -158,45 +121,11 @@ def register_dispatch_run_tools(
             },
         )
 
-    @server.tool(
-        name="pandrator_list_dispatch_runs",
-        title="List subtitle dispatch runs",
-        annotations=read_only,
-    )
-    def dispatch_list_tool(
-        session_id: str,
-        limit: Annotated[int, Field(ge=1, le=100)] = 50,
-    ) -> dict[str, Any]:
-        """List dispatch metadata only; canonical task packets appear on claim."""
-
-        return _call_with_validated_input(
-            list_dispatch_runs,
-            runtime,
-            ListDispatchRunsInput,
-            {"session_id": session_id, "limit": limit},
-        )
-
-    @server.tool(
-        name="pandrator_get_dispatch_run",
-        title="Inspect a subtitle dispatch run",
-        annotations=read_only,
-    )
-    def dispatch_get_tool(run_id: str) -> dict[str, Any]:
-        """Inspect run metadata and final artifact state without batch content."""
-
-        return _call_with_validated_input(
-            get_dispatch_run,
-            runtime,
-            GetDispatchRunInput,
-            {"run_id": run_id},
-        )
-
 
 def register_dispatch_batch_tools(
     server: Any,
     runtime: McpRuntime,
     _call_with_validated_input: Callable[..., dict[str, Any]],
-    _response: Callable[[dict[str, Any], str], Any],
     *,
     read_only: Any,
     write_action: Any,
@@ -226,81 +155,6 @@ def register_dispatch_batch_tools(
                 "cue_id": cue_id,
                 "offset": offset,
                 "limit": limit,
-            },
-        )
-
-    @server.tool(
-        name="pandrator_claim_dispatch_batch",
-        title="Claim a subtitle dispatch batch",
-        annotations=write_action,
-    )
-    def dispatch_claim_tool(
-        run_id: str,
-        idempotency_key: IdempotencyKey,
-        lease_seconds: Annotated[int, Field(ge=30, le=3_600)] = 900,
-        packet_format: Literal["standard", "compact"] = "compact",
-        known_manifest_hash: Annotated[str | None, Field(pattern=r"^[a-f0-9]{64}$")] = None,
-        response_mode: Literal["standard", "structured"] = "standard",
-    ) -> dict[str, Any]:
-        """Claim one canonical task packet; each cue and timing value appears once."""
-
-        envelope = _call_with_validated_input(
-            claim_dispatch_batch,
-            runtime,
-            ClaimDispatchBatchInput,
-            {
-                key: value
-                for key, value in locals().items()
-                if key in ClaimDispatchBatchInput.model_fields and value is not None
-            },
-        )
-        return _response(envelope, response_mode)
-
-    @server.tool(
-        name="pandrator_renew_dispatch_batch",
-        title="Renew a subtitle dispatch lease",
-        annotations=write_action,
-    )
-    def dispatch_renew_tool(
-        batch_id: str,
-        lease_token: Annotated[str, Field(min_length=1, max_length=160)],
-        idempotency_key: IdempotencyKey,
-        lease_seconds: Annotated[int, Field(ge=30, le=3_600)] = 900,
-    ) -> dict[str, Any]:
-        """Renew only the matching batch lease; keep lease_token scoped to this batch."""
-
-        return _call_with_validated_input(
-            renew_dispatch_batch,
-            runtime,
-            RenewDispatchBatchInput,
-            {
-                "batch_id": batch_id,
-                "lease_token": lease_token,
-                "lease_seconds": lease_seconds,
-                "idempotency_key": idempotency_key,
-            },
-        )
-
-    @server.tool(
-        name="pandrator_release_dispatch_batch",
-        title="Release a subtitle dispatch lease",
-        annotations=write_action,
-    )
-    def dispatch_release_tool(
-        batch_id: str,
-        lease_token: Annotated[str, Field(min_length=1, max_length=160)],
-        idempotency_key: IdempotencyKey,
-    ) -> dict[str, Any]:
-        """Release a claimed batch with its matching lease_token before retrying later."""
-
-        return _call_with_validated_input(
-            release_dispatch_batch,
-            runtime,
-            ReleaseDispatchBatchInput,
-            {
-                "batch_id": batch_id,
-                "lease_token": lease_token,
-                "idempotency_key": idempotency_key,
             },
         )
 

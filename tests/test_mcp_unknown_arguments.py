@@ -13,6 +13,7 @@ from mcp import Client
 from mcp.types import TextContent
 
 import pandrator_mcp.server as adapter
+from pandrator_mcp.catalog import ACTION_CATALOG
 from pandrator_mcp.context import McpRuntime
 from pandrator_mcp.request_context import _REQUEST_ID, _TRACE_ID, correlation_headers
 from tests.test_mcp_media_edit_registration import SENTINEL, envelope
@@ -139,7 +140,7 @@ def test_every_registered_tool_advertises_closed_top_level_arguments(tmp_path: P
             return await client.list_tools()
 
     tools = asyncio.run(discover()).tools
-    assert len(tools) == 241
+    assert len(tools) == sum(action.enabled for action in ACTION_CATALOG.list())
     names = {tool.name for tool in tools}
     assert "pandrator_preview_subtitle_passages" in names
     assert "pandrator_patch_subtitle_passages" in names

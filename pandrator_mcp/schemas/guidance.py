@@ -20,6 +20,7 @@ GUIDE_TOPICS = (
     "providers-and-voices",
     "remote-targets",
     "security-boundaries",
+    "sounds",
     "subtitles",
     "voiceover-and-dubbing",
     "voice-casting",

@@ -1,134 +1,84 @@
-# Collaboration, accounts and workspace access
+# Teams, accounts and shared projects
 
-Pandrator is Solo by default. Collaboration is an explicit installation policy,
-not a network deployment mode. The initial Administrator first sets a password
-and signs in, then enables collaboration. Existing personal projects stay private.
-Use the user's existing authorization; this guide grants no additional access.
+Pandrator begins as **Solo**, for one person. With collaboration switched on, everyone has an
+account and teams have **workspaces**. Projects from before stay private.
 
-## Optional project links and external review
+There are two kinds of rights. An **Administrator** looks after the installation: accounts, missing
+models, sharing. In a workspace a **Manager** decides who belongs to it; **Members** make, edit, run
+and export everything in it. An Administrator does not see other people's projects by that right.
 
-Public sharing is an independent Administrator opt-in, disabled by default, and
-can also be used in Solo. Inspect `pandrator_get_public_sharing_settings` with an
-Administrator enrollment (`app.admin`), or let the Administrator configure the
-feature in Application settings. Enabling it does not configure Internet
-hosting. Do not enable sharing merely to make an unrelated workflow succeed.
+## Whose identity you use
 
-Project owners/workspace Managers use `pandrator_list_project_links`,
-`pandrator_create_project_link` and `pandrator_revoke_project_link`. Creation
-requires a stable request UUID. `manage_project` delegates project work using
-configured resources and can incur provider costs. `review_translation` pins
-the selected translation artifact and allows pending text corrections only.
-The capability URL is returned once; handle it privately and do not substitute
-it for this sidecar's target credential or send it automatically.
+Each person connects their own assistant: `pandrator-mcp target login NAME` opens the browser, where
+they sign in, look at the scopes and approve the workspaces. Never share the access of the
+installation's owner. `pandrator_get_target_status` shows the scopes that were granted and the ones
+that are missing, but not who is signed in.
 
-Use `pandrator_list_link_submissions` and the paged
-`pandrator_get_link_submission` before `pandrator_review_link_submission`.
-Reviewer labels are unverified. Accepting explicitly creates and selects a new
-reviewed translation; supply the inspected submission revision, source hash,
-document revision, selected artifact and a stable idempotency key. A conflict
-requires renewed inspection, not mechanically changing guards to force the
-write. Rejection changes only disposition. If `source_unavailable` is true,
-saved corrected text remains inspectable but cannot be accepted.
-
-Guest links cannot approve themselves, grant more access or acquire
-Administrator scopes. Revocation/disablement retains submitted corrections for
-ordinary authorized project editors. Admitted processing follows normal job
-authorization/cancellation rules. See the application's project-link guide for
-browser workflows and the remote-target guide for hosting boundaries.
-
-## Use the right identity
-
-Each person uses a separate application account and enrolls their assistant with
-browser S256 PKCE (`pandrator-mcp target login NAME`). They sign in as themselves,
-review the requested scopes and approve the relevant workspaces or project-only
-view grants. One approved target/token does not automatically cover every
-workspace the person can see in the browser. Resource approval and membership
-are both required.
-
-Keep target profiles, application identity pins and credential storage on the
-assistant's computer. Do not paste tokens, reset links or passwords into tool
-arguments. The installation's managed HTTP MCP bearer is a separate local
-Owner/service credential, not a teammate identity. For named users, use a
-per-person stdio sidecar with explicit application enrollment rather than sharing
-that bearer or a local Owner bootstrap profile.
-
-`pandrator_get_target_status` shows target identity, granted/requested scopes and
-missing requested scopes; it does not currently show the signed-in user's name
-or instance role. Confirm the account in the enrollment browser. Do not infer
-Administrator status from the target identity or from the presence of a tool.
-
-## Scopes and roles
-
-| Task | Application scopes |
+| To | Scopes |
 | --- | --- |
-| Read approved workspaces and projects | `app.read` |
-| Edit shared content or manage membership as a workspace Manager | `app.read`, `app.write` |
-| Create a workspace or accept an invitation | `app.read`, `app.write`, `app.workspaces.enroll` |
-| Run/export supported workflows | `app.read`, `app.write`, `app.run`; add `app.cancel` for cancellation |
-| Manage instance accounts/reset links | `app.admin` (current instance Administrator required) |
-| Enable collaboration | `app.admin`, `app.write` (current instance Administrator and initial Administrator password required) |
-| Inspect workspaces with no active Manager | `app.admin`, `app.read` |
-| Recover management by promoting an existing Member | `app.admin`, `app.read`, `app.write` |
-| Review/execute installation or model plans | Current Administrator plus `app.admin`, `manager.read` to plan and `manager.mutate` to execute |
+| read | `app.read` |
+| edit, manage members | `app.read`, `app.write` |
+| make speech, translate, export | `app.read`, `app.write`, `app.run`; to stop work `app.cancel` |
+| create or join a workspace | `app.read`, `app.write`, `app.workspaces.enroll` |
+| manage accounts, collaboration, sharing | `app.admin`, with `app.read` and `app.write`, as an Administrator |
+| plan and make changes to the installation | `app.admin`, `manager.read`, `manager.mutate`, as an Administrator |
 
-A workspace Member can create/edit/run/export content throughout that workspace.
-A workspace Manager additionally governs membership and settings. These roles do
-not confer the instance Administrator role. Only an instance Administrator can
-trigger installation/download of missing models. Users can use available models;
-report `model_acquisition_required` rather than attempting an alternate download.
-Administrator status does not grant arbitrary private/project access.
+If a scope is missing, the person signs in again and asks for the whole set they need. A scope is
+not enough by itself: the workspace must be approved for this access and the person must belong to
+it. Do not repeat a call that was refused.
 
-Workspace tools disclose their full prerequisites in their descriptions and
-`pandrator/requiredScopes` tool metadata. These are prerequisites, not proof of
-current membership/role. The server checks current authority on each operation.
-A denied operation returns the required scopes and this guide as a next action;
-inspect account/resource approval as well as scope. Do not blindly retry a denial.
-Re-run target login with the complete desired scope set to seek additional human
-approval; include the scopes still needed, not only the newly added scope.
-An existing token cannot grow its own authority.
+## Working in a team
 
-## Shared-workspace workflow
+1. An Administrator switches it on: `pandrator_get_installation_mode`, then
+   `pandrator_enable_collaboration`. They need a password first, set in Pandrator.
+2. Accounts: `pandrator_list_users`, `pandrator_create_user`, `pandrator_update_user`.
+   `pandrator_issue_user_password_reset` gives a secret link for setting a password. Hand it to the
+   person who asked and nobody else.
+3. `pandrator_create_workspace(name)`, or `pandrator_list_workspaces` for those that are there.
+4. A Manager finds people with `pandrator_search_workspace_users` and invites them with
+   `pandrator_invite_workspace_user`. An invitation holds for seven days;
+   `pandrator_list_workspace_invitations` shows those sent and
+   `pandrator_revoke_workspace_invitation` takes one back.
+5. The person invited sees it in `pandrator_list_my_workspace_invitations` and answers with
+   `pandrator_accept_workspace_invitation` or `pandrator_decline_workspace_invitation`.
+6. Give `workspace_id` to `pandrator_create_session` and to every tool that brings in a source or
+   makes a voice. No workspace stays chosen between calls. Folders exist only in the browser.
 
-1. Read this guide and `pandrator_get_target_status`. In Solo, an authorized
-   Administrator can inspect mode with `pandrator_get_installation_mode`; opt-in
-   requires the current policy revision and prior password setup.
-2. After collaboration is enabled, `pandrator_list_workspaces` discovers only
-   workspaces approved for the credential. Create with `pandrator_create_workspace`
-   when authorized, or inspect `pandrator_list_my_workspace_invitations` and accept
-   with `pandrator_accept_workspace_invitation`.
-3. A workspace Manager searches existing accounts and invites them with the
-   current workspace revision. Each recipient accepts for their own identity.
-4. Pass the intended `workspace_id` explicitly to `pandrator_create_session` and
-   other creation tools that advertise it. Keep returned project/session IDs,
-   revisions and idempotency keys. Shared work is workspace-owned and remains
-   after its creator leaves. CAS conflicts require re-reading current state.
-5. Use the existing workflow tools to process and export authorized content.
-   Check work to a terminal state and verify the resulting artifact before
-   claiming completion.
+A Manager also uses `pandrator_get_workspace`, `pandrator_list_workspace_members`,
+`pandrator_set_workspace_member_role`, `pandrator_remove_workspace_member`,
+`pandrator_rename_workspace`, `pandrator_archive_workspace` and `pandrator_restore_workspace`.
+`pandrator_leave_workspace` needs another Manager who stays. If a workspace has none left, an
+Administrator finds it with `pandrator_list_workspaces_without_manager` and makes a Member its
+Manager with `pandrator_recover_workspace_manager`. What somebody made belongs to the workspace and
+stays when they leave.
 
-For existing private work, use `pandrator_preview_project_copy`, explicitly choose
-any destination connections, then call `pandrator_copy_current_project` with the
-preview fingerprint and idempotency key. Poll the returned copy through
-`pandrator_get_project_copy`. It is a distinct destination-owned current-state
-copy; the source stays private, credentials stay private, and future edits do not
-synchronize. Copies start Unfiled. A Can view grant is read-only and is not a
-substitute for workspace membership when editing or processing is required.
+## Bringing in a private project
 
-## Current organization and recovery limits
+`pandrator_preview_project_copy(project_id, destination_workspace_id)` shows what can go along;
+`pandrator_copy_current_project` with its `expected_fingerprint` makes the copy and
+`pandrator_get_project_copy` follows it. `project_id` comes from `pandrator_get_session`. The copy
+is independent: the original stays private, keys are not copied, and later changes reach neither.
 
-There is no persistent MCP workspace-selection operation. `pandrator_list_sessions`
-has no `workspace_id` filter, and no project-folder MCP tool is registered. Use
-returned IDs and explicit workspace arguments where offered; use the browser for
-folder organization. Never invent an unsupported argument or create duplicate
-projects to simulate switching workspaces.
+## Letting somebody only look
 
-Only a workspace Manager may change membership. Before leaving, another active
-Manager must remain. If account disablement leaves no active Manager, an instance
-Administrator can use `pandrator_list_workspaces_without_manager` and
-`pandrator_recover_workspace_manager` to promote an existing active Member, with
-the current revision. Recovery adds no membership/content access for the
-Administrator. Revocation, disabled accounts and stale authority remain enforced.
+`pandrator_search_project_viewers` finds an account, `pandrator_grant_project_view` lets it read and
+download one project, `pandrator_get_project_viewers` lists who may and
+`pandrator_revoke_project_view` ends it. They find it with `pandrator_list_shared_projects`. To
+edit, a person must belong to the workspace.
 
-Configure HTTPS/exact origins separately for other computers; keep the Manager's
-local credential and managed MCP listener private. Application enrollment and
-optional app-down Manager recovery enrollment are different audiences.
+## Links for people without an account
+
+An Administrator allows links with `pandrator_configure_public_sharing`;
+`pandrator_get_public_sharing_settings` shows the state. It is off by default, and it does not put
+Pandrator on the Internet. Do not switch it on to get something else to work.
+
+`pandrator_create_project_link(project_id, label, mode, request_key)`: `manage_project` lets the
+guest work in the project, with your services and at your cost; `review_translation` lets them
+propose corrections to one translation (`target_artifact_id`). The address is shown once. Give it to
+the person who asked for it and send it to nobody yourself. `pandrator_list_project_links` and
+`pandrator_revoke_project_link` manage links.
+
+Proposals come with `pandrator_list_link_submissions` and `pandrator_get_link_submission`. Read all
+of them, then `pandrator_review_link_submission` accepts, which makes and chooses a new translation,
+or rejects. The name of the guest is not checked. If `source_unavailable` is true, it cannot be
+accepted.

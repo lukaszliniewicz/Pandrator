@@ -95,26 +95,19 @@ IDs before changing a project's configuration.
 
 ### Model-orchestrated workflow procedures
 
-`pandrator_plan_orchestrated_workflow` is the single-turn intent/procedure layer
-above the existing immutable native plan. It reads the live session and
-workflow, returns canonical correction → translation → speech-optimization
-passive phases, and names each create/claim/submit loop. The first
-`next_action` starts the requested passive stage; after those artifacts are
-complete, the procedure points to `pandrator_plan_workflow`, whose exact plan
-must still be reviewed and executed. The procedural result is not an immutable
-execution snapshot because passive artifacts change the native workflow state
-fingerprint.
+`pandrator_plan_workflow` with `passive_stages` answers with an order of work
+instead of a plan to execute. It reads the live session and workflow, returns
+canonical correction → translation → speech-optimization passive phases, and
+names each create/claim/submit loop. The first `next_action` starts the first
+passive stage; after those artifacts are complete, the last phase names the same
+tool without `passive_stages`, whose exact plan must still be reviewed and
+executed. The order of work is not an immutable execution snapshot, because
+passive artifacts change the native workflow state fingerprint.
 
-The procedure can carry typed export options and an optional local materialize
-step. A supplied `filename` strictly requires `materialize=true`; filenames
-must be plain names without path separators, NUL, `.` or `..`. Materialization
-lists current export artifacts before downloading the selected artifact. These
-delivery controls stay outside the native `output` overrides; only the typed
-export settings are merged into that final plan. Passive create arguments
+Export options given with it go into that last plan. Passive create arguments
 inherit each section's live effective settings and then apply the matching
-safe procedure override. Each generated passive idempotency key is the
-deterministic procedure retry identity for that live revision, goal, and
-resolved packet; changed inputs or revisions produce a new key.
+override. Each generated passive idempotency key is the retry identity for that
+live revision and resolved packet; changed inputs or revisions produce a new key.
 
 Passive stages default to serial delegation. Set `execution_mode=parallel`
 with `max_parallel_batches` from 2 through 8 to expose one bounded wave to
@@ -530,9 +523,9 @@ final variants,” the intended sequence is:
    settings revision, and apply exact IDs with `pandrator_configure_tts`;
 7. plan and execute generation, poll it to terminal, and inspect generation
    runs;
-8. create and execute one `pandrator_plan_export_variant` per requested output;
-   export variants run directly from the selected completed generation run and
-   assemble that run first only when the requested audio mode requires it; then
+8. create and execute one `pandrator_plan_workflow` per requested output with
+   `target_stage="export"` and the `generation_run_id`; such an export runs directly from the selected completed generation run and
+   assembles that run first only when the requested audio mode requires it; then
 9. list the resulting artifacts and download each requested deliverable,
    calling again until its `state` is `completed`.
 

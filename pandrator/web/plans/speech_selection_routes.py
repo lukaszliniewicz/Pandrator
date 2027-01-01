@@ -188,8 +188,9 @@ def register_speech_selection_routes(app, context) -> None:
                     reservation,
                     response=result,
                     status_code=200,
-                    resource_kind="performance_plan",
-                    resource_id=result["performance_plan"]["id"],
+                    # Sounds alone make no plan of directions.
+                    resource_kind=("performance_plan" if result["performance_plan"] else None),
+                    resource_id=(result["performance_plan"] or {}).get("id"),
                 )
             return jsonify(result)
         except (ValueError, KeyError, IdempotencyConflict, IdempotencyInProgress) as error:

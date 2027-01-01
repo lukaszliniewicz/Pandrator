@@ -163,7 +163,7 @@ settings. EPUB preparation uses the deterministic cleaned-text baseline and
 retains structural metadata and navigation evidence. Neither path calls an
 LLM provider.
 
-Poll `pandrator_get_source_cleaning_dispatch_run` until the run is `ready`,
+Poll `pandrator_get_dispatch_run` (`kind="source_cleaning"`) until the run is `ready`,
 then process these phases sequentially:
 
 1. `metadata`;
@@ -262,7 +262,7 @@ speech text.
 Create `pandrator_create_speech_optimization_dispatch_run`. Unlike document
 cleanup, creation is immediately ready because there is no OCR or source-index
 job. Claim batches sequentially with
-`pandrator_claim_speech_optimization_dispatch_batch`.
+`pandrator_claim_dispatch_batch` (`kind="speech_optimization"`).
 
 The claim provides:
 

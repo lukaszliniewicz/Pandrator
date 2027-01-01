@@ -191,7 +191,7 @@ def register_session_purge_tools(
             "revision-bound impact token for a trashed session. Requires "
             "workspace Manager authority."
         ),
-        annotations=read_only,
+        annotations=revisioned_write_action,
         response=response,
     )
     _register_tool(

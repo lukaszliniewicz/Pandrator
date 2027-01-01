@@ -651,11 +651,10 @@ class MediaEditServerRegistrationTests(unittest.TestCase):
             "pandrator_propose_media_edit",
             "pandrator_render_media_edit",
             "pandrator_create_media_edit_dispatch_run",
-            "pandrator_list_media_edit_dispatch_runs",
-            "pandrator_get_media_edit_dispatch_run",
-            "pandrator_claim_media_edit_dispatch_batch",
-            "pandrator_renew_media_edit_dispatch_batch",
-            "pandrator_release_media_edit_dispatch_batch",
+            "pandrator_list_dispatch_runs",
+            "pandrator_get_dispatch_run",
+            "pandrator_claim_dispatch_batch",
+            "pandrator_update_dispatch_lease",
             "pandrator_submit_media_edit_dispatch_batch",
         ):
             self.assertIn(name, names)

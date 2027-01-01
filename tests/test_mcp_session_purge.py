@@ -164,7 +164,9 @@ def test_purge_tools_pass_through_backend_state_and_strip_mcp_confirmation():
 
 def test_catalog_marks_deletion_destructive_and_policy_as_revision_guarded():
     preview = ACTION_CATALOG.get("pandrator_preview_session_deletion")
-    assert preview.risk == RiskClass.READ
+    # It changes no project, but it starts a job.
+    assert preview.risk == RiskClass.WRITE
+    assert preview.requires_idempotency
     assert preview.downstream_operation_id == "admitSessionPurgeInspection"
 
     deletion = ACTION_CATALOG.get("pandrator_delete_session_permanently")

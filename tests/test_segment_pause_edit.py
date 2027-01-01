@@ -30,13 +30,9 @@ from pandrator.web.plans.speech_plan_context import plan_signature
 from pandrator.web.plans.speech_plan_workspace import review_speech_plan
 from pandrator_mcp.schemas.generation import (
     UpdateGenerationSegmentBatchItem,
-    UpdateGenerationSegmentInput,
     UpdateGenerationSegmentsInput,
 )
-from pandrator_mcp.tools.generation import (
-    update_generation_segment,
-    update_generation_segments,
-)
+from pandrator_mcp.tools.generation import update_generation_segments
 from tests.test_performance_plans import adopt, create, edit
 from tests.test_performance_plans import case as case  # noqa: F401
 from tests.test_playlist_pause_projection import (
@@ -64,7 +60,7 @@ class ApplicationError(Exception):
 
 
 class FlaskApplication:
-    """The two calls the MCP segment tools make, sent to the test app's routes."""
+    """The segment routes of the test app: the MCP tool's and the one for one block."""
 
     def __init__(self, book: dict) -> None:
         self.book = book
@@ -118,21 +114,6 @@ def _block(book: dict, block_id: str, revision_id: str | None = None) -> m.Gener
         return row
 
 
-def _single(book: dict, block_id: str, **arguments: Any):
-    """``pandrator_update_generation_segment`` on the block's current revision counter."""
-
-    return update_generation_segment(
-        _runtime(book),
-        UpdateGenerationSegmentInput(
-            session_id=book["session_id"],
-            segment_id=block_id,
-            expected_revision=_block(book, block_id).revision,
-            idempotency_key=str(uuid.uuid4()),
-            **arguments,
-        ),
-    )
-
-
 def _batch(book: dict, changes_by_block: dict[str, dict[str, Any]]):
     """``pandrator_update_generation_segments``, with the changes as an assistant sends them."""
 
@@ -153,6 +134,14 @@ def _batch(book: dict, changes_by_block: dict[str, dict[str, Any]]):
             }
         ),
     )
+
+
+def _single(book: dict, block_id: str, **changes: Any):
+    """One block edited through the MCP tool, with its own receipt as the result."""
+
+    outcome = _batch(book, {block_id: changes})
+    [receipt] = outcome.result["items"]
+    return SimpleNamespace(result=receipt, warnings=outcome.warnings)
 
 
 def _state(book: dict) -> dict[str, Any]:
@@ -556,17 +545,15 @@ def _active_revision(book: dict) -> str:
 
 def test_set_and_clear_together_and_a_negative_pause_are_refused(book):
     block_id = book["segment_ids"][EDITED]
-    common = {
-        "session_id": book["session_id"],
-        "segment_id": block_id,
-        "expected_revision": 1,
-        "idempotency_key": "pause-key",
-    }
     with pytest.raises(ValidationError, match="clear_silence_after"):
-        UpdateGenerationSegmentInput(**common, silence_after_ms=10, clear_silence_after=True)
+        UpdateGenerationSegmentBatchItem.model_validate(
+            {
+                "id": block_id,
+                "revision": 1,
+                "changes": {"silence_after_ms": 10, "clear_silence_after": True},
+            }
+        )
     for value in (-1, 60_001):
-        with pytest.raises(ValidationError):
-            UpdateGenerationSegmentInput(**common, silence_after_ms=value)
         with pytest.raises(ValidationError):
             UpdateGenerationSegmentBatchItem.model_validate(
                 {"id": block_id, "revision": 1, "changes": {"silence_after_ms": value}}
@@ -918,24 +905,11 @@ def test_mcp_tools_list_the_pause_inputs():
     import asyncio
 
     tools = {tool.name: tool for tool in asyncio.run(listed()).tools}
-    single = tools["pandrator_update_generation_segment"].input_schema
     batch = tools["pandrator_update_generation_segments"].input_schema
-    Draft202012Validator.check_schema(single)
     Draft202012Validator.check_schema(batch)
-    assert "clear_silence_after" in single["properties"]
-    assert "re-assembly" in tools["pandrator_update_generation_segment"].description
+    changes_schema = batch["$defs"]["GenerationSegmentBatchChangesInput"]
+    assert "clear_silence_after" in changes_schema["properties"]
     assert "re-assembly" in tools["pandrator_update_generation_segments"].description
-    base = {
-        "session_id": "session-1",
-        "segment_id": "segment-1",
-        "expected_revision": 1,
-        "idempotency_key": "pause:first",
-    }
-    Draft202012Validator(single).validate({**base, "silence_after_ms": PAUSE_MS})
-    Draft202012Validator(single).validate({**base, "clear_silence_after": True})
-    for value in (-1, 60_001):
-        with pytest.raises(JsonSchemaValidationError):
-            Draft202012Validator(single).validate({**base, "silence_after_ms": value})
 
     def batch_call(changes):
         return {
@@ -946,57 +920,45 @@ def test_mcp_tools_list_the_pause_inputs():
 
     Draft202012Validator(batch).validate(batch_call({"silence_after_ms": PAUSE_MS}))
     Draft202012Validator(batch).validate(batch_call({"silence_after_ms": None}))
+    Draft202012Validator(batch).validate(batch_call({"clear_silence_after": True}))
     for value in (-1, 60_001):
         with pytest.raises(JsonSchemaValidationError):
             Draft202012Validator(batch).validate(batch_call({"silence_after_ms": value}))
 
 
 def test_tools_send_the_pause_and_its_clear():
-    sent: list[tuple[str, Any]] = []
+    sent: list[list[dict[str, Any]]] = []
 
     class Recording:
-        def update_generation_segment(self, segment_id, **kwargs):
-            sent.append(("single", kwargs["changes"]))
-            return {"id": segment_id, "revision": 2}
-
         def update_generation_segments(self, session_id, **kwargs):
-            sent.append(("batch", kwargs["updates"]))
+            sent.append(kwargs["updates"])
             return {"items": []}
 
     runtime = SimpleNamespace(require_application=Recording)
-    base = {
-        "session_id": "session-1",
-        "segment_id": "segment-1",
-        "expected_revision": 1,
-        "idempotency_key": "pause:first",
-    }
-    update_generation_segment(runtime, UpdateGenerationSegmentInput(**base, silence_after_ms=0))
-    update_generation_segment(
-        runtime, UpdateGenerationSegmentInput(**base, clear_silence_after=True)
-    )
-    update_generation_segment(runtime, UpdateGenerationSegmentInput(**base, text="Only text."))
-    update_generation_segments(
-        runtime,
-        UpdateGenerationSegmentsInput.model_validate(
-            {
-                "session_id": "session-1",
-                "idempotency_key": "pause-batch:1",
-                "updates": [
-                    {"id": "a", "revision": 1, "changes": {"silence_after_ms": 5}},
-                    {"id": "b", "revision": 1, "changes": {"silence_after_ms": None}},
-                ],
-            }
-        ),
-    )
-    assert sent == [
-        ("single", {"silence_after_ms": 0}),
-        ("single", {"silence_after_ms": None}),
-        ("single", {"text": "Only text."}),
+    for number, changes in enumerate(
         (
-            "batch",
-            [
-                {"id": "a", "revision": 1, "changes": {"silence_after_ms": 5}},
-                {"id": "b", "revision": 1, "changes": {"silence_after_ms": None}},
-            ],
-        ),
+            [{"silence_after_ms": 0}],
+            [{"clear_silence_after": True}],
+            [{"text": "Only text."}],
+            [{"silence_after_ms": 5}, {"silence_after_ms": None}],
+        )
+    ):
+        update_generation_segments(
+            runtime,
+            UpdateGenerationSegmentsInput.model_validate(
+                {
+                    "session_id": "session-1",
+                    "idempotency_key": f"pause:{number:04}",
+                    "updates": [
+                        {"id": f"segment-{place}", "revision": 1, "changes": item}
+                        for place, item in enumerate(changes)
+                    ],
+                }
+            ),
+        )
+    assert [[item["changes"] for item in updates] for updates in sent] == [
+        [{"silence_after_ms": 0}],
+        [{"silence_after_ms": None}],
+        [{"text": "Only text."}],
+        [{"silence_after_ms": 5}, {"silence_after_ms": None}],
     ]

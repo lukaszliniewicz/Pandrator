@@ -17,13 +17,13 @@ from pandrator_mcp.schemas import (
     ImportLocalSourceInput,
     ListArtifactsInput,
     ListMediaEditCutsArguments,
+    PatchSessionSettingsInput,
     PlanMediaEditWorkflowInput,
     PlanWorkflowInput,
     PrepareMediaEditArguments,
     RenderMediaEditArguments,
     UpdateMediaEditArguments,
     UpdateSessionInput,
-    UpdateSessionSettingsInput,
 )
 from pandrator_mcp.tools.media_edit_workflow import plan_media_edit_workflow
 
@@ -177,7 +177,7 @@ def _plan(application, **kwargs):
         "pandrator_create_media_edit_dispatch_run": CreateMediaEditDispatchRunInput,
         "pandrator_download_artifact": DownloadArtifactInput,
         "pandrator_get_media_edit": GetMediaEditArguments,
-        "pandrator_get_media_edit_dispatch_run": GetMediaEditDispatchRunInput,
+        "pandrator_get_dispatch_run": GetMediaEditDispatchRunInput,
         "pandrator_get_work": GetWorkInput,
         "pandrator_import_local_source": ImportLocalSourceInput,
         "pandrator_list_artifacts": ListArtifactsInput,
@@ -186,14 +186,20 @@ def _plan(application, **kwargs):
         "pandrator_prepare_media_edit": PrepareMediaEditArguments,
         "pandrator_render_media_edit": RenderMediaEditArguments,
         "pandrator_update_media_edit": UpdateMediaEditArguments,
-        "pandrator_update_session_settings": UpdateSessionSettingsInput,
+        "pandrator_patch_session_settings": PatchSessionSettingsInput,
     }
     actions = [outcome.result.get("next_action")]
     actions.extend(phase.get("approval_action") for phase in outcome.result.get("phases", []))
     for action in actions:
         if not action:
             continue
-        action_models[action["tool"]].model_validate(action["arguments"])
+        arguments = dict(action["arguments"])
+        if action["tool"] == "pandrator_get_dispatch_run":
+            assert arguments.pop("kind") == "media_edit"
+        if action["tool"] == "pandrator_patch_session_settings":
+            # The plan hands over the whole override, so it has to replace the saved one.
+            assert arguments["replace"] is True
+        action_models[action["tool"]].model_validate(arguments)
     return outcome
 
 
@@ -340,7 +346,7 @@ class MediaEditWorkflowPlannerTests(unittest.TestCase):
         result = _plan(application, stt_overrides={"stt_engine": "moss"})
         # auto + attached captions uses caption settings; unrelated override keys survive.
         action = result.result["next_action"]
-        self.assertEqual("pandrator_update_session_settings", action["tool"])
+        self.assertEqual("pandrator_patch_session_settings", action["tool"])
         self.assertEqual(7, action["arguments"]["expected_revision"])
         self.assertEqual("preserve", action["arguments"]["value"]["unrelated"])
         self.assertEqual("moss", action["arguments"]["value"]["stt_engine"])
@@ -503,7 +509,7 @@ class MediaEditWorkflowPlannerTests(unittest.TestCase):
         )
         result = _plan(active)
         self.assertEqual(
-            "pandrator_get_media_edit_dispatch_run",
+            "pandrator_get_dispatch_run",
             result.result["next_action"]["tool"],
         )
 
@@ -670,7 +676,7 @@ class MediaEditWorkflowPlannerTests(unittest.TestCase):
             _Application(workflow=workflow),
             stt_overrides={"crispasr_vad_threshold": 0.35},
         )
-        self.assertEqual("pandrator_update_session_settings", result.result["next_action"]["tool"])
+        self.assertEqual("pandrator_patch_session_settings", result.result["next_action"]["tool"])
         application = _Application(
             workflow=workflow,
             settings=_ready_settings(crispasr_vad_threshold=0.35),

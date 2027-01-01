@@ -122,7 +122,7 @@ def register_transcription_tools(
         offset: Annotated[int, Field(ge=0)] = 0,
         limit: Annotated[int, Field(ge=1, le=32_768)] = 16_000,
     ) -> dict[str, Any]:
-        """Read a bounded, concatenable result page."""
+        """Read the finished transcript page by page; the pages joined are the whole text."""
 
         return _call_with_validated_input(
             get_transcription_result,
@@ -139,7 +139,7 @@ def register_transcription_tools(
     def transcription_cancel_tool(
         id: Annotated[str, Field(min_length=1, max_length=120)],
     ) -> dict[str, Any]:
-        """Cancel one transcription idempotently."""
+        """Stop a transcription that is still running. What it has so far is not kept."""
 
         return _call_with_validated_input(
             cancel_transcription,
@@ -156,7 +156,7 @@ def register_transcription_tools(
     def transcription_delete_tool(
         id: Annotated[str, Field(min_length=1, max_length=120)],
     ) -> dict[str, Any]:
-        """Delete one transcription idempotently."""
+        """Delete a finished transcription and its text. Download the text first; an hour later it would go by itself."""
 
         return _call_with_validated_input(
             delete_transcription,

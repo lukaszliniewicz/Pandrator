@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -12,7 +13,7 @@ from mcp import Client
 from mcp.types import TextContent
 from pydantic import model_validator
 
-import pandrator_mcp.registrations.dispatch as dispatch_owner
+import pandrator_mcp.registrations.dispatch_shared as dispatch_shared
 import pandrator_mcp.server as adapter
 from pandrator_mcp.context import McpRuntime
 from pandrator_mcp.request_context import _REQUEST_ID, _TRACE_ID, correlation_headers
@@ -55,13 +56,13 @@ CASES = [
         "run_id",
     ),
     (
-        "pandrator_renew_dispatch_batch",
-        {"batch_id": MARKER, "lease_token": LEASE, "idempotency_key": KEY},
+        "pandrator_update_dispatch_lease",
+        {"action": "renew", "batch_id": MARKER, "lease_token": LEASE, "idempotency_key": KEY},
         "batch_id",
     ),
     (
-        "pandrator_release_dispatch_batch",
-        {"batch_id": MARKER, "lease_token": LEASE, "idempotency_key": KEY},
+        "pandrator_update_dispatch_lease",
+        {"action": "release", "batch_id": MARKER, "lease_token": LEASE, "idempotency_key": KEY},
         "batch_id",
     ),
     (
@@ -100,7 +101,9 @@ def failure_value(result: Any, tool: str, field: str | None = None) -> dict[str,
     return failure
 
 
-@pytest.mark.parametrize("tool,arguments,field", CASES, ids=[case[0] for case in CASES])
+@pytest.mark.parametrize(
+    "tool,arguments,field", CASES, ids=[f"{case[0]}-{case[1].get('action', '')}" for case in CASES]
+)
 def test_generic_dispatch_domain_validation_is_guarded(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
@@ -133,7 +136,10 @@ def test_generic_get_validator_stdout_and_correlation_are_guarded(
             observed.append(correlation_headers())
             raise ValueError("Fixture guarded generic validation")
 
-    monkeypatch.setattr(dispatch_owner, "GetDispatchRunInput", PrintingInput)
+    kind = dispatch_shared.KINDS["subtitles"]
+    monkeypatch.setitem(
+        dispatch_shared.KINDS, "subtitles", replace(kind, get=(kind.get[0], PrintingInput))
+    )
     before = (_REQUEST_ID.get(), _TRACE_ID.get())
     tool = "pandrator_get_dispatch_run"
     result = asyncio.run(invoke(runtime, tool, {"run_id": "run-1"}))

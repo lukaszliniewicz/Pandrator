@@ -29,17 +29,18 @@ def _action_key(prefix: str, identifier: str) -> str:
 
 def _get_action(run_id: str) -> NextAction:
     return NextAction(
-        tool="pandrator_get_media_edit_dispatch_run",
-        arguments={"run_id": run_id},
+        tool="pandrator_get_dispatch_run",
+        arguments={"run_id": run_id, "kind": "media_edit"},
         reason="Inspect durable passive media-edit finalization state.",
     )
 
 
 def _claim_action(run_id: str, sequence: str) -> NextAction:
     return NextAction(
-        tool="pandrator_claim_media_edit_dispatch_batch",
+        tool="pandrator_claim_dispatch_batch",
         arguments={
             "run_id": run_id,
+            "kind": "media_edit",
             "lease_seconds": 900,
             "idempotency_key": _action_key(f"claim:{sequence}", run_id),
         },
@@ -76,8 +77,10 @@ def _lease_key(prefix: str, *lease: str) -> str:
 
 def _renew_action(batch_id: str, lease_token: str, expires_at: str) -> NextAction:
     return NextAction(
-        tool="pandrator_renew_media_edit_dispatch_batch",
+        tool="pandrator_update_dispatch_lease",
         arguments={
+            "action": "renew",
+            "kind": "media_edit",
             "batch_id": batch_id,
             "lease_token": lease_token,
             "lease_seconds": 900,
@@ -89,8 +92,10 @@ def _renew_action(batch_id: str, lease_token: str, expires_at: str) -> NextActio
 
 def _release_action(batch_id: str, lease_token: str) -> NextAction:
     return NextAction(
-        tool="pandrator_release_media_edit_dispatch_batch",
+        tool="pandrator_update_dispatch_lease",
         arguments={
+            "action": "release",
+            "kind": "media_edit",
             "batch_id": batch_id,
             "lease_token": lease_token,
             "idempotency_key": _lease_key("release", batch_id, lease_token),

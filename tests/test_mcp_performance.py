@@ -1,5 +1,6 @@
 """Portable client and actual MCP protocol contracts for pSSML tools."""
 
+import asyncio
 import copy
 import inspect
 import json
@@ -45,6 +46,7 @@ def test_manifest_matches_openapi_and_strict_input_models():
         _action,
         name,
         _title,
+        _text,
         model,
         _risk,
         scope,
@@ -97,7 +99,7 @@ def test_tool_forwards_portable_data_and_supplies_next_action():
         idempotency_key="performance-create",
     )
     outcome = performance_action(runtime, "create", args)
-    assert outcome.next_actions[0].tool == "pandrator_claim_performance_batch"
+    assert outcome.next_actions[0].tool == "pandrator_claim_dispatch_batch"
     assert application.performance_plan_request.call_args.args[1]["mode"] == "passive"
     assert application.performance_plan_request.call_args.args[1]["purpose"] == "delivery"
 
@@ -194,7 +196,7 @@ def test_registered_signatures_are_flat_and_match_input_models():
         Server(), None, lambda *args: args, _response, read_only="read", write_action="write"
     )
     models = {model.__name__: model for model in PERFORMANCE_INPUT_MODELS}
-    for _action, name, _title, model, *_rest in PERFORMANCE_ACTIONS:
+    for _action, name, _title, _text, model, *_rest in PERFORMANCE_ACTIONS:
         signature = inspect.signature(recorded[name])
         assert set(signature.parameters) == set(models[model].model_fields) | ({"response_mode"})
         assert "kwargs" not in signature.parameters
@@ -226,18 +228,9 @@ def test_performance_registration_pops_transport_mode_before_strict_validation()
             "idempotency_key": "performance-create",
         },
         "get": {"session_id": "session", "plan_id": "plan"},
-        "claim": {
-            "session_id": "session",
-            "plan_id": "plan",
-            "idempotency_key": "performance-claim",
-        },
     }
     for action, values in values_by_action.items():
-        name = (
-            "pandrator_claim_performance_batch"
-            if action == "claim"
-            else f"pandrator_{action}_performance_plan"
-        )
+        name = f"pandrator_{action}_performance_plan"
         envelope, mode = recorded[name](**values, response_mode="structured")
         assert mode == "structured"
         assert "response_mode" not in envelope["result"]
@@ -390,10 +383,14 @@ def test_performance_submit_next_claim_then_complete_review_and_terminal_shape()
         items=[{"segment_id": "segment-1", "annotation": {"decision": "none"}}],
     )
     submitted = performance_action(runtime, "submit", submission)
-    assert submitted.next_actions[0].tool == "pandrator_claim_performance_batch"
+    assert submitted.next_actions[0].tool == "pandrator_claim_dispatch_batch"
     next_arguments = submitted.next_actions[0].arguments
-    assert next_arguments["session_id"] == "session" and next_arguments["plan_id"] == "plan"
-    ClaimPerformanceBatchInput.model_validate(next_arguments)
+    assert set(next_arguments) == {"kind", "session_id", "run_id", "idempotency_key"}
+    assert (next_arguments["kind"], next_arguments["session_id"], next_arguments["run_id"]) == (
+        "performance",
+        "session",
+        "plan",
+    )
     assert submitted.next_actions == performance_action(runtime, "submit", submission).next_actions
     assert (
         next_arguments["idempotency_key"]
@@ -450,6 +447,55 @@ def test_performance_submit_next_claim_then_complete_review_and_terminal_shape()
     assert reviewed.next_actions == []
 
 
+@pytest.mark.parametrize(
+    ("tool", "action", "arguments", "sent"),
+    [
+        ("pandrator_claim_dispatch_batch", "claim", {"run_id": "plan"}, {"lease_seconds": 900}),
+        (
+            "pandrator_update_dispatch_lease",
+            "renew",
+            {"action": "renew", "run_id": "plan", "batch_id": "batch", "lease_token": "a" * 48},
+            {"batch_id": "batch", "lease_token": "a" * 48, "lease_seconds": 900},
+        ),
+        (
+            "pandrator_update_dispatch_lease",
+            "release",
+            {"action": "release", "run_id": "plan", "batch_id": "batch", "lease_token": "a" * 48},
+            {"batch_id": "batch", "lease_token": "a" * 48},
+        ),
+    ],
+)
+def test_shared_batch_tools_reach_the_performance_plan(tmp_path, tool, action, arguments, sent):
+    from pandrator_mcp.server import build_server
+
+    runtime = build_runtime(
+        McpSettings(target_name="unconfigured", configuration_path=tmp_path / "missing.json")
+    )
+    application = Mock()
+    application.performance_plan_request.return_value = {"plan_id": "plan", "batch": None}
+    arguments = {"kind": "performance", "idempotency_key": "performance-shared", **arguments}
+
+    async def call(values):
+        async with Client(build_server(runtime), mode="auto", raise_exceptions=False) as client:
+            return await client.call_tool(tool, values)
+
+    with patch("pandrator_mcp.context.McpRuntime.require_application", return_value=application):
+        # The plan's address needs the project.
+        assert asyncio.run(call(arguments)).is_error
+        assert application.mock_calls == []
+        assert not asyncio.run(call({**arguments, "session_id": "session"})).is_error
+
+    application.performance_plan_request.assert_called_once_with(
+        action,
+        {
+            "session_id": "session",
+            "plan_id": "plan",
+            "idempotency_key": "performance-shared",
+            **sent,
+        },
+    )
+
+
 @unittest.skipIf(Client is None, "This interpreter does not have the configured MCP SDK.")
 class PerformanceProtocolTests(unittest.IsolatedAsyncioTestCase):
     async def test_create_and_submit_tools_over_real_in_memory_transport(self):
@@ -490,16 +536,14 @@ class PerformanceProtocolTests(unittest.IsolatedAsyncioTestCase):
                         assert response_schema["enum"] == ["standard", "structured"]
                         assert response_schema["default"] == "standard"
                     assert create.input_schema["properties"]["include_units"]["default"] is False
-                    claim_schema = tools["pandrator_claim_performance_batch"].input_schema[
+                    claim_schema = tools["pandrator_claim_dispatch_batch"].input_schema[
                         "properties"
                     ]
                     assert claim_schema["packet_format"]["default"] == "compact"
                     assert claim_schema["packet_format"]["enum"] == ["standard", "compact"]
-                    assert claim_schema["known_manifest_hash"]["anyOf"] == [
-                        {"type": "string", "pattern": "^[a-f0-9]{64}$"},
-                        {"type": "null"},
-                    ]
-                    assert claim_schema["known_manifest_hash"]["default"] is None
+                    known = claim_schema["known_manifest_hash"]
+                    assert (known["type"], known["pattern"]) == ("string", "^[a-f0-9]{64}$")
+                    assert "default" not in known
 
                     proposals_schema = tools["pandrator_submit_performance_batch"].input_schema[
                         "properties"
@@ -556,10 +600,11 @@ class PerformanceProtocolTests(unittest.IsolatedAsyncioTestCase):
                     claims = []
                     for mode in ("standard", "structured"):
                         result = await client.call_tool(
-                            "pandrator_claim_performance_batch",
+                            "pandrator_claim_dispatch_batch",
                             {
+                                "kind": "performance",
                                 "session_id": "session",
-                                "plan_id": "plan",
+                                "run_id": "plan",
                                 "idempotency_key": "performance-sdk-claim",
                                 "response_mode": mode,
                             },

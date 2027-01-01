@@ -167,20 +167,27 @@ CASES = [
         },
     ),
     Case(
-        "pandrator_update_generation_segment",
+        "pandrator_update_generation_segments",
         {
             **GUARD,
-            "segment_id": "segment-1",
-            "expected_revision": 4,
-            "text": "Reviewed text",
-            "removed": False,
-            "voice_id": None,
+            "updates": [
+                {
+                    "id": "segment-1",
+                    "revision": 4,
+                    "changes": {"text": "Reviewed text", "removed": False},
+                }
+            ],
         },
-        "update_generation_segment",
-        ("segment-1",),
+        "update_generation_segments",
+        (SESSION,),
         {
-            "changes": {"text": "Reviewed text", "removed": False},
-            "expected_revision": 4,
+            "updates": [
+                {
+                    "id": "segment-1",
+                    "revision": 4,
+                    "changes": {"text": "Reviewed text", "removed": False},
+                }
+            ],
             "idempotency_key": KEY,
         },
     ),
@@ -282,23 +289,34 @@ CASES = [
         },
     ),
     Case(
-        "pandrator_update_generation_segment",
-        {**GUARD, "segment_id": "segment-1", "expected_revision": 4, "silence_after_ms": 0},
-        "update_generation_segment",
-        ("segment-1",),
-        {"changes": {"silence_after_ms": 0}, "expected_revision": 4, "idempotency_key": KEY},
-    ),
-    Case(
-        "pandrator_update_generation_segment",
+        "pandrator_update_generation_segments",
         {
             **GUARD,
-            "segment_id": "segment-1",
-            "expected_revision": 4,
-            "clear_silence_after": True,
+            "updates": [{"id": "segment-1", "revision": 4, "changes": {"silence_after_ms": 0}}],
         },
-        "update_generation_segment",
-        ("segment-1",),
-        {"changes": {"silence_after_ms": None}, "expected_revision": 4, "idempotency_key": KEY},
+        "update_generation_segments",
+        (SESSION,),
+        {
+            "updates": [{"id": "segment-1", "revision": 4, "changes": {"silence_after_ms": 0}}],
+            "idempotency_key": KEY,
+        },
+    ),
+    Case(
+        "pandrator_update_generation_segments",
+        {
+            **GUARD,
+            "updates": [
+                {"id": "segment-1", "revision": 4, "changes": {"voice": None, "voice_id": None}}
+            ],
+        },
+        "update_generation_segments",
+        (SESSION,),
+        {
+            "updates": [
+                {"id": "segment-1", "revision": 4, "changes": {"voice": None, "voice_id": None}}
+            ],
+            "idempotency_key": KEY,
+        },
     ),
     Case(
         "pandrator_update_generation_segments",
@@ -356,7 +374,6 @@ PAYLOADS = {
         "speech_plan_revision_id": "revision-1",
         "request_id": "request-1",
     },
-    "update_generation_segment": SEGMENT,
     "update_generation_segments": {"items": [SEGMENT], "updated_count": 1, "private": "omit"},
     "select_generation_take": SEGMENT,
     "create_output_assembly": {"id": "assembly-1", "job_id": "job-2", "status": "queued"},

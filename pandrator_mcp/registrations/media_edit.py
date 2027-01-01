@@ -9,13 +9,10 @@ from pydantic import Field
 
 from ..context import McpRuntime
 from ..schemas import (
-    ClaimMediaEditDispatchBatchInput,
     CreateMediaEditDispatchRunInput,
     GetMediaEditArguments,
-    GetMediaEditDispatchRunInput,
     InspectMediaEditBoundaryArguments,
     ListMediaEditCutsArguments,
-    ListMediaEditDispatchRunsInput,
     MediaEditDispatchResultInput,
     MediaEditKeepRange,
     MediaEditSourceReference,
@@ -23,33 +20,24 @@ from ..schemas import (
     PrepareMediaEditArguments,
     ProposeMediaEditArguments,
     RefineMediaEditBoundaryArguments,
-    ReleaseMediaEditDispatchBatchInput,
     RenderMediaEditArguments,
-    RenewMediaEditDispatchBatchInput,
     SubmitMediaEditDispatchBatchInput,
     UpdateMediaEditArguments,
 )
 from ..schemas.common import IdempotencyKey
-from ..schemas.workflow_controls import TerminateMediaEditDispatchRunInput
 from ..tools import (
-    claim_media_edit_dispatch_batch,
     create_media_edit_dispatch_run,
     get_media_edit,
-    get_media_edit_dispatch_run,
     inspect_media_edit_boundary,
     list_media_edit_cuts,
-    list_media_edit_dispatch_runs,
     plan_media_edit_workflow,
     prepare_media_edit,
     propose_media_edit,
     refine_media_edit_boundary,
-    release_media_edit_dispatch_batch,
     render_media_edit,
-    renew_media_edit_dispatch_batch,
     submit_media_edit_dispatch_batch,
     update_media_edit,
 )
-from ..tools.workflow_controls import terminate_media_edit_dispatch_run
 from ..waits import WAIT_DESCRIPTION
 
 
@@ -393,9 +381,7 @@ def register_media_edit_dispatch_tools(
     server: Any,
     runtime: McpRuntime,
     _call_with_validated_input: Callable[..., dict[str, Any]],
-    _response: Callable[..., Any],
     *,
-    read_only: Any,
     write_action: Any,
 ) -> None:
     """Register passive media-edit dispatch at its original position."""
@@ -426,117 +412,6 @@ def register_media_edit_dispatch_tools(
         )
 
     @server.tool(
-        name="pandrator_list_media_edit_dispatch_runs",
-        title="List passive media-edit runs",
-        annotations=read_only,
-    )
-    def media_edit_dispatch_list_tool(
-        session_id: str,
-        limit: Annotated[int, Field(ge=1, le=100)] = 50,
-    ) -> dict[str, Any]:
-        """List media-edit dispatch metadata without exposing cue evidence."""
-
-        return _call_with_validated_input(
-            list_media_edit_dispatch_runs,
-            runtime,
-            ListMediaEditDispatchRunsInput,
-            {
-                "session_id": session_id,
-                "limit": limit,
-            },
-        )
-
-    @server.tool(
-        name="pandrator_get_media_edit_dispatch_run",
-        title="Inspect a passive media-edit run",
-        annotations=read_only,
-    )
-    def media_edit_dispatch_get_tool(run_id: str) -> dict[str, Any]:
-        """Inspect media-edit dispatch status and result revision metadata."""
-
-        return _call_with_validated_input(
-            get_media_edit_dispatch_run,
-            runtime,
-            GetMediaEditDispatchRunInput,
-            {
-                "run_id": run_id,
-            },
-        )
-
-    @server.tool(
-        name="pandrator_claim_media_edit_dispatch_batch",
-        title="Claim a passive media-edit batch",
-        annotations=write_action,
-    )
-    def media_edit_dispatch_claim_tool(
-        run_id: str,
-        idempotency_key: IdempotencyKey,
-        lease_seconds: Annotated[int, Field(ge=30, le=3_600)] = 900,
-        response_mode: Literal["standard", "structured"] = "standard",
-    ) -> dict[str, Any]:
-        """Claim the single global cue-evidence batch with a short lease."""
-
-        envelope = _call_with_validated_input(
-            claim_media_edit_dispatch_batch,
-            runtime,
-            ClaimMediaEditDispatchBatchInput,
-            {
-                "run_id": run_id,
-                "lease_seconds": lease_seconds,
-                "idempotency_key": idempotency_key,
-            },
-        )
-        return _response(envelope, response_mode)
-
-    @server.tool(
-        name="pandrator_renew_media_edit_dispatch_batch",
-        title="Renew a media-edit lease",
-        annotations=write_action,
-    )
-    def media_edit_dispatch_renew_tool(
-        batch_id: str,
-        lease_token: Annotated[str, Field(min_length=1, max_length=160)],
-        idempotency_key: IdempotencyKey,
-        lease_seconds: Annotated[int, Field(ge=30, le=3_600)] = 900,
-    ) -> dict[str, Any]:
-        """Renew only the matching media-edit batch lease."""
-
-        return _call_with_validated_input(
-            renew_media_edit_dispatch_batch,
-            runtime,
-            RenewMediaEditDispatchBatchInput,
-            {
-                "batch_id": batch_id,
-                "lease_token": lease_token,
-                "lease_seconds": lease_seconds,
-                "idempotency_key": idempotency_key,
-            },
-        )
-
-    @server.tool(
-        name="pandrator_release_media_edit_dispatch_batch",
-        title="Release a media-edit lease",
-        annotations=write_action,
-    )
-    def media_edit_dispatch_release_tool(
-        batch_id: str,
-        lease_token: Annotated[str, Field(min_length=1, max_length=160)],
-        idempotency_key: IdempotencyKey,
-    ) -> dict[str, Any]:
-        """Release an unfinished media-edit batch back to ready."""
-
-        return _call_with_validated_input(
-            release_media_edit_dispatch_batch,
-            runtime,
-            ReleaseMediaEditDispatchBatchInput,
-            {
-                "batch_id": batch_id,
-                "lease_token": lease_token,
-                "idempotency_key": idempotency_key,
-            },
-        )
-
-    @server.tool(
         name="pandrator_submit_media_edit_dispatch_batch",
         title="Submit a passive media-edit batch",
         annotations=write_action,
@@ -558,38 +433,5 @@ def register_media_edit_dispatch_tools(
                 "lease_token": lease_token,
                 "result": result,
                 "idempotency_key": idempotency_key,
-            },
-        )
-
-    @server.tool(
-        name="pandrator_terminate_media_edit_dispatch_run",
-        title="Cancel or supersede a passive media-edit run",
-        annotations=write_action,
-    )
-    def media_edit_dispatch_terminate_tool(
-        run_id: str,
-        idempotency_key: IdempotencyKey,
-        expected_status: str | None = None,
-        action: Literal["cancelled", "superseded"] = "cancelled",
-        reason: str = "Cancelled.",
-        replacement_run_id: str | None = None,
-    ) -> dict[str, Any]:
-        """Terminate an open media-edit run so the session can change sources or be deleted."""
-
-        return _call_with_validated_input(
-            terminate_media_edit_dispatch_run,
-            runtime,
-            TerminateMediaEditDispatchRunInput,
-            {
-                "run_id": run_id,
-                "idempotency_key": idempotency_key,
-                **({"expected_status": expected_status} if expected_status is not None else {}),
-                **({"action": action} if action != "cancelled" else {}),
-                **({"reason": reason} if reason != "Cancelled." else {}),
-                **(
-                    {"replacement_run_id": replacement_run_id}
-                    if replacement_run_id is not None
-                    else {}
-                ),
             },
         )

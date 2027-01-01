@@ -154,16 +154,6 @@ class ApplicationGenerationMethods(ApplicationRequests):
             body=body,
         )
 
-    def preview_speech_selection(self, session_id: str, *, body: dict[str, Any]) -> dict[str, Any]:
-        return self._request_json(
-            f"/api/v1/sessions/{quote(session_id, safe='')}/speech-plan/selection-preview",
-            method="POST",
-            read_only_operation=True,
-            request_timeout_seconds=PREVIEW_TIMEOUT_SECONDS,
-            body=body,
-            maximum_body_bytes=512 * 1024,
-        )
-
     def get_speech_selection_context(
         self, session_id: str, *, body: dict[str, Any]
     ) -> dict[str, Any]:
@@ -173,17 +163,6 @@ class ApplicationGenerationMethods(ApplicationRequests):
             read_only_operation=True,
             request_timeout_seconds=PREVIEW_TIMEOUT_SECONDS,
             body=body,
-        )
-
-    def apply_speech_selection(
-        self, session_id: str, *, body: dict[str, Any], idempotency_key: str
-    ) -> dict[str, Any]:
-        return self._request_json(
-            f"/api/v1/sessions/{quote(session_id, safe='')}/speech-plan/selection",
-            method="POST",
-            body=body,
-            idempotency_key=idempotency_key,
-            maximum_body_bytes=512 * 1024,
         )
 
     def list_generation_runs(
@@ -412,23 +391,6 @@ class ApplicationGenerationMethods(ApplicationRequests):
             method="POST",
             body=body,
             if_match_revision=expected_revision_id,
-            idempotency_key=idempotency_key,
-            request_timeout_seconds=max(self.timeout_seconds, 120.0),
-        )
-
-    def update_generation_segment(
-        self,
-        segment_id: str,
-        *,
-        changes: dict[str, Any],
-        expected_revision: int,
-        idempotency_key: str,
-    ) -> dict[str, Any]:
-        return self._request_json(
-            f"/api/v1/generation-segments/{quote(segment_id, safe='')}",
-            method="PATCH",
-            body=changes,
-            if_match_revision=expected_revision,
             idempotency_key=idempotency_key,
             request_timeout_seconds=max(self.timeout_seconds, 120.0),
         )

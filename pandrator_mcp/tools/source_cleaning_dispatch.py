@@ -114,8 +114,8 @@ def _action_key(prefix: str, identifier: str) -> str:
 
 def _get_action(run_id: str) -> NextAction:
     return NextAction(
-        tool="pandrator_get_source_cleaning_dispatch_run",
-        arguments={"run_id": run_id},
+        tool="pandrator_get_dispatch_run",
+        arguments={"run_id": run_id, "kind": "source_cleaning"},
         reason=(
             "Inspect durable preparation or finalization state. Preparation may "
             "include local PDF OCR and does not call a model provider."
@@ -125,9 +125,10 @@ def _get_action(run_id: str) -> NextAction:
 
 def _claim_action(run_id: str, sequence: str) -> NextAction:
     return NextAction(
-        tool="pandrator_claim_source_cleaning_dispatch_batch",
+        tool="pandrator_claim_dispatch_batch",
         arguments={
             "run_id": run_id,
+            "kind": "source_cleaning",
             "lease_seconds": 900,
             "idempotency_key": _action_key(f"claim:{sequence}", run_id),
         },

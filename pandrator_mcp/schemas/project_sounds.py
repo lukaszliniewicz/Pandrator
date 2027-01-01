@@ -85,6 +85,42 @@ class SoundPlaybackInput(_StrictInput):
         return self
 
 
+#: Which fields each action takes; the first two read, the others write.
+PROJECT_SOUND_FIELDS: dict[str, set[str]] = {
+    "get": {"session_id", "segment_ids", "cursor", "limit"},
+    "status": {"session_id", "base_artifact_id"},
+    "add": {
+        "session_id",
+        "expected_revision",
+        "variant_id",
+        "anchor",
+        "playback",
+        "included",
+        "idempotency_key",
+    },
+    "update": {
+        "session_id",
+        "logical_cue_id",
+        "expected_revision",
+        "variant_id",
+        "anchor",
+        "playback",
+        "included",
+        "idempotency_key",
+    },
+    "remove": {"session_id", "logical_cue_id", "expected_revision", "idempotency_key"},
+    "restore": {"session_id", "expected_revision", "source_plan_id", "idempotency_key"},
+    "render": {
+        "session_id",
+        "expected_revision",
+        "base_artifact_id",
+        "timeline_artifact_id",
+        "idempotency_key",
+    },
+    "resolve": {"session_id", "expected_revision", "cue_ids", "idempotency_key"},
+}
+
+
 class ProjectSoundsInput(_StrictInput):
     action: Literal["get", "status", "add", "update", "remove", "restore", "render", "resolve"]
     session_id: StrictStr = Field(min_length=1, max_length=80)
@@ -110,41 +146,8 @@ class ProjectSoundsInput(_StrictInput):
 
     @model_validator(mode="after")
     def validate_action_fields(self) -> ProjectSoundsInput:
-        action_fields = {
-            "get": {"session_id", "segment_ids", "cursor", "limit"},
-            "status": {"session_id", "base_artifact_id"},
-            "add": {
-                "session_id",
-                "expected_revision",
-                "variant_id",
-                "anchor",
-                "playback",
-                "included",
-                "idempotency_key",
-            },
-            "update": {
-                "session_id",
-                "logical_cue_id",
-                "expected_revision",
-                "variant_id",
-                "anchor",
-                "playback",
-                "included",
-                "idempotency_key",
-            },
-            "remove": {"session_id", "logical_cue_id", "expected_revision", "idempotency_key"},
-            "restore": {"session_id", "expected_revision", "source_plan_id", "idempotency_key"},
-            "render": {
-                "session_id",
-                "expected_revision",
-                "base_artifact_id",
-                "timeline_artifact_id",
-                "idempotency_key",
-            },
-            "resolve": {"session_id", "expected_revision", "cue_ids", "idempotency_key"},
-        }
         supplied = self.model_fields_set - {"action"}
-        unsupported = supplied - action_fields[self.action]
+        unsupported = supplied - PROJECT_SOUND_FIELDS[self.action]
         if unsupported:
             raise ValueError(
                 f"Fields {sorted(unsupported)} are not valid for project-sounds action {self.action}."
@@ -185,4 +188,4 @@ class ProjectSoundsInput(_StrictInput):
             raise ValueError(f"Project-sounds action {self.action} requires {', '.join(missing)}.")
 
 
-__all__ = ["ProjectSoundsInput", "SoundAnchorInput", "SoundPlaybackInput"]
+__all__ = ["PROJECT_SOUND_FIELDS", "ProjectSoundsInput", "SoundAnchorInput", "SoundPlaybackInput"]

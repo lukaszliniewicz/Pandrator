@@ -132,7 +132,7 @@ def system_status(
     }
     warnings: list[WarningMessage] = []
     if arguments.include_capabilities:
-        result["capabilities"] = application.capabilities()
+        result["capabilities"] = capabilities(runtime, CapabilitiesInput())
     if arguments.include_manager:
         try:
             result["manager"] = manager_status_projection(runtime.manager.status())

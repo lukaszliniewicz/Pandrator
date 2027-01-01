@@ -9,12 +9,12 @@ from pandrator_mcp.schemas.dispatch import CreateDispatchRunInput
 from pandrator_mcp.schemas.speech_optimization_dispatch import (
     CreateSpeechOptimizationDispatchRunInput,
 )
-from pandrator_mcp.schemas.workflow import PlanOrchestratedWorkflowInput
+from pandrator_mcp.schemas.workflow import PlanWorkflowInput
 
 MIXIN_USERS = (
     CreateDispatchRunInput,
     CreateSpeechOptimizationDispatchRunInput,
-    PlanOrchestratedWorkflowInput,
+    PlanWorkflowInput,
 )
 
 
@@ -32,7 +32,7 @@ def _valid_arguments(model, *, execution_mode: str, max_parallel_batches: int):
         }
     if model is CreateSpeechOptimizationDispatchRunInput:
         return {**common, "idempotency_key": "speech-123"}
-    return {**common, "goal": "Prepare and export this session."}
+    return common
 
 
 @pytest.mark.parametrize("model", MIXIN_USERS)

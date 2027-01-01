@@ -1,8 +1,37 @@
-"""Deterministic MCP prompt registrations."""
+"""Deterministic MCP prompt registrations.
+
+A prompt names the guide with the way to the result; the steps stand only there.
+"""
 
 from __future__ import annotations
 
 from typing import Any, Literal
+
+_PASSIVE_KINDS = {
+    "subtitle_correction": (
+        'pandrator_create_dispatch_run(kind="correction")',
+        "subtitles",
+    ),
+    "subtitle_translation": (
+        'pandrator_create_dispatch_run(kind="translation")',
+        "subtitles",
+    ),
+    "source_cleanup": ("pandrator_create_source_cleaning_dispatch_run", "audiobooks"),
+    "speech_optimization": ("pandrator_create_speech_optimization_dispatch_run", "audiobooks"),
+}
+
+
+def _read(topic: str) -> str:
+    return f'pandrator_explain_system(topic="{topic}", detail="full")'
+
+
+def _follow(topic: str) -> str:
+    return (
+        f"Read {_read(topic)} and follow its numbered steps. For a project that exists, "
+        "pandrator_recommend_next_steps says which step is open. Before you execute a plan, ask "
+        "the person about each confirmation it lists. Voices, models and services named in the "
+        "goal are wishes: find them in the catalogues."
+    )
 
 
 def register_prompts(server: Any) -> None:
@@ -10,62 +39,31 @@ def register_prompts(server: Any) -> None:
 
     @server.prompt(name="start_audiobook")
     def start_audiobook_prompt(goal: str) -> str:
-        """Guide a review-first audiobook workflow."""
+        """Make an audiobook with the person, from the text to the file."""
 
-        return (
-            f"Help the user produce this audiobook outcome: {goal}\n"
-            "Read the audiobook guide, inspect capabilities and existing sessions, "
-            "then use preview → approval → exact execution → observation. Never "
-            "request credentials in chat."
-        )
+        return f"Help the person make this audiobook: {goal}\n{_follow('audiobooks')}"
 
     @server.prompt(name="dub_media")
     def dub_media_prompt(goal: str) -> str:
-        """Guide a review-first dubbing workflow."""
+        """Dub a film with the person, from the recording to the file."""
 
-        return (
-            f"Help the user dub media with this outcome: {goal}\n"
-            "Read the dubbing guide, inspect providers, voices, and capabilities, "
-            "then preview provider disclosures and exact stages before execution."
-        )
+        return f"Help the person dub this recording: {goal}\n{_follow('voiceover-and-dubbing')}"
 
     @server.prompt(name="produce_subtitles")
     def produce_subtitles_prompt(goal: str) -> str:
-        """Guide a review-first subtitle workflow."""
+        """Make subtitles with the person, from the recording to the file."""
 
-        return (
-            f"Help the user produce subtitles with this outcome: {goal}\n"
-            "Read the subtitles guide, inspect the session workflow and artifacts, "
-            "and preserve review revisions before any consequential execution."
-        )
+        return f"Help the person make these subtitles: {goal}\n{_follow('subtitles')}"
 
     @server.prompt(name="produce_voiceover_end_to_end")
     def produce_voiceover_end_to_end_prompt(goal: str) -> str:
-        """Guide a provider-agnostic media-to-deliverables workflow."""
+        """Carry a voiceover through to its files, doing the language work yourself."""
 
         return (
-            f"Complete this Pandrator outcome end to end: {goal}\n"
-            "When the session already exists, begin with "
-            "pandrator_plan_orchestrated_workflow to describe requested passive "
-            "stages and the deferred native plan. Otherwise begin with "
-            "pandrator_recommend_next_steps, target status, and the "
-            "voiceover guide. Use pandrator_browse_local_sources only on approved "
-            "named roots; create or inspect the session, then call "
-            "pandrator_import_local_source for the selected relative file. Plan and execute "
-            "transcription, polling its durable work to terminal. Use passive "
-            "subtitle dispatch for correction and translation: claim exactly one "
-            "batch, produce the requested text yourself, submit every required ID "
-            "once, and repeat until complete. If speech optimization is wanted, use "
-            "its passive dispatcher the same way. Resolve the TTS service, model, "
-            "and voice from pandrator_get_tts_catalog; examples in the user's goal "
-            "are preferences, never hard-coded identifiers. Call "
-            "pandrator_configure_tts, plan and execute generation, and poll to terminal. "
-            "Use pandrator_list_generation_runs before "
-            "pandrator_plan_export_variant for each requested output. Execute every "
-            "exact export plan, poll it to terminal, list its artifacts, and call "
-            "pandrator_download_artifact for requested outputs. A file is there only "
-            "when that call's state is completed; otherwise call it again with the "
-            "same arguments. Report artifact IDs and local paths."
+            f"Carry this through to the finished files: {goal}\n"
+            f"{_follow('voiceover-and-dubbing')} Correct and translate the text yourself, batch "
+            f"by batch; {_read('durable-work')} says how. Plan and export each file the person "
+            "wants on its own, download it, and say which files there are and where."
         )
 
     @server.prompt(name="run_passive_processing")
@@ -78,37 +76,36 @@ def register_prompts(server: Any) -> None:
         ],
         goal: str,
     ) -> str:
-        """Guide one model-operated passive dispatch loop."""
+        """Correct, translate, clean or prepare a text yourself, batch by batch."""
 
+        create, topic = _PASSIVE_KINDS[kind]
         return (
-            f"Perform passive {kind} for this outcome: {goal}\n"
-            "Read the matching guide and inspect the session and selected source. "
-            "Create the matching dispatch run with the user's quality instructions. "
-            "Do not configure an external model provider: you are the processor. "
-            "Choose boundary context for continuity at setup. Claim one sequential "
-            "batch; use compact packets and cache only manifests still available to "
-            "you. Obey the kind's operation and ID-coverage contract, submit only "
-            "the required typed result and new context information, and follow "
-            "next_actions. Renew the lease before it expires when needed. Continue "
-            "until the run is terminal, then inspect the resulting artifact."
+            f"Do this language work yourself ({kind.replace('_', ' ')}): {goal}\n"
+            f'Read "Batches you work on yourself" in {_read("durable-work")}, and '
+            f"{_read(topic)} for what the text needs. Create the run with {create} and the "
+            "person's wishes as instructions, then claim and submit as the next actions say "
+            "until it is complete. No language model has to be set up: you are the one who works."
         )
 
     @server.prompt(name="diagnose_failed_work")
     def diagnose_failed_work_prompt(work_id: str) -> str:
-        """Guide read-only work failure diagnosis."""
+        """Find out why a job failed, without changing anything."""
 
         return (
-            f"Diagnose Pandrator work {work_id}. Inspect the work record and its "
-            "redacted log, then explain the failure and safe next actions. Do not "
-            "retry, cancel, or repair unless the user separately authorizes it."
+            f"Find out why the work {work_id} failed: "
+            f'pandrator_get_work(work_id="{work_id}", include_events=true). '
+            f'"When something fails" in {_read("durable-work")} helps to read it. Explain the '
+            "cause and what you propose. Do not repeat, cancel or repair anything unless the "
+            "person asks for it."
         )
 
     @server.prompt(name="repair_pandrator_instance")
     def repair_instance_prompt(goal: str = "restore healthy operation") -> str:
-        """Guide plan-first Manager recovery."""
+        """Repair the installation with a plan that the person confirms."""
 
         return (
-            f"Help the user {goal}. Inspect target status, Manager status, and "
-            "Manager doctor first. Create a component plan and obtain explicit "
-            "confirmation before any repair or runtime action."
+            f"Help the person with their Pandrator installation: {goal}\n"
+            "Look first: pandrator_get_target_status, pandrator_manager_status and "
+            f"pandrator_manager_doctor change nothing. Then follow {_read('manager-and-recovery')}. "
+            "Repair or restart only what the person has confirmed."
         )

@@ -189,6 +189,8 @@ def test_mcp_and_cli_composition_register_sound_contracts(case, tmp_path, monkey
                 "pandrator_sound_library",
                 "pandrator_import_audio_reference",
                 "pandrator_project_sounds",
+                "pandrator_edit_project_sounds",
+                "pandrator_edit_sound_library",
             }
 
     from mcp import Client

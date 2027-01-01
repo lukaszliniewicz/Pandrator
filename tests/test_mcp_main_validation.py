@@ -25,7 +25,6 @@ KEY = "guard:main:1"
 
 SETTINGS_MODELS = {
     "GetSessionSettingsInput",
-    "UpdateSessionSettingsInput",
     "PatchSessionSettingsInput",
 }
 
@@ -51,7 +50,6 @@ CASES = [
     ("pandrator_recommend_next_steps", "RecommendNextStepsInput", "recommend_next_steps", {}),
     ("pandrator_get_target_status", "TargetStatusInput", "target_status", {}),
     ("pandrator_get_system_status", "SystemStatusInput", "system_status", {}),
-    ("pandrator_get_capabilities", "CapabilitiesInput", "capabilities", {}),
     ("pandrator_browse_local_sources", "BrowseLocalSourcesInput", "browse_local_sources", {}),
     ("pandrator_list_sessions", "ListSessionsInput", "list_sessions", {}),
     ("pandrator_get_session", "GetSessionInput", "get_session", {"session_id": "session-1"}),
@@ -231,18 +229,6 @@ CASES = [
         },
     ),
     (
-        "pandrator_update_session_settings",
-        "UpdateSessionSettingsInput",
-        "update_session_settings",
-        {
-            "session_id": "session-1",
-            "section": "text",
-            "expected_revision": 1,
-            "value": {},
-            "idempotency_key": "guard:main:1",
-        },
-    ),
-    (
         "pandrator_patch_session_settings",
         "PatchSessionSettingsInput",
         "patch_session_settings",
@@ -265,18 +251,6 @@ CASES = [
         "PlanWorkflowInput",
         "plan_workflow",
         {"session_id": "session-1", "reuse_stages": ["correct"], "rerun_stages": ["translate"]},
-    ),
-    (
-        "pandrator_plan_orchestrated_workflow",
-        "PlanOrchestratedWorkflowInput",
-        "plan_orchestrated_workflow",
-        {"session_id": "session-1", "goal": "Fixture"},
-    ),
-    (
-        "pandrator_plan_export_variant",
-        "PlanExportVariantInput",
-        "plan_export_variant",
-        {"session_id": "session-1"},
     ),
     (
         "pandrator_execute_workflow_plan",
@@ -323,7 +297,6 @@ CASES = [
     ),
     ("pandrator_list_work", "ListWorkInput", "list_work", {}),
     ("pandrator_get_work", "GetWorkInput", "get_work", {"work_id": "work-1"}),
-    ("pandrator_get_work_log", "GetWorkLogInput", "get_work_log", {"work_id": "work-1"}),
     (
         "pandrator_cancel_work",
         "CancelWorkInput",
@@ -505,12 +478,13 @@ INVALID = [
         {"session_id": "session-1", "expected_revision": 1, "idempotency_key": KEY},
     ),
     (
-        "pandrator_update_session_settings",
+        "pandrator_patch_session_settings",
         {
             "session_id": "session-1",
             "section": "tts",
             "expected_revision": 1,
             "value": {"api_key": MARKER},
+            "replace": True,
             "idempotency_key": KEY,
         },
     ),

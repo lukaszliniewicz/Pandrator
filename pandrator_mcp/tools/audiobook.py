@@ -1,65 +1,14 @@
-"""Portable MCP tools for audiobook setup and speech-plan previews."""
+"""Portable MCP tools that read a speech plan: a selection, or one segment compiled."""
 
 from __future__ import annotations
 
-import inspect
-from typing import Annotated, Any
-
 from ..context import McpRuntime
+from ..registrations.flat import register_flat_tool
 from ..results import ToolOutcome
 from ..schemas.audiobook import (
-    ApplySpeechSelectionInput,
-    ConfigureAudiobookInput,
-    GetAudiobookSetupInput,
     PreviewSpeechSegmentInput,
-    PreviewSpeechSelectionInput,
     SpeechSelectionContextInput,
 )
-
-# FastMCP supplies Python signature defaults even when a caller omits an
-# optional field. These per-field values sit outside each field's declared
-# type; the public schema retains the model's own constraints and hides them.
-_SELECTION_OPTIONAL_FIELD_SENTINELS = {
-    "speaker": 0,
-    "character_id": 0,
-    "voice_category": 0,
-    "voice": 0,
-    "delivery": 0,
-    "speech_xml": 0,
-    "vocal_event": 0,
-    "unlock_locked": 0,
-    "enable_casting": 0,
-    "enable_performance": 0,
-    "enable_vocalizations": 0,
-    "expected_sound_plan_revision": -1,
-}
-
-
-def get_audiobook_setup(
-    runtime: McpRuntime,
-    arguments: GetAudiobookSetupInput,
-) -> ToolOutcome:
-    """Read compact audiobook mode, engine, status and revision state."""
-
-    return ToolOutcome(
-        result=runtime.require_application().get_audiobook_setup(arguments.session_id)
-    )
-
-
-def configure_audiobook(
-    runtime: McpRuntime,
-    arguments: ConfigureAudiobookInput,
-) -> ToolOutcome:
-    """Atomically configure audiobook voice mode without starting work."""
-
-    return ToolOutcome(
-        result=runtime.require_application().configure_audiobook(
-            arguments.session_id,
-            expected_revision=arguments.expected_revision,
-            mode=arguments.mode,
-            idempotency_key=arguments.idempotency_key,
-        )
-    )
 
 
 def preview_speech_segment(
@@ -79,20 +28,6 @@ def preview_speech_segment(
     )
 
 
-def preview_speech_selection(
-    runtime: McpRuntime,
-    arguments: PreviewSpeechSelectionInput,
-) -> ToolOutcome:
-    """Preview a codepoint range edit without adopting a performance plan."""
-
-    return ToolOutcome(
-        result=runtime.require_application().preview_speech_selection(
-            arguments.session_id,
-            body=arguments.model_dump(mode="json", exclude_unset=True, exclude={"session_id"}),
-        )
-    )
-
-
 def get_speech_selection_context(
     runtime: McpRuntime,
     arguments: SpeechSelectionContextInput,
@@ -107,156 +42,26 @@ def get_speech_selection_context(
     )
 
 
-def apply_speech_selection(
-    runtime: McpRuntime,
-    arguments: ApplySpeechSelectionInput,
-) -> ToolOutcome:
-    """Apply a reviewed selection using the backend preview revision."""
-
-    return ToolOutcome(
-        result=runtime.require_application().apply_speech_selection(
-            arguments.session_id,
-            body=arguments.model_dump(
-                mode="json",
-                exclude_unset=True,
-                exclude={"session_id", "idempotency_key"},
-            ),
-            idempotency_key=arguments.idempotency_key,
-        )
-    )
-
-
-def _register_tool(
-    server,
-    runtime: McpRuntime,
-    validated_call,
-    *,
-    model,
-    name: str,
-    title: str,
-    description: str,
-    annotations,
-) -> None:
-    def handle(**values) -> dict[str, Any]:
-        if model in (PreviewSpeechSelectionInput, ApplySpeechSelectionInput):
-            values = {
-                key: value
-                for key, value in values.items()
-                if not (
-                    key in _SELECTION_OPTIONAL_FIELD_SENTINELS
-                    and type(value) is int
-                    and value == _SELECTION_OPTIONAL_FIELD_SENTINELS[key]
-                )
-            }
-        return validated_call(_handler, runtime, model, values)
-
-    # The selected handler is assigned per registration below. Keeping the
-    # protocol signature flat avoids exposing a generic ``arguments`` object.
-    _handler = {
-        GetAudiobookSetupInput: get_audiobook_setup,
-        ConfigureAudiobookInput: configure_audiobook,
-        PreviewSpeechSegmentInput: preview_speech_segment,
-        PreviewSpeechSelectionInput: preview_speech_selection,
-        SpeechSelectionContextInput: get_speech_selection_context,
-        ApplySpeechSelectionInput: apply_speech_selection,
-    }[model]
-    parameters = []
-    annotations_map: dict[str, Any] = {"return": dict[str, Any]}
-    for field_name, field in model.model_fields.items():
-        field_annotation = Annotated[field.annotation, field]
-        annotations_map[field_name] = field_annotation
-        parameters.append(
-            inspect.Parameter(
-                field_name,
-                inspect.Parameter.KEYWORD_ONLY,
-                annotation=field_annotation,
-                default=(
-                    inspect.Parameter.empty
-                    if field.is_required()
-                    else _SELECTION_OPTIONAL_FIELD_SENTINELS[field_name]
-                    if model in (PreviewSpeechSelectionInput, ApplySpeechSelectionInput)
-                    and field_name in _SELECTION_OPTIONAL_FIELD_SENTINELS
-                    else field.default
-                ),
-            )
-        )
-    handle.__name__ = name
-    handle.__doc__ = description
-    handle.__annotations__ = annotations_map
-    handle.__signature__ = inspect.Signature(
-        parameters,
-        return_annotation=dict[str, Any],
-    )
-    server.tool(name=name, title=title, annotations=annotations)(handle)
-
-
-def register_audiobook_tools(
-    server, runtime: McpRuntime, validated_call, *, read_only, write_action
-) -> None:
+def register_audiobook_tools(server, runtime: McpRuntime, validated_call, *, read_only) -> None:
     """Register flat, typed audiobook tools backed by HTTP client methods."""
 
-    _register_tool(
-        server,
-        runtime,
-        validated_call,
-        model=GetAudiobookSetupInput,
-        name="pandrator_get_audiobook_setup",
-        title="Inspect audiobook setup",
-        description=(
-            "Inspect compact audiobook mode, engine, status and current "
-            "configuration revision without refreshing the catalog."
-        ),
-        annotations=read_only,
-    )
-    _register_tool(
+    register_flat_tool(
         server,
         runtime,
         validated_call,
         model=SpeechSelectionContextInput,
+        handler=get_speech_selection_context,
         name="pandrator_get_speech_selection_context",
         title="Inspect speech selection",
         description="Inspect a codepoint range or cursor (start=end), current speaker and delivery, capability feedback, editable XML and the allowed XML action reference without generating audio.",
         annotations=read_only,
     )
-    _register_tool(
-        server,
-        runtime,
-        validated_call,
-        model=PreviewSpeechSelectionInput,
-        name="pandrator_preview_speech_selection",
-        title="Preview a speech selection",
-        description="Preview a codepoint-range edit without adopting it. For a cursor (start=end), provide only a vocal_event and optional enable flags; omit voice, speaker, delivery and XML edits.",
-        annotations=read_only,
-    )
-    _register_tool(
-        server,
-        runtime,
-        validated_call,
-        model=ApplySpeechSelectionInput,
-        name="pandrator_apply_speech_selection",
-        title="Apply a speech selection",
-        description="Apply a reviewed speech selection using its preview revision and idempotency key.",
-        annotations=write_action,
-    )
-    _register_tool(
-        server,
-        runtime,
-        validated_call,
-        model=ConfigureAudiobookInput,
-        name="pandrator_configure_audiobook",
-        title="Configure audiobook voice mode",
-        description=(
-            "Atomically configure audiobook annotation/casting and document "
-            "optimization flags while preserving engine, references and directions; "
-            "this does not start work."
-        ),
-        annotations=write_action,
-    )
-    _register_tool(
+    register_flat_tool(
         server,
         runtime,
         validated_call,
         model=PreviewSpeechSegmentInput,
+        handler=preview_speech_segment,
         name="pandrator_preview_speech_segment",
         title="Preview a speech-plan segment",
         description=(
@@ -269,11 +74,7 @@ def register_audiobook_tools(
 
 
 __all__ = [
-    "configure_audiobook",
-    "get_audiobook_setup",
     "get_speech_selection_context",
     "preview_speech_segment",
-    "preview_speech_selection",
-    "apply_speech_selection",
     "register_audiobook_tools",
 ]

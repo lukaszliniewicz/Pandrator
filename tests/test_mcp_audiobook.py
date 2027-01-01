@@ -11,35 +11,27 @@ from pydantic import ValidationError
 from pandrator_mcp.catalog import ACTION_CATALOG, RiskClass
 from pandrator_mcp.clients.application import ApplicationClient
 from pandrator_mcp.schemas.audiobook import (
-    ApplySpeechSelectionInput,
-    ConfigureAudiobookInput,
-    GetAudiobookSetupInput,
     PreviewSpeechSegmentInput,
-    PreviewSpeechSelectionInput,
     SpeechSelectionContextInput,
 )
+from pandrator_mcp.schemas.speech_editor import (
+    ApplySpeechSelectionBatchInput,
+    PreviewSpeechSelectionBatchInput,
+)
 from pandrator_mcp.tools.audiobook import (
-    apply_speech_selection,
-    configure_audiobook,
-    get_audiobook_setup,
     get_speech_selection_context,
     preview_speech_segment,
-    preview_speech_selection,
     register_audiobook_tools,
+)
+from pandrator_mcp.tools.speech_editor import (
+    apply_speech_selection_batch,
+    preview_speech_selection_batch,
 )
 
 REVISION = "b" * 64
 
 
 def test_inputs_are_flat_strict_and_bounded():
-    assert GetAudiobookSetupInput(session_id=" session-1 ").session_id == "session-1"
-    configure = ConfigureAudiobookInput(
-        session_id="session-1",
-        expected_revision=REVISION,
-        mode="multi_voice",
-        idempotency_key="audiobook-mcp-1",
-    )
-    assert configure.mode == "multi_voice"
     preview = PreviewSpeechSegmentInput(
         session_id="session-1",
         revision_id="revision",
@@ -49,48 +41,20 @@ def test_inputs_are_flat_strict_and_bounded():
     )
     assert preview.generation_run_id == "run"
     with pytest.raises(ValidationError):
-        GetAudiobookSetupInput(session_id="session-1", extra=True)
-    with pytest.raises(ValidationError):
-        ConfigureAudiobookInput(
-            session_id="session-1",
-            expected_revision="bad",
-            mode="single_voice",
-            idempotency_key="audiobook-mcp-2",
-        )
-    with pytest.raises(ValidationError):
         PreviewSpeechSegmentInput(session_id="session-1", revision_id=" ", segment_id="segment")
 
 
 def test_handlers_call_dedicated_client_contracts_without_next_actions():
     application = Mock()
-    application.get_audiobook_setup.return_value = {"mode": "single_voice"}
-    application.configure_audiobook.return_value = {"mode": "multi_voice"}
     application.preview_speech_segment.return_value = {"compilation_only": True}
     runtime = SimpleNamespace(require_application=lambda: application)
 
-    setup = get_audiobook_setup(runtime, GetAudiobookSetupInput(session_id="s"))
-    configured = configure_audiobook(
-        runtime,
-        ConfigureAudiobookInput(
-            session_id="s",
-            expected_revision=REVISION,
-            mode="multi_voice",
-            idempotency_key="audiobook-mcp-3",
-        ),
-    )
     preview = preview_speech_segment(
         runtime,
         PreviewSpeechSegmentInput(session_id="s", revision_id="r", segment_id="segment"),
     )
-    assert setup.result == {"mode": "single_voice"}
-    assert configured.next_actions == []
     assert preview.result == {"compilation_only": True}
-    application.configure_audiobook.assert_called_once_with(
-        "s",
-        expected_revision=REVISION,
-        mode="multi_voice",
-        idempotency_key="audiobook-mcp-3",
-    )
+    assert preview.next_actions == []
     application.preview_speech_segment.assert_called_once_with(
         "s",
         revision_id="r",
@@ -116,24 +80,10 @@ def test_registered_tools_have_flat_model_signatures():
         None,
         lambda *args: args,
         read_only="read",
-        write_action="write",
     )
     assert set(recorded) == {
-        "pandrator_get_audiobook_setup",
-        "pandrator_configure_audiobook",
         "pandrator_preview_speech_segment",
         "pandrator_get_speech_selection_context",
-        "pandrator_preview_speech_selection",
-        "pandrator_apply_speech_selection",
-    }
-    assert set(inspect.signature(recorded["pandrator_get_audiobook_setup"][0]).parameters) == {
-        "session_id"
-    }
-    assert set(inspect.signature(recorded["pandrator_configure_audiobook"][0]).parameters) == {
-        "session_id",
-        "expected_revision",
-        "mode",
-        "idempotency_key",
     }
     assert set(inspect.signature(recorded["pandrator_preview_speech_segment"][0]).parameters) == {
         "session_id",
@@ -156,51 +106,59 @@ def _selection(**changes):
     }
 
 
+def _preview(**changes):
+    """The arguments of a preview of one change, as a client sends them."""
+
+    change = _selection(**changes)
+    return {"session_id": change.pop("session_id"), "changes": [change]}
+
+
+def _sent(model):
+    """The one change of a validated call, as it is sent on."""
+
+    return model.changes[0].model_dump(mode="json", exclude_unset=True)
+
+
 def test_selection_models_and_client_preserve_omission_and_null():
-    whole = PreviewSpeechSelectionInput(**_selection())
-    assert whole.model_dump(exclude_unset=True, exclude={"session_id"}) == {
+    whole = PreviewSpeechSelectionBatchInput(**_preview())
+    assert _sent(whole) == {
         "revision_id": "revision-1",
         "segment_id": "segment-1",
         "expected_segment_revision": 2,
         "start": 0,
         "end": 12,
     }
-    part = PreviewSpeechSelectionInput(
-        **_selection(start=3, end=8, voice=None, delivery={"instruction": None, "pace": "brisk"})
+    part = PreviewSpeechSelectionBatchInput(
+        **_preview(start=3, end=8, voice=None, delivery={"instruction": None, "pace": "brisk"})
     )
-    assert part.model_dump(exclude_unset=True)["voice"] is None
-    assert part.model_dump(exclude_unset=True)["delivery"] == {
-        "instruction": None,
-        "pace": "brisk",
-    }
+    assert _sent(part)["voice"] is None
+    assert _sent(part)["delivery"] == {"instruction": None, "pace": "brisk"}
     with pytest.raises(ValidationError):
-        PreviewSpeechSelectionInput(**_selection(start=4, end=4))
+        PreviewSpeechSelectionBatchInput(**_preview(start=4, end=4))
     with pytest.raises(ValidationError):
-        PreviewSpeechSelectionInput(**_selection(start=-1))
+        PreviewSpeechSelectionBatchInput(**_preview(start=-1))
     with pytest.raises(ValidationError):
-        ApplySpeechSelectionInput(
-            **_selection(expected_preview_revision="bad", idempotency_key="selection-1")
+        ApplySpeechSelectionBatchInput(
+            **_preview(), expected_preview_revision="bad", idempotency_key="selection-1"
         )
     with pytest.raises(ValidationError):
-        PreviewSpeechSelectionInput(**_selection(speaker="character"))
+        PreviewSpeechSelectionBatchInput(**_preview(speaker="character"))
 
     client = object.__new__(ApplicationClient)
     client._request_json = Mock(return_value={"preview_revision": REVISION})
-    client.preview_speech_selection(
-        "session/a", body=part.model_dump(exclude_unset=True, exclude={"session_id"})
-    )
+    client.preview_speech_selection_batch("session/a", body={"changes": [_sent(part)]})
     args, kwargs = client._request_json.call_args
-    assert args[0].endswith("session%2Fa/speech-plan/selection-preview")
-    assert kwargs["body"]["delivery"] == {"instruction": None, "pace": "brisk"}
+    assert args[0].endswith("session%2Fa/speech-plan/selection-batch-preview")
+    assert kwargs["body"]["changes"][0]["delivery"] == {"instruction": None, "pace": "brisk"}
     assert kwargs.get("idempotency_key") is None
-    client.apply_speech_selection(
+    client.apply_speech_selection_batch(
         "session/a", body={"expected_preview_revision": REVISION}, idempotency_key="selection-1"
     )
     args, kwargs = client._request_json.call_args
-    assert args[0].endswith("session%2Fa/speech-plan/selection")
+    assert args[0].endswith("session%2Fa/speech-plan/selection-batch")
     assert kwargs["idempotency_key"] == "selection-1"
-    assert ACTION_CATALOG.get("pandrator_preview_speech_selection").risk == RiskClass.READ
-    assert ACTION_CATALOG.get("pandrator_apply_speech_selection").requires_idempotency
+    assert ACTION_CATALOG.get("pandrator_preview_speech_selection_batch").risk == RiskClass.READ
+    assert ACTION_CATALOG.get("pandrator_apply_speech_selection_batch").requires_idempotency
 
     context = SpeechSelectionContextInput(**_selection(start=2, end=5))
     client.get_speech_selection_context(
@@ -218,49 +176,47 @@ def test_selection_models_and_client_preserve_omission_and_null():
 def test_cursor_cue_mcp_contract_preserves_an_empty_range_and_omitted_edits():
     context = SpeechSelectionContextInput(**_selection(start=4, end=4))
     cue = {"kind": "sigh", "position": "after"}
-    preview = PreviewSpeechSelectionInput(**_selection(start=4, end=4, vocal_event=cue))
-    body = preview.model_dump(exclude_unset=True, exclude={"session_id"})
+    preview = PreviewSpeechSelectionBatchInput(**_preview(start=4, end=4, vocal_event=cue))
+    body = _sent(preview)
     assert body["start"] == body["end"] == context.start
     assert body["vocal_event"] == cue
     assert not {"speaker", "voice", "delivery", "speech_xml"} & body.keys()
 
     client = object.__new__(ApplicationClient)
     client._request_json = Mock(return_value={"preview_revision": REVISION})
-    client.preview_speech_selection("session/a", body=body)
-    assert client._request_json.call_args.kwargs["body"] == body
+    client.preview_speech_selection_batch("session/a", body={"changes": [body]})
+    assert client._request_json.call_args.kwargs["body"] == {"changes": [body]}
 
     for patch in ({"voice": None}, {"delivery": {}}, {"speech_xml": None}, {"speaker": "narrator"}):
         with pytest.raises(ValidationError, match="cursor selection"):
-            PreviewSpeechSelectionInput(**_selection(start=4, end=4, vocal_event=cue, **patch))
+            PreviewSpeechSelectionBatchInput(**_preview(start=4, end=4, vocal_event=cue, **patch))
     with pytest.raises(ValidationError, match="reversed"):
         SpeechSelectionContextInput(**_selection(start=5, end=4))
 
 
 def test_selection_handlers_forward_backend_preview_token_and_partial_patch():
     application = Mock()
-    application.preview_speech_selection.return_value = {"preview_revision": REVISION}
-    application.apply_speech_selection.return_value = {"performance_plan": {"id": "plan-1"}}
+    application.preview_speech_selection_batch.return_value = {"preview_revision": REVISION}
+    application.apply_speech_selection_batch.return_value = {"performance_plan": {"id": "plan-1"}}
     runtime = SimpleNamespace(require_application=lambda: application)
-    preview = preview_speech_selection(runtime, PreviewSpeechSelectionInput(**_selection()))
+    arguments = PreviewSpeechSelectionBatchInput(**_preview())
+    preview = preview_speech_selection_batch(runtime, arguments)
     assert preview.result["preview_revision"] == REVISION
-    application.preview_speech_selection.assert_called_once_with(
-        "session/a",
-        body=PreviewSpeechSelectionInput(**_selection()).model_dump(
-            exclude_unset=True, exclude={"session_id"}
-        ),
+    application.preview_speech_selection_batch.assert_called_once_with(
+        "session/a", body={"changes": [_sent(arguments)], "detailed_preview": False}
     )
-    applied = apply_speech_selection(
+    applied = apply_speech_selection_batch(
         runtime,
-        ApplySpeechSelectionInput(
-            **_selection(start=3, end=8, voice=None, delivery={"emotion": "curious"}),
+        ApplySpeechSelectionBatchInput(
+            **_preview(start=3, end=8, voice=None, delivery={"emotion": "curious"}),
             expected_preview_revision=preview.result["preview_revision"],
             idempotency_key="selection-apply-1",
         ),
     )
     assert applied.result["performance_plan"]["id"] == "plan-1"
-    body = application.apply_speech_selection.call_args.kwargs["body"]
-    assert body["voice"] is None
-    assert body["delivery"] == {"emotion": "curious"}
+    body = application.apply_speech_selection_batch.call_args.kwargs["body"]
+    assert body["changes"][0]["voice"] is None
+    assert body["changes"][0]["delivery"] == {"emotion": "curious"}
     assert body["expected_preview_revision"] == REVISION
     assert "idempotency_key" not in body
     application.get_speech_selection_context.return_value = {
@@ -281,26 +237,30 @@ def test_selection_registered_mcp_schema_and_transport_preserve_optional_fields(
 
     async def exercise():
         application = Mock()
-        application.preview_speech_selection.return_value = {"preview_revision": REVISION}
-        application.apply_speech_selection.return_value = {"performance_plan": {"id": "plan-1"}}
+        application.preview_speech_selection_batch.return_value = {"preview_revision": REVISION}
+        application.apply_speech_selection_batch.return_value = {
+            "performance_plan": {"id": "plan-1"}
+        }
         application.get_speech_selection_context.return_value = {
             "markup_reference": {"root_tag": "segment"}
         }
         runtime = SimpleNamespace(require_application=lambda: application)
         async with Client(build_server(runtime), mode="auto", raise_exceptions=True) as client:
             tools = {tool.name: tool for tool in (await client.list_tools()).tools}
-            preview_schema = tools["pandrator_preview_speech_selection"].input_schema
-            apply_schema = tools["pandrator_apply_speech_selection"].input_schema
+            preview_schema = tools["pandrator_preview_speech_selection_batch"].input_schema
+            apply_schema = tools["pandrator_apply_speech_selection_batch"].input_schema
             context_schema = tools["pandrator_get_speech_selection_context"].input_schema
-            assert "delivery" in preview_schema["properties"]
-            assert "voice" in preview_schema["properties"]
-            assert "default" not in preview_schema["properties"]["voice"]
-            assert "default" not in preview_schema["properties"]["delivery"]
+            change_schema = preview_schema["$defs"]["SpeechSelectionChangeInput"]
+            assert "delivery" in change_schema["properties"]
+            assert "voice" in change_schema["properties"]
+            assert "default" not in change_schema["properties"]["voice"]
+            assert "default" not in change_schema["properties"]["delivery"]
             for field in ("voice_category", "speech_xml", "vocal_event", "enable_vocalizations"):
-                assert field in preview_schema["properties"]
-                assert "default" not in preview_schema["properties"][field]
+                assert field in change_schema["properties"]
+                assert "default" not in change_schema["properties"][field]
             for schema in (preview_schema, apply_schema):
-                revision_schema = schema["properties"]["expected_sound_plan_revision"]
+                change = schema["$defs"]["SpeechSelectionChangeInput"]
+                revision_schema = change["properties"]["expected_sound_plan_revision"]
                 assert "default" not in revision_schema
                 integer_schema = next(
                     option for option in revision_schema["anyOf"] if option.get("type") == "integer"
@@ -310,91 +270,89 @@ def test_selection_registered_mcp_schema_and_transport_preserve_optional_fields(
             assert "object object" not in str(preview_schema)
             assert "expected_preview_revision" in apply_schema["required"]
             assert "idempotency_key" in apply_schema["required"]
-            result = await client.call_tool("pandrator_preview_speech_selection", _selection())
+            result = await client.call_tool("pandrator_preview_speech_selection_batch", _preview())
             assert not result.is_error
-            body = application.preview_speech_selection.call_args.kwargs["body"]
-            assert body == PreviewSpeechSelectionInput(**_selection()).model_dump(
-                exclude_unset=True, exclude={"session_id"}
-            )
+            body = application.preview_speech_selection_batch.call_args.kwargs["body"]["changes"][0]
+            assert body == _sent(PreviewSpeechSelectionBatchInput(**_preview()))
             assert "expected_sound_plan_revision" not in body
             result = await client.call_tool(
-                "pandrator_preview_speech_selection",
-                _selection(start=3, end=8, voice=None, delivery=None),
+                "pandrator_preview_speech_selection_batch",
+                _preview(start=3, end=8, voice=None, delivery=None),
             )
             assert not result.is_error
-            body = application.preview_speech_selection.call_args.kwargs["body"]
+            body = application.preview_speech_selection_batch.call_args.kwargs["body"]["changes"][0]
             assert body["voice"] is None
             assert body["delivery"] is None
             result = await client.call_tool(
-                "pandrator_preview_speech_selection",
-                _selection(start=3, end=8, voice=None, delivery={"pace": "brisk"}),
+                "pandrator_preview_speech_selection_batch",
+                _preview(start=3, end=8, voice=None, delivery={"pace": "brisk"}),
             )
             assert not result.is_error
-            body = application.preview_speech_selection.call_args.kwargs["body"]
+            body = application.preview_speech_selection_batch.call_args.kwargs["body"]["changes"][0]
             assert body["voice"] is None
             assert body["delivery"] == {"pace": "brisk"}
             result = await client.call_tool(
-                "pandrator_preview_speech_selection",
-                _selection(
+                "pandrator_preview_speech_selection_batch",
+                _preview(
                     speaker="dialogue",
                     voice_category="female",
                     vocal_event={"kind": "pause", "duration_ms": 250},
                 ),
             )
             assert not result.is_error
-            body = application.preview_speech_selection.call_args.kwargs["body"]
+            body = application.preview_speech_selection_batch.call_args.kwargs["body"]["changes"][0]
             assert body["speaker"] == "dialogue"
             assert body["voice_category"] == "female"
             assert body["vocal_event"] == {"kind": "pause", "duration_ms": 250}
             result = await client.call_tool(
-                "pandrator_preview_speech_selection",
-                _selection(
+                "pandrator_preview_speech_selection_batch",
+                _preview(
                     vocal_event={"kind": "laugh"},
                     enable_vocalizations=True,
                 ),
             )
             assert not result.is_error
             assert (
-                application.preview_speech_selection.call_args.kwargs["body"][
+                application.preview_speech_selection_batch.call_args.kwargs["body"]["changes"][0][
                     "enable_vocalizations"
                 ]
                 is True
             )
             result = await client.call_tool(
-                "pandrator_preview_speech_selection",
-                _selection(
+                "pandrator_preview_speech_selection_batch",
+                _preview(
                     speech_xml='<segment id="segment-1">Some text</segment>',
                     expected_sound_plan_revision=0,
                 ),
             )
             assert not result.is_error
-            body = application.preview_speech_selection.call_args.kwargs["body"]
+            body = application.preview_speech_selection_batch.call_args.kwargs["body"]["changes"][0]
             assert body["speech_xml"].startswith("<segment")
             assert body["expected_sound_plan_revision"] == 0
             result = await client.call_tool(
-                "pandrator_preview_speech_selection",
-                _selection(
+                "pandrator_preview_speech_selection_batch",
+                _preview(
                     speech_xml='<segment id="segment-1">Some text</segment>',
                     expected_sound_plan_revision=None,
                 ),
             )
             assert not result.is_error
             assert (
-                application.preview_speech_selection.call_args.kwargs["body"][
+                application.preview_speech_selection_batch.call_args.kwargs["body"]["changes"][0][
                     "expected_sound_plan_revision"
                 ]
                 is None
             )
             result = await client.call_tool(
-                "pandrator_preview_speech_selection",
-                _selection(
+                "pandrator_preview_speech_selection_batch",
+                _preview(
                     vocal_event={"kind": "laugh"},
                     enable_vocalizations=False,
                 ),
             )
             assert not result.is_error
             assert (
-                application.preview_speech_selection.call_args.kwargs["body"][
+                application.preview_speech_selection_batch.call_args.kwargs["body"]["changes"][0][
                     "enable_vocalizations"
                 ]
                 is False
@@ -408,46 +366,45 @@ def test_selection_registered_mcp_schema_and_transport_preserve_optional_fields(
                 "start": 0,
                 "end": 12,
             }
-            forwarded = application.preview_speech_selection.call_count
+            forwarded = application.preview_speech_selection_batch.call_count
             invalid = await client.call_tool(
-                "pandrator_preview_speech_selection", _selection(start=8, end=8)
+                "pandrator_preview_speech_selection_batch", _preview(start=8, end=8)
             )
             assert invalid.is_error
-            assert application.preview_speech_selection.call_count == forwarded
+            assert application.preview_speech_selection_batch.call_count == forwarded
             for invalid_payload in (
-                _selection(vocal_event=None),
-                _selection(speech_xml=None),
-                _selection(expected_sound_plan_revision=0),
-                _selection(
+                _preview(vocal_event=None),
+                _preview(speech_xml=None),
+                _preview(
                     speech_xml='<segment id="segment-1">Some text</segment>',
                     expected_sound_plan_revision=-1,
                 ),
-                _selection(speech_xml="<segment/>", vocal_event={"kind": "sigh"}),
-                _selection(vocal_event={"kind": "sigh", "duration_ms": 100}),
-                _selection(speaker="narrator", voice_category="female"),
+                _preview(speech_xml="<segment/>", vocal_event={"kind": "sigh"}),
+                _preview(vocal_event={"kind": "sigh", "duration_ms": 100}),
+                _preview(speaker="narrator", voice_category="female"),
             ):
                 invalid = await client.call_tool(
-                    "pandrator_preview_speech_selection", invalid_payload
+                    "pandrator_preview_speech_selection_batch", invalid_payload
                 )
                 assert invalid.is_error
-            assert application.preview_speech_selection.call_count == forwarded
+            assert application.preview_speech_selection_batch.call_count == forwarded
             result = await client.call_tool(
-                "pandrator_apply_speech_selection",
+                "pandrator_apply_speech_selection_batch",
                 {
-                    **_selection(),
+                    **_preview(),
                     "expected_preview_revision": REVISION,
                     "idempotency_key": "selection-apply-2",
                 },
             )
             assert not result.is_error
             assert (
-                application.apply_speech_selection.call_args.kwargs["idempotency_key"]
+                application.apply_speech_selection_batch.call_args.kwargs["idempotency_key"]
                 == "selection-apply-2"
             )
             result = await client.call_tool(
-                "pandrator_apply_speech_selection",
+                "pandrator_apply_speech_selection_batch",
                 {
-                    **_selection(
+                    **_preview(
                         vocal_event={"kind": "laugh", "position": "after"},
                         enable_vocalizations=True,
                     ),
@@ -456,18 +413,22 @@ def test_selection_registered_mcp_schema_and_transport_preserve_optional_fields(
                 },
             )
             assert not result.is_error
-            assert application.apply_speech_selection.call_args.kwargs["body"]["vocal_event"] == {
+            assert application.apply_speech_selection_batch.call_args.kwargs["body"]["changes"][0][
+                "vocal_event"
+            ] == {
                 "kind": "laugh",
                 "position": "after",
             }
             assert (
-                application.apply_speech_selection.call_args.kwargs["body"]["enable_vocalizations"]
+                application.apply_speech_selection_batch.call_args.kwargs["body"]["changes"][0][
+                    "enable_vocalizations"
+                ]
                 is True
             )
             result = await client.call_tool(
-                "pandrator_apply_speech_selection",
+                "pandrator_apply_speech_selection_batch",
                 {
-                    **_selection(
+                    **_preview(
                         speech_xml='<segment id="segment-1">Updated text</segment>',
                         expected_sound_plan_revision=0,
                     ),
@@ -476,13 +437,13 @@ def test_selection_registered_mcp_schema_and_transport_preserve_optional_fields(
                 },
             )
             assert not result.is_error
-            body = application.apply_speech_selection.call_args.kwargs["body"]
+            body = application.apply_speech_selection_batch.call_args.kwargs["body"]["changes"][0]
             assert body["speech_xml"].startswith("<segment")
             assert body["expected_sound_plan_revision"] == 0
             result = await client.call_tool(
-                "pandrator_apply_speech_selection",
+                "pandrator_apply_speech_selection_batch",
                 {
-                    **_selection(
+                    **_preview(
                         speech_xml='<segment id="segment-1">Updated text</segment>',
                         expected_sound_plan_revision=None,
                     ),
@@ -492,21 +453,20 @@ def test_selection_registered_mcp_schema_and_transport_preserve_optional_fields(
             )
             assert not result.is_error
             assert (
-                application.apply_speech_selection.call_args.kwargs["body"][
+                application.apply_speech_selection_batch.call_args.kwargs["body"]["changes"][0][
                     "expected_sound_plan_revision"
                 ]
                 is None
             )
-            applied = application.apply_speech_selection.call_count
+            applied = application.apply_speech_selection_batch.call_count
             for invalid_selection in (
-                _selection(expected_sound_plan_revision=0),
-                _selection(
+                _preview(
                     speech_xml='<segment id="segment-1">Updated text</segment>',
                     expected_sound_plan_revision=-1,
                 ),
             ):
                 invalid = await client.call_tool(
-                    "pandrator_apply_speech_selection",
+                    "pandrator_apply_speech_selection_batch",
                     {
                         **invalid_selection,
                         "expected_preview_revision": REVISION,
@@ -514,6 +474,15 @@ def test_selection_registered_mcp_schema_and_transport_preserve_optional_fields(
                     },
                 )
                 assert invalid.is_error
-            assert application.apply_speech_selection.call_count == applied
+            assert application.apply_speech_selection_batch.call_count == applied
 
     asyncio.run(exercise())
+
+
+def test_a_sound_plan_revision_without_markup_is_refused():
+    """It guards an edit of the markup; on its own nothing would check it."""
+
+    cue = {"kind": "sigh"}
+    for changes in ({}, {"start": 4, "end": 4, "vocal_event": cue}):
+        with pytest.raises(ValidationError):
+            PreviewSpeechSelectionBatchInput(**_preview(expected_sound_plan_revision=1, **changes))

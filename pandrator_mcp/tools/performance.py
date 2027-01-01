@@ -45,10 +45,11 @@ def performance_action(runtime: McpRuntime, action: str, arguments) -> ToolOutco
         ).encode("utf-8")
         next_actions.append(
             NextAction(
-                tool="pandrator_claim_performance_batch",
+                tool="pandrator_claim_dispatch_batch",
                 arguments={
+                    "kind": "performance",
                     "session_id": arguments.session_id,
-                    "plan_id": plan_id,
+                    "run_id": plan_id,
                     "idempotency_key": "performance-claim:"
                     + hashlib.sha256(claim_identity).hexdigest(),
                 },
@@ -103,10 +104,10 @@ def register_performance_tools(
     """Generate flat, typed signatures from the same models the tools validate.
 
     No eval or arbitrary call routing: actions come from the static manifest.
-    This avoids eleven hand-maintained copies of each field's MCP constraints.
+    This avoids hand-maintained copies of each field's MCP constraints.
     """
 
-    def make_tool(action, model, name, title):
+    def make_tool(action, model, name, description):
         def handle(current_runtime, arguments):
             return performance_action(current_runtime, action, arguments)
 
@@ -142,10 +143,7 @@ def register_performance_tools(
             )
         )
         invoke.__name__ = name
-        invoke.__doc__ = (
-            title
-            + ". Source/context content is read-only. Generation text and boundaries never change. Adopt only reviewed saved annotations."
-        )
+        invoke.__doc__ = description
         invoke.__annotations__ = annotations
         invoke.__signature__ = inspect.Signature(parameters, return_annotation=dict[str, Any])
         return invoke
@@ -154,6 +152,7 @@ def register_performance_tools(
         action,
         name,
         title,
+        description,
         model_name,
         risk,
         _scope,
@@ -164,4 +163,4 @@ def register_performance_tools(
         model = getattr(schemas, model_name)
         server.tool(
             name=name, title=title, annotations=read_only if risk == "read" else write_action
-        )(make_tool(action, model, name, title))
+        )(make_tool(action, model, name, description))
