@@ -261,6 +261,11 @@ class SourceCleaningDispatchHandlerTests(unittest.TestCase):
                 idempotency_key="source:claim-2",
             ),
         )
+        self.assertEqual(
+            "pandrator_submit_source_cleaning_dispatch_batch", claimed.next_actions[0].tool
+        )
+        self.assertIn('"phase": "metadata"', claimed.next_actions[0].reason)
+        claimed = claimed.result
         self.assertEqual("lease-capability", claimed["lease_token"])
         self.assertEqual("metadata", claimed["task"]["phase"])
         self.assertEqual(

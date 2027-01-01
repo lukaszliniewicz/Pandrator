@@ -9,6 +9,7 @@ speech made for every block            plan_export_variant with its run
 an export or assembled file            download_artifact
 another finished job of a project      recommend_next_steps
 a finished model (passive) run         recommend_next_steps
+a run whose result was not written      claim once more, which writes it
 a transcription still running          transcription_get, waiting
 a finished transcription               transcription_result
 a new or changed voice                 get_voice_catalog for that voice
@@ -19,6 +20,7 @@ a failed job                           get_work_log
 
 from __future__ import annotations
 
+import hashlib
 from typing import Any
 
 from .errors import NextAction, PandratorMcpError
@@ -122,6 +124,50 @@ def speech_plan_review(session_id: str, plan_revision_id: str | None) -> NextAct
     )
 
 
+#: For the first claim of a run that several workers share.
+A_KEY_FOR_EACH_WORKER = (
+    "Each worker needs an idempotency_key of its own: the same key gets the same batch."
+)
+#: Never among the arguments: whoever lost the instructions would work without them.
+IF_THE_MANIFEST_IS_KNOWN = (
+    "Add known_manifest_hash with the manifest_hash of the last claim if you still have its "
+    "manifest; leave it out once your conversation was shortened."
+)
+
+
+def finish_run(claim: NextAction) -> NextAction:
+    """Every batch is accepted, but the disk was full or the database busy: a claim finishes it."""
+
+    return claim.model_copy(
+        update={
+            "reason": "Every batch is accepted, only the result could not be written yet. "
+            "This call writes it and answers with the receipt."
+        }
+    )
+
+
+def submit_batch(tool: str, claim: dict[str, Any], what: str, **more: Any) -> list[NextAction]:
+    """What follows a claimed batch. The work itself is the assistant's to add."""
+
+    batch_id, lease_token = claim.get("batch_id"), claim.get("lease_token")
+    if not batch_id or not lease_token:
+        return []
+    # A batch that comes back has another lease, so its answer needs another key.
+    key = hashlib.sha256(f"{batch_id}:{lease_token}".encode()).hexdigest()[:32]
+    return [
+        NextAction(
+            tool=tool,
+            arguments={
+                **more,
+                "batch_id": batch_id,
+                "lease_token": lease_token,
+                "idempotency_key": f"submit:{key}",
+            },
+            reason=f"Do the task yourself, then submit it with {what}.",
+        )
+    ]
+
+
 def transcription(
     transcription_id: str, status: str, *, wait_seconds: int = 0, format: str = ""
 ) -> list[NextAction]:
@@ -142,7 +188,8 @@ def transcription(
             tool="pandrator_transcription_get",
             arguments={
                 "id": transcription_id,
-                "wait_seconds": wait_seconds if wait_seconds > 0 else DEFAULT_MAXIMUM_WAIT_SECONDS,
+                # This route waits half a minute at most.
+                "wait_seconds": min(wait_seconds or DEFAULT_MAXIMUM_WAIT_SECONDS, 30),
             },
             reason="Wait for the transcription to end.",
         )
@@ -311,7 +358,7 @@ def missing_input(
     if "missing a required input" not in str(error):
         return error
     try:
-        workflow = application.get_workflow(session_id)
+        workflow = application.get_workflow(session_id, summary=True)
         stage = open_stage(workflow)
     except PandratorMcpError:
         return error

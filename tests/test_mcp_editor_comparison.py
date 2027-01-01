@@ -490,7 +490,7 @@ def test_registered_comparison_tool_expands_order_and_returns_work_once() -> Non
     assert envelope["next_actions"] == [
         {
             "tool": "pandrator_get_work",
-            "arguments": {"work_id": "job-1", "work_type": "job", "wait_seconds": 25},
+            "arguments": {"work_id": "job-1", "work_type": "job", "wait_seconds": 45},
             "reason": "Inspect this comparison-export job and its published audio and manifest artifacts.",
         }
     ]

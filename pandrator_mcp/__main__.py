@@ -593,7 +593,7 @@ def _pin_target(args: argparse.Namespace) -> dict[str, object]:
     try:
         identity = application.identity(validate_expected=False)
     finally:
-        application.session.close()
+        application.connections.close()
     observed = TargetIdentityExpectation(
         application_instance_id=str(identity["instance_id"]),
         canonical_application_origin=str(identity["canonical_origin"]),

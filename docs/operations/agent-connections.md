@@ -85,7 +85,9 @@ pandrator-manager --workspace /path/to/parent mcp-paths list
 ```
 
 On Windows, use absolute Windows paths and the corresponding workspace path.
-The model sees only the approved root names and relative entries. Managed path
+The model sees only the approved root names and relative entries. Hidden files
+and folders, such as `.ssh` or `AppData`, are neither listed nor imported; to use
+one, approve that folder itself. Managed path
 changes are reloaded on the next browse/import/download operation, so an
 application restart is unnecessary. The lower-level `pandrator-mcp target`
 commands remain available to development and custom installations.

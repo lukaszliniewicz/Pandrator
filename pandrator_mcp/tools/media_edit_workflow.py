@@ -17,6 +17,7 @@ from ..schemas.media_edit_workflow import (
 from ..waits import effective_wait_seconds
 
 _ACTIVE_RUN_STATES = frozenset({"queued", "ready", "running", "finalizing"})
+_ACTIVE_JOB_STATES = frozenset({"queued", "running", "waiting", "cancel_requested"})
 _COMPLETE_STATES = frozenset({"complete", "completed", "succeeded"})
 _DIFFERENT_INSTRUCTIONS_NOTE = (
     "The accepted edit came from different instructions. To propose a new edit with "
@@ -245,7 +246,13 @@ def _idempotency_key(
     plan: dict[str, Any],
     instructions: str,
     inputs: dict[str, Any],
+    after: str = "",
 ) -> str:
+    """A key that stays the same until something has changed.
+
+    ``after`` names the last attempt that ended, so the next one is not answered with it.
+    """
+
     identity = {
         "schema_version": "1",
         "action": action,
@@ -256,6 +263,7 @@ def _idempotency_key(
         "plan_revision": plan.get("revision"),
         "instructions": instructions,
         "inputs": inputs,
+        **({"after": after} if after else {}),
     }
     encoded = json.dumps(
         identity,
@@ -716,6 +724,7 @@ def plan_media_edit_workflow(
                     ):
                         active_run = candidate
                 matching_run = completed_run or active_run
+                ended_run = ""
                 if completed_proposal and _accepted_instructions_differ(
                     plan, completed_run, arguments.instructions
                 ):
@@ -735,6 +744,7 @@ def plan_media_edit_workflow(
                         )
                         phases[4]["next_action"] = next_action.model_dump(mode="json")
                     else:
+                        ended_run = str(matching_run.get("id") or matching_run.get("run_id") or "")
                         matching_run = None
                 if matching_run is None and not completed_proposal:
                     create_arguments = {
@@ -749,6 +759,7 @@ def plan_media_edit_workflow(
                         plan=plan,
                         instructions=arguments.instructions,
                         inputs=create_arguments,
+                        after=ended_run,
                     )
                     phases[4]["next_action"] = _next_action(
                         "pandrator_create_media_edit_dispatch_run",
@@ -801,22 +812,19 @@ def plan_media_edit_workflow(
                                 application.list_work(
                                     session_id=arguments.session_id,
                                     kinds=("media_edit.render",),
-                                    states=(
-                                        "queued",
-                                        "running",
-                                        "waiting",
-                                        "cancel_requested",
-                                    ),
                                     limit=20,
                                 )
                             )
+                            active = [
+                                item
+                                for item in render_work
+                                if str(item.get("state") or "running") in _ACTIVE_JOB_STATES
+                            ]
+                            if active:
+                                edit_status = str(active[0].get("state") or "running")
                             if render_work:
-                                render_job_id = str(render_work[0].get("id") or "")
-                                edit_status = str(render_work[0].get("state") or "running")
-                        if (
-                            edit_status in {"queued", "running", "waiting", "cancel_requested"}
-                            and render_job_id
-                        ):
+                                render_job_id = str((active or render_work)[0].get("id") or "")
+                        if edit_status in _ACTIVE_JOB_STATES and render_job_id:
                             phases[6]["status"] = "running"
                             next_action = _next_action(
                                 "pandrator_get_work",
@@ -843,6 +851,7 @@ def plan_media_edit_workflow(
                                 plan=plan,
                                 instructions=arguments.instructions,
                                 inputs=render_arguments,
+                                after=render_job_id,
                             )
                             next_action = _next_action(
                                 "pandrator_render_media_edit",

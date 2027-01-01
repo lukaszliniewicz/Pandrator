@@ -161,14 +161,10 @@ class ApplicationRuntime:
         )
 
     def snapshot(self) -> dict:
-        component = next(
-            (
-                item
-                for item in self.application.list_components()
-                if item["definition"]["id"] == "pandrator"
-            ),
-            None,
-        )
+        try:
+            state = self.application.inspect_component("pandrator").state.value
+        except KeyError:  # A catalogue that does not offer Pandrator itself.
+            state = "absent"
         services = {
             service.id: service
             for service in self.supervisor.snapshot(wait_seconds=READ_WAIT_SECONDS)
@@ -182,7 +178,6 @@ class ApplicationRuntime:
         api_service = services.get(PANDRATOR_API_SERVICE)
         mcp_service = services.get(PANDRATOR_MCP_SERVICE)
         worker_services = [services[key] for key in PANDRATOR_WORKER_SERVICES if key in services]
-        state = str(component["inspection"]["state"]) if component is not None else "absent"
         installed = state in {"present", "degraded"}
         api_running = bool(api_service and api_service.process)
         worker_running = any(service.process is not None for service in worker_services)

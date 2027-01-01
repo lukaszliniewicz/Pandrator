@@ -95,7 +95,10 @@ def preview_recast(runtime: McpRuntime, arguments: PreviewRecastInput) -> ToolOu
         "blocked_reason",
     )
     result = {key: payload[key] for key in keys if key in payload}
-    result["segments"] = (payload.get("segments") or [])[:50]
+    segments = payload.get("segments") or []
+    result["segments"] = segments[:50]
+    if len(segments) > 50:
+        result["segments_total"] = len(segments)
     return ToolOutcome(result={"schema_version": "1", **result})
 
 

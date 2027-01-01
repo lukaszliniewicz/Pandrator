@@ -90,6 +90,7 @@ from ..subtitles.logical_passages import (
     source_passages,
 )
 from ..subtitles.subtitle_evidence import evidence_route_catalog, evidence_stt_routes
+from .dispatch_conflicts import end_changed_run, why_it_ended
 from .dispatch_context import (
     context_capsule_for_wave,
     execution_policy,
@@ -1365,12 +1366,14 @@ class DispatchRunService:
                 "merge": "One translated passage with the combined source window.",
             }
         result_contract["id_namespace"] = "logical_passage"
-        instructions += (
-            "\n\nPassage evidence policy: `cue_id` identifies an actionable logical "
-            "passage, not a display subtitle. For audio evidence requests, use one "
-            "of that passage's `evidence_cue_ids` with task.source_artifact_id. "
-            "Keep the logical passage cue_id in correction operations and uncertainties."
-        )
+        if run.kind == "correction":
+            # A translation asks for no recordings.
+            instructions += (
+                "\n\nPassage evidence policy: `cue_id` identifies an actionable logical "
+                "passage, not a display subtitle. For audio evidence requests, use one "
+                "of that passage's `evidence_cue_ids` with task.source_artifact_id. "
+                "Keep the logical passage cue_id in correction operations and uncertainties."
+            )
         instructions += (
             "\n\nBoundary context policy:\n"
             "- `batch.context.previous_output` and "
@@ -1539,7 +1542,11 @@ class DispatchRunService:
         ):
             return self._claim_response(session, run, replayed, batches)
         if run.status in TERMINAL_DISPATCH_RUN_STATUSES:
-            raise DispatchError("run_not_claimable", "Dispatch run is no longer claimable.", 409)
+            raise DispatchError("run_not_claimable", why_it_ended(run), 409)
+        if run.status == "finalizing":
+            # Every batch is accepted, only the result was not written. The caller does that.
+            return self.retry_finalization_in_session(session, run_id=run.id)[0]
+        end_changed_run(session, run, lambda: self._check_unchanged(session, run))
         for item in batches:
             if item.status == "leased" and _lease_is_expired(item.lease_expires_at, now):
                 item.status = "ready"
@@ -2133,11 +2140,7 @@ class DispatchRunService:
                 409,
             )
         if run.status in TERMINAL_DISPATCH_RUN_STATUSES:
-            raise DispatchError(
-                "run_not_submitable",
-                "Dispatch run no longer accepts submissions.",
-                409,
-            )
+            raise DispatchError("run_not_submitable", why_it_ended(run), 409)
         now = utcnow()
         if batch.status != "leased" or batch.lease_token != lease_token:
             raise DispatchError("lease_conflict", "The lease token is not current.", 409)
@@ -2146,6 +2149,9 @@ class DispatchRunService:
             raise DispatchError(
                 "lease_expired", "The dispatch lease has expired.", 409, retryable=True
             )
+        if run.completed_batch_count + 1 < run.batch_count:
+            # The last batch is accepted first: its check is the one that ends the run.
+            end_changed_run(session, run, lambda: self._check_unchanged(session, run))
         self._require_response_size(result, response_text)
         normalized, glossary = self._normalize_response(
             session,
@@ -2313,15 +2319,10 @@ class DispatchRunService:
     def _require_run_access(session: Session, run: DispatchRun) -> None:
         require_current_session_access(session, run.session_id, ProjectAction.RUN)
 
-    def _check_materialization(
+    def _check_unchanged(
         self, session: Session, run: DispatchRun
-    ) -> tuple[Artifact, DocumentRevision, list[DispatchBatch]]:
-        if run.status in TERMINAL_DISPATCH_RUN_STATUSES and run.status != "completed":
-            raise DispatchError(
-                "run_terminal",
-                "A terminal dispatch run cannot be finalized.",
-                409,
-            )
+    ) -> tuple[Artifact, DocumentRevision]:
+        """That the text, and what is chosen in the project, are those the run began with."""
         expected_selections = dict(run.selection_snapshot_json or {})
         current_selections = self._selection_snapshot(
             session,
@@ -2376,6 +2377,18 @@ class DispatchRunService:
                     "current_output_head_artifact_id": current_head.id if current_head else None
                 },
             )
+        return source, revision
+
+    def _check_materialization(
+        self, session: Session, run: DispatchRun
+    ) -> tuple[Artifact, DocumentRevision, list[DispatchBatch]]:
+        if run.status in TERMINAL_DISPATCH_RUN_STATUSES and run.status != "completed":
+            raise DispatchError(
+                "run_terminal",
+                "A terminal dispatch run cannot be finalized.",
+                409,
+            )
+        source, revision = self._check_unchanged(session, run)
         batches = list(
             session.scalars(
                 select(DispatchBatch)

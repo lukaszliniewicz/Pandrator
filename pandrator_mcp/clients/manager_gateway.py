@@ -118,6 +118,11 @@ class ManagerUnavailableGateway:
         return self._mutation_unavailable()
 
 
+#: The Manager starts programs to look at the computer.
+DOCTOR_TIMEOUT_SECONDS = 120.0
+#: A service may take minutes to start. Most assistants stop listening after one.
+RUNTIME_ACTION_TIMEOUT_SECONDS = 45.0
+
 T = TypeVar("T")
 
 

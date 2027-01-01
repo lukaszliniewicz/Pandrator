@@ -13,6 +13,7 @@ from mcp import Client
 
 from pandrator.web.jobs.jobs import Worker
 from pandrator_mcp import next_steps
+from pandrator_mcp.clients.connections import Connections
 from pandrator_mcp.errors import PandratorMcpError
 from pandrator_mcp.network_policy import TargetMode
 from pandrator_mcp.server import build_server
@@ -151,7 +152,7 @@ def test_the_open_step_comes_from_the_project_not_the_goal() -> None:
 
 def test_a_refused_export_says_what_is_missing() -> None:
     class Application:
-        def get_workflow(self, _session_id):
+        def get_workflow(self, _session_id, *, summary=False):
             return {
                 "workflow_kind": "audiobook",
                 "sources": [{}],
@@ -173,7 +174,7 @@ def cut_off(dub_app, monkeypatch):
     client = dub_app.runtime.application
     http = client.session.http
     # Downloads stream on a session of their own.
-    client.stream_session_factory = lambda: BridgeSession(http)
+    client.connections = Connections(client.session, lambda: BridgeSession(http))
     client.binding = local_registry("http://127.0.0.1:9").bind("local")
 
     connect = socket.socket.connect
@@ -223,17 +224,13 @@ class _Walk:
                     for row in claim["batch"]["cue_rows"]
                 ],
             }
-            arguments.setdefault("batch_id", claim["batch_id"])
-            arguments.setdefault("lease_token", claim["lease_token"])
-            arguments.setdefault("idempotency_key", "walk:submit:0001")
+            # Named beside the batch by many: it says nothing new, and does no harm.
+            arguments["run_id"] = claim["run_id"]
         return arguments
 
     async def follow(self, answer: dict[str, Any]) -> list[str]:
         while True:
             actions = answer["next_actions"]
-            claimed = (answer.get("result") or {}).get("lease_token")
-            if claimed:
-                actions = [{"tool": "pandrator_submit_dispatch_batch", "arguments": {}}]
             result = answer.get("result") or {}
             assert actions, (
                 self.calls,

@@ -165,7 +165,8 @@ class AudioCppCatalogueInput(ToolInput):
         "unknown",
     ] = ""
     recommended_only: bool = False
-    limit: int = Field(default=30, ge=1, le=100)
+    detail: Literal["summary", "full"] = "summary"
+    limit: int = Field(default=20, ge=1, le=100)
     offset: int = Field(default=0, ge=0, le=10_000)
 
 
@@ -256,7 +257,8 @@ class PlanExportVariantInput(ToolInput):
         ),
     )
     audio_version_side: Literal["before", "after"] = "after"
-    export_mode: Literal["media", "audio", "subtitles", "text", "video_book"] = "media"
+    # Left out, the project's own setting holds.
+    export_mode: Literal["media", "audio", "subtitles", "text", "video_book"] | None = None
     audio_mode: Literal["preserve", "mixed", "dubbing_only"] | None = Field(
         default=None,
         description=(
@@ -280,7 +282,7 @@ class DownloadArtifactInput(ToolInput):
         description="Optional local filename inside the configured output root.",
     )
     wait_seconds: int = Field(
-        default=25,
+        default=45,
         ge=0,
         le=50,
         description="How long to wait for the transfer before answering with its progress.",

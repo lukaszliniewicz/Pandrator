@@ -2317,11 +2317,18 @@ def build_openapi_document() -> dict:
                     },
                     "responses": {
                         "200": {
-                            "description": "Claimed subtitle batch",
+                            "description": "Claimed subtitle batch, or the receipt of a run that this call finished",
                             "content": {
                                 "application/json": {
                                     "schema": {
-                                        "$ref": "#/components/schemas/DispatchBatchClaimResponse"
+                                        "anyOf": [
+                                            {
+                                                "$ref": "#/components/schemas/DispatchBatchClaimResponse"
+                                            },
+                                            {
+                                                "$ref": "#/components/schemas/DispatchBatchSubmitResponse"
+                                            },
+                                        ]
                                     }
                                 }
                             },
@@ -2462,11 +2469,18 @@ def build_openapi_document() -> dict:
                     },
                     "responses": {
                         "200": {
-                            "description": "Claimed source-cleaning phase packet",
+                            "description": "Claimed source-cleaning phase packet, or the receipt of a run that this call finished",
                             "content": {
                                 "application/json": {
                                     "schema": {
-                                        "$ref": "#/components/schemas/SourceCleaningDispatchBatchClaimResponse"
+                                        "anyOf": [
+                                            {
+                                                "$ref": "#/components/schemas/SourceCleaningDispatchBatchClaimResponse"
+                                            },
+                                            {
+                                                "$ref": "#/components/schemas/SourceCleaningDispatchBatchSubmitResponse"
+                                            },
+                                        ]
                                     }
                                 }
                             },
@@ -2619,11 +2633,18 @@ def build_openapi_document() -> dict:
                     },
                     "responses": {
                         "200": {
-                            "description": "Claimed speech-text optimization batch",
+                            "description": "Claimed speech-text optimization batch, or the receipt of a run that this call finished",
                             "content": {
                                 "application/json": {
                                     "schema": {
-                                        "$ref": "#/components/schemas/SpeechOptimizationDispatchBatchClaimResponse"
+                                        "anyOf": [
+                                            {
+                                                "$ref": "#/components/schemas/SpeechOptimizationDispatchBatchClaimResponse"
+                                            },
+                                            {
+                                                "$ref": "#/components/schemas/SpeechOptimizationDispatchBatchSubmitResponse"
+                                            },
+                                        ]
                                     }
                                 }
                             },

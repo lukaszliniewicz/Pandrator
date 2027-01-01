@@ -1013,6 +1013,7 @@ class McpServerContractTests(unittest.IsolatedAsyncioTestCase):
                     "recommended_only",
                     "limit",
                     "offset",
+                    "detail",
                 },
                 set(catalogue_schema["properties"]),
             )

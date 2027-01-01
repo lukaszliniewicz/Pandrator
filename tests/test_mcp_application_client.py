@@ -463,7 +463,7 @@ class ApplicationClientTests(unittest.TestCase):
             self.assertEqual("network_policy_denied", captured.exception.code)
             self.assertEqual(b"do not overwrite", other.read_bytes())
 
-    def test_artifact_download_streams_without_holding_the_shared_session_lock(self):
+    def test_a_download_does_not_hold_up_another_request(self):
         origin = "http://127.0.0.1:8097"
         content = b"abcdef"
         started = threading.Event()
@@ -485,8 +485,6 @@ class ApplicationClientTests(unittest.TestCase):
             domain="127.0.0.1",
             path="/",
         )
-        content_url = f"{origin}/api/v1/artifacts/artifact-1/content"
-        adapter_before = shared_session.get_adapter(content_url)
         client = ApplicationClient(
             local_registry(origin).bind("local"),
             CredentialResolver(()),
@@ -539,7 +537,6 @@ class ApplicationClientTests(unittest.TestCase):
                 "shared-cookie",
                 stream_session.cookies.get("pandrator_session"),
             )
-            self.assertIs(adapter_before, shared_session.get_adapter(content_url))
 
     def test_a_rejected_download_keeps_a_newer_local_sign_in(self):
         origin = "http://127.0.0.1:8097"
@@ -558,7 +555,7 @@ class ApplicationClientTests(unittest.TestCase):
             def get(self, url: str, **kwargs: Any) -> FakeResponse:
                 # Another call signs in again while this download streams
                 # with the older cookie, which the server then rejects.
-                with client._session_lock:
+                with client._sign_in_lock:
                     shared_session.cookies.set(
                         "pandrator_session", "newer-cookie", domain="127.0.0.1", path="/"
                     )
@@ -596,8 +593,7 @@ class ApplicationClientTests(unittest.TestCase):
         # The retry reused the newer sign-in instead of discarding it, and
         # streamed on a fresh session carrying the renewed cookie.
         self.assertEqual(["bootstrap"], bootstraps)
-        self.assertEqual("csrf-newer", client._local_csrf_tokens[origin])
-        self.assertIn(origin, client._local_authenticated_origins)
+        self.assertEqual("csrf-newer", client._local_sign_ins[origin].csrf_token)
         self.assertEqual(2, len(handed_out))
         self.assertEqual("newer-cookie", handed_out[1].cookies.get("pandrator_session"))
 
@@ -606,7 +602,6 @@ class ApplicationClientTests(unittest.TestCase):
         content = b"abcdef"
         content_url = f"{origin}/api/v1/artifacts/artifact-1/content"
         shared_session = FakeSession([])
-        adapter_before = shared_session.get_adapter(content_url)
         bootstrap_adapters: list[Any] = []
 
         def bootstrap(_target, session):
@@ -630,7 +625,9 @@ class ApplicationClientTests(unittest.TestCase):
             )
         self.assertEqual(1, len(bootstrap_adapters))
         self.assertIsInstance(bootstrap_adapters[0], PinnedAddressAdapter)
-        self.assertIs(adapter_before, shared_session.get_adapter(content_url))
+        self.assertNotIsInstance(
+            shared_session.get_adapter("http://127.0.0.1:9999/"), PinnedAddressAdapter
+        )
 
     def test_a_rejected_request_keeps_a_newer_local_sign_in(self):
         origin = "http://127.0.0.1:8097"
@@ -647,7 +644,7 @@ class ApplicationClientTests(unittest.TestCase):
                 if len(self.calls) == 1:
                     # A download signs in again while this request is in flight
                     # with the older cookie, which the server then rejects.
-                    with client._session_lock:
+                    with client._sign_in_lock:
                         client._mark_local_authenticated(origin, "csrf-newer")
                 return super().get(url, **kwargs)
 
@@ -667,8 +664,7 @@ class ApplicationClientTests(unittest.TestCase):
         client.capabilities()
         self.assertEqual({"schema_version": "1"}, client.capabilities())
         self.assertEqual(["bootstrap"], bootstraps)
-        self.assertEqual("csrf-newer", client._local_csrf_tokens[origin])
-        self.assertIn(origin, client._local_authenticated_origins)
+        self.assertEqual("csrf-newer", client._local_sign_ins[origin].csrf_token)
 
     def test_a_second_download_to_the_same_path_is_refused_while_the_first_writes(self):
         origin = "http://127.0.0.1:8097"
@@ -1311,7 +1307,7 @@ class ApplicationClientTests(unittest.TestCase):
                 self.assertLessEqual(clock.slept, budget)
                 self.assertGreaterEqual(clock.slept, budget - 2.0)
 
-    def test_waiting_for_another_request_counts_against_the_time_for_the_answer(self):
+    def test_waiting_for_a_sign_in_counts_against_the_time_for_the_answer(self):
         client = ApplicationClient(
             local_registry("http://127.0.0.1:8097").bind("local"),
             CredentialResolver(()),
@@ -1322,12 +1318,12 @@ class ApplicationClientTests(unittest.TestCase):
         )
         held, release = threading.Event(), threading.Event()
 
-        def another_request() -> None:
-            with client._session_lock:
+        def another_sign_in() -> None:
+            with client._sign_in_lock:
                 held.set()
                 release.wait(120)
 
-        worker = threading.Thread(target=another_request, daemon=True)
+        worker = threading.Thread(target=another_sign_in, daemon=True)
         worker.start()
         self.assertTrue(held.wait(30))
         try:

@@ -9,14 +9,14 @@ import os
 import threading
 import time
 import unicodedata
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 from urllib.parse import quote
 
 import requests
+from requests.cookies import RequestsCookieJar
 
 from ..credentials import CredentialResolver
 from ..errors import (
@@ -30,7 +30,7 @@ from ..refusals import OPAQUE_CONFLICT_CODES, envelope, safe_details
 from ..request_context import correlation_headers
 from ..schemas.common import IDEMPOTENCY_KEY as _IDEMPOTENCY_KEY
 from ..targets import ResolvedTarget, TargetBinding
-from ..transport import PinnedAddressAdapter
+from ..transport import never_connected
 from .application_accounts import ApplicationAccountMethods
 from .application_dispatch import ApplicationDispatchMethods
 from .application_editor import ApplicationEditorMethods
@@ -48,6 +48,13 @@ from .application_sources import ApplicationSourceMethods
 from .application_voices import ApplicationVoiceMethods
 from .application_work_manager import ApplicationWorkManagerMethods
 from .application_workspaces import ApplicationWorkspaceMethods
+from .connections import (
+    Connections,
+    LocalSignIn,
+    read_answer,
+    refuse_redirect,
+    transport_options,
+)
 
 LocalBootstrap = Callable[
     [ResolvedTarget, requests.Session],
@@ -372,13 +379,11 @@ class ApplicationClient(
 ):
     """HTTP-only Pandrator client; endpoints always come from TargetRegistry.
 
-    ``session`` carries every JSON and binary request and the local sign-in,
-    under ``_session_lock``. Artifact content streams outside that lock on a
-    fresh session from ``stream_session_factory`` (a plain ``requests.Session``
-    by default), given the shared session's cookies and its own pinned
-    adapter, and closed afterwards. An integration that customises ``session``
-    and needs the same behaviour for content passes a factory that returns a
-    fresh, equally configured session on every call.
+    Each request has a session of its own, so none waits for another; only signing in to a
+    local Pandrator happens one at a time, under ``_sign_in_lock``. A caller that brings a
+    ``session`` has its JSON and binary requests sent on that one. Artifact content always
+    streams on a fresh one from ``stream_session_factory`` (a plain ``requests.Session`` by
+    default).
     """
 
     def __init__(
@@ -394,18 +399,13 @@ class ApplicationClient(
     ) -> None:
         self.binding = binding
         self.credentials = credentials
-        self.session = session or requests.Session()
-        self.session.trust_env = False
-        self.stream_session_factory = stream_session_factory or requests.Session
-        self._session_lock = threading.RLock()
+        self.connections = Connections(session, stream_session_factory or requests.Session)
+        self.session = self.connections.session
+        self._sign_in_lock = threading.Lock()
+        self._local_sign_ins: dict[str, LocalSignIn] = {}
+        self._local_bootstrap = local_bootstrap
         self._download_paths: set[str] = set()
         self._download_paths_guard = threading.Lock()
-        self._local_bootstrap = local_bootstrap
-        self._local_authenticated_origins: set[str] = set()
-        # Bumped on each local sign-in, so a download that streamed with an
-        # older cookie cannot discard a newer sign-in when it is rejected.
-        self._local_auth_generation: dict[str, int] = {}
-        self._local_csrf_tokens: dict[str, str] = {}
         self.timeout_seconds = max(1.0, min(float(timeout_seconds), 1200.0))
         self.maximum_response_bytes = max(
             64 * 1024,
@@ -440,12 +440,14 @@ class ApplicationClient(
         maximum_response_bytes: int | None = None,
         request_timeout_seconds: float | None = None,
         request_timeout_limit_seconds: float = _DEFAULT_REQUEST_TIMEOUT_LIMIT_SECONDS,
-        _allow_local_retry: bool = True,
+        _allow_retry: bool = True,
         _recover_lost_answer: bool = True,
+        _answer_only: bool = False,
         _deadline: float | None = None,
     ) -> dict[str, Any]:
         method = str(method or "GET").upper()
-        is_read = method in {"GET", "HEAD"} or read_only_operation
+        is_get = method == "GET"
+        is_read = is_get or read_only_operation
         retry_policy = (
             "safe_to_retry_read"
             if is_read
@@ -526,41 +528,20 @@ class ApplicationClient(
                 raise ValueError("If-Match revision IDs must not be blank.")
             if not isinstance(if_match_revision, (int, str)):
                 raise ValueError("If-Match must contain a revision number or ID.")
-        target = self.binding.resolve()
-        local_bootstrap = self._local_bootstrap
-        headers = {
-            "Accept": "application/json",
-            **correlation_headers(),
-        }
-        if authenticated:
-            reference = target.application_credential
-            if reference is not None:
-                secret = self.credentials.resolve(
-                    reference,
-                    audience="application",
-                )
-                headers["Authorization"] = f"Bearer {secret.reveal()}"
-            elif target.mode != TargetMode.LOCAL_MANAGED or local_bootstrap is None:
-                raise PandratorMcpError(
-                    "authentication_required",
-                    "This target has no application credential enrollment.",
-                )
-        verify: bool | str = target.application.ca_bundle or True
-        proxies = (
-            {
-                "http": target.application.proxy_origin,
-                "https": target.application.proxy_origin,
-            }
-            if target.application.proxy_origin
-            else {}
-        )
-        request_auth_generation = 0
-        sent = False
+        target, sign_in = self._connect(authenticated=authenticated, deadline=_deadline)
+        headers = self._headers(target, sign_in, authenticated=authenticated, writes=not is_get)
+        if encoded_body is not None:
+            headers["Content-Type"] = "application/json"
+        if idempotency_key is not None:
+            headers["Idempotency-Key"] = idempotency_key
+            if _answer_only:
+                headers["Idempotency-Answer-Only"] = "1"
+        if if_match_revision is not None:
+            headers["If-Match"] = f'"{if_match_revision}"'
+        if _deadline is not None:
+            request_timeout = max(1.0, min(request_timeout, _deadline - time.monotonic()))
 
-        def replay(deadline: float) -> dict[str, Any]:
-            # The same request with the same key: the application checks the
-            # current access and the payload, then returns its stored answer.
-            # Without one it refuses, instead of doing the work now.
+        def again(**changes: Any) -> dict[str, Any]:
             return self._request_json(
                 path,
                 method=method,
@@ -573,115 +554,53 @@ class ApplicationClient(
                 maximum_body_bytes=maximum_body_bytes,
                 maximum_response_bytes=maximum_response_bytes,
                 request_timeout_limit_seconds=request_timeout_limit_seconds,
-                _recover_lost_answer=False,
-                _deadline=deadline,
+                **changes,
             )
 
+        def resend() -> dict[str, Any]:
+            return again(
+                request_timeout_seconds=request_timeout_seconds,
+                _allow_retry=False,
+                _recover_lost_answer=_recover_lost_answer,
+                _answer_only=_answer_only,
+                _deadline=_deadline,
+            )
+
+        def replay(deadline: float) -> dict[str, Any]:
+            # The same request with the same key: the application checks the
+            # current access and the payload, then returns its stored answer.
+            # Without one it refuses, instead of doing the work now.
+            return again(_recover_lost_answer=False, _answer_only=True, _deadline=deadline)
+
         try:
-            with self._session_turn(_deadline) as remaining:
-                if remaining is not None:
-                    request_timeout = max(1.0, min(request_timeout, remaining))
-                url = self._url(target, path)
-                adapter: PinnedAddressAdapter | None = None
-                prior_adapter = None
-                if isinstance(self.session, requests.Session):
-                    prior_adapter = self.session.get_adapter(url)
-                    adapter = PinnedAddressAdapter(
-                        target.application.origin,
-                        target.application.addresses,
-                    )
-                    self.session.mount(f"{target.application.origin}/", adapter)
-                try:
-                    if (
-                        authenticated
-                        and target.application_credential is None
-                        and target.application.origin not in self._local_authenticated_origins
-                    ):
-                        if local_bootstrap is None:
-                            raise PandratorMcpError(
-                                "authentication_required",
-                                "This local target cannot bootstrap authentication.",
-                            )
-                        csrf_token = local_bootstrap(
-                            target,
-                            self.session,
-                        )
-                        self._mark_local_authenticated(target.application.origin, csrf_token)
-                    request_auth_generation = self._local_auth_generation.get(
-                        target.application.origin, 0
-                    )
-                    if encoded_body is not None:
-                        headers["Content-Type"] = "application/json"
-                    if idempotency_key is not None:
-                        headers["Idempotency-Key"] = idempotency_key
-                        if not _recover_lost_answer:
-                            headers["Idempotency-Answer-Only"] = "1"
-                    if if_match_revision is not None:
-                        headers["If-Match"] = f'"{if_match_revision}"'
-                    if (
-                        method not in {"GET", "HEAD", "OPTIONS"}
-                        and target.application_credential is None
-                    ):
-                        csrf_token = self._local_csrf_tokens.get(target.application.origin)
-                        if csrf_token:
-                            headers["X-CSRF-Token"] = csrf_token
-                    request_arguments = {
-                        "headers": headers,
-                        "params": parameters,
-                        "timeout": request_timeout,
-                        "allow_redirects": False,
-                        "stream": True,
-                        "verify": verify,
-                        "proxies": proxies,
-                    }
-                    sent = True
-                    if method == "GET":
-                        response = self.session.get(
-                            url,
-                            **request_arguments,
-                        )
-                    else:
-                        response = self.session.request(
-                            method,
-                            url,
-                            data=encoded_body,
-                            **request_arguments,
-                        )
-                    if 300 <= response.status_code < 400:
-                        response.close()
-                        raise PandratorMcpError(
-                            "network_policy_denied",
-                            "Pandrator target redirects are not allowed.",
-                        )
-                    chunks: list[bytes] = []
-                    size = 0
-                    try:
-                        for chunk in response.iter_content(chunk_size=64 * 1024):
-                            size += len(chunk)
-                            if size > max(self.maximum_response_bytes, maximum_response_bytes or 0):
-                                raise PandratorMcpError(
-                                    "response_too_large",
-                                    "The Pandrator response exceeded the configured size limit.",
-                                )
-                            chunks.append(chunk)
-                        status_code = response.status_code
-                    finally:
-                        response.close()
-                finally:
-                    if adapter is not None and prior_adapter is not None:
-                        self.session.mount(
-                            f"{target.application.origin}/",
-                            prior_adapter,
-                        )
-                        adapter.close()
+            session = self.connections.for_request(target, sign_in)
+            options = {
+                "headers": headers,
+                "params": parameters,
+                "timeout": request_timeout,
+                **transport_options(target),
+            }
+            url = self._url(target, path)
+            response = (
+                session.get(url, **options)
+                if is_get
+                else session.request(method, url, data=encoded_body, **options)
+            )
+            refuse_redirect(response)
+            status_code = response.status_code
+            content = read_answer(
+                response, max(self.maximum_response_bytes, maximum_response_bytes or 0)
+            )
         except requests.exceptions.SSLError as error:
             raise PandratorMcpError(
                 "tls_validation_failed",
                 "The target's TLS identity could not be validated.",
             ) from error
         except requests.exceptions.Timeout as error:
+            if never_connected(error):
+                raise self._not_delivered(error) from error
             found = None
-            if _recover_lost_answer and sent and not is_read and idempotency_key is not None:
+            if _recover_lost_answer and not is_read and idempotency_key is not None:
                 answer, found = self._recover_lost_write(idempotency_key, request_timeout, replay)
                 if answer is not None:
                     return answer
@@ -700,8 +619,13 @@ class ApplicationClient(
                 retryable=retry_policy != "inspect_state",
             ) from error
         except requests.RequestException as error:
+            if never_connected(error):
+                # Pandrator may have started again at another address since we asked for it.
+                if self.binding.forget_address() and _allow_retry:
+                    return resend()
+                raise self._not_delivered(error) from error
             found = None
-            if _recover_lost_answer and sent and not is_read and idempotency_key is not None:
+            if _recover_lost_answer and not is_read and idempotency_key is not None:
                 answer, found = self._recover_lost_write(idempotency_key, request_timeout, replay)
                 if answer is not None:
                     return answer
@@ -711,32 +635,11 @@ class ApplicationClient(
                 details={**retry_details, **_lookup_details(found)},
                 retryable=retry_policy != "inspect_state",
             ) from error
-        payload = _decoded_answer(b"".join(chunks), status_code)
+        payload = _decoded_answer(content, status_code)
         if status_code == 401:
-            if (
-                authenticated
-                and target.mode == TargetMode.LOCAL_MANAGED
-                and target.application_credential is None
-                and _allow_local_retry
-            ):
-                self._forget_local_sign_in(target.application.origin, request_auth_generation)
-                return self._request_json(
-                    path,
-                    method=method,
-                    read_only_operation=read_only_operation,
-                    authenticated=authenticated,
-                    parameters=parameters,
-                    body=body,
-                    idempotency_key=idempotency_key,
-                    if_match_revision=if_match_revision,
-                    maximum_body_bytes=maximum_body_bytes,
-                    maximum_response_bytes=maximum_response_bytes,
-                    request_timeout_seconds=request_timeout_seconds,
-                    request_timeout_limit_seconds=request_timeout_limit_seconds,
-                    _allow_local_retry=False,
-                    _recover_lost_answer=_recover_lost_answer,
-                    _deadline=_deadline,
-                )
+            if sign_in is not None and _allow_retry:
+                self._forget_local_sign_in(target.application.origin, sign_in)
+                return resend()
             raise PandratorMcpError(
                 "authentication_required",
                 _credential_rejection_message(target),
@@ -761,24 +664,81 @@ class ApplicationClient(
         )
         return payload
 
-    @contextmanager
-    def _session_turn(self, deadline: float | None) -> Iterator[float | None]:
-        """Hold the session; with a deadline, yield the time left once it is held."""
+    @staticmethod
+    def _not_delivered(error: requests.RequestException) -> PandratorMcpError:
+        return PandratorMcpError(
+            "application_unavailable",
+            "Pandrator could not be reached; nothing was sent to it.",
+            details={"operation_outcome": "not_delivered", "retry_policy": "same_request"},
+            retryable=True,
+        )
 
-        if deadline is None:
-            with self._session_lock:
-                yield None
-            return
-        if not self._session_lock.acquire(timeout=max(0.0, deadline - time.monotonic())):
+    def _connect(
+        self, *, authenticated: bool = True, deadline: float | None = None
+    ) -> tuple[ResolvedTarget, LocalSignIn | None]:
+        """Where to send a request, signed in if the target needs it."""
+
+        target = self.binding.resolve()
+        if not authenticated or target.application_credential is not None:
+            return target, None
+        if target.mode != TargetMode.LOCAL_MANAGED or self._local_bootstrap is None:
+            raise PandratorMcpError(
+                "authentication_required",
+                "This target has no application credential enrollment.",
+            )
+        try:
+            return target, self._local_sign_in(target, deadline)
+        except PandratorMcpError as error:
+            # Pandrator or its Manager may have started again since we asked for the address.
+            if (
+                error.code not in {"application_unavailable", "target_identity_mismatch"}
+                or not self.binding.forget_address()
+            ):
+                raise
+        target = self.binding.resolve()
+        return target, self._local_sign_in(target, deadline)
+
+    def _local_sign_in(self, target: ResolvedTarget, deadline: float | None) -> LocalSignIn:
+        """The present sign-in. The first request signs in, and the others wait for that."""
+
+        origin = target.application.origin
+        present = self._local_sign_ins.get(origin)
+        if present is not None:
+            return present
+        waiting = -1 if deadline is None else max(0.0, deadline - time.monotonic())
+        if not self._sign_in_lock.acquire(timeout=waiting):
             raise PandratorMcpError(
                 "application_unavailable",
-                "Other requests to Pandrator took all the time there was.",
+                "Signing in to Pandrator took all the time there was.",
                 retryable=True,
             )
         try:
-            yield deadline - time.monotonic()
+            present = self._local_sign_ins.get(origin)
+            if present is None:
+                assert self._local_bootstrap is not None
+                session = self.connections.for_signing_in(target)
+                csrf_token = self._local_bootstrap(target, session)
+                present = self._mark_local_authenticated(origin, csrf_token)
+            return present
         finally:
-            self._session_lock.release()
+            self._sign_in_lock.release()
+
+    def _headers(
+        self,
+        target: ResolvedTarget,
+        sign_in: LocalSignIn | None,
+        *,
+        authenticated: bool = True,
+        writes: bool = False,
+    ) -> dict[str, str]:
+        headers = {"Accept": "application/json", **correlation_headers()}
+        reference = target.application_credential
+        if authenticated and reference is not None:
+            secret = self.credentials.resolve(reference, audience="application")
+            headers["Authorization"] = f"Bearer {secret.reveal()}"
+        if writes and sign_in is not None and sign_in.csrf_token:
+            headers["X-CSRF-Token"] = sign_in.csrf_token
+        return headers
 
     def _recover_lost_write(
         self,
@@ -854,7 +814,7 @@ class ApplicationClient(
         extra_headers: dict[str, str] | None = None,
         parameters: dict[str, str] | None = None,
         replay_safe: bool = False,
-        _allow_local_retry: bool = True,
+        _allow_retry: bool = True,
     ) -> dict[str, Any]:
         """Send one bounded binary body through the normal target boundary.
 
@@ -866,32 +826,12 @@ class ApplicationClient(
             raise ValueError("Binary application requests are limited to PUT.")
         if len(body) > 16 * 1024 * 1024:
             raise ValueError("Binary application request exceeds 16 MiB.")
-        target = self.binding.resolve()
+        target, sign_in = self._connect()
         headers = {
-            "Accept": "application/json",
+            **self._headers(target, sign_in, writes=True),
             "Content-Type": content_type,
-            **correlation_headers(),
             **(extra_headers or {}),
         }
-        reference = target.application_credential
-        if reference is not None:
-            secret = self.credentials.resolve(reference, audience="application")
-            headers["Authorization"] = f"Bearer {secret.reveal()}"
-        elif target.mode != TargetMode.LOCAL_MANAGED or self._local_bootstrap is None:
-            raise PandratorMcpError(
-                "authentication_required",
-                "This target has no application credential enrollment.",
-            )
-        verify: bool | str = target.application.ca_bundle or True
-        proxies = (
-            {
-                "http": target.application.proxy_origin,
-                "https": target.application.proxy_origin,
-            }
-            if target.application.proxy_origin
-            else {}
-        )
-        request_auth_generation = 0
         keyed = "Idempotency-Key" in headers
         retry_policy = (
             "same_request_and_idempotency_key"
@@ -901,77 +841,40 @@ class ApplicationClient(
             else "inspect_state"
         )
         retry_details = {"operation_outcome": "unknown", "retry_policy": retry_policy}
+
+        def resend() -> dict[str, Any]:
+            return self._request_binary_json(
+                path,
+                method=method,
+                body=body,
+                content_type=content_type,
+                extra_headers=extra_headers,
+                parameters=parameters,
+                replay_safe=replay_safe,
+                _allow_retry=False,
+            )
+
         try:
-            with self._session_lock:
-                url = self._url(target, path)
-                adapter: PinnedAddressAdapter | None = None
-                prior_adapter = None
-                if isinstance(self.session, requests.Session):
-                    prior_adapter = self.session.get_adapter(url)
-                    adapter = PinnedAddressAdapter(
-                        target.application.origin,
-                        target.application.addresses,
-                    )
-                    self.session.mount(f"{target.application.origin}/", adapter)
-                try:
-                    if (
-                        target.application_credential is None
-                        and target.application.origin not in self._local_authenticated_origins
-                    ):
-                        assert self._local_bootstrap is not None
-                        csrf_token = self._local_bootstrap(target, self.session)
-                        self._mark_local_authenticated(target.application.origin, csrf_token)
-                    request_auth_generation = self._local_auth_generation.get(
-                        target.application.origin, 0
-                    )
-                    csrf_token = self._local_csrf_tokens.get(target.application.origin)
-                    if target.application_credential is None and csrf_token:
-                        headers["X-CSRF-Token"] = csrf_token
-                    request_arguments: dict[str, Any] = {
-                        "data": body,
-                        "headers": headers,
-                        "timeout": _DEFAULT_REQUEST_TIMEOUT_LIMIT_SECONDS,
-                        "allow_redirects": False,
-                        "stream": True,
-                        "verify": verify,
-                        "proxies": proxies,
-                    }
-                    if parameters is not None:
-                        request_arguments["params"] = parameters
-                    response = self.session.put(url, **request_arguments)
-                    if 300 <= response.status_code < 400:
-                        response.close()
-                        raise PandratorMcpError(
-                            "network_policy_denied",
-                            "Pandrator target redirects are not allowed.",
-                        )
-                    chunks: list[bytes] = []
-                    size = 0
-                    try:
-                        for chunk in response.iter_content(chunk_size=64 * 1024):
-                            size += len(chunk)
-                            if size > self.maximum_response_bytes:
-                                raise PandratorMcpError(
-                                    "response_too_large",
-                                    "The Pandrator response exceeded the configured size limit.",
-                                )
-                            chunks.append(chunk)
-                        status_code = response.status_code
-                    finally:
-                        response.close()
-                finally:
-                    if adapter is not None and prior_adapter is not None:
-                        self.session.mount(
-                            f"{target.application.origin}/",
-                            prior_adapter,
-                        )
-                        adapter.close()
+            response = self.connections.for_request(target, sign_in).request(
+                "PUT",
+                self._url(target, path),
+                data=body,
+                headers=headers,
+                timeout=_DEFAULT_REQUEST_TIMEOUT_LIMIT_SECONDS,
+                **transport_options(target),
+                params=parameters,
+            )
+            refuse_redirect(response)
+            status_code = response.status_code
+            content = read_answer(response, self.maximum_response_bytes)
         except requests.exceptions.SSLError as error:
             raise PandratorMcpError(
                 "tls_validation_failed",
                 "The target's TLS identity could not be validated.",
             ) from error
         except requests.exceptions.Timeout as error:
+            if never_connected(error):
+                raise self._not_delivered(error) from error
             raise PandratorMcpError(
                 "application_response_timeout",
                 "The Pandrator upload timed out before a response; its outcome is unknown.",
@@ -982,25 +885,20 @@ class ApplicationClient(
                 retryable=keyed or replay_safe,
             ) from error
         except requests.RequestException as error:
+            if never_connected(error):
+                if self.binding.forget_address() and _allow_retry:
+                    return resend()
+                raise self._not_delivered(error) from error
             raise PandratorMcpError(
                 "application_unavailable",
                 "The Pandrator application is unavailable.",
                 details=retry_details,
                 retryable=True,
             ) from error
-        payload = _decoded_answer(b"".join(chunks), status_code)
-        if status_code == 401 and target.mode == TargetMode.LOCAL_MANAGED and _allow_local_retry:
-            self._forget_local_sign_in(target.application.origin, request_auth_generation)
-            return self._request_binary_json(
-                path,
-                method=method,
-                body=body,
-                content_type=content_type,
-                extra_headers=extra_headers,
-                parameters=parameters,
-                replay_safe=replay_safe,
-                _allow_local_retry=False,
-            )
+        payload = _decoded_answer(content, status_code)
+        if status_code == 401 and sign_in is not None and _allow_retry:
+            self._forget_local_sign_in(target.application.origin, sign_in)
+            return resend()
         if status_code == 401:
             raise PandratorMcpError(
                 "authentication_required",
@@ -1101,21 +999,22 @@ class ApplicationClient(
             "identity_pinned": bool(target.expected_identity.application_instance_id),
         }
 
-    def _mark_local_authenticated(self, origin: str, csrf_token: str | None) -> None:
-        """Record a local sign-in; the caller holds the session lock."""
+    def _mark_local_authenticated(self, origin: str, csrf_token: str | None) -> LocalSignIn:
+        """Record a local sign-in; the caller holds the lock for signing in."""
 
-        if csrf_token:
-            self._local_csrf_tokens[origin] = csrf_token
-        self._local_authenticated_origins.add(origin)
-        self._local_auth_generation[origin] = self._local_auth_generation.get(origin, 0) + 1
+        cookies = RequestsCookieJar()
+        if isinstance(self.session, requests.Session):
+            cookies.update(self.session.cookies)
+        sign_in = LocalSignIn(cookies=cookies, csrf_token=csrf_token)
+        self._local_sign_ins[origin] = sign_in
+        return sign_in
 
-    def _forget_local_sign_in(self, origin: str, generation: int) -> None:
+    def _forget_local_sign_in(self, origin: str, sign_in: LocalSignIn) -> None:
         """Drop a rejected local sign-in unless a newer one has replaced it."""
 
-        with self._session_lock:
-            if self._local_auth_generation.get(origin, 0) == generation:
-                self._local_authenticated_origins.discard(origin)
-                self._local_csrf_tokens.pop(origin, None)
+        with self._sign_in_lock:
+            if self._local_sign_ins.get(origin) is sign_in:
+                del self._local_sign_ins[origin]
 
     def download_artifact(
         self,
@@ -1124,7 +1023,7 @@ class ApplicationClient(
         *,
         expected_size: int,
         expected_hash: str | None,
-        _allow_local_retry: bool = True,
+        _allow_retry: bool = True,
     ) -> dict[str, Any]:
         """Resume one immutable artifact into a caller-approved local path."""
 
@@ -1155,7 +1054,7 @@ class ApplicationClient(
                 destination,
                 expected_size=expected_size,
                 expected_hash=expected_hash,
-                _allow_local_retry=_allow_local_retry,
+                _allow_retry=_allow_retry,
             )
         finally:
             with self._download_paths_guard:
@@ -1186,7 +1085,7 @@ class ApplicationClient(
         *,
         expected_size: int,
         expected_hash: str | None,
-        _allow_local_retry: bool = True,
+        _allow_retry: bool = True,
     ) -> dict[str, Any]:
         partial = destination.with_name(f".{destination.name}.part")
         if destination.is_symlink() or partial.is_symlink():
@@ -1223,143 +1122,73 @@ class ApplicationClient(
         if offset > expected_size:
             partial.unlink(missing_ok=True)
             offset = 0
-        target = self.binding.resolve()
-        headers = {"Accept": "application/octet-stream", **correlation_headers()}
+        target, sign_in = self._connect()
+        headers = {**self._headers(target, sign_in), "Accept": "application/octet-stream"}
         if offset:
             headers["Range"] = f"bytes={offset}-"
             if expected_hash:
                 headers["If-Range"] = f'"{expected_hash}"'
-        reference = target.application_credential
-        if reference is not None:
-            secret = self.credentials.resolve(reference, audience="application")
-            headers["Authorization"] = f"Bearer {secret.reveal()}"
-        elif target.mode != TargetMode.LOCAL_MANAGED or self._local_bootstrap is None:
-            raise PandratorMcpError(
-                "authentication_required",
-                "This target has no application credential enrollment.",
-            )
-        verify: bool | str = target.application.ca_bundle or True
-        proxies = (
-            {
-                "http": target.application.proxy_origin,
-                "https": target.application.proxy_origin,
-            }
-            if target.application.proxy_origin
-            else {}
-        )
         url = self._url(
             target,
             f"/api/v1/artifacts/{quote(artifact_id, safe='')}/content",
         )
         local_retry = False
-        auth_generation = 0
         try:
-            with self._session_lock:
-                if (
-                    target.application_credential is None
-                    and target.application.origin not in self._local_authenticated_origins
-                ):
-                    assert self._local_bootstrap is not None
-                    bootstrap_adapter: PinnedAddressAdapter | None = None
-                    prior_adapter = None
-                    if isinstance(self.session, requests.Session):
-                        prior_adapter = self.session.get_adapter(url)
-                        bootstrap_adapter = PinnedAddressAdapter(
-                            target.application.origin,
-                            target.application.addresses,
-                        )
-                        self.session.mount(f"{target.application.origin}/", bootstrap_adapter)
-                    try:
-                        csrf_token = self._local_bootstrap(target, self.session)
-                    finally:
-                        if bootstrap_adapter is not None and prior_adapter is not None:
-                            self.session.mount(f"{target.application.origin}/", prior_adapter)
-                            bootstrap_adapter.close()
-                    self._mark_local_authenticated(target.application.origin, csrf_token)
-                cookies = self.session.cookies.copy()
-                auth_generation = self._local_auth_generation.get(target.application.origin, 0)
-            stream_session = self.stream_session_factory()
-            try:
-                stream_session.trust_env = False
-                stream_session.cookies.update(cookies)
-                adapter = PinnedAddressAdapter(
-                    target.application.origin,
-                    target.application.addresses,
-                )
-                stream_session.mount(f"{target.application.origin}/", adapter)
-                try:
-                    response = stream_session.get(
-                        url,
-                        headers=headers,
-                        timeout=_DEFAULT_REQUEST_TIMEOUT_LIMIT_SECONDS,
-                        allow_redirects=False,
-                        stream=True,
-                        verify=verify,
-                        proxies=proxies,
+            response = self.connections.for_stream(target, sign_in).get(
+                url,
+                headers=headers,
+                timeout=_DEFAULT_REQUEST_TIMEOUT_LIMIT_SECONDS,
+                **transport_options(target),
+            )
+            refuse_redirect(response)
+            if response.status_code == 401 and sign_in is not None and _allow_retry:
+                response.close()
+                local_retry = True
+            elif response.status_code not in {200, 206}:
+                status = response.status_code
+                response.close()
+                if status == 401:
+                    raise PandratorMcpError(
+                        "authentication_required",
+                        _credential_rejection_message(target),
                     )
-                    if 300 <= response.status_code < 400:
-                        response.close()
-                        raise PandratorMcpError(
-                            "network_policy_denied",
-                            "Pandrator target redirects are not allowed.",
-                        )
-                    if (
-                        response.status_code == 401
-                        and target.mode == TargetMode.LOCAL_MANAGED
-                        and target.application_credential is None
-                        and _allow_local_retry
-                    ):
-                        response.close()
-                        local_retry = True
-                    elif response.status_code not in {200, 206}:
-                        status = response.status_code
-                        response.close()
-                        if status == 401:
-                            raise PandratorMcpError(
-                                "authentication_required",
-                                _credential_rejection_message(target),
-                            )
-                        if status == 403:
-                            raise PandratorMcpError(
-                                "scope_denied",
-                                "The enrolled application principal lacks the required scope.",
-                            )
-                        if status == 404:
-                            raise PandratorMcpError(
-                                "not_found",
-                                "The requested artifact was not found.",
-                            )
-                        raise PandratorMcpError(
-                            "downstream_unavailable",
-                            "Pandrator could not stream the requested artifact.",
-                            details={"status": status},
-                            retryable=status >= 500,
-                        )
-                    else:
-                        append = response.status_code == 206 and offset > 0
-                        if not append:
-                            offset = 0
-                        flags = (
-                            os.O_WRONLY
-                            | os.O_CREAT
-                            | getattr(os, "O_CLOEXEC", 0)
-                            | getattr(os, "O_NOFOLLOW", 0)
-                            | (os.O_APPEND if append else os.O_TRUNC)
-                        )
-                        try:
-                            descriptor = os.open(partial, flags, 0o600)
-                            with os.fdopen(descriptor, "ab" if append else "wb") as output:
-                                for chunk in response.iter_content(chunk_size=1024 * 1024):
-                                    if chunk:
-                                        output.write(chunk)
-                                output.flush()
-                                os.fsync(output.fileno())
-                        finally:
-                            response.close()
+                if status == 403:
+                    raise PandratorMcpError(
+                        "scope_denied",
+                        "The enrolled application principal lacks the required scope.",
+                    )
+                if status == 404:
+                    raise PandratorMcpError(
+                        "not_found",
+                        "The requested artifact was not found.",
+                    )
+                raise PandratorMcpError(
+                    "downstream_unavailable",
+                    "Pandrator could not stream the requested artifact.",
+                    details={"status": status},
+                    retryable=status >= 500,
+                )
+            else:
+                append = response.status_code == 206 and offset > 0
+                if not append:
+                    offset = 0
+                flags = (
+                    os.O_WRONLY
+                    | os.O_CREAT
+                    | getattr(os, "O_CLOEXEC", 0)
+                    | getattr(os, "O_NOFOLLOW", 0)
+                    | (os.O_APPEND if append else os.O_TRUNC)
+                )
+                try:
+                    descriptor = os.open(partial, flags, 0o600)
+                    with os.fdopen(descriptor, "ab" if append else "wb") as output:
+                        for chunk in response.iter_content(chunk_size=1024 * 1024):
+                            if chunk:
+                                output.write(chunk)
+                        output.flush()
+                        os.fsync(output.fileno())
                 finally:
-                    adapter.close()
-            finally:
-                stream_session.close()
+                    response.close()
         except requests.exceptions.SSLError as error:
             raise PandratorMcpError(
                 "tls_validation_failed",
@@ -1372,13 +1201,14 @@ class ApplicationClient(
                 retryable=True,
             ) from error
         if local_retry:
-            self._forget_local_sign_in(target.application.origin, auth_generation)
+            assert sign_in is not None
+            self._forget_local_sign_in(target.application.origin, sign_in)
             return self._download_claimed(
                 artifact_id,
                 destination,
                 expected_size=expected_size,
                 expected_hash=expected_hash,
-                _allow_local_retry=False,
+                _allow_retry=False,
             )
         size = partial.stat().st_size
         digest = self._sha256_path(partial)
@@ -1415,25 +1245,30 @@ class ApplicationClient(
         *,
         timeout_seconds: int = 60,
     ) -> dict[str, Any]:
-        """Poll one application job to terminal, preserving its response shape."""
+        """Follow one job until it ends or the time is over; the last answer counts.
 
-        timeout = max(0.0, min(float(timeout_seconds), 3_600.0))
-        started = time.monotonic()
-        deadline = started + timeout
-        result = self.get_work(work_id)
-        while timeout and not self._job_is_terminal(result):
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                break
-            poll_after_ms = result.get("poll_after_ms", 0)
+        A question without an answer says nothing about the job, so it is asked again.
+        """
+
+        deadline = time.monotonic() + max(0.0, min(float(timeout_seconds), 3_600.0))
+        result: dict[str, Any] | None = None
+        while True:
+            left = deadline - time.monotonic()
             try:
-                poll_delay = float(poll_after_ms) / 1_000.0
+                result = self.get_work(
+                    work_id, timeout_seconds=min(self.timeout_seconds, max(left, 5.0))
+                )
+            except PandratorMcpError as error:
+                if not error.retryable or (result is None and time.monotonic() >= deadline):
+                    raise
+            left = deadline - time.monotonic()
+            if result is not None and (left <= 0 or self._job_is_terminal(result)):
+                return result
+            try:
+                pause = float((result or {}).get("poll_after_ms", 1_000)) / 1_000.0
             except (TypeError, ValueError):
-                poll_delay = 0.0
-            delay = min(max(0.25, min(poll_delay, 10.0)), remaining)
-            time.sleep(delay)
-            result = self.get_work(work_id)
-        return result
+                pause = 0.0
+            time.sleep(max(0.0, min(max(0.25, min(pause, 10.0)), left)))
 
     @staticmethod
     def _job_is_terminal(payload: dict[str, Any]) -> bool:

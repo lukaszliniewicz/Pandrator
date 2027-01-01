@@ -9,6 +9,7 @@ from typing import Annotated, Any
 
 from pydantic.experimental.missing_sentinel import MISSING
 
+from ..briefly import gigabytes, known, sentence
 from ..context import McpRuntime
 from ..results import ToolOutcome
 from ..schemas.sounds import (
@@ -49,7 +50,28 @@ def sound_catalogue(runtime: McpRuntime, arguments: SoundCatalogueInput) -> dict
             catalogue["unavailable_models"] = [
                 model for model in unavailable if model.get("id") == arguments.model_id
             ]
+    elif isinstance(catalogue.get("models"), list):
+        catalogue["models"] = [_model_line(model) for model in catalogue["models"]]
+        catalogue["more"] = "Name a model_id for its settings and their limits."
     return catalogue
+
+
+def _model_line(model: dict[str, Any]) -> dict[str, Any]:
+    return known(
+        {
+            **{
+                key: model.get(key)
+                for key in ("id", "label", "kinds", "available", "cached", "duration")
+            },
+            "lyrics": "required"
+            if model.get("requires_lyrics")
+            else "optional"
+            if model.get("supports_lyrics")
+            else None,
+            "download_gb": gigabytes(model.get("download_bytes")),
+            "description": sentence(model.get("description")),
+        }
+    )
 
 
 def generate_sound(runtime: McpRuntime, arguments: GenerateSoundInput) -> ToolOutcome:

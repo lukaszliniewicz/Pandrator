@@ -117,7 +117,7 @@ def test_native_timeout_recovery(
                 assert actions[0]["arguments"] == {
                     "work_id": "job-1",
                     "work_type": "job",
-                    "wait_seconds": 25,
+                    "wait_seconds": 45,
                 }
                 GetWorkInput.model_validate(actions[0]["arguments"])
                 action = actions[0]

@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from datetime import timedelta
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from sqlalchemy import select
 
@@ -789,6 +790,57 @@ class SpeechOptimizationDispatchWebTests(unittest.TestCase):
             submit, json=submission, headers=self._headers("speech-finalization-conflict")
         )
         self.assertEqual(202, again.status_code, again.get_json())
+
+    def _changed_run(self):
+        rows = [{"processed_sentence": f"Source {n}.", "language": "en"} for n in range(1, 4)]
+        record, source, path = self._create_source(
+            workflow_kind="audiobook",
+            role="prepared_text",
+            filename="prepared.json",
+            content=json.dumps(rows),
+        )
+        return self._create_run(record.id, max_units_per_batch=1), source, path
+
+    def test_a_changed_text_ends_the_run_at_the_next_claim(self):
+        run, source, _path = self._changed_run()
+        claimed = self._claim(run["id"], 1)
+        unit = claimed["batch"]["units"][0]
+        self._submit(claimed, [{"unit_id": unit["unit_id"], "text": unit["text"]}], 1)
+        with self.extension["database"].session() as session:
+            session.get(Artifact, source.id).state = "superseded"
+
+        url = f"/api/v1/speech-optimization-dispatch-runs/{run['id']}/claim"
+        refused = self.client.post(url, json={}, headers=self._headers("speech-changed-2"))
+        self.assertEqual(409, refused.status_code, refused.get_json())
+        self.assertEqual("source_changed", refused.get_json()["error"]["code"])
+        with self.extension["database"].session() as session:
+            self.assertEqual("failed", session.get(SpeechOptimizationDispatchRun, run["id"]).status)
+        late = self.client.post(url, json={}, headers=self._headers("speech-changed-3"))
+        self.assertIn("create a new one", late.get_json()["error"]["message"])
+
+    def test_a_claim_writes_the_result_that_a_full_disk_prevented(self):
+        run, _source, _path = self._changed_run()
+        with patch.object(
+            self.extension["speech_optimization_dispatch"],
+            "_materialize",
+            side_effect=OSError("No space left on device"),
+        ):
+            for ordinal in range(1, 4):
+                claimed = self._claim(run["id"], ordinal)
+                unit = claimed["batch"]["units"][0]
+                receipt = self._submit(
+                    claimed, [{"unit_id": unit["unit_id"], "text": unit["text"]}], ordinal
+                )
+        self.assertEqual("finalizing", receipt["run_status"])
+        finished = self.client.post(
+            f"/api/v1/speech-optimization-dispatch-runs/{run['id']}/claim",
+            json={},
+            headers=self._headers("speech-full-disk"),
+        )
+        self.assertEqual(200, finished.status_code, finished.get_json())
+        self.assertNotIn("batch", finished.get_json())
+        self.assertTrue(finished.get_json()["finalized"])
+        self.assertTrue(finished.get_json()["result_artifact_id"])
 
     def test_attached_library_source_is_eligible_and_remains_pinned(self):
         record = self.extension["sessions"].create(

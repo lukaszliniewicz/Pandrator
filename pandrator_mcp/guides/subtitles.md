@@ -66,7 +66,9 @@ the preferred MCP path. A validation rejection means repair and resubmit under
 the same active lease; it does not authorize changing the source or skipping a
 batch. Renew long work, release abandoned work, and inspect the automatically
 finalized artifact after the last accepted batch. Handle source/output
-conflicts, stale leases, busy runs, and `finalizing` as explicit states.
+conflicts, stale leases, busy runs, and `finalizing` as explicit states: a
+conflict ends the run at the next claim or submission, and a claim on a
+`finalizing` run writes its result.
 
 Use `pandrator_get_workflow_inputs` and `pandrator_select_workflow_input` to pin
 an exact corrected revision for translation or speech. The selection is atomic
@@ -84,7 +86,8 @@ when its `status` is `fillers_remaining`, fix the listed passages with
 English fillers only.
 
 Compact claims (the default `packet_format=compact`) encode cues as `cue_columns`/`cue_rows`
-and turns as a lookup table. Retain the first `manifest` by `manifest_hash` before
+and turns as a lookup table, and leave out a column that is empty in the whole batch. In a
+parallel run every worker claims with an `idempotency_key` of its own. Retain the first `manifest` by `manifest_hash` before
 supplying `known_manifest_hash` on subsequent claims. Grouped correction edits
 and translation `items` reduce repeated fields without changing validation.
 Use `response_mode=structured` only when the host consumes `structuredContent`;

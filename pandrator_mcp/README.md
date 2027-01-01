@@ -9,8 +9,11 @@ on loopback. Stdio is also available for remote targets and hosts that start a
 separate MCP process for each connection.
 
 The sidecar talks only to Pandrator's versioned HTTP APIs. It does not import
-the application ORM or job queue, accept model-selected URLs, expose arbitrary
-files or commands, or store credentials in MCP arguments and results.
+the application ORM or job queue, let a model choose the server it talks to,
+expose arbitrary files or commands, or store credentials in MCP arguments and
+results. One tool, `pandrator_import_source_url`, takes the address of a
+recording that the Pandrator host then fetches; the
+[threat model](guides/threat-model.md) says what to watch for.
 
 For public workflow concepts, start with
 [passive dispatch](https://github.com/lukaszliniewicz/Pandrator/blob/main/docs/guides/passive-dispatch.md),
@@ -122,7 +125,7 @@ capsule itself or delegate that extraction first. Serial mode additionally
 hands accepted boundary output to the next worker.
 
 `pandrator_get_work` accepts an optional bounded `wait_seconds`. The
-`maximum_wait_seconds` ceiling, 25 seconds by default, limits the server-side
+`maximum_wait_seconds` ceiling, 45 seconds by default, limits the server-side
 wait a caller may request: a longer request is clamped and reported, so it no
 longer outlives a host's own request timeout. A host with a shorter deadline
 should lower the ceiling, as described in
@@ -172,8 +175,8 @@ and optional `glossary_updates`. `response_text` remains only as a compatibility
 path for raw model adapters. Accepted batches are followed by the next
 sequential claim. If validation rejects a result, repair and resubmit it while
 the lease remains valid. Renew slow work or release abandoned work. The final
-accepted batch automatically finalizes the run; retry the same final submission
-and idempotency key if transient materialization leaves it `finalizing`.
+accepted batch automatically finalizes the run; claim once more if transient
+materialization leaves it `finalizing`, which writes the result.
 
 ### Media-edit orchestration
 
@@ -414,7 +417,7 @@ argument.
 | Setting | CLI flag | Environment | Default | Effect |
 | --- | --- | --- | --- | --- |
 | `request_timeout_seconds` | none | none | 15 s | One application request before the client reports an unknown outcome. |
-| `maximum_wait_seconds` | `--max-wait-seconds` | `PANDRATOR_MCP_MAX_WAIT_SECONDS` | 25 s | Ceiling for any server-side tool wait; a longer requested wait is clamped and reported. |
+| `maximum_wait_seconds` | `--max-wait-seconds` | `PANDRATOR_MCP_MAX_WAIT_SECONDS` | 45 s | Ceiling for any server-side tool wait; a longer requested wait is clamped and reported. |
 
 Set the ceiling below your host's own MCP request timeout. `--max-wait-seconds` applies to
 `pandrator-mcp stdio` and `pandrator-mcp http`; the environment variable applies to
@@ -436,7 +439,8 @@ pandrator-mcp target source-root-list local
 For managed HTTP, new installations expose the current user's home directory
 under the opaque root name `home` and use `<workspace>/exports` for downloaded
 artifacts by default. The application Settings page can add, remove, or replace
-approved roots.
+approved roots. Hidden files and folders in a root are neither listed nor
+imported, unless the root itself is such a folder.
 
 For managed HTTP, use target `managed-local` and pass the managed target file
 when administering paths from the lower-level CLI:
@@ -885,8 +889,8 @@ folder, and automation client IDs over from the old profile.
   arguments.
 - Managed HTTP accepts only its distinct file-backed bearer, binds to loopback,
   and validates `Host` and `Origin`; it is not a public remote listener.
-- Inherited HTTP proxy settings, redirects, and model-supplied URLs are
-  ignored or rejected.
+- Inherited HTTP proxy settings, redirects, and addresses of servers that a model
+  supplies are ignored or rejected.
 - Internet targets require HTTPS and public DNS addresses. LAN targets must
   stay inside the private networks listed in their profile.
 - Direct Manager recovery always uses authenticated HTTPS.

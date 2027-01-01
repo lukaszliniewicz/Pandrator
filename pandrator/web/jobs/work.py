@@ -826,9 +826,12 @@ class WorkService:
         *,
         after: int = 0,
         limit: int = 200,
+        tail: int = 0,
     ) -> WorkEventPage:
+        """The events after a cursor, oldest first; with ``tail`` only the newest of them."""
+
         self.diagnostic_get_in_session(session, context, job_id)
-        bounded_limit = max(1, min(int(limit), 500))
+        bounded_limit = max(1, min(int(tail) or int(limit), 500))
         cursor = max(0, int(after))
         bounds = self.event_bounds_in_session(session)
         with session.no_autoflush:
@@ -840,10 +843,12 @@ class WorkService:
                         JobEvent.id > cursor,
                         JobEvent.id <= bounds.latest,
                     )
-                    .order_by(JobEvent.id.asc())
+                    .order_by(JobEvent.id.desc() if tail else JobEvent.id.asc())
                     .limit(bounded_limit)
                 ).all()
             )
+        if tail:
+            records.reverse()
         return WorkEventPage(
             items=[self._project_event(event) for event in records],
             next_cursor=records[-1].id if records else cursor,

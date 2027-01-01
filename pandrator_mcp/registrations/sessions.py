@@ -46,13 +46,14 @@ def register_session_library_tools(
         annotations=read_only,
     )
     def sessions_tool(
-        limit: Annotated[int, Field(ge=1, le=100)] = 50,
+        limit: Annotated[int, Field(ge=1, le=100)] = 20,
         workflow_kind: NativeNullableEnum[
             Literal["audiobook", "subtitles", "voiceover", "media_edit"]
         ] = None,
         include_trashed: bool = False,
         state: str | None = None,
         query: str | None = None,
+        offset: Annotated[int, Field(ge=0, le=100_000)] = 0,
     ) -> dict[str, Any]:
         """List bounded session summaries from the configured target."""
 
@@ -65,6 +66,7 @@ def register_session_library_tools(
                 include_trashed=include_trashed,
                 state=state,
                 query=query,
+                offset=offset,
             ),
         )
 

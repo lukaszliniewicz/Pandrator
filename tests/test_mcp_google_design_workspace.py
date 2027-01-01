@@ -198,7 +198,7 @@ def test_google_design_tool_projects_safe_scope_and_rootless_poll(
     assert poll_action.arguments == {
         "work_id": "job-google-1",
         "work_type": "job",
-        "wait_seconds": 25,
+        "wait_seconds": 45,
     }
     GetWorkInput.model_validate(poll_action.arguments)
     assert "workspace_id" not in poll_action.arguments

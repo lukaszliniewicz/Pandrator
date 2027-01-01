@@ -258,7 +258,9 @@ and editable alongside XML drafts.
 Use `pandrator_get_audio_cpp_catalogue` to browse the versioned upstream inventory
 before choosing a package. Start with `recommended_only=true`; narrow by language,
 capability, task category or `commercial_use`. Use the returned `next_offset` to
-page through results. This tool performs no download or activation.
+page through results. A list gives one line for each model; `detail="full"` with a
+`family` or `query` gives every field of at most eight models. This tool performs no
+download or activation.
 
 Catalogue membership is separate from installation and the live server's model
 list. Check `package_availability`, model licence, reference audio/transcript

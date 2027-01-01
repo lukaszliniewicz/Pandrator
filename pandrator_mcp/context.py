@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from .clients import (
     ApplicationClient,
@@ -34,6 +35,8 @@ class McpRuntime:
     manager: ManagerGateway
     profile: TargetProfile | None = None
     startup_error: PandratorMcpError | None = None
+    #: The version of the application that was found compatible, and that report.
+    compatible: tuple[str, dict[str, Any]] | None = None
 
     def current_profile(self) -> TargetProfile | None:
         """Reload the non-secret target profile so path changes apply immediately."""

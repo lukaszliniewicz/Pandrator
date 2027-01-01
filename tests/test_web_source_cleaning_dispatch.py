@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -189,7 +190,7 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
                 "instructions": "Preserve the author's voice.",
                 "evidence_limit": 2_000,
             },
-            headers=self._headers("source-cleaning-create-1"),
+            headers=self._headers(f"source-cleaning-create-{session_id}"),
         )
         self.assertEqual(202, response.status_code, response.get_json())
         return response.get_json()
@@ -681,6 +682,32 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
             headers=self._headers("source-cleaning-inspect-claim"),
         ).get_json()
         self.assertNotIn("distant-defect", claim["batch"]["valid_block_ids"])
+        accepted = claim["task"]["inspection"]["arguments"]
+        self.assertEqual(
+            "start_line, end_line, before, after, around_hit_id, max_blocks", accepted["preview"]
+        )
+        self.assertIn("commands", accepted["batch"])
+
+        misnamed = self.client.post(
+            f"/api/v1/source-cleaning-dispatch-batches/{claim['batch_id']}/inspect",
+            json={
+                "lease_token": claim["lease_token"],
+                "action": "batch",
+                "arguments": {
+                    "commands": [
+                        {"action": "preview", "arguments": {"start": 100}},
+                        {"action": "inspect_block", "arguments": {"block_id": "distant-defect"}},
+                    ]
+                },
+                "view": "baseline",
+            },
+            headers=self._headers("source-cleaning-inspect-misnamed"),
+        ).get_json()
+        self.assertEqual(
+            [("preview", ["start"])],
+            [(item["action"], item["ignored"]) for item in misnamed["ignored_arguments"]],
+        )
+        self.assertIn("start_line", misnamed["ignored_arguments"][0]["accepted"])
 
         response = self.client.post(
             f"/api/v1/source-cleaning-dispatch-batches/{claim['batch_id']}/inspect",
@@ -696,6 +723,7 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
         inspected = response.get_json()
         self.assertEqual(["distant-defect"], inspected["promoted_block_ids"])
         self.assertEqual("distant-defect", inspected["observation"][0]["block_id"])
+        self.assertNotIn("ignored_arguments", inspected)
         replay = self.client.post(
             f"/api/v1/source-cleaning-dispatch-batches/{claim['batch_id']}/inspect",
             json={
@@ -712,7 +740,7 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
             self.assertIsNotNone(batch)
             assert batch is not None
             self.assertIn("distant-defect", batch.input_json["valid_block_ids"])
-            self.assertEqual(1, len(batch.input_json["inspection_log"]))
+            self.assertEqual(2, len(batch.input_json["inspection_log"]))
 
     def test_epub_source_inspection_is_read_only_and_does_not_promote_raw_ids(self):
         session_id, source_id = self._source()
@@ -1378,6 +1406,62 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
         self.assertEqual(phases, packets.call_count)
         self.assertEqual(phases, searches.call_count)
         self.assertEqual(1, results.call_count)
+
+    def _to_the_end(self, run_id, key):
+        phases = 0
+        while (claim := self._claim(run_id, f"{key}-claim-{phases}")).status_code == 200:
+            body = claim.get_json()
+            if "batch" not in body:
+                return body
+            phases += 1
+            answer = self._answer(body, f"{key}-answer-{phases}")
+            self.assertIn(answer.status_code, {200, 202}, answer.get_json())
+        return claim.get_json()
+
+    def test_another_name_for_the_book_changes_nothing(self):
+        for kept_the_revision in (False, True):
+            with self.subTest(kept_the_revision=kept_the_revision):
+                session_id, run_id, _document = self._prepared_long_run(5)
+                with self.extension["database"].session() as db_session:
+                    attached = db_session.scalar(
+                        select(SessionSource).where(SessionSource.session_id == session_id)
+                    )
+                    asset = db_session.get(SourceAsset, attached.source_asset_id)
+                    asset_id, revision = asset.id, asset.revision
+                    if kept_the_revision:
+                        # As runs were stored before 0.23.2.
+                        run = db_session.get(SourceCleaningDispatchRun, run_id)
+                        snapshot = json.loads(json.dumps(run.selection_snapshot_json))
+                        snapshot["source_attachments"][0]["asset_revision"] = revision
+                        run.selection_snapshot_json = snapshot
+                self.extension["source_library"].rename(asset_id, revision, "Another name")
+                self._to_the_end(run_id, f"renamed-{kept_the_revision}")
+                self.assertEqual("completed", self._run(run_id).status)
+
+    def test_a_changed_book_ends_the_run_at_the_next_claim(self):
+        _session_id, run_id, _document = self._prepared_long_run(5)
+        body = self._claim(run_id, "changed-book-claim-1").get_json()
+        self.assertEqual(200, self._answer(body, "changed-book-answer-1").status_code)
+        with self.extension["database"].session() as db_session:
+            run = db_session.get(SourceCleaningDispatchRun, run_id)
+            db_session.get(Artifact, run.source_artifact_id).state = "superseded"
+        refused = self._claim(run_id, "changed-book-claim-2")
+        self.assertEqual(409, refused.status_code, refused.get_json())
+        self.assertEqual("source_changed", refused.get_json()["error"]["code"])
+        self.assertEqual("failed", self._run(run_id).status)
+        late = self._claim(run_id, "changed-book-claim-3").get_json()["error"]
+        self.assertIn("create a new one", late["message"])
+
+    def test_a_claim_writes_the_result_that_a_full_disk_prevented(self):
+        _session_id, run_id, _document = self._prepared_long_run(5)
+        service = self.extension["source_cleaning_dispatch"]
+        with patch.object(service, "_materialize", side_effect=OSError("No space left on device")):
+            receipt = self._to_the_end(run_id, "full-disk")
+        self.assertEqual("finalizing", receipt["run_status"])
+        finished = self._claim(run_id, "full-disk-again").get_json()
+        self.assertNotIn("batch", finished)
+        self.assertTrue(finished["finalized"])
+        self.assertTrue(finished["result_artifact_id"])
 
     def test_a_choice_made_meanwhile_cleans_the_book_again(self):
         session_id, run_id, _document = self._prepared_long_run(20)

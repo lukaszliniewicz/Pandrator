@@ -103,6 +103,7 @@ _PARAMETERS: dict[tuple[str, str], tuple[dict, ...]] = {
     ("get", "/api/v1/work/{jobId}/events"): (
         _query("after", "Only events later than this one.", type="integer", minimum=0),
         _limit(200),
+        _query("tail", "Only the newest events, this many.", type="integer", minimum=1),
     ),
 }
 

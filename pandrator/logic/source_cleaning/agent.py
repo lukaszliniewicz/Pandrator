@@ -734,7 +734,8 @@ def execute_tool_action(
             )
         if action == "analyze_cleanup_structure":
             return tools.analyze_cleanup_structure(
-                max_candidates=int(arguments.get("max_candidates") or 20)
+                max_candidates=int(arguments.get("max_candidates") or 20),
+                scope=arguments.get("scope") if isinstance(arguments.get("scope"), dict) else None,
             )
         if action == "find_footnote_candidates":
             return tools.find_footnote_candidates(

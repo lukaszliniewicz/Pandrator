@@ -1,9 +1,11 @@
 # Voice discovery, design, and casting
 
-Use `pandrator_get_voice_capabilities` first. It advertises this feature contract,
-markup version, and per-model modes: prebuilt, cloning, design, and
-reference_with_instructions. Known models are not necessarily installed or
-available. Check `listed`, `available`, and the reason; refresh the TTS catalog
+Use `pandrator_get_voice_capabilities` first. Without arguments it names the
+speech services and which of their models are available. With a `service_id` it
+lists that service's models and what each `can` do (prebuilt, cloning, design,
+instructions, reference_with_instructions); with a `model` as well it gives the
+languages, the licence and the exact voice modes. Known models are not necessarily installed or
+available. Check `available` and the reason; refresh the TTS catalog
 when readiness matters. Do not assume family names imply identical capabilities.
 
 ## Find and organise voices

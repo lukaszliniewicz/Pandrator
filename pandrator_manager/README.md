@@ -288,14 +288,15 @@ pandrator-mcp doctor --target production
 
 Open the one-use Manager recovery URL first so the enrollment approval opens
 in an authorized browser. The approval page shows the client, both canonical
-origins, requested scopes, and expiry. The issued recovery credential is
+origins, what the client will be able to do, and for how long. The issued recovery credential is
 audience- and instance-bound, expires after at most 30 days, is rate-limited
 per client, and is stored directly in the workstation's OS keyring.
 
 Direct automation is disabled unless Manager is configured with an exact
 HTTPS recovery origin. It cannot use the permanent local bearer, change
 network settings, access arbitrary files, or bypass native plans and
-confirmations. Application and recovery clients can be revoked independently
+confirmations. It cannot uninstall Pandrator either, not even with a plan that
+you made yourself. Application and recovery clients can be revoked independently
 through their owner-authorized client-administration APIs.
 
 The local workspace owner can inspect and revoke recovery clients without

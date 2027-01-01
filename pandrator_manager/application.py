@@ -412,6 +412,12 @@ class ManagerApplication:
             )
         return result
 
+    def inspect_component(self, component_id: str) -> ComponentInspection:
+        """One component as it stands, without a look at the others."""
+
+        desired, _ = self.store.component_records().get(component_id, (None, None))
+        return self._inspect_stored(component_id, desired)
+
     def _inspect_stored(
         self,
         component_id: str,

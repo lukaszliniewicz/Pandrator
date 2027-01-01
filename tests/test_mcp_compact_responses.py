@@ -86,7 +86,7 @@ class _Application:
         self.calls.append(("update", (session_id, kwargs)))
         return self.state
 
-    def get_workflow(self, session_id):
+    def get_workflow(self, session_id, *, summary=False):
         return {"stages": []}
 
     def create_workflow_plan(self, session_id, **kwargs):
@@ -449,7 +449,7 @@ class WorkflowPlanSummaryTests(unittest.TestCase):
             "plan_digest": "a" * 64,
             "settings": {
                 "hash": "settings-hash",
-                "effective": {"export_mode": {"effective": "subtitles"}},
+                "effective": {"export_mode": {"effective": "subtitles", "origin": "run_override"}},
                 "resolved_snapshot": {"output": {"big": ["x"] * 500}},
             },
             "ordered_steps": [{"stage": "export", "decision": "run"}],
@@ -474,7 +474,7 @@ class WorkflowPlanSummaryTests(unittest.TestCase):
         self.application = _Application(state=_media_edit_state(1, 1), plan=plan)
         self.runtime = SimpleNamespace(require_application=lambda: self.application)
 
-    def test_summary_drops_the_resolved_snapshot_only(self):
+    def test_summary_drops_the_resolved_snapshot_and_the_origins(self):
         outcome = plan_workflow(
             self.runtime,
             PlanWorkflowInput(session_id="session-1", target_stage="export"),
@@ -484,7 +484,8 @@ class WorkflowPlanSummaryTests(unittest.TestCase):
         self.assertEqual("a" * 64, plan["plan_digest"])
         self.assertEqual("plan-1", plan["plan_id"])
         self.assertNotIn("resolved_snapshot", plan["settings"])
-        self.assertEqual({"export_mode": {"effective": "subtitles"}}, plan["settings"]["effective"])
+        self.assertEqual({"export_mode": "subtitles"}, plan["settings"]["effective"])
+        self.assertEqual({"export_mode": "run_override"}, plan["settings"]["chosen"])
         self.assertEqual(1, len(plan["ordered_steps"]))
         self.assertEqual(["provider"], plan["required_confirmations"])
         self.assertEqual("2026-11-18T12:00:00+00:00", plan["expires_at"])

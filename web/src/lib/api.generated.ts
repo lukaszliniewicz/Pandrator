@@ -15962,13 +15962,13 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Claimed subtitle batch */
+            /** @description Claimed subtitle batch, or the receipt of a run that this call finished */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DispatchBatchClaimResponse"];
+                    "application/json": components["schemas"]["DispatchBatchClaimResponse"] | components["schemas"]["DispatchBatchSubmitResponse"];
                 };
             };
         };
@@ -27771,13 +27771,13 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Claimed source-cleaning phase packet */
+            /** @description Claimed source-cleaning phase packet, or the receipt of a run that this call finished */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SourceCleaningDispatchBatchClaimResponse"];
+                    "application/json": components["schemas"]["SourceCleaningDispatchBatchClaimResponse"] | components["schemas"]["SourceCleaningDispatchBatchSubmitResponse"];
                 };
             };
         };
@@ -28146,13 +28146,13 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Claimed speech-text optimization batch */
+            /** @description Claimed speech-text optimization batch, or the receipt of a run that this call finished */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SpeechOptimizationDispatchBatchClaimResponse"];
+                    "application/json": components["schemas"]["SpeechOptimizationDispatchBatchClaimResponse"] | components["schemas"]["SpeechOptimizationDispatchBatchSubmitResponse"];
                 };
             };
         };
@@ -30990,6 +30990,8 @@ export interface operations {
                 /** @description Only events later than this one. */
                 after?: number;
                 limit?: number;
+                /** @description Only the newest events, this many. */
+                tail?: number;
             };
             header?: never;
             path: {

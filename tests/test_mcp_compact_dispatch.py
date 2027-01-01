@@ -236,7 +236,8 @@ class CompactDispatchTests(unittest.TestCase):
         self.assertEqual(
             standard["batch"]["source_revision_id"], compact["batch"]["source_revision_id"]
         )
-        self.assertEqual("a" * 64, compact["task"]["source_content_hash"])
+        # The server checks its source itself.
+        self.assertNotIn("source_content_hash", compact["task"])
         self.assertEqual(standard["task"]["known_speakers"], compact["task"]["known_speakers"])
         self.assertEqual(standard["task"]["glossary"], compact["task"]["glossary"])
         self.assertEqual(standard["batch"]["context"], compact["batch"]["context"])
@@ -293,7 +294,6 @@ class CompactDispatchTests(unittest.TestCase):
         self.assertEqual(full["manifest_hash"], mismatch["manifest_hash"])
         self.assertIn("instructions", full["manifest"])
         self.assertIn("quality_policy", full["manifest"])
-        self.assertEqual("a" * 64, mismatch["task"]["source_content_hash"])
 
     def test_compact_manifest_prunes_route_language_arrays_before_hashing(self):
         raw = _claim_payload(cue_count=2)
@@ -326,7 +326,7 @@ class CompactDispatchTests(unittest.TestCase):
                 {
                     key: value
                     for key, value in original_route.items()
-                    if key not in {"supported_languages", "languages"}
+                    if key not in {"supported_languages", "languages"} and value not in (None, "")
                 },
                 route,
             )
@@ -342,7 +342,13 @@ class CompactDispatchTests(unittest.TestCase):
             whisper["route_extension"],
         )
         self.assertEqual(
-            {key: value for key, value in standard_policy.items() if key != "route_catalog"},
+            {
+                key: value
+                for key, value in standard_policy.items()
+                # No audio model is chosen, and the routes stand in the catalogue.
+                if key not in {"route_catalog", "available_routes"}
+                and not key.startswith("audio_witness")
+            },
             {key: value for key, value in compact_policy.items() if key != "route_catalog"},
         )
         standard_policy_bytes = len(

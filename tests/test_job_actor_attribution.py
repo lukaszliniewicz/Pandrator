@@ -24,13 +24,18 @@ from pandrator.web.db.database import Database, upgrade_database
 from pandrator.web.db.job_execution import JobLease, current_job_lease
 from pandrator.web.db.models import (
     AppSetting,
+    GenerationPlan,
+    GenerationPlanRevision,
+    GenerationRun,
     Job,
     JobEvent,
 )
 from pandrator.web.db.models import (
     JobActorRecord as ExportedJobActorRecord,
 )
+from pandrator.web.jobs.generation_scheduling import release_interrupted_run, run_actor
 from pandrator.web.jobs.jobs import JobQueue, Worker
+from pandrator.web.sessions.sessions import SessionService
 
 NOW = datetime(2026, 10, 23, 12, 0, tzinfo=UTC)
 HOST_ACTOR = HostActor("pandrator-cli")
@@ -344,3 +349,63 @@ def test_present_null_worker_attribution_fails_before_handler(
         assert failed_job is not None
         assert failed_job.status == "failed"
         assert failed_job.error_code
+
+
+@pytest.mark.parametrize("released_by", ["the server's start", "the worker's own program"])
+def test_the_rest_of_a_paused_run_stays_the_work_of_who_began_it(
+    job_runtime: tuple[Database, JobQueue, UserActor], released_by: str
+) -> None:
+    database, queue, began = job_runtime
+    project = SessionService(database).create("Two voices", workflow_kind="audiobook").id
+    with database.session() as session:
+        plan = GenerationPlan(session_id=project)
+        session.add(plan)
+        session.flush()
+        revision = GenerationPlanRevision(plan_id=plan.id, revision_number=1, content_hash="h")
+        session.add(revision)
+        session.flush()
+        revision_id = revision.id
+
+    def released(
+        number: int, still_allowed: bool = True
+    ) -> tuple[str, UserActor | HostActor | None]:
+        """Pause a run for a replacement that then fails; how it stands once it is released."""
+        with execution_actor_scope(began):
+            own = queue.enqueue("generation.run", {"segment_ids": ["a"]}, session_id=project)
+        with database.session() as session:
+            session.get_one(Job, own.id).status = "completed"
+            parent = GenerationRun(
+                session_id=project,
+                plan_revision_id=revision_id,
+                sequence_number=number,
+                status="paused",
+                pause_requested=True,
+                job_id=own.id,
+            )
+            session.add(parent)
+            session.flush()
+            child = GenerationRun(
+                session_id=project,
+                plan_revision_id=revision_id,
+                sequence_number=number + 1,
+                status="failed",
+                operation="regenerate",
+                source_generation_run_id=parent.id,
+                resume_source_on_completion=True,
+            )
+            session.add(child)
+            session.flush()
+            parent_id, child_id = parent.id, child.id
+            if not still_allowed:
+                session.get_one(UserCredential, began.user_id).auth_revision += 1
+        releaser = HOST_ACTOR if released_by == "the worker's own program" else None
+        with execution_actor_scope(releaser), database.immediate_session() as session:
+            release_interrupted_run(session, queue, session.get_one(GenerationRun, child_id))
+        with database.session() as session:
+            parent = session.get_one(GenerationRun, parent_id)
+            assert parent.pause_requested is (parent.status == "paused")
+            return parent.status, run_actor(session, parent)
+
+    assert released(1) == ("queued", began)
+    # When that person may not run it any more, it waits for somebody who may.
+    assert released(3, still_allowed=False)[0] == "paused"

@@ -354,12 +354,16 @@ class AgenticRunStoreTests(unittest.TestCase):
             )
             provider_id = provider.id
 
-        budget = ContextBudgetService(self.database).resolve(
-            f"custom:{provider_id}/organization/model-name"
-        )
-
-        self.assertEqual(131_072, budget.context_window_tokens)
-        self.assertEqual(4_096, budget.max_output_tokens)
+        for reference in (
+            f"custom:{provider_id}/organization/model-name",
+            "openai-compatible/organization/model-name",
+            # Without a provider the slash belongs to the model.
+            "organization/model-name",
+        ):
+            with self.subTest(reference):
+                budget = ContextBudgetService(self.database).resolve(reference)
+                self.assertEqual(131_072, budget.context_window_tokens)
+                self.assertEqual(4_096, budget.max_output_tokens)
 
     def test_knowledge_replace_rejects_malformed_glossary(self):
         store = KnowledgeLedgerStore(self.database)

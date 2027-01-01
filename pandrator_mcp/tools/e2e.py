@@ -8,10 +8,13 @@ import mimetypes
 import os
 import stat
 import unicodedata
+from collections import deque
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from ..briefly import gigabytes, known, languages, sentence
 from ..context import McpRuntime
 from ..errors import NextAction, PandratorMcpError
 from ..network_policy import TargetMode
@@ -89,7 +92,33 @@ def _relative_parts(value: str, *, allow_empty: bool) -> tuple[str, ...]:
     return tuple(relative.parts)
 
 
+def _hidden(name: str, info: os.stat_result) -> bool:
+    """What a file manager does not show either: settings, keys, caches."""
+
+    attributes = getattr(info, "st_file_attributes", 0)
+    return name.startswith(".") or bool(attributes & stat.FILE_ATTRIBUTE_HIDDEN)
+
+
+def _refuse_hidden(root: Path, parts: tuple[str, ...]) -> None:
+    """The approved folder itself may be a hidden one; what is hidden inside it stays so."""
+
+    place = root
+    for part in parts:
+        place = place / part
+        try:
+            hidden = _hidden(part, place.lstat())
+        except OSError:
+            hidden = part.startswith(".")
+        if hidden:
+            raise PandratorMcpError(
+                "network_policy_denied",
+                "Hidden files and folders are not read. Choose another file, or ask the "
+                "person to approve that folder itself.",
+            )
+
+
 def _contained(root: Path, parts: tuple[str, ...], *, file_required: bool) -> Path:
+    _refuse_hidden(root, parts)
     candidate = root.joinpath(*parts).resolve(strict=True)
     try:
         candidate.relative_to(root)
@@ -98,6 +127,8 @@ def _contained(root: Path, parts: tuple[str, ...], *, file_required: bool) -> Pa
             "network_policy_denied",
             "The selected path escapes its configured local source root.",
         ) from error
+    # A junction of Windows has a name of its own.
+    _refuse_hidden(root, candidate.relative_to(root).parts)
     if file_required and not candidate.is_file():
         raise PandratorMcpError("not_found", "The selected local source is not a file.")
     if not file_required and not candidate.is_dir():
@@ -128,6 +159,7 @@ def _open_contained_file(root: Path, parts: tuple[str, ...]) -> int:
                 retryable=True,
             ) from error
 
+    _refuse_hidden(root, parts)
     no_follow = getattr(os, "O_NOFOLLOW", 0)
     directory_flags = base_flags | getattr(os, "O_DIRECTORY", 0) | no_follow
     directory_fd: int | None = None
@@ -164,6 +196,36 @@ def _open_contained_file(root: Path, parts: tuple[str, ...]) -> int:
     return descriptor
 
 
+#: Files and folders looked at in one call; nearer folders come first.
+_BROWSED_ENTRIES = 20_000
+
+
+def _visible_entries(base: Path, *, levels: int) -> Iterator[os.DirEntry[str]]:
+    """Files and folders below ``base``, level by level, without links and hidden ones."""
+
+    folders = deque([(base, 1)])
+    while folders:
+        folder, level = folders.popleft()
+        try:
+            with os.scandir(folder) as found:
+                entries = sorted(found, key=lambda entry: entry.name)
+        except OSError:
+            continue
+        for entry in entries:
+            try:
+                info = entry.stat(follow_symlinks=False)
+                if entry.is_symlink() or _hidden(entry.name, info):
+                    continue
+                is_folder = entry.is_dir(follow_symlinks=False)
+                if is_folder and Path(entry.path).resolve(strict=True) != Path(entry.path):
+                    continue
+            except (OSError, RuntimeError):
+                continue
+            yield entry
+            if is_folder and level < levels:
+                folders.append((Path(entry.path), level + 1))
+
+
 def browse_local_sources(
     runtime: McpRuntime,
     arguments: BrowseLocalSourcesInput,
@@ -190,30 +252,23 @@ def browse_local_sources(
     base = _contained(root, base_parts, file_required=False)
     query = str(arguments.query or "").casefold()
     entries: list[dict[str, Any]] = []
-    scanned = 0
-    iterator = base.rglob("*") if arguments.recursive else base.iterdir()
-    for candidate in iterator:
-        scanned += 1
-        if scanned > 5_000:
+    cut = False
+    visible = _visible_entries(base, levels=5 if arguments.recursive else 1)
+    for scanned, candidate in enumerate(visible):
+        if scanned >= _BROWSED_ENTRIES:
+            cut = True
             break
-        try:
-            if candidate.is_symlink():
-                continue
-            relative = candidate.relative_to(root)
-            if len(relative.parts) > len(base_parts) + (5 if arguments.recursive else 1):
-                continue
-            resolved = candidate.resolve(strict=True)
-            resolved.relative_to(root)
-            info = resolved.stat()
-        except (OSError, ValueError):
-            continue
         if query and query not in candidate.name.casefold():
+            continue
+        try:
+            info = candidate.stat(follow_symlinks=False)
+        except OSError:
             continue
         if not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode)):
             continue
         entries.append(
             {
-                "relative_path": relative.as_posix(),
+                "relative_path": Path(candidate.path).relative_to(root).as_posix(),
                 "name": candidate.name,
                 "kind": "directory" if stat.S_ISDIR(info.st_mode) else "file",
                 "size_bytes": info.st_size if stat.S_ISREG(info.st_mode) else None,
@@ -232,7 +287,7 @@ def browse_local_sources(
         "root_name": root_name,
         "directory": PurePosixPath(*base_parts).as_posix() if base_parts else "",
         "items": entries[: arguments.limit],
-        "truncated": len(entries) > arguments.limit or scanned > 5_000,
+        "truncated": len(entries) > arguments.limit or cut,
     }
 
 
@@ -676,6 +731,10 @@ def _safe_tts_service(
     return result
 
 
+#: Of the person's own voices, in the catalogue of speech services.
+_VOICES_NAMED = 40
+
+
 def _project_tts_catalog(
     payload: dict[str, Any],
     arguments: TtsCatalogInput,
@@ -742,14 +801,18 @@ def _project_tts_catalog(
             # requested model is absent; only heavy model detail is restricted.
             projected["models"] = models
         services.append(projected)
+    voices = managed_voices or []
     result = {
         "schema_version": "1",
         "default_service": payload.get("default_service"),
         "recommended_service": payload.get("recommended_service", "audio_cpp"),
         "revision": payload.get("revision"),
         "services": services,
-        "managed_voices": managed_voices or [],
+        "managed_voices": voices if _for_configuration else voices[:_VOICES_NAMED],
     }
+    if len(voices) > _VOICES_NAMED and not _for_configuration:
+        result["managed_voices_total"] = len(voices)
+        result["more"] = 'pandrator_get_voice_catalog with kind="managed" searches and pages them.'
     for key in ("workspace_id", "can_manage", "can_refresh"):
         if key in payload:
             result[key] = payload[key]
@@ -776,7 +839,7 @@ def _project_managed_voices(items: Any) -> list[dict[str, Any]]:
                 "id": item.get("id"),
                 "name": item.get("name"),
                 "language": item.get("language"),
-                "registrations": registrations,
+                **({"registrations": registrations} if registrations else {}),
                 "revision": item.get("revision"),
             }
         )
@@ -973,7 +1036,8 @@ def audio_cpp_catalogue(
 ) -> dict[str, Any]:
     """Browse the static, versioned audio.cpp inventory through the application."""
 
-    return runtime.require_application().audio_cpp_catalogue(
+    full = arguments.detail == "full"
+    catalogue = runtime.require_application().audio_cpp_catalogue(
         category=arguments.category,
         family=arguments.family,
         query=arguments.query,
@@ -981,8 +1045,38 @@ def audio_cpp_catalogue(
         capability=arguments.capability,
         commercial_use=arguments.commercial_use,
         recommended_only=arguments.recommended_only,
-        limit=arguments.limit,
+        # Everything about one model is some 2,000 tokens.
+        limit=min(arguments.limit, 8) if full else arguments.limit,
         offset=arguments.offset,
+    )
+    families: dict[str, list[str]] = {}
+    for family in catalogue.pop("families", None) or []:
+        families.setdefault(str(family.get("category")), []).append(str(family.get("id")))
+    return {
+        **catalogue,
+        "items": catalogue["items"] if full else [_model_line(row) for row in catalogue["items"]],
+        # By name once a category was chosen.
+        "families": families.get(arguments.category)
+        if arguments.category
+        else {category: len(names) for category, names in families.items()},
+        **({} if full else {"more": 'detail="full" with a family or query gives every field.'}),
+    }
+
+
+def _model_line(row: dict[str, Any]) -> dict[str, Any]:
+    return known(
+        {
+            **{
+                key: row.get(key)
+                for key in ("id", "label", "category", "family", "voice_mode", "recommended_for")
+            },
+            "tasks": row.get("tasks"),
+            "languages": languages(row.get("supported_languages")),
+            "commercial_use": (row.get("license") or {}).get("commercial_use"),
+            "download_gb": gigabytes(row.get("estimated_download_bytes")),
+            "installable": (row.get("package_availability") or {}).get("status") == "installable",
+            "description": sentence(row.get("description"), 120),
+        }
     )
 
 
@@ -1413,11 +1507,12 @@ def plan_export_variant(
 ) -> ToolOutcome:
     output: dict[str, Any] = {
         "audio_version_side": arguments.audio_version_side,
-        "export_mode": arguments.export_mode,
         "subtitle_mode": arguments.subtitle_mode,
         "subtitle_text_source": arguments.subtitle_text_source,
         "subtitle_format": arguments.subtitle_format,
     }
+    if arguments.export_mode is not None:
+        output["export_mode"] = arguments.export_mode
     if arguments.audio_mode is not None:
         output["audio_mode"] = arguments.audio_mode
     if arguments.subtitle_selection is not None:

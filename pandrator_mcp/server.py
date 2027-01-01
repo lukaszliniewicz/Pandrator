@@ -385,7 +385,7 @@ def build_server(runtime: McpRuntime):
             "with pandrator_recommend_next_steps, or: pandrator_create_session, "
             "pandrator_import_local_source, pandrator_configure_tts, pandrator_plan_workflow, "
             "pandrator_execute_workflow_plan. Follow running work with pandrator_get_work "
-            "(wait_seconds=25), then pandrator_download_artifact.\n\n"
+            "(wait_seconds=45), then pandrator_download_artifact.\n\n"
             "Rules: Before you execute a plan, ask the person about each confirmation it "
             "lists (costs, text sent to a provider). Check in the plan which text will be "
             "spoken and in which language, and what will be done again. Use only the "
@@ -1075,8 +1075,9 @@ def build_server(runtime: McpRuntime):
         query: Annotated[str | None, Field(max_length=160)] = None,
         kind: Annotated[str | None, Field(max_length=80)] = None,
         mime_type: Annotated[str | None, Field(max_length=160)] = None,
-        limit: Annotated[int, Field(ge=1, le=100)] = 50,
+        limit: Annotated[int, Field(ge=1, le=100)] = 20,
         workspace_id: Annotated[str | None, Field(min_length=1, max_length=80)] = None,
+        offset: Annotated[int, Field(ge=0, le=100_000)] = 0,
     ) -> dict[str, Any]:
         """List sources in a workspace, defaulting to your personal workspace."""
 
@@ -1090,6 +1091,7 @@ def build_server(runtime: McpRuntime):
                 kind=kind,
                 mime_type=mime_type,
                 limit=limit,
+                offset=offset,
             ),
         )
 
@@ -1434,7 +1436,10 @@ def build_server(runtime: McpRuntime):
         generation_run_id: Annotated[str | None, Field(min_length=1, max_length=80)] = None,
         audio_version_side: Literal["before", "after"] = "after",
         overrides: dict[str, Any] | None = None,
-        export_mode: Literal["media", "audio", "subtitles", "text", "video_book"] = "media",
+        export_mode: Annotated[
+            Literal["media", "audio", "subtitles", "text", "video_book"] | None,
+            Field(description="Omit to use the project's own."),
+        ] = None,
         audio_mode: Annotated[
             Literal["preserve", "mixed", "dubbing_only"] | None,
             Field(
@@ -1498,7 +1503,10 @@ def build_server(runtime: McpRuntime):
             ),
         ] = False,
         audio_version_side: Literal["before", "after"] = "after",
-        export_mode: Literal["media", "audio", "subtitles", "text", "video_book"] = "media",
+        export_mode: Annotated[
+            Literal["media", "audio", "subtitles", "text", "video_book"] | None,
+            Field(description="Omit to use the project's own."),
+        ] = None,
         audio_mode: Annotated[
             Literal["preserve", "mixed", "dubbing_only"] | None,
             Field(
@@ -1572,7 +1580,7 @@ def build_server(runtime: McpRuntime):
         session_id: str | None = None,
         kind: str | None = None,
         role: str | None = None,
-        limit: Annotated[int, Field(ge=1, le=100)] = 50,
+        limit: Annotated[int, Field(ge=1, le=100)] = 20,
         offset: Annotated[int, Field(ge=0, le=MAX_ARTIFACT_LIST_OFFSET)] = 0,
     ) -> dict[str, Any]:
         """List bounded artifact metadata without paths or content.
@@ -1606,7 +1614,7 @@ def build_server(runtime: McpRuntime):
     def artifact_download_tool(
         artifact_id: Annotated[str, Field(min_length=1, max_length=80)],
         filename: Annotated[str | None, Field(max_length=255)] = None,
-        wait_seconds: Annotated[int, Field(ge=0, le=50)] = 25,
+        wait_seconds: Annotated[int, Field(ge=0, le=50)] = 45,
     ) -> dict[str, Any]:
         """Download the finished file to the approved output root: an audiobook, dub or video, subtitles, audio or another immutable artifact without exposing server paths.
 
@@ -1718,10 +1726,14 @@ def build_server(runtime: McpRuntime):
             "unknown",
         ] = "",
         recommended_only: bool = False,
-        limit: Annotated[int, Field(ge=1, le=100)] = 30,
+        limit: Annotated[int, Field(ge=1, le=100)] = 20,
         offset: Annotated[int, Field(ge=0, le=10_000)] = 0,
+        detail: Literal["summary", "full"] = "summary",
     ) -> dict[str, Any]:
-        """Browse all versioned audio.cpp families and packages; catalogue presence is not installation or acoustic validation."""
+        """Browse all versioned audio.cpp families and packages; catalogue presence is not installation or acoustic validation.
+
+        A full answer gives every field of at most eight models.
+        """
 
         return _call_with_validated_input(
             audio_cpp_catalogue,
@@ -1737,6 +1749,7 @@ def build_server(runtime: McpRuntime):
                 "recommended_only": recommended_only,
                 "limit": limit,
                 "offset": offset,
+                "detail": detail,
             },
         )
 
@@ -1914,7 +1927,7 @@ def build_server(runtime: McpRuntime):
         session_id: str | None = None,
         kinds: tuple[str, ...] = (),
         states: tuple[str, ...] = (),
-        limit: Annotated[int, Field(ge=1, le=100)] = 50,
+        limit: Annotated[int, Field(ge=1, le=99)] = 20,
         response_mode: Literal["standard", "structured"] = "standard",
     ) -> dict[str, Any]:
         """List payload-free, redacted durable work projections."""
@@ -1969,9 +1982,10 @@ def build_server(runtime: McpRuntime):
         work_type: Literal["job", "manager_operation"] = "job",
         after: Annotated[int, Field(ge=0)] = 0,
         limit: Annotated[int, Field(ge=1, le=200)] = 50,
+        full: Annotated[bool, Field(description="With every field, and a traceback.")] = False,
         response_mode: Literal["standard", "structured"] = "standard",
     ) -> dict[str, Any]:
-        """Inspect bounded redacted events or Manager task summaries."""
+        """Read the redacted log of a job from its beginning, or Manager task summaries. The newest lines come with pandrator_get_work(include_events=true)."""
 
         envelope = _call_with_input_factory(
             get_work_log,
@@ -1981,6 +1995,7 @@ def build_server(runtime: McpRuntime):
                 work_id=work_id,
                 after=after,
                 limit=limit,
+                full=full,
             ),
         )
         return _response(envelope, response_mode)
@@ -2013,7 +2028,7 @@ def build_server(runtime: McpRuntime):
         annotations=read_only,
     )
     def manager_status_tool(
-        detail: Literal["summary", "full"] = "full",
+        detail: Literal["summary", "full"] = "summary",
         response_mode: Literal["standard", "structured"] = "standard",
     ) -> dict[str, Any]:
         """Inspect Manager state through the target's approved gateway."""

@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 from pandrator_manager.api import create_api
 from pandrator_manager.application import create_application
-from pandrator_manager.models import ManagedService
+from pandrator_manager.models import ComponentState, ManagedService
 from pandrator_manager.runtime_specs import (
     PANDRATOR_API_SERVICE,
     PANDRATOR_MCP_SERVICE,
@@ -159,12 +160,7 @@ class RuntimeIdentityAdmissionTests(unittest.TestCase):
             managed_service(PANDRATOR_API_SERVICE),
             managed_service("tts.audio_cpp"),
         ]
-        installed_component = [
-            {
-                "definition": {"id": "pandrator"},
-                "inspection": {"state": "present"},
-            }
-        ]
+        installed_component = SimpleNamespace(state=ComponentState.PRESENT)
         with (
             mock.patch.object(
                 self.supervisor,
@@ -173,9 +169,9 @@ class RuntimeIdentityAdmissionTests(unittest.TestCase):
             ),
             mock.patch.object(
                 self.application,
-                "list_components",
+                "inspect_component",
                 return_value=installed_component,
-            ) as list_components,
+            ) as inspect_component,
             mock.patch(
                 "pandrator_manager.application_runtime.pandrator_runtime_specs",
                 return_value=[],
@@ -198,7 +194,7 @@ class RuntimeIdentityAdmissionTests(unittest.TestCase):
                     )
                     self.assertEqual(404, response.status_code)
 
-        list_components.assert_not_called()
+        inspect_component.assert_not_called()
         runtime_specs.assert_not_called()
         actions["start"].assert_not_called()
         actions["restart"].assert_not_called()

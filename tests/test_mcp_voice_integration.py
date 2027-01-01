@@ -168,9 +168,18 @@ def test_mcp_voice_and_session_lifecycle_reaches_native_http_routes():
                     "pandrator_get_voice_capabilities",
                 )
                 assert capabilities["markup"]["format"] == "speech_xml"
-                model = next(
-                    item for item in capabilities["models"] if item["model"] == "fixture-model"
+                service = next(
+                    item
+                    for item in capabilities["services"]
+                    if "fixture-model" in item.get("available", [])
                 )
+                model = (
+                    await _call(
+                        client,
+                        "pandrator_get_voice_capabilities",
+                        {"service_id": service["service_id"], "model": "fixture-model"},
+                    )
+                )["models"][0]
                 assert model["modes"]["prebuilt"] is True
 
                 voice_arguments = {

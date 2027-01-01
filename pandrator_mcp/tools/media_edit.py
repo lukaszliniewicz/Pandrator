@@ -44,6 +44,10 @@ def _job_id(payload: dict[str, Any]) -> str:
     return normalized
 
 
+#: The request may have arrived all the same.
+_NO_ANSWER = frozenset({"application_response_timeout", "application_unavailable"})
+
+
 def _is_terminal(payload: dict[str, Any]) -> bool:
     state = str(payload.get("state") or payload.get("status") or "").strip().lower()
     return state in _TERMINAL_JOB_STATES
@@ -266,7 +270,7 @@ def _queue_job(
     try:
         job = enqueue()
     except PandratorMcpError as error:
-        if error.code != "application_response_timeout":
+        if error.code not in _NO_ANSWER or error.next_actions:
             raise
         proposal = isinstance(arguments, ProposeMediaEditArguments)
         error.next_actions = [
@@ -278,7 +282,7 @@ def _queue_job(
                     "limit": 5,
                 },
                 reason=(
-                    "Inspect recent media-edit work to learn whether the timed-out request queued a job."
+                    "Inspect recent media-edit work to learn whether the unanswered request queued a job."
                 ),
             ),
             NextAction(
@@ -300,12 +304,12 @@ def _queue_job(
             tool_name=tool_name,
         )
     except PandratorMcpError as error:
-        if error.code != "application_response_timeout":
+        if error.code not in _NO_ANSWER or error.next_actions:
             raise
         error.next_actions = [
             follow_work(
                 _job_id(job),
-                reason="Inspect the accepted media-edit job after its status request timed out.",
+                reason="Inspect the accepted media-edit job; its status request had no answer.",
             ),
         ]
         raise

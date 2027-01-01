@@ -102,7 +102,7 @@ class ManagerStatusCompactTests(unittest.TestCase):
 
         return cast(McpRuntime, SimpleNamespace(manager=Manager)), Manager
 
-    def test_legacy_default_remains_full_and_matches_explicit_full(self):
+    def test_the_call_without_arguments_is_full_and_the_tool_is_brief(self):
         runtime, manager = self._runtime()
 
         legacy = manager_status(runtime)
@@ -116,7 +116,7 @@ class ManagerStatusCompactTests(unittest.TestCase):
         )
         self.assertEqual(2, manager.status_calls)
         self.assertEqual(2, manager.component_calls)
-        self.assertEqual("full", ManagerStatusInput().detail)
+        self.assertEqual("summary", ManagerStatusInput().detail)
 
     def test_summary_preserves_status_and_compacts_each_inventory_entry(self):
         runtime, manager = self._runtime()
@@ -194,7 +194,7 @@ class ManagerStatusTransportTests(unittest.IsolatedAsyncioTestCase):
                     tools = {tool.name: tool for tool in (await client.list_tools()).tools}
                     schema = tools["pandrator_manager_status"].input_schema
                     self.assertEqual(["summary", "full"], schema["properties"]["detail"]["enum"])
-                    self.assertEqual("full", schema["properties"]["detail"]["default"])
+                    self.assertEqual("summary", schema["properties"]["detail"]["default"])
                     self.assertEqual(
                         ["standard", "structured"],
                         schema["properties"]["response_mode"]["enum"],
@@ -220,7 +220,7 @@ class ManagerStatusTransportTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual("structuredContent", marker["data"])
             self.assertNotIn("known_models", text_content.text)
             self.assertLess(len(text_content.text), 500)
-            self.assertEqual(["full", "summary", "summary"], [call.detail for call in calls])
+            self.assertEqual(["summary"] * 3, [call.detail for call in calls])
 
 
 if __name__ == "__main__":

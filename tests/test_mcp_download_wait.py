@@ -87,7 +87,7 @@ def _download(runtime, artifact_id="artifact-1", filename="film.mp4", wait_secon
 
 def test_a_running_download_reports_progress_and_the_next_call_joins_it(setup):
     runtime, application = setup
-    assert DownloadArtifactInput(artifact_id="a").wait_seconds == 25
+    assert DownloadArtifactInput(artifact_id="a").wait_seconds == 45
 
     first = _download(runtime, wait_seconds=1)
     assert first["state"] == "downloading"

@@ -62,7 +62,7 @@ CHUNKS = [
     call("upload_transcription_chunk", IDENTIFIER, 1, b"4567"),
     call("upload_transcription_chunk", IDENTIFIER, 2, b"89"),
 ]
-START = call("start_transcription", IDENTIFIER, wait_seconds=25)
+START = call("start_transcription", IDENTIFIER, wait_seconds=30)
 UPLOAD = [INITIALIZE, *CHUNKS, START]
 GET = call("get_transcription", IDENTIFIER, format=None, wait_seconds=0)
 RESULT = call("get_transcription_result", IDENTIFIER, format="txt", offset=0, limit=16_000)
@@ -130,7 +130,7 @@ INVALID = [
     Case("invalid-cancel-id", "pandrator_transcription_cancel", {"id": ""}, []),
     Case("invalid-delete-id", "pandrator_transcription_delete", {"id": "x" * 121}, []),
 ]
-TRANSCRIBE_GET = call("get_transcription", IDENTIFIER, format="txt", wait_seconds=25)
+TRANSCRIBE_GET = call("get_transcription", IDENTIFIER, format="txt", wait_seconds=30)
 EXTRAS = [
     Case(
         "local-same-bytes",
@@ -318,7 +318,7 @@ def wait_receipt(case: Case) -> dict[str, Any]:
         requested = int(case.arguments.get("wait_seconds", 0))
     else:
         return {}
-    effective = 0 if requested == 0 else min(requested, 25)
+    effective = 0 if requested == 0 else min(requested, 45)
     status = str((case.expected_result or {}).get("status") or "")
     return {
         "wait_requested_seconds": requested,

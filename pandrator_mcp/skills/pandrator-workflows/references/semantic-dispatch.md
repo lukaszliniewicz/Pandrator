@@ -17,7 +17,9 @@ available to the processing model. Omit it after a restart or lost context.
 When delegating, supply the manifest to the worker; a parent's cache alone is
 insufficient. A changed hash brings an updated manifest, including changed
 character dictionaries or policies. Decode subtitle rows with `cue_columns`
-and `turns`. Speech manifests supply task fields and `character_dictionary`;
+and `turns`; a column that is empty in the whole batch is left out. In a parallel
+run every worker claims with an `idempotency_key` of its own: the same key returns
+the same batch. Speech manifests supply task fields and `character_dictionary`;
 performance manifests supply batch policy/schema fields alongside `batch.items`.
 The current batch, boundary context and capsule still arrive on every claim.
 
@@ -89,8 +91,9 @@ remaining work instead of creating duplicate runs.
 
 Retry an uncertain logical submission with its original idempotency key.
 Repair validation errors under the same valid lease, following returned retry
-actions. If a run is `finalizing`, inspect its state and follow the indicated
-recovery action; do not assume that creating another run will recover it.
+actions. If a run is `finalizing`, claim once more: that writes the result and
+answers with the receipt. `source_changed` and `finalization_conflict` mean that
+somebody changed the text; the run has ended, so create one for the present text.
 
 ## Subtitle correction and translation
 
@@ -162,7 +165,9 @@ current phase. Use the typed result schema and supported operations such as
 `replace_block`; do not substitute subtitle edit operations.
 
 Use `pandrator_inspect_source_cleaning_dispatch_extraction` under a valid lease
-when claimed evidence is insufficient. Inspect only the bounded relevant
+when claimed evidence is insufficient. `task.inspection.arguments` lists what each
+action takes; an answer with `ignored_arguments` did not do what those names asked
+for. Inspect only the bounded relevant
 extraction. Do not guess unseen text or perform document-wide deletions based
 on a short preview. The server may supply proposal IDs for operations that
 cannot be reconstructed through the custom-operation schema; accept or reject

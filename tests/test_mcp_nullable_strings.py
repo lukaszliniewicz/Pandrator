@@ -92,7 +92,7 @@ CASES = [
         "list_sessions",
         {},
         (),
-        {"limit": 50, "query": None, "include_trashed": False},
+        {"query": None, "include_trashed": False},
     ),
     Case(
         "pandrator_resolve_subtitle_evidence",

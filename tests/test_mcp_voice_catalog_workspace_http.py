@@ -105,7 +105,7 @@ def test_mcp_real_http_library_roots_and_capabilities(case, catalogue, monkeypat
         runtime, VoiceCatalogCapabilitiesInput(session_id=project["id"])
     )
     assert capability["workspace_id"] == members.workspace_id and capability["can_edit"]
-    assert {row["service_id"] for row in capability["models"]} == {"openai"}
+    assert {row["service_id"] for row in capability["services"]} == {"openai"}
     collections = list_voice_collections(
         runtime, ListVoiceCollectionsInput(workspace_id=members.workspace_id)
     )

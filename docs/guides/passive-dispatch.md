@@ -307,11 +307,14 @@ those paths and their batching settings.
 - A stale or mismatched token cannot submit.
 - Serial runs allow one active lease. Parallel subtitle/speech runs permit
   the configured bounded wave; source-cleaning phases remain sequential.
-- Source, revision, selected-stage, or output-head changes fail closed rather
-  than silently applying work to different content.
-- `finalizing` means all batches were accepted but durable materialization did
-  not finish. Retry the same final submission and idempotency key after a
-  transient failure.
+- When the source, its revision, a selected stage or the output changes, the next
+  claim or submission says so (`source_changed`, `finalization_conflict`) and the
+  run ends: create a new one for the present text. A new name for the source
+  changes nothing.
+- `finalizing` means all batches were accepted but the result was not written,
+  for example because the disk was full. Claim once more: that call writes it and
+  answers with the receipt. Repeating the final submission with its key does the
+  same.
 - A correction or translation batch is laid out as subtitles when you submit it.
   Text that does not fit its time, or would change, is refused with the cue IDs
   in `details.cue_ids`. This neither ends nor renews the lease.

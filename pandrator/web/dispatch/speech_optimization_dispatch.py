@@ -56,6 +56,7 @@ from ..jobs.review_holds import require_no_live_review_holds
 from ..settings.guest_choices import require_guest_markup
 from ..subtitles.subtitle_sources import labels_left_in_text
 from .dispatch import DispatchError
+from .dispatch_conflicts import end_changed_run, fail_run, why_it_ended
 from .dispatch_context import (
     context_capsule_for_wave,
     execution_policy,
@@ -1078,14 +1079,12 @@ class SpeechOptimizationDispatchRunService:
         ):
             return self._claim_response(run, replayed, batches, generation_controls)
         if run.status == "finalizing":
-            raise DispatchError(
-                "run_finalizing",
-                "The accepted run is finalizing its artifact.",
-                409,
-                retryable=True,
-            )
+            # Every batch is accepted, only the result was not written.
+            require_no_live_review_holds(session, run.session_id)
+            self._retry_finalize(session, run)
+            return self._submit_payload(run, batches[-1])
         if run.status == "completed":
-            raise DispatchError("run_completed", "The dispatch run is complete.", 409)
+            raise DispatchError("run_completed", why_it_ended(run), 409)
         if run.status == "failed":
             raise DispatchError(
                 run.error_code or "run_failed",
@@ -1093,6 +1092,7 @@ class SpeechOptimizationDispatchRunService:
                 409,
             )
         require_active_editing_run(run, "speech-optimisation")
+        end_changed_run(session, run, lambda: self._check_unchanged(session, run))
         for candidate in batches:
             if candidate.status == "leased" and _expired_lease(candidate.lease_expires_at, now):
                 candidate.status = "ready"
@@ -1543,6 +1543,9 @@ class SpeechOptimizationDispatchRunService:
                 409,
                 retryable=True,
             )
+        if run.completed_batch_count + 1 < run.batch_count:
+            # The last batch is accepted first: its check is the one that ends the run.
+            end_changed_run(session, run, lambda: self._check_unchanged(session, run))
         encoded = json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         if len(encoded) > 4 * 1024 * 1024:
             raise DispatchError(
@@ -1657,14 +1660,10 @@ class SpeechOptimizationDispatchRunService:
             with session.begin_nested():
                 self._materialize(session, run)
         except DispatchError as error:
-            run.status = "failed"
-            run.error_code = error.code
-            run.error_message = str(error)[:2000]
-            run.updated_at = utcnow()
             details = dict(error.details) if isinstance(error.details, dict) else {}
             details.update({"batch_accepted": True, "run_id": run.id})
             error.details = details
-            session.flush()
+            fail_run(session, run, error)
             raise
         except (OSError, RuntimeError, SQLAlchemyError, TypeError, ValueError) as error:
             run.status = "finalizing"
@@ -1673,11 +1672,8 @@ class SpeechOptimizationDispatchRunService:
             run.updated_at = utcnow()
             session.flush()
 
-    def _verify_finalization_source(
-        self,
-        session: Session,
-        run: SpeechOptimizationDispatchRun,
-    ) -> tuple[Artifact, Path]:
+    def _check_unchanged(self, session: Session, run: SpeechOptimizationDispatchRun) -> Artifact:
+        """That the text, and what is chosen in the project, are those the run began with."""
         current_selections = self._selection_snapshot(
             session,
             run.session_id,
@@ -1710,16 +1706,6 @@ class SpeechOptimizationDispatchRunService:
             )
         if source.state != run.source_state or source.content_hash != run.source_content_hash:
             raise DispatchError("source_changed", "The pinned source state or hash changed.", 409)
-        try:
-            path = self.artifacts.paths.managed_path(source.relative_path)
-            if sha256_file(path) != run.source_content_hash:
-                raise DispatchError("source_changed", "The pinned source content changed.", 409)
-        except (OSError, ValueError) as error:
-            raise DispatchError(
-                "source_changed",
-                "The pinned source content is no longer available.",
-                409,
-            ) from error
         current_head = session.scalar(
             select(Artifact)
             .where(
@@ -1738,6 +1724,24 @@ class SpeechOptimizationDispatchRunService:
                     "current_output_head_artifact_id": (current_head.id if current_head else None)
                 },
             )
+        return source
+
+    def _verify_finalization_source(
+        self,
+        session: Session,
+        run: SpeechOptimizationDispatchRun,
+    ) -> tuple[Artifact, Path]:
+        source = self._check_unchanged(session, run)
+        try:
+            path = self.artifacts.paths.managed_path(source.relative_path)
+            if sha256_file(path) != run.source_content_hash:
+                raise DispatchError("source_changed", "The pinned source content changed.", 409)
+        except (OSError, ValueError) as error:
+            raise DispatchError(
+                "source_changed",
+                "The pinned source content is no longer available.",
+                409,
+            ) from error
         return source, path
 
     def _store_srt_revision(

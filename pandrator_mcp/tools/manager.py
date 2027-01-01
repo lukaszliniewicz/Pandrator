@@ -7,7 +7,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from ..context import McpRuntime
-from ..errors import NextAction, UserConsentRequirement
+from ..errors import NextAction, PandratorMcpError, UserConsentRequirement
 from ..next_steps import follow_work
 from ..results import ToolOutcome
 from ..schemas import (
@@ -567,13 +567,36 @@ def execute_component_plan(
 def control_runtime(
     runtime: McpRuntime,
     arguments: ControlRuntimeInput,
-) -> dict[str, Any]:
-    raw = runtime.manager.control_runtime(
-        action=arguments.action,
-        target=arguments.runtime_target,
-        service_ids=arguments.service_ids,
-        idempotency_key=arguments.idempotency_key,
-    )
+) -> dict[str, Any] | ToolOutcome:
+    try:
+        raw = runtime.manager.control_runtime(
+            action=arguments.action,
+            target=arguments.runtime_target,
+            service_ids=arguments.service_ids,
+            idempotency_key=arguments.idempotency_key,
+        )
+    except PandratorMcpError as error:
+        if error.code not in {"application_response_timeout", "manager_response_timeout"}:
+            raise
+        return ToolOutcome(
+            result={
+                "schema_version": "1",
+                "action": arguments.action,
+                "runtime_target": arguments.runtime_target,
+                "state": "in_progress",
+                "message": f"The Manager is still working on this {arguments.action}.",
+            },
+            next_actions=[
+                NextAction(
+                    tool="pandrator_manager_status",
+                    arguments={},
+                    reason=(
+                        "Look in a minute whether the services are in the state asked for. "
+                        "A large model takes several minutes to start; do not ask for it again."
+                    ),
+                )
+            ],
+        )
     return _runtime_projection(
         raw,
         action=arguments.action,
