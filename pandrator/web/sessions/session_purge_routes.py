@@ -6,6 +6,7 @@ from flask import jsonify, request
 
 from ..access.contracts import ProjectAction
 from ..access.purge_policy import require_purge_policy_administration
+from ..http.change_feed import note_changed_session
 from ..http.domain_blueprints import DomainBlueprints
 from ..http.http_session_access import require_session_action
 from ..http.route_context import RouteContext
@@ -85,6 +86,8 @@ def register_session_purge_routes(app: DomainBlueprints, context: RouteContext) 
             return error_response("session_busy", str(error), 409, {"blockers": error.blockers})
         except ValueError as error:
             return error_response("unsafe_storage", str(error), 409)
+        # Nobody may read a project that is gone, so its owner hears of it without one.
+        note_changed_session(None)
         if result["state"] == "complete" and chosen:
             result = {**result, "kept_sources": _delete_sources(sources, chosen)}
         return jsonify(result)

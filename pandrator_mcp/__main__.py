@@ -8,6 +8,7 @@ import os
 import shlex
 import sys
 import uuid
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Literal
 
@@ -31,8 +32,11 @@ from .errors import PandratorMcpError
 from .host_config import (
     HOST_IDS,
     HTTP_HOST_IDS,
+    personal_file,
+    render_bridge,
     render_host_config,
     render_http_host_config,
+    this_system,
 )
 from .http import MCP_HTTP_HOST, MCP_HTTP_PATH, MCP_HTTP_PORT, read_bearer_token, run_http_server
 from .network_policy import TargetMode
@@ -576,6 +580,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_config_argument(host_config)
 
+    bridge_config = subcommands.add_parser(
+        "bridge-config",
+        help="Say how a program is connected to a command that needs no key (used by the Manager).",
+    )
+    bridge_config.add_argument("host", choices=HOST_IDS)
+    bridge_config.add_argument("--server-name", default="pandrator")
+    bridge_config.add_argument("bridge", nargs="+", help="The command and its arguments, after --.")
+
     managed_host_config = subcommands.add_parser(
         "managed-host-config",
         help=(
@@ -711,6 +723,21 @@ def main(argv: list[str] | None = None) -> int:
                 toolsets=args.toolsets,
             )
             print(rendered.content, end="")
+            print(
+                f"Add this to {personal_file(args.host, this_system())}, beside what is there.",
+                file=sys.stderr,
+            )
+            return 0
+        if args.command == "bridge-config":
+            bridge = render_bridge(
+                args.host,
+                args.bridge[0],
+                args.bridge[1:],
+                args.server_name,
+                this_system(),
+            )
+            # Escaped, so that the Manager reads it whatever the console's encoding is.
+            print(json.dumps(asdict(bridge)))
             return 0
         if args.command == "managed-host-config":
             if not args.include_credential:

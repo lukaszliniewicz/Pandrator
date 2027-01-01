@@ -4,6 +4,7 @@
   import { apiJson } from './api';
   import { errorMessage } from './errors';
   import { invalidationBus, invalidates } from './invalidation';
+  import { oneReading } from './one-reading';
   import GenerationCastPanel from './GenerationCastPanel.svelte';
   import type { CastDraftController } from './generation-controls';
   import type { SpeechPlanState } from './session-flow';
@@ -89,13 +90,14 @@
   }
   onMount(() => {
     void load();
+    const readAgain = oneReading(load);
     const disconnect = invalidationBus.subscribe((batch) => {
       if (
         !pending &&
         (invalidates(batch, 'sessions', sessionId) ||
           invalidates(batch, 'workflow', sessionId))
       )
-        void load();
+        void readAgain();
     });
     return () => {
       serial++;

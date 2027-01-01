@@ -52,7 +52,7 @@ _PARAMETERS: dict[tuple[str, str], tuple[dict, ...]] = {
         _query("refresh", "Look again instead of using the last answer.", type="boolean"),
     ),
     ("get", "/api/v1/events"): (
-        _query("after", "Only events later than this one.", type="integer", minimum=0),
+        _query("after", "Only what is new after this cursor, the last id of an earlier answer."),
     ),
     ("get", "/api/v1/generation-operations/{operationId}"): (
         _query(

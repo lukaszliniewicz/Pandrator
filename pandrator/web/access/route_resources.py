@@ -264,16 +264,12 @@ def owning_session_id(session: Session, kind: str, arguments: dict[str, Any]) ->
         statement = select(m.TranslationProject.source_session_id).where(
             m.TranslationProject.id == arguments["project_id"]
         )
-    elif kind in {"translation_branch", "translation_operation"}:
-        model, argument = (
-            (m.TranslationProjectBranch, "branch_id")
-            if kind == "translation_branch"
-            else (m.TranslationProjectOperation, "operation_id")
-        )
+    elif kind == "translation_operation":
+        operation = m.TranslationProjectOperation
         statement = (
             select(m.TranslationProject.source_session_id)
-            .join(model, model.project_id == m.TranslationProject.id)
-            .where(model.id == arguments[argument])
+            .join(operation, operation.project_id == m.TranslationProject.id)
+            .where(operation.id == arguments["operation_id"])
         )
     else:
         raise KeyError(kind)
@@ -299,21 +295,22 @@ def require_route_access(
     rule: str,
     arguments: dict[str, Any],
     scopes: Collection[str],
-) -> None:
+) -> str | None:
     """Refuse a request about a project its caller may not see, or only view.
 
     KeyError means that the caller gets the answer for something that does not
-    exist, AccessDenied that viewing does not allow the action.
+    exist, AccessDenied that viewing does not allow the action. Returns the session
+    that the address is about, as far as it was looked up here.
     """
     action = route_action(rule, scopes)
     if rule.startswith(SESSION_PREFIX):
         require_session_access(session, context, arguments["session_id"], action)
-        return
+        return arguments["session_id"]
     kind = ITEM_RULES[rule.removeprefix(API_PREFIX)][0]
     if kind in _CHECKED_WHERE_READ:
-        return
+        return None
     try:
-        _require_item_access(session, context, kind, arguments, action)
+        return _require_item_access(session, context, kind, arguments, action)
     except KeyError as error:
         raise KeyError(f"{_NAMES[kind]} not found.") from error
 
@@ -324,16 +321,22 @@ def _require_item_access(
     kind: str,
     arguments: dict[str, Any],
     action: ProjectAction,
-) -> None:
+) -> str | None:
     if kind == "project":
-        require_project_access(session, context, arguments["project_id"], action)
-        return
+        return require_project_access(
+            session, context, arguments["project_id"], action
+        ).source_session_id
     if kind == "artifact":
-        project_id = require_artifact_access(session, context, arguments["artifact_id"]).project_id
+        artifact = require_artifact_access(session, context, arguments["artifact_id"])
         # Without a project it is a file of the workspace, and the handler checks the action.
-        if project_id is not None and action is not ProjectAction.READ:
-            require_project_access(session, context, project_id, action)
-        return
+        if artifact.project_id is not None and action is not ProjectAction.READ:
+            require_project_access(session, context, artifact.project_id, action)
+        return artifact.session_id
+    if kind == "translation_branch":
+        # The project decides who may, and the request is about its one language.
+        source_id, branch_id = _branch_sessions(session, arguments["branch_id"])
+        require_session_access(session, context, source_id, action)
+        return branch_id
     session_id = owning_session_id(session, kind, arguments)
     if session_id is None and kind == "translation_project":
         # The handler tells someone who may see the session that this is its identifier.
@@ -341,6 +344,23 @@ def _require_item_access(
     if session_id is None:
         raise KeyError(kind)
     require_session_access(session, context, session_id, action)
+    return session_id
+
+
+def _branch_sessions(session: Session, branch_id: str) -> tuple[str, str]:
+    """The source of a language project and the session of one of its languages."""
+    with session.no_autoflush:
+        found = session.execute(
+            select(m.TranslationProject.source_session_id, m.TranslationProjectBranch.session_id)
+            .join(
+                m.TranslationProjectBranch,
+                m.TranslationProjectBranch.project_id == m.TranslationProject.id,
+            )
+            .where(m.TranslationProjectBranch.id == branch_id)
+        ).one_or_none()
+    if found is None:
+        raise KeyError("translation_branch")
+    return found.source_session_id, found.session_id
 
 
 __all__ = [

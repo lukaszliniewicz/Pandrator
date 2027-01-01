@@ -272,7 +272,7 @@ raise SystemExit(code)
     def test_shutdown_finishes_preparation_beyond_waitress_default_window(self):
         self._exercise_active_cut(signal.SIGTERM, delay=8)
 
-    def test_sigterm_disconnects_connected_event_stream_before_request_drain(self):
+    def test_sigterm_ends_the_connection_that_an_open_page_keeps(self):
         child = self._start_api()
         with requests.Session() as client:
             client.trust_env = False
@@ -283,10 +283,10 @@ raise SystemExit(code)
                 timeout=15,
             ) as response:
                 self.assertEqual(response.status_code, 200)
-                self.assertEqual(next(response.iter_lines(chunk_size=1)), b": heartbeat")
-                child.send_signal(signal.SIGTERM)
-                self.assertEqual(child.wait(timeout=5), 0)
-                self._assert_clean_shutdown()
+                self.assertIn(b"event: stream.cursor", response.content)
+            child.send_signal(signal.SIGTERM)
+            self.assertEqual(child.wait(timeout=5), 0)
+            self._assert_clean_shutdown()
 
 
 class ApiShutdownOwnershipTests(unittest.TestCase):

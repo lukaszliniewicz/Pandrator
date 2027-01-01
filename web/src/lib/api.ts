@@ -346,7 +346,14 @@ async function errorFromResponse(response: Response) {
   );
 }
 
+/**
+ * Names this page to the server until it is loaded again. What it changes comes
+ * back in the event stream with this name, and it need not read that again.
+ */
+export const tabId = createId();
+
 function authorizeRequest(headers: Headers, isMutation: boolean) {
+  if (isMutation) headers.set('X-Pandrator-Tab', tabId);
   if (csrfToken && isMutation) headers.set('X-CSRF-Token', csrfToken);
   projectLinkHeaders(headers, isMutation);
 }

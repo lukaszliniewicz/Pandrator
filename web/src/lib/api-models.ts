@@ -225,6 +225,9 @@ export type ProjectReadiness = {
   failure?: { code?: string | null; message?: string | null } | null;
   coverage_unverified?: boolean;
   artifact_ids?: string[];
+  /** Work of an assistant: at it, or left for a day. */
+  active_dispatch_run_id?: string | null;
+  idle_dispatch_run_id?: string | null;
 };
 
 type ProjectSettings = {
@@ -524,10 +527,14 @@ export type AuthStatus = {
   } | null;
   remote_access?: boolean;
   security_warning?: string;
+  /** Signed in here with an account that has a password. */
+  can_change_password?: boolean;
 };
 
 export type EventSnapshot = {
   cursor: number;
+  /** Where the event stream goes on, for job events and changes alike. */
+  event_cursor: string;
   retained_after: number;
   sessions: ItemPage<SessionRecord>;
   jobs: ItemPage<JobRecord>;

@@ -58,6 +58,20 @@ or changing security authority invalidates affected credentials; the person
 should sign in and re-enroll their assistant when necessary. Disabling an account
 blocks its access while retaining its work.
 
+### Your password and your connections
+
+A person signed in with a password can change it. They give the present one, and
+wrong attempts count towards the same limit as signing in. Every other browser is
+signed out. Assistants, API tokens and the project links the person shared stay
+unless they choose to withdraw all access; a guest with a link open may have to
+open it again. Queued and running work stops when the password changes, so
+Pandrator says how many jobs there are and waits for the person to confirm.
+
+Each person can list their own assistants and API tokens and withdraw any of them.
+An Administrator can sign another person out everywhere: their browser sessions,
+tokens, assistants and shared links end and their unfinished work stops, while the
+account and its password stay as they are.
+
 ## Services in your own network
 
 The owner's own workspace can use a speech service or language model at any

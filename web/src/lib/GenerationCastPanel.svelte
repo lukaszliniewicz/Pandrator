@@ -25,6 +25,7 @@
   import RecastVoiceAction from './RecastVoiceAction.svelte';
   import { previewRecast, type RecastPreview } from './generation-recast';
   import { invalidationBus, invalidates } from './invalidation';
+  import { oneReading } from './one-reading';
   import { notifySessionFlowChange } from './session-flow';
   import { settledRefresh } from './settled-refresh';
   import { useProjectInterface } from './project-interface.svelte';
@@ -218,14 +219,14 @@
     if (standalone) void load();
     const releaseGuard = projectInterface?.guard(async () => !dirty);
     const disconnect = invalidationBus.subscribe((batch) => {
+      if (!loaded || !invalidates(batch, 'generation', sessionId)) return;
+      const elsewhere =
+        batch.everything ||
+        batch.events.some((event) => event.type === 'data.changed');
+      if (elsewhere) void readCastAgain();
+      if (!open || dirty) return;
       if (
-        !loaded ||
-        !open ||
-        dirty ||
-        !invalidates(batch, 'generation', sessionId)
-      )
-        return;
-      if (
+        !elsewhere &&
         !batch.events.some(
           (event) =>
             event.type === 'session.flow.changed' ||
@@ -316,6 +317,7 @@
     cast = saved.cast;
     unlockIds = [];
     error = '';
+    if (hasConflict) void readCastAgain();
     message = '';
   }
   let loadRequest = 0;
@@ -338,46 +340,67 @@
       if (!current()) return;
       voices = library.items;
       services = catalogue.services;
-      if (!dirty) {
-        revision = result.revision;
-        characters = result.characters;
-        cast = {
-          narrator: result.cast.narrator ?? null,
-          categories: result.cast.categories ?? {},
-          characters: result.cast.characters ?? {},
-          source_speakers: result.cast.source_speakers ?? {}
-        };
-        const saved = new Map<string, VoiceBinding>();
-        if (cast.narrator) saved.set('cast:narrator', cast.narrator);
-        for (const bucket of [
-          'categories',
-          'characters',
-          'source_speakers'
-        ] as const)
-          for (const [member, binding] of Object.entries(cast[bucket]))
-            saved.set(castSlot(bucket, member), binding);
-        retainedCast = Object.fromEntries(
-          Object.entries(result.retained_cast ?? {}).flatMap(
-            ([slot, proof]) => {
-              const binding = saved.get(slot);
-              return binding
-                ? [[slot, { binding: { ...binding }, model: proof.model }]]
-                : [];
-            }
-          )
-        );
-        baseline = JSON.stringify({ characters, cast });
-        unlockIds = [];
-        loaded = true;
-      } else if (revision !== result.revision)
-        message =
-          'The saved cast changed elsewhere. Your draft is preserved; discard it to load the newer version.';
+      adopt(result);
       onchanged?.(result.characters);
     } catch (caught) {
       if (current()) error = errorMessage(caught);
     } finally {
       if (current()) pending = false;
     }
+  }
+  /** Somebody else changed the cast: read it while the panel stays in use. */
+  const readCastAgain = oneReading(async () => {
+    if (pending) return;
+    const request = ++loadRequest;
+    const id = sessionId;
+    const result = await apiJson<GenerationControls>(
+      `${path}?include_retained=true`
+    );
+    if (
+      !alive ||
+      pending ||
+      request !== loadRequest ||
+      id !== sessionId ||
+      result.revision === revision
+    )
+      return;
+    adopt(result);
+    if (!dirty) onchanged?.(result.characters);
+  });
+  function adopt(result: GenerationControls) {
+    if (!dirty) {
+      revision = result.revision;
+      characters = result.characters;
+      cast = {
+        narrator: result.cast.narrator ?? null,
+        categories: result.cast.categories ?? {},
+        characters: result.cast.characters ?? {},
+        source_speakers: result.cast.source_speakers ?? {}
+      };
+      const saved = new Map<string, VoiceBinding>();
+      if (cast.narrator) saved.set('cast:narrator', cast.narrator);
+      for (const bucket of [
+        'categories',
+        'characters',
+        'source_speakers'
+      ] as const)
+        for (const [member, binding] of Object.entries(cast[bucket]))
+          saved.set(castSlot(bucket, member), binding);
+      retainedCast = Object.fromEntries(
+        Object.entries(result.retained_cast ?? {}).flatMap(([slot, proof]) => {
+          const binding = saved.get(slot);
+          return binding
+            ? [[slot, { binding: { ...binding }, model: proof.model }]]
+            : [];
+        })
+      );
+      baseline = JSON.stringify({ characters, cast });
+      unlockIds = [];
+      loaded = true;
+      if (hasConflict) message = '';
+    } else if (revision !== result.revision)
+      message =
+        'The saved cast changed elsewhere. Your draft is preserved; discard it to load the newer version.';
   }
   function bindVoice(
     group: 'categories' | 'characters' | 'source_speakers',

@@ -13,6 +13,7 @@ import zipfile
 from contextlib import closing, redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import certifi
@@ -112,20 +113,38 @@ class WorkspaceLayoutTests(unittest.TestCase):
 
 
 class ManagerMcpConfigCliTests(unittest.TestCase):
-    def test_mcp_config_requires_explicit_credential_acknowledgement(self):
-        output = StringIO()
-        error = StringIO()
-        with (
-            mock.patch("pandrator_manager.cli.ManagerClient.ensure_running") as ensure_running,
-            redirect_stdout(output),
-            redirect_stderr(error),
-        ):
-            result = manager_cli_main(["mcp-config", "codex"])
+    def test_mcp_config_without_a_credential_prints_the_line_for_the_bridge(self):
+        with tempfile.TemporaryDirectory() as directory:
+            layout = _installed_workspace(directory)
+            runtime = Path(directory) / "runtime-python"
+            runtime.touch()
+            line = "claude mcp add --scope user pandrator -- launcher mcp-stdio"
+            answer = json.dumps({"text": line, "file": None, "after": "Start it again."})
+            output = StringIO()
+            error = StringIO()
+            with (
+                mock.patch(
+                    "pandrator_manager.cli.ManagerClient.ensure_running",
+                    return_value=SimpleNamespace(layout=layout),
+                ),
+                mock.patch("pandrator_manager.cli.runtime_python", return_value=runtime),
+                mock.patch("pandrator_manager.cli.application_root", return_value=layout.root),
+                mock.patch(
+                    "pandrator_manager.cli.subprocess.run",
+                    return_value=SimpleNamespace(returncode=0, stdout=answer, stderr=""),
+                ) as run,
+                redirect_stdout(output),
+                redirect_stderr(error),
+            ):
+                result = manager_cli_main(["--workspace", directory, "mcp-config", "claude-code"])
 
-        self.assertEqual(2, result)
-        ensure_running.assert_not_called()
-        self.assertNotIn("Authorization", output.getvalue())
-        self.assertIn("--include-credential", error.getvalue())
+        self.assertEqual(0, result, error.getvalue())
+        self.assertEqual(line + "\n", output.getvalue())
+        self.assertIn("Start it again.", error.getvalue())
+        command = run.call_args.args[0]
+        self.assertEqual("bridge-config", command[3])
+        self.assertNotIn("--include-credential", command)
+        self.assertEqual("mcp-stdio", command[-1])
 
     def test_mcp_config_uses_the_private_application_runtime(self):
         with tempfile.TemporaryDirectory() as directory:

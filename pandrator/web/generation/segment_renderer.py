@@ -8,6 +8,7 @@ import threading
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -51,6 +52,7 @@ from ..jobs.job_lease_fence import (
 from ..jobs.job_reconciliation import GENERATION_ACTIVE_STATUSES
 from ..jobs.workflow_generation_protocols import Progress
 from ..plans.pronunciation_marks import MARK_KEY as PRONUNCIATION_MARK_KEY
+from ..plans.pronunciation_marks import respell
 from ..providers.tts_provider_contracts import (
     TtsBatchResult,
     TtsProviderError,
@@ -238,6 +240,8 @@ class _Spoken:
     audio: AudioSegment | None
     parts: list[dict[str, Any]] = field(default_factory=list)
     timing: dict[str, Any] | None = None
+    # What several voices said together, where that is not what was asked of one.
+    words: str | None = None
 
 
 @dataclass(slots=True)
@@ -843,7 +847,7 @@ class SegmentRenderer:
             kind="tts",
             settings=settings,
             text=text,
-            words=words,
+            words=words if spoken.words is None else spoken.words,
             model=self.forms.model,
             parts=spoken.parts,
             timing=spoken.timing,
@@ -991,7 +995,16 @@ class SegmentRenderer:
             result = self._request(passage, words, settings, attempts)
             return _Spoken(result.audio, timing=result.speech_timing)
         from ..cast.generation_cast_runtime import segment_render_parts
-        from ..cast.generation_rendering import execute_render_parts
+        from ..cast.generation_rendering import execute_render_parts, words_for_voices
+
+        # The voices were given out over the words of the plan, before any respelling.
+        seed = self.inputs.seeds[passage.id]
+        planned = str(seed["optimized_text"] or seed["text"])
+        requests, words = words_for_voices(
+            segment_render_parts(settings, self.inputs.snapshot, passage.id, planned),
+            words,
+            partial(respell, pairs=self.forms.marks.get(passage.id) or []),
+        )
 
         def render_part(text: str, part_settings: dict[str, Any]) -> TtsSynthesisResult:
             prepared = self._with_voice(self.validate(part_settings), passage.id)
@@ -1005,12 +1018,12 @@ class SegmentRenderer:
                 return self._cancel_requested(session)
 
         audio, parts = execute_render_parts(
-            segment_render_parts(settings, self.inputs.snapshot, passage.id, words),
+            requests,
             synthesize=render_part,
             cancelled=cancelled,
         )
         self._require_unchanged_voice(passage.id)
-        return _Spoken(audio, parts)
+        return _Spoken(audio, parts, words=words)
 
     def _request(
         self, passage: _Passage, text: str, settings: dict[str, Any], attempts: int

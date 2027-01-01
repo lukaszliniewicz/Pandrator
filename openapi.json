@@ -172,6 +172,21 @@
         "title": "AccountResetRedeemRequest",
         "type": "object"
       },
+      "AccountSignOutRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_auth_revision": {
+            "minimum": 1,
+            "title": "Expected Auth Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expected_auth_revision"
+        ],
+        "title": "AccountSignOutRequest",
+        "type": "object"
+      },
       "AccountSummaryResponse": {
         "additionalProperties": false,
         "properties": {
@@ -325,6 +340,170 @@
         "title": "Anchor",
         "type": "object"
       },
+      "ApiTokenListResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ApiTokenSummaryResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "ApiTokenListResponse",
+        "type": "object"
+      },
+      "ApiTokenSummaryResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "canonical_origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canonical Origin"
+          },
+          "client_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Id"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "current": {
+            "title": "Current",
+            "type": "boolean"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "principal_kind": {
+            "title": "Principal Kind",
+            "type": "string"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          },
+          "scopes_json": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Scopes Json",
+            "type": "array"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subject"
+          },
+          "target_instance_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Instance Id"
+          },
+          "token_prefix": {
+            "title": "Token Prefix",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "token_prefix",
+          "subject",
+          "scopes_json",
+          "expires_at",
+          "principal_kind",
+          "created_by",
+          "client_id",
+          "target_instance_id",
+          "canonical_origin",
+          "created_at",
+          "last_used_at",
+          "revoked_at",
+          "current"
+        ],
+        "title": "ApiTokenSummaryResponse",
+        "type": "object"
+      },
       "ApplicationIdentityDocument": {
         "additionalProperties": false,
         "description": "Versioned identity response pinned by remote MCP target profiles.",
@@ -335,7 +514,7 @@
             "type": "string"
           },
           "application_version": {
-            "default": "0.23.1",
+            "default": "0.23.2",
             "title": "Application Version",
             "type": "string"
           },
@@ -385,6 +564,264 @@
           "managed"
         ],
         "title": "ApplicationIdentityDocument",
+        "type": "object"
+      },
+      "AssistantCall": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "title": "At",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "version",
+          "at"
+        ],
+        "title": "AssistantCall",
+        "type": "object"
+      },
+      "AssistantConnections": {
+        "additionalProperties": false,
+        "properties": {
+          "calls": {
+            "items": {
+              "$ref": "#/components/schemas/AssistantCall"
+            },
+            "title": "Calls",
+            "type": "array"
+          },
+          "folders": {
+            "title": "Folders",
+            "type": "boolean"
+          },
+          "here": {
+            "title": "Here",
+            "type": "boolean"
+          },
+          "programs": {
+            "items": {
+              "$ref": "#/components/schemas/AssistantProgram"
+            },
+            "title": "Programs",
+            "type": "array"
+          },
+          "ready": {
+            "title": "Ready",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "remote": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssistantRemote"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "here",
+          "ready",
+          "reason",
+          "programs",
+          "remote",
+          "calls",
+          "folders"
+        ],
+        "title": "AssistantConnections",
+        "type": "object"
+      },
+      "AssistantProgram": {
+        "additionalProperties": false,
+        "properties": {
+          "after": {
+            "title": "After",
+            "type": "string"
+          },
+          "file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "command",
+              "file"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "text",
+          "file",
+          "after"
+        ],
+        "title": "AssistantProgram",
+        "type": "object"
+      },
+      "AssistantRemote": {
+        "additionalProperties": false,
+        "properties": {
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "steps": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Steps",
+            "type": "array"
+          }
+        },
+        "required": [
+          "origin",
+          "steps"
+        ],
+        "title": "AssistantRemote",
+        "type": "object"
+      },
+      "AssistantWorkItem": {
+        "additionalProperties": false,
+        "properties": {
+          "can_end": {
+            "title": "Can End",
+            "type": "boolean"
+          },
+          "completed": {
+            "title": "Completed",
+            "type": "integer"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "idle": {
+            "title": "Idle",
+            "type": "boolean"
+          },
+          "kind": {
+            "enum": [
+              "subtitles",
+              "source_cleaning",
+              "speech_optimization",
+              "media_edit"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_activity_at": {
+            "title": "Last Activity At",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "target_language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Language"
+          },
+          "task": {
+            "title": "Task",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "working": {
+            "title": "Working",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "task",
+          "target_language",
+          "status",
+          "completed",
+          "total",
+          "created_at",
+          "last_activity_at",
+          "working",
+          "idle",
+          "can_end"
+        ],
+        "title": "AssistantWorkItem",
+        "type": "object"
+      },
+      "AssistantWorkResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AssistantWorkItem"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "AssistantWorkResponse",
         "type": "object"
       },
       "AudioVersionUndoRequest": {
@@ -595,6 +1032,10 @@
             "title": "Authenticated",
             "type": "boolean"
           },
+          "can_change_password": {
+            "title": "Can Change Password",
+            "type": "boolean"
+          },
           "csrf_token": {
             "anyOf": [
               {
@@ -649,7 +1090,8 @@
           "principal",
           "remote_access",
           "secure_transport",
-          "security_warning"
+          "security_warning",
+          "can_change_password"
         ],
         "title": "AuthStatusResponse",
         "type": "object"
@@ -706,6 +1148,134 @@
           "scopes"
         ],
         "title": "AutomationClientCreateRequest",
+        "type": "object"
+      },
+      "AutomationClientListResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AutomationClientSummaryResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "AutomationClientListResponse",
+        "type": "object"
+      },
+      "AutomationClientSummaryResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "allowed_scopes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Scopes",
+            "type": "array"
+          },
+          "canonical_origin": {
+            "title": "Canonical Origin",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "current": {
+            "title": "Current",
+            "type": "boolean"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "const": "automation_client",
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "redirect_uris": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Redirect Uris",
+            "type": "array"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
+          "target_instance_id": {
+            "title": "Target Instance Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "subject",
+          "redirect_uris",
+          "allowed_scopes",
+          "target_instance_id",
+          "canonical_origin",
+          "created_by",
+          "created_at",
+          "last_used_at",
+          "expires_at",
+          "revoked_at",
+          "current"
+        ],
+        "title": "AutomationClientSummaryResponse",
         "type": "object"
       },
       "BootstrapRequest": {
@@ -8310,6 +8880,78 @@
           "truncated",
           "available_sections"
         ],
+        "type": "object"
+      },
+      "PasswordChangeRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "current_password": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Current Password",
+            "type": "string"
+          },
+          "new_password": {
+            "maxLength": 1024,
+            "minLength": 15,
+            "title": "New Password",
+            "type": "string"
+          },
+          "stop_work": {
+            "default": false,
+            "title": "Stop Work",
+            "type": "boolean"
+          },
+          "withdraw_access": {
+            "default": false,
+            "title": "Withdraw Access",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "current_password",
+          "new_password"
+        ],
+        "title": "PasswordChangeRequest",
+        "type": "object"
+      },
+      "PasswordChangeResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "access_withdrawn": {
+            "title": "Access Withdrawn",
+            "type": "boolean"
+          },
+          "authenticated": {
+            "title": "Authenticated",
+            "type": "boolean"
+          },
+          "csrf_token": {
+            "title": "Csrf Token",
+            "type": "string"
+          },
+          "withdrawn_assistants": {
+            "title": "Withdrawn Assistants",
+            "type": "integer"
+          },
+          "withdrawn_links": {
+            "title": "Withdrawn Links",
+            "type": "integer"
+          },
+          "withdrawn_tokens": {
+            "title": "Withdrawn Tokens",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "authenticated",
+          "csrf_token",
+          "access_withdrawn",
+          "withdrawn_assistants",
+          "withdrawn_tokens",
+          "withdrawn_links"
+        ],
+        "title": "PasswordChangeResponse",
         "type": "object"
       },
       "PauseRunningWork": {
@@ -21093,6 +21735,80 @@
         ]
       }
     },
+    "/api/v1/admin/users/{userId}/sign-out": {
+      "post": {
+        "description": "End every browser session of another account and withdraw its tokens, assistants and unused password links, at the expected authentication revision. The account stays active and keeps its password. Refused for the caller's own account. The person's queued and running work stops being authorised, and project links they made stop working.",
+        "operationId": "signOutUser",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "userId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountSignOutRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountSummaryResponse"
+                }
+              }
+            },
+            "description": "Completed"
+          },
+          "400": {
+            "description": "Invalid account or reset request"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Current Administrator authority required"
+          },
+          "409": {
+            "description": "Account revision or idempotency conflict"
+          },
+          "413": {
+            "description": "Metadata exceeds 16 KiB"
+          },
+          "422": {
+            "description": "Invalid request fields"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.admin"
+            ]
+          }
+        ],
+        "x-required-role": "administrator",
+        "x-required-scope": "app.admin",
+        "x-required-scopes": [
+          "app.admin"
+        ]
+      }
+    },
     "/api/v1/admin/workspace-recovery": {
       "get": {
         "operationId": "listWorkspacesWithoutManager",
@@ -22068,6 +22784,13 @@
         "operationId": "listAutomationClients",
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutomationClientListResponse"
+                }
+              }
+            },
             "description": "Automation clients"
           }
         },
@@ -22367,6 +23090,65 @@
         }
       }
     },
+    "/api/v1/auth/password": {
+      "post": {
+        "description": "Change your own password, from a signed-in browser session only. The present password is checked under the sign-in limits. Every other browser session ends; this one is replaced, with a new CSRF value. Assistants, tokens and project links you made stay unless withdraw_access is true; a guest may have to open a link again. Queued and running work stops being authorised: while there is any, the change is refused (work_under_way, with details.jobs) unless stop_work is true.",
+        "operationId": "changePassword",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordChangeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasswordChangeResponse"
+                }
+              }
+            },
+            "description": "Password saved and signed in again"
+          },
+          "400": {
+            "description": "The new password is not acceptable"
+          },
+          "403": {
+            "description": "Wrong present password, or not a browser session"
+          },
+          "409": {
+            "description": "Work is under way, no password is set, or the account changed"
+          },
+          "422": {
+            "description": "Invalid input; sensitive values omitted"
+          },
+          "429": {
+            "description": "Too many failed attempts"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.write"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.write"
+        ]
+      }
+    },
     "/api/v1/auth/password-reset": {
       "post": {
         "description": "Redeem the one-use bearer from a reset link and set a password. Revokes affected credentials and does not sign the recipient in. Requires no browser session or CSRF cookie.",
@@ -22472,6 +23254,13 @@
         "operationId": "listApiTokens",
         "responses": {
           "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiTokenListResponse"
+                }
+              }
+            },
             "description": "Tokens"
           }
         },
@@ -22564,6 +23353,40 @@
         ],
         "x-required-scopes": [
           "app.credentials.write"
+        ]
+      }
+    },
+    "/api/v1/automation/assistants": {
+      "get": {
+        "description": "For a person signed in in the browser: how to connect an assistant, and when this account's assistants last called. No key is in it.",
+        "operationId": "getAutomationAssistants",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantConnections"
+                }
+              }
+            },
+            "description": "Connection lines and last calls"
+          },
+          "403": {
+            "description": "Not a browser session"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -23322,18 +24145,17 @@
         "operationId": "streamEvents",
         "parameters": [
           {
-            "description": "Only events later than this one.",
+            "description": "Only what is new after this cursor, the last id of an earlier answer.",
             "in": "query",
             "name": "after",
             "schema": {
-              "minimum": 0,
-              "type": "integer"
+              "type": "string"
             }
           }
         ],
         "responses": {
           "200": {
-            "description": "SSE job events"
+            "description": "New job events and changes, as SSE"
           }
         },
         "security": [
@@ -30924,6 +31746,49 @@
         "x-required-scopes": [
           "app.read",
           "app.run"
+        ]
+      }
+    },
+    "/api/v1/sessions/{sessionId}/assistant-work": {
+      "get": {
+        "operationId": "listAssistantWork",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sessionId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantWorkResponse"
+                }
+              }
+            },
+            "description": "Runs of assistants that are open in the project"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },

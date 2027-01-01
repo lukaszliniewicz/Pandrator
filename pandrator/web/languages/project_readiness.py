@@ -34,6 +34,7 @@ from ..db.models import (
     MediaEditPlanRevision,
     SessionRecord,
 )
+from ..dispatch.assistant_work import translation_runs
 from ..plans.speech_plan_workspace import speech_plan_status
 from ..settings.output_settings_snapshot import build_output_settings_snapshot
 from ..settings.workspace_settings import branch_settings_hash
@@ -401,6 +402,12 @@ def enrich_project_payload(
                 .order_by(DispatchRun.created_at.desc(), DispatchRun.id.desc())
             )
         )
+        # An idle run is left over: the language is as it would be without it.
+        open_ids = [r.session_id for r in dispatches if r.status in _ACTIVE_DISPATCH]
+        runs_by_session = translation_runs(db, open_ids)
+        idle_runs = {sid: idle[0] for sid, (_active, idle) in runs_by_session.items() if idle}
+        idle_ids = {run_id for _active, idle in runs_by_session.values() for run_id in idle}
+        dispatches = [r for r in dispatches if r.id not in idle_ids]
         project["source_status"] = _source_status(db, services, project, artifacts, revisions)
         source_snapshots = {
             section: settings_service.get_in_session(db, project["source_session_id"], section)
@@ -487,6 +494,7 @@ def enrich_project_payload(
                 dispatch.id if dispatch and dispatch.status in _ACTIVE_DISPATCH else None
             )
             translation["dispatch_status"] = dispatch.status if dispatch else None
+            translation["idle_dispatch_run_id"] = idle_runs.get(sid)
             if dispatch and dispatch.status in _ACTIVE_DISPATCH:
                 translation.update(
                     status="running",

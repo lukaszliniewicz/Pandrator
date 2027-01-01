@@ -279,6 +279,10 @@ every supplied `unit_id`, in the supplied order. Keep a unit unchanged when no
 improvement is warranted. Do not translate, summarize, merge, split, omit,
 reorder, or invent content. Context entries must not appear in the result.
 
+A plain-text source is cut into units at blank lines; a paragraph longer than
+the character target is cut at sentence ends, failing that at a space. The
+separators are kept, so unchanged units give back the same file.
+
 The defaults are generous: 20,000 target source characters and 100 units per
 claim, configurable up to 1,000,000 characters and 500 units. A single source
 unit is never split and may exceed the target. These are transport bounds, not

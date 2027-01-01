@@ -1,6 +1,7 @@
 <script lang="ts">
   import OwnerChoice from '$lib/OwnerChoice.svelte';
   import AssistantEditTask from '$lib/AssistantEditTask.svelte';
+  import { assistantsApi, calledLately } from '$lib/assistants-api';
   import { projectLinkUrl } from '$lib/project-link-context';
   import WorkspacePane from '$lib/WorkspacePane.svelte';
   let transcriptOpen = $state(false);
@@ -102,6 +103,8 @@
   let cutSequence = 0;
   let proposalOpen = $state(false);
   let proposalMode = $state<'passive' | 'configured'>('passive');
+  /** Whether an assistant has called lately; null while that is not known. */
+  let assistantCalled = $state<boolean | null>(null);
   let proposalModel = $state('default');
   let proposalModels = $state<
     { value: string; label: string; isDefault: boolean }[]
@@ -659,8 +662,15 @@
     }
   }
 
+  async function lookForAssistant() {
+    const connection = await assistantsApi.connection().catch(() => null);
+    // Not known is no reason to talk somebody out of their assistant.
+    assistantCalled = connection && calledLately(connection.calls);
+  }
+
   async function openProposal() {
     proposalOpen = true;
+    void lookForAssistant();
     if (proposalModels.length || proposalModelsLoading) return;
     proposalModelsLoading = true;
     proposalModelsError = '';
@@ -1854,7 +1864,8 @@
             >
               <span class="proposal-mode-heading"
                 ><Bot size={17} /> Your assistant
-                <span class="badge">recommended</span></span
+                {#if assistantCalled}<span class="badge">recommended</span
+                  >{/if}</span
               >
               <span class="muted"
                 >For Claude, Codex or another assistant connected to Pandrator.
@@ -1898,6 +1909,14 @@
                 ? 'You see it at the top of the page and can cancel it there. Or choose a language model here.'
                 : 'Your assistant reads the text of the recording and proposes cuts with a reason for each. They appear in the list when it is done, unless you have changed the cuts by then. You can leave this page.'}
             </p>
+            {#if assistantCalled === false && !passiveActive}<p
+                class="mt-2 text-xs leading-relaxed"
+              >
+                No assistant has called Pandrator lately. <a
+                  class="font-semibold underline"
+                  href="/settings/assistants">How to connect one</a
+                >
+              </p>{/if}
           </div>{:else}<div class="grid gap-3">
             <OwnerChoice
               ><label class="text-sm font-semibold"

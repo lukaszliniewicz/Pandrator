@@ -28,6 +28,7 @@ from ..access.session_queries import (
 from ..artifacts.uploads import strip_upload_uuid_prefix
 from ..db.database import Database
 from ..db.models import Job, SessionRecord, TranslationProject, TranslationProjectBranch, new_id
+from ..http.change_feed import note_changed_session
 from ..http.domain_blueprints import DomainBlueprints
 from ..http.http_idempotency import MutationIdempotency
 from ..http.idempotency import (
@@ -314,6 +315,7 @@ def register_session_lifecycle_routes(
                     workspace_id=selected_workspace_id,
                     db_session=db_session,
                 )
+                note_changed_session(record.id)
                 project = db_session.get(Project, record.project_id)
                 if project is None:
                     raise RuntimeError("The new session project was not created.")

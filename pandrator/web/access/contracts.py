@@ -47,6 +47,7 @@ class ProjectAccess:
     workspace_role: WorkspaceRole | None
     project_role: ProjectRole | None
     allowed_actions: frozenset[ProjectAction]
+    source_session_id: str | None = None
 
 
 class AccessDenied(PermissionError):

@@ -106,7 +106,7 @@ test('event cursor and batched invalidation avoid progress fan-out', async ({
   );
   expect(
     new URL(eventSourceUrl, 'http://127.0.0.1').searchParams.get('after')
-  ).toMatch(/^\d+$/);
+  ).toMatch(/^\d+\.[0-9a-f]+\.\d+$/);
 
   const requests: Request[] = [];
   page.on('request', (request) => requests.push(request));
@@ -313,6 +313,58 @@ test('progress alone reads neither the speech plan, the sources nor the language
     await emit('job.succeeded');
     await expect.poll(read).toBeGreaterThan(0);
   }
+});
+
+test('the Languages page never reads twice at once', async ({ page }) => {
+  await installControllableEventSource(page);
+  await signIn(page);
+  const csrf = (await (await page.request.get('/api/v1/auth/status')).json())
+    .csrf_token;
+  const created = await page.request.post('/api/v1/sessions', {
+    headers: { 'X-CSRF-Token': csrf },
+    data: { name: `One at a time ${crypto.randomUUID()}` }
+  });
+  expect(created.ok()).toBeTruthy();
+  const { id, name } = await created.json();
+  let slow = false;
+  let reads = 0;
+  let atOnce = 0;
+  let most = 0;
+  await page.route(
+    `**/api/v1/sessions/${id}/translation-project`,
+    async (route) => {
+      if (!slow) return route.fallback();
+      reads += 1;
+      atOnce += 1;
+      most = Math.max(most, atOnce);
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      atOnce -= 1;
+      await route.fallback();
+    }
+  );
+  await page.goto(`/sessions/${id}/languages`);
+  await expect(page.getByRole('heading', { name })).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  slow = true;
+  for (let index = 0; index < 3; index += 1) {
+    await page.evaluate(
+      (session_id) =>
+        window.__emitPandratorEvent?.('job.succeeded', {
+          job_id: 'one-of-many',
+          session_id,
+          status: 'succeeded',
+          changed_entities: ['workflow']
+        }),
+      id
+    );
+    await page.waitForTimeout(300);
+  }
+  // One is under way and one follows it, for all that arrived meanwhile.
+  await expect.poll(() => reads).toBe(2);
+  await expect.poll(() => atOnce).toBe(0);
+  await page.waitForTimeout(500);
+  expect(reads).toBe(2);
+  expect(most).toBe(1);
 });
 
 test('directions can be read while a recording runs, and a draft outlives a change made elsewhere', async ({

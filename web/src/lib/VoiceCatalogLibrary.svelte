@@ -251,7 +251,11 @@
 
   let firstLook = true;
   let loadedFor = '';
-  async function load(cursor?: string): Promise<void> {
+  let underWay: Promise<void> | undefined;
+  function load(cursor?: string): Promise<void> {
+    return (underWay = readPage(cursor));
+  }
+  async function readPage(cursor?: string): Promise<void> {
     const ticket = ++sequence;
     const request = { ...parameters, limit: 100, cursor };
     loadedFor = JSON.stringify(parameters);
@@ -282,6 +286,32 @@
       if (alive && ticket === sequence) loading = false;
     }
   }
+  /** After a change: as many voices as are open now, so that nobody is moved back to the top. */
+  async function readAgain(): Promise<void> {
+    await underWay;
+    const open = page?.items.length ?? 0;
+    if (!open) return load();
+    const ticket = ++sequence;
+    const request = { ...parameters, limit: 100 };
+    const current = () => alive && ticket === sequence;
+    try {
+      let result = await voiceLibraryApi.query(request, scope);
+      let items = result.items;
+      while (current() && result.next_cursor && items.length < open) {
+        result = await voiceLibraryApi.query(
+          { ...request, cursor: result.next_cursor },
+          scope
+        );
+        items = result.cursor_reset
+          ? result.items
+          : [...items, ...result.items];
+      }
+      if (current())
+        page = { ...result, items, cursor_reset: page?.cursor_reset };
+    } catch (caught) {
+      if (current()) error = errorMessage(caught);
+    }
+  }
   $effect(() => {
     const wanted = JSON.stringify(parameters);
     if (!initialized || wanted === loadedFor) return;
@@ -289,7 +319,7 @@
     return () => clearTimeout(timeout);
   });
   async function refreshDetail() {
-    await Promise.all([refreshAuxiliary(), load()]);
+    await Promise.all([refreshAuxiliary(), readAgain()]);
     if (detail?.kind === 'managed' && !editing) {
       const id = detail.id;
       const result = await voiceLibraryApi.query(
@@ -334,7 +364,7 @@
     try {
       while (alive && backgroundRefreshPending) {
         backgroundRefreshPending = false;
-        await Promise.all([load(), refreshAuxiliary()]);
+        await Promise.all([readAgain(), refreshAuxiliary()]);
       }
     } catch (caught) {
       if (alive) error = errorMessage(caught);

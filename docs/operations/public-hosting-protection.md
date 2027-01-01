@@ -92,7 +92,8 @@ dropped; later events are tried again without another warning. After changing th
 setting, confirm that a failed sign-in adds a line to the file.
 
 The JSONL stream records sign-in and project-link redemption failures or
-throttling. It includes UTC time, the server-trusted client address, HTTP status,
+throttling, and each change of a password by its owner (`password_changed`, which
+the supplied ban rules ignore). It includes UTC time, the server-trusted client address, HTTP status,
 request ID, route template and method. It excludes usernames, credentials and
 submitted text. Actual failures are logged individually; repeated throttled
 messages are coalesced in a bounded cache. Logging failure does not disable login.

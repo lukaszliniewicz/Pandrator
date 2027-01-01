@@ -882,6 +882,20 @@ class WorkService:
             retained_after=max(0, int(oldest or 0) - 1),
         )
 
+    @staticmethod
+    def has_active_job_in_session(session: Session, context: AccessContext) -> bool:
+        """Whether something this account may see is waiting or under way."""
+        active = (
+            select(Job.id).where(Job.status.in_(("queued", "running", "cancel_requested"))).limit(1)
+        )
+        with session.no_autoflush:
+            # Mostly there is none. Putting the question of who may see it together
+            # takes ten times as long as asking.
+            if session.scalar(active) is None:
+                return False
+            visible = active.where(job_visibility_clause(session, context))
+            return session.scalar(visible) is not None
+
     def events_after_in_session(
         self,
         session: Session,
@@ -889,11 +903,12 @@ class WorkService:
         cursor: int,
         *,
         limit: int = 250,
+        bounds: EventBounds | None = None,
     ) -> WorkEventPage:
         normalized_cursor = max(0, int(cursor))
         bounded_limit = max(1, min(int(limit), 500))
         private_visibility = job_visibility_clause(session, context)
-        bounds = self.event_bounds_in_session(session)
+        bounds = bounds or self.event_bounds_in_session(session)
         visible_job_event = exists(
             select(Job.id)
             .where(

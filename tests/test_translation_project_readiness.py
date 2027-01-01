@@ -1,17 +1,18 @@
 """Projects expose independent readiness without modifying pinned language work."""
 
 from copy import deepcopy
-from datetime import date
+from datetime import date, timedelta
 from unittest.mock import patch
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 
 from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
 from pandrator.web.db.models import (
     Artifact,
+    DispatchRun,
     Document,
     DocumentRevision,
     GenerationRun,
@@ -21,6 +22,7 @@ from pandrator.web.db.models import (
     WorkspaceSetting,
     utcnow,
 )
+from pandrator.web.languages import project_readiness
 from pandrator.web.languages.project_readiness import enrich_project_payload
 from pandrator.web.languages.translation_projects import get_project
 from pandrator.web.ownership.job_identity import job_creation_ownership
@@ -598,3 +600,65 @@ def test_a_long_passage_is_advice_and_blocks_nothing(project_case):
     assert "characters" in state["speech_plan"]["reasons"][0]
     assert state["speech_plan"]["status"] == "needs_review"
     assert state["generation"]["status"] not in {"blocked", "stale"}
+
+
+def test_left_over_runs_cost_at_most_one_statement_for_eight_languages(project_case):
+    services, client, headers, _, _, project = project_case
+    response = client.post(
+        f"/api/v1/translation-projects/{project['id']}/branches",
+        json={
+            "expected_revision": project["revision"],
+            "targets": [
+                {"target_language": language}
+                for language in ("ja", "pl", "de", "fr", "es", "it", "nl", "pt")
+            ],
+        },
+        headers={**headers, "Idempotency-Key": "readiness-eight-languages"},
+    )
+    assert response.status_code == 200, response.get_json()
+    with services.database.session() as db:
+        payload = get_project(db, project["id"])
+
+    def statements() -> int:
+        seen = []
+
+        def record(_connection, _cursor, statement, *_rest):
+            seen.append(statement)
+
+        event.listen(services.database.engine, "before_cursor_execute", record)
+        try:
+            enrich_project_payload(services, payload)
+        finally:
+            event.remove(services.database.engine, "before_cursor_execute", record)
+        return len(seen)
+
+    statements()  # what is read once only
+    quiet = statements()
+    with services.database.session() as db:
+        for branch in payload["project"]["branches"]:
+            document = Document(session_id=branch["session_id"], stage="correction")
+            db.add(document)
+            db.flush()
+            revision = DocumentRevision(
+                document_id=document.id, revision_number=1, content_hash="h"
+            )
+            db.add(revision)
+            db.flush()
+            db.add(
+                DispatchRun(
+                    session_id=branch["session_id"],
+                    kind="translation",
+                    output_role="translation",
+                    source_artifact_id=branch["source_checkpoint_artifact_id"],
+                    source_revision_id=revision.id,
+                    source_content_hash="h",
+                    input_hash="h",
+                    status="running",
+                    updated_at=utcnow() - timedelta(days=2),
+                )
+            )
+    with patch.object(project_readiness, "translation_runs", lambda *_arguments: {}):
+        before = statements()
+    after = statements()
+    print(f"statements: without runs {quiet}, before {before}, after {after}")
+    assert after <= before + 1

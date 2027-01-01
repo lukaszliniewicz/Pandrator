@@ -19,6 +19,7 @@ from ..settings.settings_policy import adapt_runtime_settings
 from ..voices.pronunciations import (
     CONTEXT_KEY,
     ReviewedPronunciationCache,
+    apply_reviewed_pronunciations,
     normalize_backend,
     pronunciation_backend,
 )
@@ -41,6 +42,13 @@ def _pairs(spans: Iterable[Mapping[str, Any]]) -> list[list[str]]:
         for written, spoken in {
             (str(span.get("text") or ""), str(span.get("spoken") or "")) for span in spans
         }
+    )
+
+
+def respell(text: str, pairs: Iterable[Iterable[str]]) -> str:
+    """A piece of a passage with the replacements its mark names."""
+    return apply_reviewed_pronunciations(
+        text, [{"source_form": written, "phonetic": spoken} for written, spoken in pairs]
     )
 
 

@@ -357,6 +357,9 @@ class HostConfigurationTests(unittest.TestCase):
                         "pandrator-production"
                     ]["args"],
                 )
+                file = "claude_desktop_config.json" if host == "claude-desktop" else "mcp.json"
+                self.assertIn(file, error.getvalue())
+                self.assertIn("beside what is there", error.getvalue())
 
 
 if __name__ == "__main__":

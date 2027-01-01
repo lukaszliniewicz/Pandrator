@@ -125,7 +125,7 @@ def test_the_assistants_messages_pass_through_a_program_without_a_console(tmp_pa
         "from pandrator_manager.context import WorkspaceLayout\n"
         "real = subprocess.Popen\n"
         f"start = lambda command, **options: real([{sys.executable!r}, {str(server)!r}], **options)\n"
-        "with mock.patch.object(cli, '_mcp_stdio_unavailable', return_value=None), "
+        "with mock.patch.object(cli, 'stdio_unavailable', return_value=None), "
         f"mock.patch.object(cli, 'application_root', return_value=Path({str(tmp_path)!r})), "
         "mock.patch.object(cli.subprocess, 'Popen', start):\n"
         f"    sys.exit(cli._run_mcp_stdio(WorkspaceLayout.from_value({str(tmp_path)!r})))\n",

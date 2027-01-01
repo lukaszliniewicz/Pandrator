@@ -3,10 +3,22 @@
 What changed for people who use Pandrator. Every release has its own notes, with the downloads, on
 [GitHub Releases](https://github.com/lukaszliniewicz/Pandrator/releases); this page keeps the last versions.
 
-## Unreleased
+## [0.23.2](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.23.2)
+
+### Updating
+
+- **Versions.** Pandrator 0.23.2, Manager 0.9.45 and MCP 0.9.18.
+- **The database** does not change if you come from 0.23.1.
+- **An assistant that is connected already** goes on working. Start it anew after the update, so that it reads the new list of tools.
 
 ### Assistants and scripts
 
+- **Settings, AI assistants** shows how to connect Claude Code, Codex, Claude Desktop and others: one line to copy, without a key, and the page says when the assistant has called for the first time. The folders that assistants may read are chosen there too.
+- **What an assistant left unfinished is shown in the project**, with how far it came and when it was last heard, and can be ended there. Such work no longer makes a language say "in progress" for ever: after a day without a sign of life it counts as left.
+- **Your open page shows what an assistant changes**, and what you change in another tab, within a few seconds. Until now it showed the old state, and the next save was refused.
+- **Fewer tools, and each says what it does.** 241 tools have become 211: claiming, ending and listing work is one tool for all kinds of work. The guides that assistants read begin with the way from the book or film to the finished file. Your client asks you before an assistant deletes something or spends money, and no longer asks when it only looks. An assistant that still uses an old name is told the new one.
+- **A long text file comes to the assistant in parts.** A whole book as `.txt` was one piece that no model could answer when it was prepared for speech; now it goes paragraph by paragraph, and everything between them stays as it was.
+- An export that an assistant plans no longer switches off the subtitles you have set in the project.
 - **Several assistants work side by side.** Until now one long request of one of them, such as a transcription, held up all the others. Each single request is quicker too.
 - When Pandrator cannot be reached, an assistant is told at once that nothing was sent, instead of asking for ten seconds what became of it.
 - An assistant keeps track of a job when one answer about it gets lost, and a speech service that takes minutes to start is reported as still starting, not as a failure.
@@ -30,6 +42,9 @@ What changed for people who use Pandrator. Every release has its own notes, with
 
 ### Other improvements
 
+- **Your account**, under Settings, lists the assistants and tokens that can use Pandrator as you, with their last use, and lets you withdraw each of them. You can change your password there; until now only a link from an Administrator did that. An Administrator can sign an account out everywhere.
+- **Many open tabs no longer slow Pandrator down.** Each one held a part of the server for itself, so that a dozen tabs, or people, made everything wait for up to 25 seconds.
+- **A narration with several voices speaks the words of your pronunciation dictionary.** Until now it stopped at the first passage that had one of them, with "Spoken text changed after the cast was frozen". The same happened when you changed a voice after adding a pronunciation.
 - The settings of **Transcribe** say again which model files are there and which will be fetched; the check had been refused with "Could not check model files".
 - **Speakers keep their numbers in long recordings with MOSS.** After every two minutes it began to count afresh, so that about a third of the words had the wrong speaker. **Tell speakers apart** also works better with Whisper, Parakeet and Qwen: a newer model (NVIDIA Nemotron, 107 MB, fetched once) catches more changes of speaker. It knows up to eight people; for more there is a choice of its own.
 - **Gateways and your own servers** that list models of many makers (`anthropic/claude-…`, `openai/gpt-oss-20b`) work with a connection of your own. Such names went out shortened, or in the format of that maker, and the request failed.

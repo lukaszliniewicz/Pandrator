@@ -104,9 +104,12 @@ def test_every_suggestion_is_taken_by_its_tool(dub_app) -> None:
         tool = server._tool_manager.get_tool(action.tool)
         assert set(action.arguments) <= set(tool.parameters["properties"]), action
         tool.fn_metadata.validate_arguments(action.arguments)
-        if action.tool in {"pandrator_get_work", "pandrator_transcription_get"}:
+        # The log of failed work is read at once; following work waits and leaves the log out.
+        if action.arguments.get("include_events"):
+            assert action.tool == "pandrator_get_work"
+            assert "wait_seconds" not in action.arguments
+        elif action.tool in {"pandrator_get_work", "pandrator_transcription_get"}:
             assert action.arguments["wait_seconds"] > 0
-            assert not action.arguments.get("include_events")
 
 
 def test_an_event_loop_starts_behind_the_guard_as_on_windows(cut_off, monkeypatch) -> None:

@@ -132,8 +132,8 @@ delivery remain independent switches.
 
 MCP clients read `pandrator_get_speech_selection_context` for the range. It returns
 the XML action reference, flags, inherited directions, model capabilities and
-voice preview. Use `pandrator_preview_speech_selection`, then
-`pandrator_apply_speech_selection` with its preview revision and an idempotency key.
+voice preview. Use `pandrator_preview_speech_selection_batch`, then
+`pandrator_apply_speech_selection_batch` with its preview revision and an idempotency key.
 Omitted fields keep their values; explicit null clears only fields permitted by
 the schema.
 

@@ -5,19 +5,31 @@ from __future__ import annotations
 import os
 from datetime import timedelta
 
-from flask import jsonify, request, session
+from flask import g, jsonify, request, session
 
 from ..accounts.actor_authorization import require_actor_in_session
+from ..accounts.api_schemas import PasswordChangeRequest, PasswordChangeResponse
 from ..accounts.auth import (
     ALL_SCOPES,
     BOOTSTRAP_TOKEN_SECONDS,
+    MANAGER_BROWSER_CLIENT_ID,
     MCP_BOOTSTRAP_SCOPES,
     check_sign_in_password,
     issue_manager_browser_token,
     normalize_scopes,
 )
+from ..accounts.auth_models import UserCredential
 from ..accounts.auth_state import account_state_in_session
-from ..accounts.browser_auth import establish_browser_session, revoke_browser_session
+from ..accounts.browser_auth import (
+    adopt_browser_session,
+    establish_browser_session,
+    revoke_browser_session,
+)
+from ..accounts.commands import (
+    AccountCommandError,
+    change_own_password_in_session,
+    hash_new_password,
+)
 from ..accounts.credential_resources import default_personal_resources, require_delegation_resources
 from ..accounts.installation_mode import installation_mode_in_session
 from ..credentials.manager_credential import is_loopback_address as _is_loopback_address
@@ -43,6 +55,51 @@ def register_auth_routes(app: DomainBlueprints, context: RouteContext) -> None:
     bootstrap = services.bootstrap
     error_response = context.guards.error_response
     require_scope = context.guards.require_scope
+
+    def signed_in_browser(principal) -> bool:
+        """A person's own sign-in: no token, no assistant, no guest link."""
+        return (
+            principal is not None
+            and principal.kind == "owner_session"
+            and principal.browser_session_id is not None
+            and principal.client_id in (None, MANAGER_BROWSER_CLIENT_ID)
+        )
+
+    def has_password(user_id: str) -> bool:
+        with database.snapshot_session() as db_session:
+            credential = db_session.get(UserCredential, user_id)
+            return credential is not None and bool(credential.password_hash)
+
+    def refused_sign_in(outcome, code: str, message: str, status: int):
+        """Say why a password check did not pass, and how long to wait."""
+        if outcome.throttled:
+            code, message, status = (
+                "login_throttled",
+                "Too many failed sign-in attempts. Try again later.",
+                429,
+            )
+        response, status = error_response(
+            code,
+            message,
+            status,
+            {"retry_after_seconds": outcome.retry_after} if outcome.retry_after else None,
+        )
+        if outcome.retry_after:
+            response.headers["Retry-After"] = str(outcome.retry_after)
+        return response, status
+
+    def check_password(login_name: str | None, password: str, collaboration: bool):
+        return check_sign_in_password(
+            auth,
+            client_throttle=login_throttle,
+            account_throttle=account_login_throttle,
+            client_key=request.remote_addr or "unknown",
+            login_name=login_name,
+            password=password,
+            collaboration=collaboration,
+            remote_mode=services.remote_mode,
+            security_event=context.guards.security_event,
+        )
 
     @app.get("/api/v1/auth/status")
     def auth_status():
@@ -109,6 +166,11 @@ def register_auth_routes(app: DomainBlueprints, context: RouteContext) -> None:
                 "security_warning": warning,
                 "public_links": public_links,
                 "project_link": guest.link if guest else None,
+                "can_change_password": guest is None
+                and signed_in_browser(principal)
+                and principal is not None
+                and principal.user_id is not None
+                and has_password(principal.user_id),
             }
         )
 
@@ -241,36 +303,11 @@ def register_auth_routes(app: DomainBlueprints, context: RouteContext) -> None:
     def auth_login():
         request.max_content_length = 8 * 1024
         payload = LoginRequest.model_validate(request.get_json(silent=True) or {})
-        outcome = check_sign_in_password(
-            auth,
-            client_throttle=login_throttle,
-            account_throttle=account_login_throttle,
-            client_key=request.remote_addr or "unknown",
-            login_name=payload.login_name,
-            password=payload.password,
-            collaboration=auth.collaboration_enabled(),
-            remote_mode=services.remote_mode,
-            security_event=context.guards.security_event,
-        )
-        if outcome.throttled:
-            response, status = error_response(
-                "login_throttled",
-                "Too many failed sign-in attempts. Try again later.",
-                429,
-                {"retry_after_seconds": outcome.retry_after},
-            )
-            response.headers["Retry-After"] = str(outcome.retry_after)
-            return response, status
+        outcome = check_password(payload.login_name, payload.password, auth.collaboration_enabled())
         if outcome.account is None:
-            response, status = error_response(
-                "invalid_credentials",
-                "The sign-in details are incorrect.",
-                401,
-                {"retry_after_seconds": outcome.retry_after} if outcome.retry_after else None,
+            return refused_sign_in(
+                outcome, "invalid_credentials", "The sign-in details are incorrect.", 401
             )
-            if outcome.retry_after:
-                response.headers["Retry-After"] = str(outcome.retry_after)
-            return response, status
         try:
             establish_browser_session(
                 auth,
@@ -283,6 +320,86 @@ def register_auth_routes(app: DomainBlueprints, context: RouteContext) -> None:
             return error_response("invalid_credentials", "The sign-in details are incorrect.", 401)
         return jsonify({"authenticated": True, "csrf_token": session["csrf_token"]})
 
+    @app.post("/api/v1/auth/password")
+    @require_scope("app.write")
+    def auth_password_change():
+        request.max_content_length = 8 * 1024
+        principal = context.guards.principal()
+        assert principal is not None
+        if context.guards.project_link_context() is not None or not signed_in_browser(principal):
+            return error_response(
+                "browser_session_required",
+                "A password can be changed only in a signed-in browser session.",
+                403,
+            )
+        assert principal.user_id is not None
+        payload = PasswordChangeRequest.model_validate(request.get_json(silent=True) or {})
+        if not has_password(principal.user_id):
+            return error_response(
+                "password_not_set",
+                "This account has no password to change. "
+                "A password setup link from Manage users sets the first one.",
+                409,
+            )
+        collaboration = auth.collaboration_enabled()
+        with database.snapshot_session() as account_session:
+            account = account_state_in_session(account_session, principal.user_id)
+        outcome = check_password(
+            account.login_name if collaboration else None,
+            payload.current_password,
+            collaboration,
+        )
+        if outcome.account is None:
+            return refused_sign_in(
+                outcome, "current_password_wrong", "The present password is not right.", 403
+            )
+        if payload.new_password == payload.current_password:
+            return error_response(
+                "invalid_password", "The new password must differ from the present one.", 400
+            )
+        try:
+            encoded = hash_new_password(payload.new_password)
+            with database.immediate_session() as db_session:
+                # The sign-in that asked must still stand when the password is saved.
+                require_actor_in_session(
+                    db_session,
+                    context.guards.access_context().actor,
+                    required_scopes={"app.write"},
+                )
+                change = change_own_password_in_session(
+                    db_session,
+                    principal.user_id,
+                    checked_auth_revision=outcome.account.auth_revision,
+                    encoded=encoded,
+                    withdraw_access=payload.withdraw_access,
+                    stop_work=payload.stop_work,
+                    now=utcnow(),
+                )
+                issued = auth.browser_sessions.issue_in_session(
+                    db_session,
+                    principal.user_id,
+                    change.auth_revision,
+                    subject=f"user:{principal.user_id}",
+                    principal_kind="owner_session",
+                    scopes=auth.browser_scopes(outcome.account),
+                )
+        except AccountCommandError as error:
+            return error_response(error.code, error.message, error.status_code, error.details)
+        adopt_browser_session(issued.raw_token)
+        context.guards.security_event("password_changed", 200)
+        g.audit_resource_kind = "user"
+        g.audit_resource_id = principal.user_id
+        return jsonify(
+            PasswordChangeResponse(
+                authenticated=True,
+                csrf_token=session["csrf_token"],
+                access_withdrawn=payload.withdraw_access,
+                withdrawn_assistants=change.withdrawn_assistants,
+                withdrawn_tokens=change.withdrawn_tokens,
+                withdrawn_links=change.withdrawn_links,
+            ).model_dump(mode="json")
+        )
+
     @app.post("/api/v1/auth/logout")
     @require_scope("app.write")
     def auth_logout():
@@ -292,6 +409,8 @@ def register_auth_routes(app: DomainBlueprints, context: RouteContext) -> None:
     @app.get("/api/v1/auth/tokens")
     @require_scope("app.credentials.read")
     def token_list():
+        principal = context.guards.principal()
+        assert principal is not None
         return jsonify(
             {
                 "items": [
@@ -314,6 +433,7 @@ def register_auth_routes(app: DomainBlueprints, context: RouteContext) -> None:
                             "revoked_at",
                         ),
                     )
+                    | {"current": item.id == principal.token_id}
                     for item in auth.list_tokens(actor=context.guards.access_context().actor)
                 ]
             }

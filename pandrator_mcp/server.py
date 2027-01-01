@@ -9,7 +9,7 @@ import sys
 import uuid
 from collections.abc import Callable
 from contextlib import suppress
-from typing import Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from pydantic import Field, TypeAdapter, ValidationError, WithJsonSchema
 
@@ -50,7 +50,7 @@ from .registrations.speech_optimization_dispatch import register_speech_optimiza
 from .registrations.subtitle_passages import register_subtitle_passage_tools
 from .registrations.transcription import register_transcription_tools
 from .renamed_tools import RENAMED
-from .request_context import begin_request, end_request
+from .request_context import begin_assistant, begin_request, end_assistant, end_request
 from .results import ToolOutcome
 from .schemas import (
     AdoptSubtitleSourceInput,
@@ -168,6 +168,9 @@ _CUE_PATCHES_SCHEMA = Annotated[
 
 
 logger = logging.getLogger(__name__)
+
+if TYPE_CHECKING:
+    from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
 
 
 def _tool_failure(error: PandratorMcpError, request_id: str) -> Exception:
@@ -340,6 +343,21 @@ def _resource_call_with_input_factory(
     return _resource_call(lambda: function(runtime, _input_from_factory(factory)))
 
 
+async def _name_the_assistant(
+    ctx: ServerRequestContext[Any, Any], call_next: CallNext
+) -> HandlerResult:
+    """Take the program's name from its client information: stdio gives it once, HTTP each time."""
+
+    params = ctx.session.client_params
+    if params is None:
+        return await call_next(ctx)
+    token = begin_assistant(params.client_info.name, params.client_info.version)
+    try:
+        return await call_next(ctx)
+    finally:
+        end_assistant(token)
+
+
 def build_server(
     runtime: McpRuntime, *, toolsets: tuple[str, ...] = (), read_only_tools: bool = False
 ):
@@ -425,6 +443,7 @@ def build_server(
             + ("\n\nThis connection may only read." if read_only_tools else "")
         ),
     )
+    server.middleware.append(_name_the_assistant)
     # tool_notes.DESTRUCTIVE has the last word on the destructive hint.
     read_only = ToolAnnotations(read_only_hint=True, open_world_hint=False)
     write_action = ToolAnnotations(

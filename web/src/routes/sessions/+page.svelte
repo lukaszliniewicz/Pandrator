@@ -1,7 +1,7 @@
 <script lang="ts">
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
-  import { tick, untrack } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import {
     ArchiveRestore,
     ArrowDown,
@@ -24,6 +24,8 @@
   import { appState } from '$lib/app-state.svelte';
   import { apiJson } from '$lib/api';
   import { errorMessage } from '$lib/errors';
+  import { invalidates, invalidationBus } from '$lib/invalidation';
+  import { oneReading } from '$lib/one-reading';
   import { artifactRoleLabel, formatBytes } from '$lib/artifact-display';
   import { WORKFLOW_LABELS } from '$lib/library-display';
   import { languageLabel } from '$lib/language-registry';
@@ -155,10 +157,13 @@
       keepFocus: true
     });
   }
-  async function load(includeTrashed = showTrash) {
+  /** `quietly`: something changed elsewhere, and the list stays in use. */
+  async function load(includeTrashed = showTrash, quietly = false) {
     const current = ++request;
-    loading = true;
-    error = '';
+    if (!quietly) {
+      loading = true;
+      error = '';
+    }
     try {
       const [sessions, policy] = await Promise.all([
         sessionApi.list(
@@ -170,11 +175,12 @@
       ]);
       if (current === request) {
         items = sessions.items;
-        void loadSizes();
+        if (!quietly) void loadSizes();
         retentionEnabled = policy.days !== null;
       }
     } catch (caught) {
-      if (current === request) error = errorMessage(caught);
+      // The list that is shown stays; the next change asks again.
+      if (current === request && !quietly) error = errorMessage(caught);
     } finally {
       if (current === request) loading = false;
     }
@@ -300,6 +306,14 @@
   $effect(() => {
     const includeTrashed = showTrash;
     void untrack(() => load(includeTrashed));
+  });
+  onMount(() => {
+    // It takes the place of a reading under way, so it has to do that one's work.
+    const readAgain = oneReading(() => load(showTrash, !loading));
+    return invalidationBus.subscribe((batch) => {
+      if (!batch.progressOnly && invalidates(batch, 'sessions'))
+        void readAgain();
+    });
   });
 </script>
 

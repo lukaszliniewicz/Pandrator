@@ -9,12 +9,19 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Callable, NoReturn
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
 from ..db.database import Database
 from ..db.model_base import utcnow
-from ..db.models import ApiToken, AutomationClient, AutomationEnrollmentGrant
+from ..db.models import (
+    ApiToken,
+    AutomationClient,
+    AutomationEnrollmentGrant,
+    Job,
+    ProjectLink,
+)
+from .actor_models import JobActorRecord
 from .auth_models import BrowserAuthSession, PasswordResetGrant, UserCredential
 from .models import User, Workspace, WorkspaceMembership
 from .passwords import hash_password, mirror_initial_owner_password
@@ -32,8 +39,15 @@ _INVALID_RESET_MESSAGE = "The password reset link is invalid or expired."
 class AccountCommandError(Exception):
     """Safe command failure data for an adapter to map to its own response."""
 
-    def __init__(self, code: str, message: str, status_code: int):
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        status_code: int,
+        details: dict[str, int] | None = None,
+    ):
         super().__init__(message)
+        self.details = details
         self.code = code
         self.message = message
         self.status_code = status_code
@@ -141,14 +155,123 @@ def _raise_invalid_reset() -> NoReturn:
     )
 
 
-def revoke_user_credentials(session: Session, user_id: str, now: datetime) -> None:
+def hash_new_password(password: str) -> str:
+    """Hash a password a person chose, under the one rule every account follows."""
+    try:
+        return hash_password(password)
+    except ValueError:
+        raise AccountCommandError(
+            "invalid_password",
+            "Passwords must contain between 15 and 1024 characters.",
+            400,
+        ) from None
+
+
+@dataclass(frozen=True, slots=True)
+class PasswordChange:
+    auth_revision: int
+    withdrawn_assistants: int = 0
+    withdrawn_tokens: int = 0
+    withdrawn_links: int = 0
+
+
+def change_own_password_in_session(
+    session: Session,
+    user_id: str,
+    *,
+    checked_auth_revision: int,
+    encoded: str,
+    withdraw_access: bool,
+    stop_work: bool,
+    now: datetime,
+) -> PasswordChange:
+    """Save the password a person chose for themselves and raise the revision.
+
+    The caller owns the transaction, has checked the present password at
+    ``checked_auth_revision`` and signs the person in again afterwards. Every
+    browser session ends. Unless ``withdraw_access`` is true, the assistants,
+    tokens and project links that worked until now are bound to the new
+    revision, so they go on. Work proves the revision it was asked under and
+    stops, so unfinished jobs refuse the change unless ``stop_work`` is true.
+    """
+    user, credential = AccountCommands._account_row(session, user_id)
+    AccountCommands._check_expected_revision(credential, checked_auth_revision)
+    if not stop_work:
+        jobs = session.scalar(
+            select(func.count(Job.id))
+            .join(JobActorRecord, JobActorRecord.job_id == Job.id)
+            .where(
+                JobActorRecord.user_id == user_id,
+                Job.status.in_(("queued", "running", "cancel_requested")),
+            )
+        )
+        if jobs:
+            raise AccountCommandError(
+                "work_under_way",
+                "Work of yours is still running or waiting: it stops when the password changes.",
+                409,
+                {"jobs": jobs},
+            )
+    revision = checked_auth_revision + 1
+    credential.password_hash = encoded
+    credential.auth_revision = revision
+    credential.updated_at = now
+    user.updated_at = now
+    mirror_initial_owner_password(session, user_id=user_id, encoded=encoded, updated_at=now)
+
+    assistants = tokens = links = 0
+    live_links = (
+        ProjectLink.issuer_user_id == user_id,
+        ProjectLink.issuer_auth_revision == checked_auth_revision,
+        ProjectLink.revoked_at.is_(None),
+        ProjectLink.expires_at > now,
+    )
+    live_clients = (
+        AutomationClient.user_id == user_id,
+        AutomationClient.user_auth_revision == checked_auth_revision,
+        AutomationClient.revoked_at.is_(None),
+    )
+    live_tokens = (
+        ApiToken.user_id == user_id,
+        ApiToken.user_auth_revision == checked_auth_revision,
+        ApiToken.revoked_at.is_(None),
+    )
+    if withdraw_access:
+        assistants = session.scalar(select(func.count(AutomationClient.id)).where(*live_clients))
+        # An assistant's own token is that assistant, not a second connection.
+        tokens = session.scalar(
+            select(func.count(ApiToken.id)).where(
+                *live_tokens,
+                ApiToken.client_id.is_(None),
+                or_(ApiToken.expires_at.is_(None), ApiToken.expires_at > now),
+            )
+        )
+        # They end by their old revision; nothing has to be written.
+        links = session.scalar(select(func.count(ProjectLink.id)).where(*live_links))
+    else:
+        session.execute(
+            update(ProjectLink).where(*live_links).values(issuer_auth_revision=revision)
+        )
+        session.execute(
+            update(AutomationClient).where(*live_clients).values(user_auth_revision=revision)
+        )
+        session.execute(update(ApiToken).where(*live_tokens).values(user_auth_revision=revision))
+    revoke_user_credentials(session, user_id, now, keep_connections=not withdraw_access)
+    session.flush()
+    return PasswordChange(revision, assistants or 0, tokens or 0, links or 0)
+
+
+def revoke_user_credentials(
+    session: Session, user_id: str, now: datetime, *, keep_connections: bool = False
+) -> None:
     """Revoke only credentials and delegations linked to this user.
 
     The caller owns the transaction and must have already advanced the user's
     authentication revision when this is part of an account security change.
     This also revokes unused password resets issued by the user, so a later
     demotion cannot leave delegated reset authority active. Legacy rows without
-    a user binding are intentionally left untouched.
+    a user binding are intentionally left untouched. ``keep_connections`` leaves
+    tokens and assistants alone; approvals not yet exchanged still end.
     """
 
     session.execute(
@@ -159,11 +282,12 @@ def revoke_user_credentials(session: Session, user_id: str, now: datetime) -> No
         )
         .values(revoked_at=now)
     )
-    session.execute(
-        update(ApiToken)
-        .where(ApiToken.user_id == user_id, ApiToken.revoked_at.is_(None))
-        .values(revoked_at=now)
-    )
+    if not keep_connections:
+        session.execute(
+            update(ApiToken)
+            .where(ApiToken.user_id == user_id, ApiToken.revoked_at.is_(None))
+            .values(revoked_at=now)
+        )
     client_ids = list(
         session.scalars(
             select(AutomationClient.id).where(AutomationClient.user_id == user_id)
@@ -178,14 +302,15 @@ def revoke_user_credentials(session: Session, user_id: str, now: datetime) -> No
             )
             .values(consumed_at=now)
         )
-    session.execute(
-        update(AutomationClient)
-        .where(
-            AutomationClient.user_id == user_id,
-            AutomationClient.revoked_at.is_(None),
+    if not keep_connections:
+        session.execute(
+            update(AutomationClient)
+            .where(
+                AutomationClient.user_id == user_id,
+                AutomationClient.revoked_at.is_(None),
+            )
+            .values(revoked_at=now)
         )
-        .values(revoked_at=now)
-    )
     session.execute(
         update(PasswordResetGrant)
         .where(
@@ -411,6 +536,33 @@ class AccountCommands:
         session.flush()
         return _summary(user, credential)
 
+    def sign_out_user_in_session(
+        self,
+        session: Session,
+        actor: AccountActor,
+        target_user_id: str,
+        *,
+        expected_auth_revision: int,
+    ) -> AccountSummary:
+        """End everything signed in as an account, leaving it and its password."""
+        self._require_admin(session, actor)
+        user, credential = self._account_row(session, target_user_id)
+        self._check_expected_revision(credential, expected_auth_revision)
+        if user.id == actor.user_id:
+            raise AccountCommandError(
+                "own_account",
+                "This is your own account. Change your password and choose to withdraw "
+                "all access, or remove single assistants and tokens from your own lists.",
+                409,
+            )
+        now = self._now()
+        credential.auth_revision += 1
+        credential.updated_at = now
+        user.updated_at = now
+        revoke_user_credentials(session, user.id, now)
+        session.flush()
+        return _summary(user, credential)
+
     def issue_password_reset_in_session(
         self,
         session: Session,
@@ -523,14 +675,7 @@ class AccountCommands:
         with self.database.snapshot_session() as session:
             self._usable_reset(session, raw_token, self._now())
 
-        try:
-            encoded = hash_password(new_password)
-        except ValueError:
-            raise AccountCommandError(
-                "invalid_password",
-                "Passwords must contain between 15 and 1024 characters.",
-                400,
-            ) from None
+        encoded = hash_new_password(new_password)
 
         with self.database.immediate_session() as session:
             now = self._now()

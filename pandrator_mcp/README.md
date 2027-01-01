@@ -4,9 +4,13 @@ Pandrator MCP connects your AI assistant to Pandrator. The assistant can inspect
 projects, help process text and media, and carry out the actions you authorize.
 It can work with Pandrator on the same computer or on a configured remote host.
 
-For a local installation, Manager runs an authenticated Streamable HTTP service
-on loopback. Stdio is also available for remote targets and hosts that start a
-separate MCP process for each connection.
+On the computer where Pandrator is installed, open **Settings**, **AI
+assistants**, and copy the line for your program. The same line comes from
+`pandrator-manager --workspace /path/to/parent mcp-config claude-code` (or
+`codex`, `opencode`, `antigravity`, `claude-desktop`, `cursor`, `vscode`). It
+holds no key: it starts a bridge that finds the installed Pandrator when it
+runs. There is nothing else to install. The rest of this guide is for other
+computers, teams and programs that need an HTTP address.
 
 The sidecar talks only to Pandrator's versioned HTTP APIs. It does not import
 the application ORM or job queue, let a model choose the server it talks to,
@@ -343,30 +347,14 @@ non-secret target file at
 `<workspace>/Pandrator/state/mcp-targets.json`. The managed target is named
 `managed-local`.
 
-Generate a host fragment only in a private local terminal. The acknowledgement
-flag is required for an entry that contains the HTTP bearer:
-
-```console
-pandrator-manager --workspace /path/to/parent mcp-config codex --include-credential
-pandrator-manager --workspace /path/to/parent mcp-config claude-code --include-credential
-pandrator-manager --workspace /path/to/parent mcp-config opencode --include-credential
-pandrator-manager --workspace /path/to/parent mcp-config antigravity --include-credential
-pandrator-manager --workspace /path/to/parent mcp-config cursor --include-credential
-pandrator-manager --workspace /path/to/parent mcp-config vscode --include-credential
-pandrator-manager --workspace /path/to/parent mcp-config claude-desktop
-```
-
-`claude-desktop` needs no acknowledgement flag: it prints a key-free entry that
-starts the Manager's `mcp-stdio` bridge for the managed target. The bridge
-finds the installed Pandrator when it runs, so no version folder or Python path
-is written into the file.
-
-Merge it into the host's private user configuration. Do not commit it or paste
-it into a prompt. In a development or custom installation without the Manager
-wrapper, invoke `pandrator-mcp managed-host-config` directly with the same host,
-workspace, and acknowledgement flag. The public
+For a program that needs this address instead of the bridge above, add
+`--include-credential` to `mcp-config`. The output contains the HTTP bearer:
+merge it into the program's private user configuration, and do not commit it or
+paste it into a prompt. In a development or custom installation without the
+Manager, invoke `pandrator-mcp managed-host-config` with the same program,
+`--workspace` and `--include-credential`. The public
 [agent-connection guide](https://github.com/lukaszliniewicz/Pandrator/blob/main/docs/operations/agent-connections.md)
-explains the transport choice and local-root configuration.
+explains the choice and the folders an assistant may use.
 
 ### Stdio
 
@@ -842,10 +830,8 @@ Interactive writes therefore remain reviewable. A non-interactive `codex
 exec` run rejects an approval-requiring write unless the operator explicitly
 selects an appropriate approval policy for that already reviewed action.
 
-For managed local HTTP, use `pandrator-manager mcp-config` from
-[Choose a transport](#choose-a-transport). Unlike these stdio fragments, that
-output necessarily contains the dedicated HTTP bearer and belongs only in a
-private user configuration.
+On the computer of a managed installation, `pandrator-manager mcp-config`
+needs no target; see the start of this guide.
 
 ## Diagnostics and lifecycle
 

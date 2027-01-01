@@ -18,6 +18,7 @@
   import { formatBytes } from './artifact-display';
   import { modalFocus } from './modal-focus';
   import { invalidationBus, invalidates } from './invalidation';
+  import { oneReading } from './one-reading';
   import {
     sourceState,
     sessionFlowAction,
@@ -73,6 +74,7 @@
     void refreshKey;
     void load();
   });
+  const readAgain = oneReading(load);
   onMount(() =>
     invalidationBus.subscribe((change) => {
       if (
@@ -80,7 +82,7 @@
         (invalidates(change, 'sources', sessionId) ||
           invalidates(change, 'jobs', sessionId))
       )
-        void load();
+        void readAgain();
     })
   );
 
