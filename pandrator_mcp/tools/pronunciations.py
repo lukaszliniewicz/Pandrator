@@ -50,8 +50,8 @@ def _public_entry(payload: Mapping[str, Any]) -> dict[str, Any]:
 
 def list_pronunciations(runtime: McpRuntime, arguments: ListPronunciationsInput) -> ToolOutcome:
     request = arguments.model_dump(mode="json", exclude_none=True)
-    # One more than asked for tells whether there are more. Pandrator gives a hundred at most.
-    request["limit"] = min(arguments.limit + 1, 100)
+    # One more than asked for tells whether there are more.
+    request["limit"] = arguments.limit + 1
     payload = runtime.require_application().pronunciation_request("list", request)
     items = payload.get("items")
     if not isinstance(items, list) or any(not isinstance(item, Mapping) for item in items):
@@ -59,7 +59,7 @@ def list_pronunciations(runtime: McpRuntime, arguments: ListPronunciationsInput)
     return ToolOutcome(
         result={
             "items": [_public_entry(item) for item in items[: arguments.limit]],
-            "truncated": len(items) > arguments.limit or len(items) >= 100,
+            "truncated": len(items) > arguments.limit,
         }
     )
 

@@ -7,6 +7,7 @@ import re
 from uuid import uuid4
 
 import pytest
+from flask import g
 
 from pandrator.web.http.change_feed import ChangeFeed, StreamCursor
 from pandrator.web.http.changed_data import CHANGED_DATA
@@ -291,6 +292,22 @@ def test_a_folder_is_told_to_everybody_in_its_workspace(world: World) -> None:
     assert told["viewer"] == told["guest"] == told["stranger"] == []
     change = {"session_id": None, "changed_entities": ["sessions"], "from": None}
     assert told["owner"] == told["member"] == [change]
+
+
+def test_the_workspace_of_one_request_is_not_taken_for_that_of_the_next(world: World) -> None:
+    owner = world.people["owner"]
+    # One context around both, as a request that makes another one has it.
+    with owner.client.application.app_context():
+        for body, address in (
+            (
+                {"name": f"Folder {uuid4()}"},
+                f"{PREFIX}/project-folders?workspace_id={world.ids['workspace_id']}",
+            ),
+            ({"name": f"Voice {uuid4()}", "language": "en"}, f"{PREFIX}/voices"),
+        ):
+            made = owner.call("POST", address, body=body)
+            assert made.status_code in {200, 201}, made.get_json()
+            assert not g.get("changed_workspace_id")
 
 
 def test_a_deleted_project_goes_from_the_lists_of_the_others(world: World) -> None:

@@ -84,6 +84,7 @@ _LIFECYCLE_GLOBALS = (
     "audit_resource_id",
     "audit_resource_kind",
     "changed_session_id",
+    "changed_workspace_id",
     "principal",
     "principal_resolved",
     "project_link_context",
@@ -664,6 +665,7 @@ class ApiGuards:
             g.principal_resolved = False
             g.principal = None
             g.changed_session_id = None
+            g.changed_workspace_id = None
             g.answer_replayed = False
             endpoint = _endpoint_name()
             if (

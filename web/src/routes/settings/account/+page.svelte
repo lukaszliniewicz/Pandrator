@@ -1,10 +1,10 @@
 <script lang="ts" module>
   /** With several accounts the page is built anew after a change of password, while the
    * workspaces are read again: the new one goes on showing what was done. */
-  let confirmed = '';
-  function takeConfirmed() {
-    const text = confirmed;
-    confirmed = '';
+  let confirmed = { account: '', text: '' };
+  function takeConfirmed(account: string) {
+    const text = confirmed.account === account ? confirmed.text : '';
+    confirmed = { account: '', text: '' };
     return text;
   }
 </script>
@@ -32,7 +32,8 @@
   let withdrawAll = $state(false);
   let saving = $state(false);
   let formError = $state('');
-  let saved = $state(takeConfirmed());
+  const account = () => appState.principal?.user_id ?? '';
+  let saved = $state(takeConfirmed(account()));
   /** How much work of this person the change would stop, once the server said so. */
   let underWay = $state(0);
   let active = true;
@@ -85,6 +86,7 @@
       return;
     }
     saving = true;
+    const mine = account();
     try {
       const answer = await accountApi.changePassword({
         current_password: current,
@@ -94,13 +96,14 @@
       });
       underWay = 0;
       current = password = confirmation = '';
-      saved = confirmed = answer.access_withdrawn
+      saved = answer.access_withdrawn
         ? 'Your password is changed. Other browsers are signed out. Assistants, tokens and the links you shared no longer work.'
         : 'Your password is changed. Other browsers are signed out; assistants, tokens and the links you shared go on working.';
+      confirmed = { account: mine, text: saved };
       withdrawAll = false;
       await appState.refreshIdentity();
       if (!active) return;
-      takeConfirmed();
+      takeConfirmed(mine);
       await load();
     } catch (caught) {
       underWay = 0;

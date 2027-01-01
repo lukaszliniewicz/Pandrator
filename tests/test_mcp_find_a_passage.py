@@ -56,6 +56,8 @@ def test_a_passage_is_found_changed_and_voiced_without_reading_the_book(cut_off)
             assert not (await call(LIST, search="lighthouse", match_case=True, whole_word=True))[
                 "result"
             ].get("hint")
+            capitals = (await call(LIST, search="LIGHTHOUSE", match_case=True))["result"]
+            assert capitals["items"] == [] and capitals["total"] == 0
 
             nothing = (await call(LIST, search="two hundred and four"))["result"]
             assert nothing["items"] == [] and "spoken" in nothing["hint"]

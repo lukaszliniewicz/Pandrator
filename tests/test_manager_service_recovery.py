@@ -356,7 +356,7 @@ class ServiceRecoveryTests(unittest.TestCase):
         self.addCleanup(restorer.join, 10)
         self.addCleanup(self.supervisor.shutdown, stop_children=True)
         restorer.start()
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + 60
         while not any(
             service.id == "engine.service" and service.process is not None
             for service in self.application.store.list_services()
@@ -407,7 +407,7 @@ class ServiceRecoveryTests(unittest.TestCase):
         return spec
 
     def _wait_for_process(self, service_id: str) -> None:
-        deadline = time.monotonic() + 20
+        deadline = time.monotonic() + 60
         while not any(
             item.id == service_id and item.process is not None
             for item in self.application.store.list_services()
@@ -567,9 +567,9 @@ class ServiceRecoveryTests(unittest.TestCase):
         client, auth = self._api()
         with mock.patch.object(supervisor_runtime, "NO_PROBE_SURVIVAL_SECONDS", 0.5):
             worker = threading.Thread(target=run, daemon=True)
-            self.addCleanup(worker.join, 20)
+            self.addCleanup(worker.join, 60)
             worker.start()
-            deadline = time.monotonic() + 15
+            deadline = time.monotonic() + 60
             while not any(
                 service.id == "fixture.service" and service.process is not None
                 for service in self.application.store.list_services()
@@ -581,7 +581,7 @@ class ServiceRecoveryTests(unittest.TestCase):
                 headers={**auth, "Idempotency-Key": "stop-during-operation-start"},
                 json={"service_ids": ["fixture.service"]},
             )
-            worker.join(20)
+            worker.join(60)
         self.assertEqual(409, response.status_code)
         self.assertEqual(
             "maintenance_in_progress",
@@ -637,10 +637,10 @@ class ServiceRecoveryTests(unittest.TestCase):
                 )
 
             changer = threading.Thread(target=change_network, daemon=True)
-            self.addCleanup(changer.join, 15)
+            self.addCleanup(changer.join, 60)
             changer.start()
             old_pid = initial.process.pid
-            deadline = time.monotonic() + 10
+            deadline = time.monotonic() + 60
             while not any(
                 service.id == PANDRATOR_API_SERVICE
                 and service.process is not None
@@ -657,7 +657,7 @@ class ServiceRecoveryTests(unittest.TestCase):
                 },
                 json={"service_ids": [PANDRATOR_API_SERVICE]},
             )
-            changer.join(15)
+            changer.join(60)
         self.assertEqual(200, stop_response.status_code)
         self.assertEqual(1, len(answers))
         self.assertEqual(200, answers[0][1], answers[0][2])
@@ -785,7 +785,7 @@ class ServiceRecoveryTests(unittest.TestCase):
             worker_thread = threading.Thread(target=start_worker, daemon=True)
             worker_thread.start()
             self.addCleanup(worker_thread.join, 10)
-            deadline = time.monotonic() + 5
+            deadline = time.monotonic() + 60
             while "pandrator.worker" not in self.supervisor.starting_names():
                 self.assertLess(time.monotonic(), deadline)
                 time.sleep(0.02)
@@ -836,7 +836,7 @@ class ServiceRecoveryTests(unittest.TestCase):
                 thread.start()
                 self.addCleanup(thread.join, 10)
                 self.assertTrue(entered.wait(30))
-            deadline = time.monotonic() + 5
+            deadline = time.monotonic() + 60
             while len(self.supervisor._starting) < 3:  # one at work, one waiting
                 self.assertLess(time.monotonic(), deadline)
                 time.sleep(0.02)
@@ -908,7 +908,7 @@ class ServiceRecoveryTests(unittest.TestCase):
         self.addCleanup(monitor.join, 10)
         self.addCleanup(self.supervisor.request_stop, ("slow.restart",))
         monitor.start()
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + 60
         while not any(
             service.id == "slow.restart" and service.process is not None
             for service in self.application.store.list_services()

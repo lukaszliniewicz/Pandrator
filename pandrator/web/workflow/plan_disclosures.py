@@ -63,7 +63,10 @@ def safe_endpoint(value: object) -> str | None:
     raw = str(value or "").strip()
     if not raw:
         return None
-    parsed = urlsplit(raw)
+    try:
+        parsed = urlsplit(raw)
+    except ValueError:  # An address that cannot be read; the work itself says so.
+        return None
     if not parsed.scheme or not parsed.hostname:
         return None
     host = parsed.hostname

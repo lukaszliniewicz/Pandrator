@@ -224,6 +224,18 @@ def test_a_broken_address_is_not_taken_for_a_local_one():
         plan_disclosures.is_external({"provider": "xtts", "base_url": "https://["})
 
 
+def test_a_service_with_a_broken_address_is_named_without_it():
+    service = plan_disclosures._service("translation", "Ours", "m", "http://[::1/v1", "openai")
+    assert service == {
+        "section": "translation",
+        "provider": "Ours",
+        "model": "m",
+        "base_url": None,
+        "kind": "openai",
+    }
+    assert plan_disclosures.is_external(service)
+
+
 def test_a_run_that_names_deepl_is_named_as_deepl(planning):
     # Saved settings say a language model, this run says DeepL: execution takes DeepL.
     named = plan_disclosures.step_services(

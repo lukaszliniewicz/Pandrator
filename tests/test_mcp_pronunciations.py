@@ -324,6 +324,12 @@ def test_tools_project_safe_results_and_report_only_static_speech_effects():
     }
     # One more than asked for tells whether there are more.
     assert application.calls[-1][1]["limit"] == 21
+    # A hundred that are all there are not called cut off.
+    for there, more in ((100, False), (101, True)):
+        application.pronunciation_request = lambda *_, there=there: {"items": [_entry()] * there}
+        answer = list_pronunciations(runtime, ListPronunciationsInput(limit=100)).result
+        assert (len(answer["items"]), answer["truncated"]) == (100, more)
+    del application.pronunciation_request
 
     created = create_pronunciation(
         runtime,

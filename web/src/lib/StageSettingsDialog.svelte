@@ -772,7 +772,8 @@
     value: Record<string, unknown>,
     stored: SettingsPayload,
     sourceProviderId: string | undefined,
-    completed: string[]
+    completed: string[],
+    isCurrent: () => boolean
   ) {
     if (stored.global_revision == null)
       throw new Error(
@@ -791,7 +792,8 @@
       workspaceId
     );
     completed.push(`${sectionDisplay(section)} defaults`);
-    if ('diarization_method' in value) draft.speakerMethodSaved = true;
+    if ('diarization_method' in value && isCurrent())
+      draft.speakerMethodSaved = true;
     const cleaned = { ...(stored.override ?? {}) };
     for (const key of Object.keys(value)) delete cleaned[key];
     if (section === 'tts' && sourceProviderId) {
@@ -2012,7 +2014,8 @@
             update.value,
             bases[update.section],
             sourceProviderId,
-            completed
+            completed,
+            isCurrent
           );
           completed.push(`${sectionDisplay(update.section)} project settings`);
           if (isCurrent()) settingsBases[update.section] = saved;
