@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from enum import StrEnum
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 from pydantic import (
     BaseModel,
@@ -517,6 +518,12 @@ class HealthProbeSpec(StrictModel):
         ):
             raise ValueError("Identity expectations require a typed health probe.")
         return self
+
+    @property
+    def local_host(self) -> str:
+        """The address on this computer that the probe asks."""
+
+        return str(urlsplit(self.url).hostname or self.host) if self.url else self.host
 
 
 class RestartPolicy(StrictModel):

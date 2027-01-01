@@ -6,6 +6,7 @@ import os
 
 import psutil
 
+from ..control_files import start_mark
 from ..models import ProcessIdentity
 
 
@@ -49,17 +50,31 @@ def capture_identity(
     )
 
 
-def validate_identity(identity: ProcessIdentity) -> psutil.Process | None:
+def validate_identity(
+    identity: ProcessIdentity, *, mark: str | None = None
+) -> psutil.Process | None:
+    """The recorded process, or None when it has ended.
+
+    ``mark`` is its ``start_mark``, where one was recorded. Without it the
+    creation time is compared first: the program of another person's process
+    cannot always be read, and need not be when the times already differ.
+    """
+
+    mismatch = f"PID {identity.pid} no longer identifies the recorded process."
     try:
         process = psutil.Process(identity.pid)
-        create_time = float(process.create_time())
+        current = start_mark(identity.pid) if mark else None
+        if current is not None:
+            if current != mark:
+                raise IdentityMismatch(mismatch)
+            return None if process.status() == psutil.STATUS_ZOMBIE else process
+        if abs(float(process.create_time()) - identity.create_time) > 0.01:
+            raise IdentityMismatch(mismatch)
         executable = str(process.exe())
     except psutil.NoSuchProcess:
         return None
     except (psutil.AccessDenied, OSError) as error:
         raise IdentityInspectionFailed(f"Could not inspect process PID {identity.pid}.") from error
-    if abs(create_time - identity.create_time) > 0.01 or normalized_executable(
-        executable
-    ) != normalized_executable(identity.executable):
-        raise IdentityMismatch(f"PID {identity.pid} no longer identifies the recorded process.")
+    if normalized_executable(executable) != normalized_executable(identity.executable):
+        raise IdentityMismatch(mismatch)
     return process

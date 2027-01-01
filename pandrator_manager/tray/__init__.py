@@ -27,6 +27,7 @@ from ..environments.temporary import (
     discard_process_temporary,
     packaged_process_environment,
 )
+from ..releases.handoff import pending_handoffs
 from ..tray_autostart import _tray_command as _tray_command
 from ..tray_autostart import configure_tray_autostart as configure_tray_autostart
 from ..tray_lifecycle import (
@@ -35,11 +36,19 @@ from ..tray_lifecycle import (
 from ..tray_lifecycle import (
     stop_tray_background as stop_tray_background,
 )
+from ..user_scope import end_what_ends_with_the_tray
 from ..workspace_selection import default_workspace
 from .menu import (
     EngineMenuSnapshot,
     build_engine_menu_snapshot,
     unavailable_engine_snapshot,
+)
+from .restart import (
+    RESTARTED_FOR,
+    NewerManagerWatch,
+    finish_launcher_renewal,
+    newer_tray_command,
+    start_again,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -89,12 +98,26 @@ def _configure_tray_logging(layout: WorkspaceLayout) -> None:
         root.setLevel(logging.INFO)
 
 
+def _windows_session() -> int | None:
+    import ctypes
+
+    session = ctypes.c_ulong()
+    try:
+        kernel32 = ctypes.windll.kernel32
+        found = kernel32.ProcessIdToSessionId(os.getpid(), ctypes.byref(session))
+    except (AttributeError, OSError):
+        return None
+    return session.value if found else None
+
+
 def desktop_session_available() -> bool:
-    """Whether this computer has a graphical session the tray can use."""
+    """Whether this process has a graphical session the tray can use."""
 
     if sys.platform.startswith("linux"):
         return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
-    return True
+    # Windows keeps session 0 for what runs in the background, a remote shell
+    # for example. An icon that starts there is seen by nobody.
+    return sys.platform != "win32" or _windows_session() != 0
 
 
 def tray_available() -> tuple[bool, str]:
@@ -190,8 +213,11 @@ def launch_tray_background(layout: WorkspaceLayout) -> tuple[bool, str]:
 
 
 class TrayApplication:
-    def __init__(self, client: ManagerClient) -> None:
+    def __init__(self, client: ManagerClient, *, restarted_for: str | None = None) -> None:
         self.client = client
+        # The command and the Manager version to start again with, once it is time.
+        self.successor: tuple[tuple[str, ...], str] | None = None
+        self._newer_manager = NewerManagerWatch(restarted_for)
         self.icon = None
         self._engine_snapshot = unavailable_engine_snapshot("Loading engine status")
         self._menu_refresh_stop = threading.Event()
@@ -263,9 +289,29 @@ class TrayApplication:
             self._log_snapshot_failure(error)
             snapshot = unavailable_engine_snapshot()
         else:
-            self._snapshot_failure_key = None
+            try:
+                self._look_for_newer_manager(snapshot)
+            except Exception as error:
+                self._log_snapshot_failure(error)
+            else:
+                self._snapshot_failure_key = None
         self._engine_snapshot = snapshot
         return snapshot
+
+    def _look_for_newer_manager(self, snapshot: EngineMenuSnapshot) -> None:
+        version = getattr(getattr(self.client, "descriptor", None), "manager_version", None)
+        layout = self.client.layout
+        with self._busy_guard:
+            idle = not self._busy
+        # An update that is not finished can still go back to the Manager before.
+        idle = idle and not snapshot.busy and not pending_handoffs(layout)
+        if self._newer_manager.due(version, idle=idle) and version is not None:
+            command = newer_tray_command(layout, version)
+            if command is not None:
+                with self._busy_guard:
+                    # Something may have been chosen from the menu meanwhile.
+                    if not self._busy:
+                        self.successor = (command, version)
 
     def _engine_group_label(self, _item=None) -> str:
         snapshot = self._engine_snapshot
@@ -437,6 +483,9 @@ class TrayApplication:
         while not self._menu_refresh_stop.is_set():
             self._menu_refresh_now.clear()
             self.engine_snapshot()
+            if self.successor is not None:
+                self.quit_tray(icon)
+                break
             label = self._status_label()
             try:
                 icon.title = label
@@ -479,9 +528,15 @@ class TrayApplication:
         """Keep the menu answering while actions run, one at a time per service."""
 
         with self._busy_guard:
+            leaving = self.successor is not None
             if service in self._busy:
                 return
-            self._busy.add(service)
+            if not leaving:
+                self._busy.add(service)
+        if leaving:
+            # It would be cut off in the middle.
+            self.notify(failure, "This icon is just being renewed. Try again in a few seconds.")
+            return
 
         def run() -> None:
             try:
@@ -622,41 +677,20 @@ def main(argv: list[str] | None = None) -> int:
     instance = _claim_tray_instance(layout)
     if instance is None:
         return 0
+    restarted_for = os.environ.pop(RESTARTED_FOR, None)
+    if restarted_for:
+        threading.Thread(
+            target=finish_launcher_renewal,
+            args=(layout,),
+            name="pandrator-tray-launcher-renewal",
+            daemon=True,
+        ).start()
     try:
-        client = ManagerClient.ensure_running(layout.workspace)
-        application = TrayApplication(client)
-        if sys.platform.startswith("linux") and os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
-            only_native = bool(
-                os.environ.get("WAYLAND_DISPLAY")
-                or os.environ.get("XDG_SESSION_TYPE", "").casefold() == "wayland"
-                or not os.environ.get("DISPLAY")
-            )
-            try:
-                from .status_notifier import run_status_notifier
-
-                run_status_notifier(
-                    {
-                        "open_pandrator": application.open_pandrator,
-                        "open_recovery": application.open_recovery,
-                        "start_pandrator": application.start_pandrator,
-                        "stop_pandrator": application.stop_pandrator,
-                    },
-                    engine_provider=application.engine_snapshot,
-                    engine_action=application.control_engine,
-                    engine_wake=application.hears_actions,
-                    # At login the desktop's tray may come later than this one.
-                    # A small window manager on X11 never has one.
-                    host_wait_seconds=None if only_native else _TRAY_HOST_WAIT_SECONDS,
-                )
-                return 0
-            except (ImportError, RuntimeError) as error:
-                if only_native:
-                    print(
-                        f"Pandrator native tray is unavailable: {error}",
-                        file=sys.stderr,
-                    )
-                    return 1
-        application.run()
+        application = TrayApplication(
+            ManagerClient.ensure_running(layout.workspace, own_scope=True),
+            restarted_for=restarted_for,
+        )
+        code = _show(application)
     finally:
         try:
             identity = json.loads(instance.read_text(encoding="ascii"))
@@ -664,4 +698,52 @@ def main(argv: list[str] | None = None) -> int:
                 instance.unlink()
         except (OSError, TypeError, ValueError, json.JSONDecodeError):
             pass
+    if application.successor is None:
+        if code == 0:
+            end_what_ends_with_the_tray(layout)
+        return code
+    command, version = application.successor
+    if start_again(command, version, *_tray_process_options(layout)):
+        return 0
+    # An old tray is better than none, and it does not try again for this Manager.
+    os.environ[RESTARTED_FOR] = version
+    return main(argv)
+
+
+def _show(application: TrayApplication) -> int:
+    """Show the icon until somebody quits it or a newer tray takes its place."""
+
+    if sys.platform.startswith("linux") and os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
+        only_native = bool(
+            os.environ.get("WAYLAND_DISPLAY")
+            or os.environ.get("XDG_SESSION_TYPE", "").casefold() == "wayland"
+            or not os.environ.get("DISPLAY")
+        )
+        try:
+            from .status_notifier import run_status_notifier
+
+            run_status_notifier(
+                {
+                    "open_pandrator": application.open_pandrator,
+                    "open_recovery": application.open_recovery,
+                    "start_pandrator": application.start_pandrator,
+                    "stop_pandrator": application.stop_pandrator,
+                },
+                engine_provider=application.engine_snapshot,
+                engine_action=application.control_engine,
+                engine_wake=application.hears_actions,
+                finished=lambda: application.successor is not None,
+                # At login the desktop's tray may come later than this one.
+                # A small window manager on X11 never has one.
+                host_wait_seconds=None if only_native else _TRAY_HOST_WAIT_SECONDS,
+            )
+            return 0
+        except (ImportError, RuntimeError) as error:
+            if only_native:
+                print(
+                    f"Pandrator native tray is unavailable: {error}",
+                    file=sys.stderr,
+                )
+                return 1
+    application.run()
     return 0

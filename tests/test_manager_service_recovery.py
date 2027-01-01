@@ -19,6 +19,7 @@ from unittest import mock
 
 from dulwich import porcelain
 
+from pandrator_manager import application as application_module
 from pandrator_manager import daemon
 from pandrator_manager.api import create_api
 from pandrator_manager.application import create_application
@@ -48,6 +49,7 @@ from pandrator_manager.operations.contracts import OperationTaskContext
 from pandrator_manager.operations.handlers import FilesystemTaskHandler
 from pandrator_manager.supervisor import ProcessSupervisor
 from pandrator_manager.supervisor import runtime as supervisor_runtime
+from tests.manager_sentence_model import have_sentence_model
 
 
 class _StopInterrupted(BaseException):
@@ -97,6 +99,7 @@ class ServiceRecoveryTests(unittest.TestCase):
             (MarkerComponentDriver(),),
         )
         self.application = create_application(self.base / "workspace", registry=self.registry)
+        have_sentence_model(self.application.context.layout)
         self.supervisor = self._supervisor(self.application)
 
     def _commit(self, contents: str) -> None:
@@ -942,7 +945,7 @@ class ServiceRecoveryTests(unittest.TestCase):
 
     def _work_with_short_pauses(self) -> None:
         for name, seconds in (("FIRST_RETRY_SECONDS", 0.05), ("LONGEST_RETRY_SECONDS", 0.2)):
-            pause = mock.patch.object(engine_module, name, seconds, create=True)
+            pause = mock.patch.object(engine_module, name, seconds)
             pause.start()
             self.addCleanup(pause.stop)
 
@@ -1216,7 +1219,15 @@ class ServiceRecoveryTests(unittest.TestCase):
         # Once the same program was changed again, going back would undo that.
         repaired = self._submit(OperationKind.REPAIR)
         self.assertEqual(self._ended(self.application, repaired.id), OperationState.SUCCEEDED)
-        self.assertEqual(409, self._ask(operation, "finish-undo").status_code)
+        # It may be changed after the first look, and by the oldest of a great many.
+        with mock.patch.object(application_module, "can_undo", side_effect=[True, False]):
+            self.assertEqual(409, self._ask(operation, "finish-undo").status_code)
+        with mock.patch.object(self.application.store, "list_operations", return_value=[]):
+            self.assertEqual(409, self._ask(operation, "finish-undo").status_code)
+        client, auth = self._api()
+        listed = client.get("/v1/operations", headers=auth).get_json()["items"]
+        said = next(item for item in listed if item["id"] == operation.id)
+        self.assertNotIn("actions", said["recovery"])
         self.assertEqual(
             self.application.store.get_operation(operation.id).state,
             OperationState.RECOVERY_REQUIRED,

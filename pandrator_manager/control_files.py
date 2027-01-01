@@ -11,6 +11,7 @@ import os
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 from collections.abc import Mapping
@@ -274,7 +275,27 @@ def restart_previous_manager(
     )
 
 
-def _create_handoff_lock_direct(path: Path, payload: bytes) -> int:
+def start_mark(pid: int) -> str | None:
+    """When a process began, in numbers that the clock does not move.
+
+    On Linux psutil adds the kernel's count since the start of the computer to
+    the time of that start, and that time moves with every correction of the
+    clock. The count does not, and the boot ID says which start it belongs to.
+    Elsewhere the system keeps the creation time itself.
+    """
+
+    if not sys.platform.startswith("linux"):
+        return None
+    try:
+        boot = Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip()
+        # The name of the program comes second and may contain anything.
+        fields = Path(f"/proc/{pid}/stat").read_bytes().rpartition(b")")[2].split()
+        return f"{boot}:{int(fields[19])}"
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def _create_owner_record_directly(path: Path, payload: bytes) -> int:
     descriptor = os.open(
         path,
         os.O_CREAT | os.O_EXCL | os.O_WRONLY,
@@ -294,8 +315,8 @@ def _create_handoff_lock_direct(path: Path, payload: bytes) -> int:
     return descriptor
 
 
-def _create_handoff_lock(path: Path, payload: bytes) -> int | None:
-    """Make the lock appear with its owner already written; None if there is one."""
+def create_owner_record(path: Path, payload: bytes) -> int | None:
+    """Make a record appear with its owner already written; None if there is one."""
 
     descriptor, temporary_name = tempfile.mkstemp(
         prefix=f".{path.name}.",
@@ -317,10 +338,34 @@ def _create_handoff_lock(path: Path, payload: bytes) -> int | None:
             return None
         except OSError:
             # Some filesystems have no hard links; use the old exclusive create.
-            return _create_handoff_lock_direct(path, payload)
+            try:
+                return _create_owner_record_directly(path, payload)
+            except FileExistsError:
+                return None
     finally:
         temporary.unlink(missing_ok=True)
     return os.open(path, os.O_RDWR)
+
+
+def record_owner_alive(path: Path) -> bool:
+    """Whether the process that a record names is still there."""
+
+    try:
+        owner = json.loads(path.read_text(encoding="ascii").strip())
+        pid = int(owner["pid"])
+        created = float(owner["create_time"])
+        process = psutil.Process(pid)
+        # The record of an older version has no mark.
+        mark = start_mark(pid) if owner.get("start_mark") else None
+        if mark is not None:
+            return mark == owner["start_mark"]
+        return abs(process.create_time() - created) <= 0.01
+    except psutil.NoSuchProcess:
+        return False
+    except psutil.AccessDenied:
+        return True
+    except (AttributeError, OSError, KeyError, TypeError, ValueError):
+        return False
 
 
 def acquire_handoff_lock(path: Path) -> int | None:
@@ -328,35 +373,18 @@ def acquire_handoff_lock(path: Path) -> int | None:
         {
             "pid": os.getpid(),
             "create_time": psutil.Process().create_time(),
+            "start_mark": start_mark(os.getpid()),
         },
         sort_keys=True,
         separators=(",", ":"),
     ).encode("ascii")
     for _attempt in range(2):
-        try:
-            descriptor = _create_handoff_lock(path, owner_payload)
-        except FileExistsError:
-            descriptor = None
+        descriptor = create_owner_record(path, owner_payload)
         if descriptor is not None:
             return descriptor
-        try:
-            lock_owner = json.loads(path.read_text(encoding="ascii").strip())
-            owner = int(lock_owner["pid"])
-            create_time = float(lock_owner["create_time"])
-            process = psutil.Process(owner)
-            alive = abs(process.create_time() - create_time) <= 0.01
-        except psutil.NoSuchProcess:
-            alive = False
-        except psutil.AccessDenied:
-            alive = True
-        except (OSError, KeyError, TypeError, ValueError):
-            alive = False
-        if alive:
+        if record_owner_alive(path):
             return None
-        try:
-            path.unlink()
-        except FileNotFoundError:
-            pass
+        path.unlink(missing_ok=True)
     return None
 
 

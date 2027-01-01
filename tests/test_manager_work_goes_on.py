@@ -39,6 +39,7 @@ from pandrator_manager.release_tags import ReleaseTag
 from pandrator_manager.runtime_specs import PANDRATOR_API_SERVICE, PANDRATOR_WORKER_SERVICE
 from pandrator_manager.supervisor import ProcessSupervisor
 from tests import test_manager_application_recovery as application_recovery
+from tests.manager_sentence_model import have_sentence_model
 
 ENGINE = "tts.xtts"
 NARRATION = ["session:one", "service:tts:xtts"]
@@ -98,7 +99,7 @@ class WorkGoesOnTests(unittest.TestCase):
             ),
             (MarkerComponentDriver(),),
         )
-        looks = mock.patch.object(engine_module, "WORK_LOOK_SECONDS", 0.05, create=True)
+        looks = mock.patch.object(engine_module, "WORK_LOOK_SECONDS", 0.05)
         looks.start()
         self.addCleanup(looks.stop)
         self.supervisors: list[ProcessSupervisor] = []
@@ -135,6 +136,7 @@ class WorkGoesOnTests(unittest.TestCase):
 
     def _open(self) -> None:
         self.application = create_application(self.base / "workspace", registry=self.registry)
+        have_sentence_model(self.application.context.layout)
         self.supervisor = ProcessSupervisor(
             self.application.context,
             self.application.store,
@@ -308,18 +310,17 @@ class WorkGoesOnTests(unittest.TestCase):
 
     def test_a_run_that_starts_just_before_the_stop_delays_it(self) -> None:
         operation = self._submit(OperationKind.UPDATE)
-        look = getattr(engine_module, "work_in_the_way", None)
+        look = engine_module.work_in_the_way
         started: list[str] = []
 
         def look_and_lose_the_race(*arguments, final: bool):
-            assert look is not None
             found = look(*arguments, final=final)
             if not final and not found and not started:
                 started.append(self._narrate())
             return found
 
         with mock.patch.object(
-            engine_module, "work_in_the_way", side_effect=look_and_lose_the_race, create=True
+            engine_module, "work_in_the_way", side_effect=look_and_lose_the_race
         ):
             engine = self._engine()
             engine.start()
@@ -376,7 +377,7 @@ class WorkGoesOnTests(unittest.TestCase):
         # As for audio.cpp, which used to refuse beside a job in the database.
         with mock.patch.object(engine_module, "plan_touches_audio_cpp", return_value=True):
             installed = mock.patch.object(
-                engine_module, "installed_pandrator", return_value="0.23.4", create=True
+                engine_module, "installed_pandrator", return_value="0.23.4"
             )
             with installed, self.assertRaises(PowerCut):
                 self._set(narration, "succeeded")
@@ -389,6 +390,23 @@ class WorkGoesOnTests(unittest.TestCase):
             self.assertEqual(self._ended(operation), OperationState.SUCCEEDED)
         self.assertEqual("two", self._version())
         self.assertIsNotNone(self._process(ENGINE))
+
+    def test_a_job_that_nobody_works_on_is_not_waited_for(self) -> None:
+        # Only a worker ends a job, and none starts while an engine is being changed.
+        self._narrate()
+        self.supervisor.stop(PANDRATOR_WORKER_SERVICE)
+        self.assertIsNotNone(self._process(PANDRATOR_API_SERVICE))
+        operation = self._submit(OperationKind.UPDATE)
+        engine = self._engine()
+        # One that has crashed comes back by itself and takes the job up.
+        again = mock.Mock(due_monotonic=time.monotonic() + 3600)
+        self.supervisor._pending[PANDRATOR_WORKER_SERVICE] = again
+        engine.start()
+        engine.enqueue(operation)
+        self._waiting(operation)
+        self.supervisor._pending.clear()
+        self.assertEqual(self._ended(operation), OperationState.SUCCEEDED)
+        self.assertEqual("two", self._version())
 
     def test_cancelling_the_wait_leaves_the_engine_as_it_was(self) -> None:
         narration = self._narrate()
@@ -449,16 +467,24 @@ class WorkGoesOnTests(unittest.TestCase):
         from pandrator_manager.model_maintenance import operation_that_changes
 
         store = self.application.store
+        refused = threading.Event()
+
+        def may_start() -> bool:
+            if operation_that_changes(store) is None:
+                return True
+            refused.set()
+            return False
+
         restoring = threading.Thread(
             target=lambda: failures.append(
                 self.supervisor.restore_desired(
-                    lifecycle_lock=self.application.lifecycle_lock,
-                    may_start=lambda: operation_that_changes(store) is None,
+                    lifecycle_lock=self.application.lifecycle_lock, may_start=may_start
                 )
             )
         )
         restoring.start()
         self.addCleanup(restoring.join, 60)
+        self.assertTrue(refused.wait(PATIENCE))
         self.assertIsNone(self._process(PANDRATOR_API_SERVICE))
         engine.start()
         self.assertTrue(change.reached.wait(PATIENCE))
@@ -508,7 +534,6 @@ class PreparedVersionTests(unittest.TestCase):
             activation_tasks,
             "pixi_python",
             side_effect=lambda _layout, slot: (sys.executable, str(self.pixi), str(slot)),
-            create=True,
         )
         command.start()
         self.addCleanup(command.stop)

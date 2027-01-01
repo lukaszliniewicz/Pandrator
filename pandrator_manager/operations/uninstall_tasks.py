@@ -66,8 +66,14 @@ def _started_outside(
             except (psutil.Error, OSError):
                 continue
             said += [answer] if isinstance(answer, str) else answer[:1]
+        # Following that link leads out of the environment, so its folder counts too.
         if any(
-            os.path.isabs(text) and any(layout.contains(folder, Path(text)) for folder in folders)
+            os.path.isabs(text)
+            and any(
+                layout.contains(folder, path)
+                for folder in folders
+                for path in (Path(text), Path(text).parent)
+            )
             for text in said
             if text
         ):

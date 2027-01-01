@@ -633,6 +633,7 @@ def command_serve(args) -> int:
             url_scheme="http",
             # Only a configured reverse proxy may say who the client is.
             trust_loopback_proxy=bool(args.proxy_hops),
+            loopback_too=network.remote,
             on_listening=on_listening,
             stop_event=stop,
         )
@@ -641,6 +642,13 @@ def command_serve(args) -> int:
         raise
     except OSError as error:
         # The preparation begins once the port is ours.
+        if thread.ident is None and error.errno == errno.EADDRNOTAVAIL:
+            print(
+                f"This computer does not have the address {args.host} at the moment. Connect "
+                "the network it belongs to, or choose another address for Pandrator.",
+                file=sys.stderr,
+            )
+            return 1
         if thread.ident is not None or not _port_is_taken(error):
             raise
         print(

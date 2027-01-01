@@ -346,14 +346,15 @@ def test_waiting_ends_when_the_manager_is_gone(tmp_path):
 def test_output_into_a_pipe_keeps_every_letter(tmp_path):
     _installed(tmp_path)
     output = TextIOWrapper(BytesIO(), encoding="cp1252")
-    client = SimpleNamespace(status=lambda: {"workspace": "C:/Users/Łukasz"})
+    # A name on Linux may hold bytes that are no letters at all.
+    client = SimpleNamespace(status=lambda: {"workspace": "C:/Users/Łukasz/\udcff"})
     with (
         redirect_stdout(output),
         mock.patch("pandrator_manager.cli.ManagerClient.ensure_running", return_value=client),
     ):
         assert cli.main(["--workspace", str(tmp_path), "status"]) == 0
     output.flush()
-    assert "Łukasz" in output.buffer.getvalue().decode("utf-8")
+    assert "Łukasz/\\udcff" in output.buffer.getvalue().decode("utf-8")
 
 
 def test_the_application_is_asked_in_utf8(tmp_path):
@@ -395,6 +396,27 @@ def test_update_leaves_pandrator_as_it_was_and_says_so(tmp_path, no_restart, run
     assert sent == [{"start_after_install": False, **declined}]
     assert ("goes on running the old version" in errors) is (running and no_restart)
     assert ("runtime-start pandrator" in errors) is not running
+
+
+def test_an_accepted_update_is_reported_even_if_the_manager_is_silent_then(tmp_path):
+    _installed(tmp_path)
+
+    def services():
+        raise requests.ConnectionError("The Manager is busy.")
+
+    client = SimpleNamespace(
+        status=lambda: {"configuration_revision": 1},
+        components=list,
+        create_plan=lambda _kind, desired, **_: SimpleNamespace(
+            tasks=[], confirmations=(), desired=desired
+        ),
+        submit_operation=lambda *_args, **_kwargs: {"status": "queued"},
+        services=services,
+    )
+    arguments = ["--workspace", str(tmp_path), "update", "--component", "pandrator", "--yes"]
+    code, output, _errors = _run(arguments, client)
+    assert code == 0
+    assert "queued" in output
 
 
 def test_a_manager_that_ends_while_starting_is_reported_with_its_last_lines(tmp_path):

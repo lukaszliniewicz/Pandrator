@@ -618,6 +618,14 @@ class ManagerApplication:
             {"operation_id": operation_id},
         )
 
+    def operation_for_reading(self, operation: OperationRecord) -> dict[str, Any]:
+        """As it is stored, but it offers to be undone only while that is possible."""
+
+        said = operation.model_dump(mode="json")
+        if "actions" in operation.recovery and not can_undo(self.store, operation):
+            del said["recovery"]["actions"]
+        return said
+
     def finish_undo(self, operation_id: str) -> OperationRecord:
         """Undo the rest of an operation that could not be undone to the end."""
 
@@ -637,7 +645,10 @@ class ManagerApplication:
         operation.state = OperationState.ROLLING_BACK
         operation.finished_at = None
         operation.updated_at = datetime.fromtimestamp(self.context.clock.time(), timezone.utc)
-        self.store.reopen_to_undo(operation)
+        self.store.reopen_to_undo(
+            operation,
+            still=lambda: can_undo(self.store, self.store.get_operation(operation_id)),
+        )
         self.operation_queue.enqueue(operation.id)
         return operation
 

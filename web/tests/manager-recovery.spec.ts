@@ -472,8 +472,24 @@ test('what could not be undone is listed and can be finished', async ({
       ]
     } as Record<string, unknown>
   };
+  // Something else has worked since, which takes away no way out.
+  const later = {
+    id: 'op-later',
+    kind: 'install',
+    state: 'succeeded',
+    progress: 1,
+    error_message: null,
+    created_at: '2027-01-01T12:30:00Z',
+    recovery: {}
+  };
   await page.route('**/v1/operations', (route) =>
-    fulfillJson(route, { items: [operation] })
+    fulfillJson(route, {
+      // The one that changed last comes first.
+      items:
+        operation.state === 'recovery_required'
+          ? [later, operation]
+          : [operation, later]
+    })
   );
   let asked = '';
   await page.route('**/v1/operations/*/finish-undo', async (route) => {

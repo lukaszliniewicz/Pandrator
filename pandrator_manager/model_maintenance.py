@@ -24,7 +24,6 @@ from .models import (
     OperationTaskRecord,
     TaskState,
 )
-from .runtime_specs import PANDRATOR_API_SERVICE, PANDRATOR_WORKER_SERVICES
 from .state import ManagerStore
 
 AUDIO_CPP_COMPONENT_ID = "audio_cpp"
@@ -128,11 +127,7 @@ def can_undo(store: ManagerStore, operation: OperationRecord) -> bool:
     ):
         return False
     mine = {record.task.component_id for record in store.operation_tasks(operation.id)}
-    return not any(
-        other.created_at > operation.created_at and mine & changed(other.id)
-        for other in store.list_operations(limit=500)
-        if other.id != operation.id
-    )
+    return not any(mine & changed(other.id) for other in store.operations_after(operation))
 
 
 def operation_that_changes(store: ManagerStore) -> OperationRecord | None:
@@ -144,15 +139,6 @@ def operation_that_changes(store: ManagerStore) -> OperationRecord | None:
         ):
             return operation
     return None
-
-
-def application_runs(store: ManagerStore) -> bool:
-    """Whether Pandrator, as the Manager started it, is there to work on its jobs."""
-
-    services = {PANDRATOR_API_SERVICE, *PANDRATOR_WORKER_SERVICES}
-    return any(
-        service.id in services and service.process is not None for service in store.list_services()
-    )
 
 
 def _needs(component_ids: Collection[str], kind: str, keys: object) -> bool:

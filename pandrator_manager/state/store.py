@@ -9,7 +9,7 @@ import threading
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Iterator, Mapping
+from typing import Any, Callable, Iterator, Mapping
 
 from ..errors import ConflictError, NotFoundError
 from ..models import (
@@ -730,8 +730,22 @@ class ManagerStore:
             rows = connection.execute(query, parameters).fetchall()
         return [OperationRecord.model_validate_json(row["record_json"]) for row in rows]
 
-    def reopen_to_undo(self, record: OperationRecord) -> None:
-        """Let an operation that could not be undone to the end go on with it."""
+    def operations_after(self, record: OperationRecord) -> list[OperationRecord]:
+        """Every operation that was asked for later than this one."""
+
+        with self.transaction() as connection:
+            rows = connection.execute(
+                "SELECT record_json FROM operations WHERE created_at>? AND operation_id<>?",
+                (_timestamp(record.created_at), record.id),
+            ).fetchall()
+        return [OperationRecord.model_validate_json(row["record_json"]) for row in rows]
+
+    def reopen_to_undo(self, record: OperationRecord, *, still: Callable[[], bool]) -> None:
+        """Let an operation that could not be undone to the end go on with it.
+
+        ``still`` is asked while nobody else can write here: another operation
+        may have changed the same programs since the caller looked.
+        """
 
         with self.transaction(write=True) as connection:
             terminal = sorted(state.value for state in TERMINAL_OPERATION_STATES)
@@ -744,6 +758,12 @@ class ManagerStore:
                 raise ConflictError(
                     "Another manager operation is already in progress.",
                     {"active_operation_id": str(active["operation_id"])},
+                )
+            if not still():
+                raise ConflictError(
+                    "These programs were changed again in the meantime, so there is nothing "
+                    "to undo here any more.",
+                    {"operation_id": record.id},
                 )
             changed = connection.execute(
                 """

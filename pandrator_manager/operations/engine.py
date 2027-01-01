@@ -20,7 +20,6 @@ from ..errors import CancellationRequested, ManagerError
 from ..failures import explain
 from ..model_maintenance import (
     FINISH_UNDO,
-    application_runs,
     can_undo,
     ensure_application_quiescent_for_model_maintenance,
     has_begun,
@@ -40,6 +39,7 @@ from ..models import (
 )
 from ..release_tags import is_newer
 from ..releases.authority import ReleaseAuthority
+from ..runtime_specs import PANDRATOR_WORKER_SERVICES
 from ..state import ManagerStore
 from ..supervisor import ProcessSupervisor
 from ..updates import installed_pandrator
@@ -684,7 +684,7 @@ class OperationEngine:
         present work included. So nothing may be running when it begins.
         """
 
-        if not self._application_may_run():
+        if not self._application_may_work():
             return
         installed = installed_pandrator(self.context)
         if installed is None or is_newer(WORKS_BESIDE_DOWNLOADS_SINCE, installed):
@@ -763,7 +763,7 @@ class OperationEngine:
         """What has to finish before these engines can be stopped, in words."""
 
         try:
-            if not self._application_may_run():
+            if not self._application_may_work():
                 return None
             work = work_in_the_way(self.context.layout, engines, final=final)
         except (ManagerError, sqlite3.Error) as error:
@@ -775,11 +775,17 @@ class OperationEngine:
             return "Waiting until Pandrator says what it is working on"
         return waiting_for(work) if work else None
 
-    def _application_may_run(self) -> bool:
-        """False if it does not; what its database calls running is no work then."""
+    def _application_may_work(self) -> bool:
+        """False if it does not; what its database calls running is no work then.
+
+        Only a worker ends a job. Without one nothing uses an engine, and a job in
+        the queue would be waited for in vain: none starts while the engine changes.
+        """
 
         # Without a supervisor nobody knows.
-        return self.supervisor is None or application_runs(self.store)
+        return self.supervisor is None or self.supervisor.runs_or_comes_back(
+            PANDRATOR_WORKER_SERVICES
+        )
 
     def _say(self, operation: OperationRecord, detail: str) -> None:
         if operation.detail == detail:
@@ -1038,7 +1044,8 @@ class OperationEngine:
         selected = {
             component_id: desired
             for component_id, desired in execution.plan.desired.items()
-            if component_id not in left_out and execution.plan.tasks
+            # What is gone already needs no task, and is not wanted any more all the same.
+            if component_id not in left_out and (execution.plan.tasks or not desired.present)
         }
         for component_id, desired in selected.items():
             inspection = self.registry.driver(component_id).inspect(

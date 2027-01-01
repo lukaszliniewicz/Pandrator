@@ -13,6 +13,7 @@ from pathlib import Path
 import psutil
 
 from .context import WorkspaceLayout
+from .control_files import create_owner_record
 
 
 def _tray_instance_path(layout: WorkspaceLayout) -> Path:
@@ -72,11 +73,13 @@ def _inspect_tray_process(
     except (OSError, psutil.Error) as error:
         return None, f"The tray process identity could not be inspected: {error}", False
 
+    # The command says enough on its own: on Linux the creation time moves with
+    # every correction of the clock.
+    if _command_is_workspace_tray(layout, command):
+        return process, "", False
     if expected_create_time is not None and abs(actual_create_time - expected_create_time) > 1e-3:
-        return None, "The tray process identity no longer matches.", False
-    if not _command_is_workspace_tray(layout, command):
-        return None, "The tray process command no longer matches this workspace.", False
-    return process, "", False
+        return None, "", True
+    return None, "The tray process command no longer matches this workspace.", False
 
 
 def tray_process_running(layout: WorkspaceLayout) -> bool:
@@ -106,11 +109,17 @@ def _user_service(pid: int | str) -> str | None:
 
 
 def tray_ends_with_this_process(layout: WorkspaceLayout) -> bool:
-    """Whether stopping the tray would make systemd stop this process too.
+    """Whether stopping the tray would make systemd stop this process too."""
+
+    return tray_ends_with(layout, "self")
+
+
+def tray_ends_with(layout: WorkspaceLayout, pid: int | str) -> bool:
+    """Whether stopping the tray would make systemd stop another process too.
 
     A desktop starts the tray at login as a service, and a Manager that the
-    tray started belongs to it. Before version 250 systemd stops everything in
-    a service when its first process ends.
+    tray started could belong to it. Before version 250 systemd stops
+    everything in a service when its first process ends.
     """
 
     if not sys.platform.startswith("linux"):
@@ -119,8 +128,12 @@ def tray_ends_with_this_process(layout: WorkspaceLayout) -> bool:
     if process is None:
         return False
     unit = _user_service(process.pid)
-    if unit is None or unit != _user_service("self"):
+    if unit is None or unit != _user_service(pid):
         return False
+    return not service_goes_on_without_its_tray(unit)
+
+
+def service_goes_on_without_its_tray(unit: str) -> bool:
     try:
         answer = subprocess.run(
             ["systemctl", "--user", "show", unit, "--property=ExitType", "--value"],
@@ -132,8 +145,8 @@ def tray_ends_with_this_process(layout: WorkspaceLayout) -> bool:
             check=False,
         )
     except (OSError, subprocess.SubprocessError):
-        return True
-    return answer.stdout.strip() != "cgroup"
+        return False
+    return answer.stdout.strip() == "cgroup"
 
 
 def _starter(process: psutil.Process) -> list[psutil.Process]:
@@ -197,57 +210,47 @@ def stop_tray_background(
     return True, ""
 
 
+def _tray_record_is_live(layout: WorkspaceLayout, path: Path) -> bool:
+    decoded = None
+    try:
+        decoded = json.loads(path.read_text(encoding="ascii").strip())
+        pid = int(decoded["pid"]) if isinstance(decoded, dict) else int(decoded)
+    except (KeyError, OSError, TypeError, ValueError, json.JSONDecodeError):
+        return False
+    if pid <= 0 or not psutil.pid_exists(pid):
+        return False
+    # Modern identity records distinguish a live tray from a PID reused after
+    # the original process exited. Legacy PID-only records and inaccessible
+    # processes remain conservative.
+    if not isinstance(decoded, dict):
+        return True
+    try:
+        expected_create_time = float(decoded["create_time"])
+        process = psutil.Process(pid)
+        actual_create_time = process.create_time()
+    except psutil.NoSuchProcess:
+        return False
+    except (KeyError, TypeError, ValueError, OverflowError, OSError, psutil.Error):
+        return True
+    return (
+        not math.isfinite(expected_create_time)
+        or abs(actual_create_time - expected_create_time) <= 1e-3
+        # On Linux the creation time moves with every correction of the clock.
+        or (pid != os.getpid() and process_is_workspace_tray(layout, process))
+    )
+
+
 def _claim_tray_instance(layout: WorkspaceLayout) -> Path | None:
     layout.state.mkdir(parents=True, exist_ok=True)
     path = _tray_instance_path(layout)
     for _attempt in range(2):
-        try:
-            descriptor = os.open(
-                path,
-                os.O_CREAT | os.O_EXCL | os.O_WRONLY,
-                0o600,
-            )
-        except FileExistsError:
-            decoded = None
-            try:
-                raw_identity = path.read_text(encoding="ascii").strip()
-                decoded = json.loads(raw_identity)
-                pid = int(decoded["pid"]) if isinstance(decoded, dict) else int(decoded)
-            except (KeyError, OSError, TypeError, ValueError, json.JSONDecodeError):
-                pid = 0
-            if pid > 0 and psutil.pid_exists(pid):
-                # Modern identity records distinguish a live tray from a PID
-                # reused after the original process exited. Legacy PID-only
-                # records and inaccessible processes remain conservative.
-                if not isinstance(decoded, dict):
-                    return None
-                try:
-                    expected_create_time = float(decoded["create_time"])
-                    actual_create_time = psutil.Process(pid).create_time()
-                except psutil.NoSuchProcess:
-                    pass
-                except (KeyError, TypeError, ValueError, OverflowError, OSError, psutil.Error):
-                    return None
-                else:
-                    if (
-                        not math.isfinite(expected_create_time)
-                        or abs(actual_create_time - expected_create_time) <= 1e-3
-                    ):
-                        return None
-            try:
-                path.unlink()
-            except FileNotFoundError:
-                pass
-            continue
-        with os.fdopen(descriptor, "w", encoding="ascii") as handle:
-            handle.write(
-                json.dumps(
-                    {
-                        "pid": os.getpid(),
-                        "create_time": psutil.Process().create_time(),
-                    },
-                    sort_keys=True,
-                )
-            )
-        return path
+        if os.path.lexists(path):
+            if _tray_record_is_live(layout, path):
+                return None
+            path.unlink(missing_ok=True)
+        identity = {"pid": os.getpid(), "create_time": psutil.Process().create_time()}
+        descriptor = create_owner_record(path, json.dumps(identity, sort_keys=True).encode("ascii"))
+        if descriptor is not None:
+            os.close(descriptor)
+            return path
     return None

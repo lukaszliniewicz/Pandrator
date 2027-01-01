@@ -154,8 +154,8 @@ def test_an_update_can_be_canceled_while_it_waits(pandrator, work):
     threading.Timer(0.5, cancellation.request).start()
     with pytest.raises(CancellationRequested):
         work.pause(goes_on=True, cancellation=cancellation)
-    # The present version is started anew, and goes on by itself.
-    assert "continue" not in pandrator.names()
+    # It was not stopped, so no start follows after which it would go on by itself.
+    assert pandrator.names()[-1] == "continue"
 
 
 @pytest.mark.parametrize("state", ["older", "stopped", "without a worker"])

@@ -125,6 +125,13 @@ Windows through the current user's Run key, including paths with spaces or
 non-ASCII letters. The Manager updates an older login unit by itself when it
 starts.
 
+Where the desktop uses systemd, a Manager that the tray icon starts runs in a
+scope of its own, `pandrator-manager-….scope`. Stopping or restarting the icon's
+service then leaves Pandrator and its work alone. **Quit tray** in the icon's menu
+still ends all of it where the desktop runs the icon as a service, and so does
+logging out. If systemd opens no scope, which the log of the icon says, the icon's
+service and the Manager end together.
+
 ## Headless Linux
 
 Pass the workspace explicitly and prevent browser launch:

@@ -191,6 +191,25 @@ asyncio.run(main())
     os.name != "posix" or shutil.which("dbus-run-session") is None,
     reason="A disposable dbus-run-session is required",
 )
+def test_an_icon_without_engines_makes_room_too():
+    script = (
+        "from pandrator_manager.tray.status_notifier import run_status_notifier\n"
+        "run_status_notifier({}, finished=lambda: True)\n"
+        "print('made room')\n"
+    )
+    result = subprocess.run(
+        ["dbus-run-session", "--", sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert "made room" in result.stdout, result.stdout + result.stderr
+
+
+@pytest.mark.skipif(
+    os.name != "posix" or shutil.which("dbus-run-session") is None,
+    reason="A disposable dbus-run-session is required",
+)
 def test_a_desktop_without_a_tray_host_gets_the_other_icon():
     script = (
         "from pandrator_manager.tray.status_notifier import ("

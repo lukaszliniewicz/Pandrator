@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import socket
 import tempfile
+import threading
 import unittest
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -23,6 +24,7 @@ from pandrator_manager.models import (
 )
 from pandrator_manager.state.store import ManagerStore
 from pandrator_manager.supervisor import ProcessSupervisor
+from pandrator_manager.supervisor import runtime as supervisor_runtime
 from pandrator_manager.supervisor.health import probe_health
 from pandrator_manager.supervisor.runtime import _PendingRestart, _RuntimeProcess
 
@@ -333,6 +335,34 @@ class SupervisorPersistenceTests(unittest.TestCase):
 
         start.assert_called_once()
         self.assertEqual(replacement, start.call_args.args[0])
+
+    def test_a_service_that_comes_back_is_never_taken_for_gone(self) -> None:
+        name = {self.spec.service_id}
+        self.supervisor._runtime.clear()
+        self.store.save_service(self._service().model_copy(update={"process": None}))
+        self.assertFalse(self.supervisor.runs_or_comes_back(name))
+        self.supervisor._pending[self.spec.service_id] = _PendingRestart(
+            spec=self.spec, restart_count=1, due_monotonic=0
+        )
+        self.assertTrue(self.supervisor.runs_or_comes_back(name))
+        self.assertFalse(self.supervisor.runs_or_comes_back({"another.service"}))
+        answers: list[bool] = []
+
+        def start(*_args, **_options) -> ManagedService:
+            # Another thread asks in the middle of the restart.
+            asking = threading.Thread(
+                target=lambda: answers.append(self.supervisor.runs_or_comes_back(name))
+            )
+            asking.start()
+            asking.join(30)
+            return self._service()
+
+        with (
+            mock.patch.object(supervisor_runtime, "READ_WAIT_SECONDS", 0.05),
+            mock.patch.object(self.supervisor, "_start_one_tracked", side_effect=start),
+        ):
+            self.supervisor.monitor_once()
+        self.assertEqual([True], answers)
 
     def test_persistence_interval_defaults_to_five_minutes_and_is_clamped(self) -> None:
         defaulted = ProcessSupervisor(
