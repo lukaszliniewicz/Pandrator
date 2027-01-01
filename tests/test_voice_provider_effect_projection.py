@@ -23,7 +23,7 @@ class LocalWorkClient(ApplicationWorkManagerMethods):
         self.client = client
 
     def _request_json(self, path: str, **kwargs: Any) -> dict[str, Any]:
-        assert not kwargs or set(kwargs) == {"parameters"}
+        assert set(kwargs) <= {"parameters", "request_timeout_seconds"}
         return body(self.client.get(path, query_string=kwargs.get("parameters")))
 
     def _request_binary_json(self, path: str, **_kwargs: Any) -> dict[str, Any]:

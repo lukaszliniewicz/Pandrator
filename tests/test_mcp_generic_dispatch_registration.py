@@ -142,9 +142,10 @@ CASES = [
         {"lease_seconds": 900, "idempotency_key": "registration:generic:1"},
     ),
     Case(
-        "pandrator_renew_dispatch_batch",
+        "pandrator_update_dispatch_lease",
         "renew_dispatch_batch",
         {
+            "action": "renew",
             "batch_id": "batch-1",
             "lease_token": "fixture-lease",
             "idempotency_key": "registration:generic:1",
@@ -157,9 +158,10 @@ CASES = [
         },
     ),
     Case(
-        "pandrator_release_dispatch_batch",
+        "pandrator_update_dispatch_lease",
         "release_dispatch_batch",
         {
+            "action": "release",
             "batch_id": "batch-1",
             "lease_token": "fixture-lease",
             "idempotency_key": "registration:generic:1",
@@ -615,7 +617,7 @@ def assert_stdio(capsys: pytest.CaptureFixture[str], count: int) -> None:
     assert captured.out.count(SENTINEL) == count
 
 
-@pytest.mark.parametrize("case", CASES, ids=lambda case: case.name)
+@pytest.mark.parametrize("case", CASES, ids=lambda case: case.method)
 def test_native_generic_dispatch_valid(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], case: Case
 ) -> None:
@@ -623,7 +625,7 @@ def test_native_generic_dispatch_valid(
     assert_stdio(capsys, 1)
 
 
-@pytest.mark.parametrize("case", CASES, ids=lambda case: case.name)
+@pytest.mark.parametrize("case", CASES, ids=lambda case: case.method)
 def test_native_generic_dispatch_invalid(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], case: Case
 ) -> None:
@@ -631,7 +633,7 @@ def test_native_generic_dispatch_invalid(
     assert_stdio(capsys, 0)
 
 
-@pytest.mark.parametrize("case", TIMEOUTS, ids=lambda case: case.name)
+@pytest.mark.parametrize("case", TIMEOUTS, ids=lambda case: case.method)
 def test_native_generic_dispatch_timeout(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], case: Case
 ) -> None:
@@ -639,7 +641,7 @@ def test_native_generic_dispatch_timeout(
     assert_stdio(capsys, 1)
 
 
-@pytest.mark.parametrize("case", EXTRAS, ids=lambda case: case.name)
+@pytest.mark.parametrize("case", EXTRAS, ids=lambda case: case.method)
 def test_native_generic_dispatch_extra(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], case: Case
 ) -> None:
@@ -647,7 +649,7 @@ def test_native_generic_dispatch_extra(
     assert_stdio(capsys, 1)
 
 
-@pytest.mark.parametrize("case", SDK_INVALID, ids=lambda case: case.name)
+@pytest.mark.parametrize("case", SDK_INVALID, ids=lambda case: case.method)
 def test_native_generic_dispatch_sdk_invalid(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], case: Case
 ) -> None:
@@ -655,7 +657,7 @@ def test_native_generic_dispatch_sdk_invalid(
     assert_stdio(capsys, 0)
 
 
-@pytest.mark.parametrize("case", POLICY_INVALID, ids=lambda case: case.name)
+@pytest.mark.parametrize("case", POLICY_INVALID, ids=lambda case: case.method)
 def test_native_generic_dispatch_policy_invalid(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], case: Case
 ) -> None:
@@ -673,7 +675,7 @@ async def tool_metadata(root: Path) -> dict[str, Any]:
     }
     assert all(tool["inputSchema"]["additionalProperties"] is False for tool in metadata["tools"])
     selected = [tool for tool in metadata["tools"] if tool["name"] in {case.name for case in CASES}]
-    assert [tool["name"] for tool in selected] == [case.name for case in CASES]
+    assert sorted(tool["name"] for tool in selected) == sorted({case.name for case in CASES})
     for tool in selected:
         read_only = tool["name"] in {CASES[index].name for index in (0, 3, 4, 5)}
         assert tool["annotations"]["readOnlyHint"] is read_only
@@ -748,21 +750,18 @@ def test_all_passive_claims_offer_native_standard_and_structured_transport(tmp_p
         common = {"run_id": "run-1", "idempotency_key": "registration:transport"}
         choices = {
             "subtitle": (
-                "pandrator_claim_dispatch_batch",
                 "claim_dispatch_batch",
                 common,
                 _claim_payload(),
             ),
             "speech": (
-                "pandrator_claim_speech_optimization_dispatch_batch",
                 "claim_speech_optimization_dispatch_batch",
-                common,
+                {**common, "kind": "speech_optimization"},
                 SpeechApplication().claim_speech_optimization_dispatch_batch("run-1"),
             ),
             "source": (
-                "pandrator_claim_source_cleaning_dispatch_batch",
                 "claim_source_cleaning_dispatch_batch",
-                common,
+                {**common, "kind": "source_cleaning"},
                 {
                     "run_id": "run-1",
                     "batch_id": "batch-1",
@@ -773,9 +772,8 @@ def test_all_passive_claims_offer_native_standard_and_structured_transport(tmp_p
                 },
             ),
             "media": (
-                "pandrator_claim_media_edit_dispatch_batch",
                 "claim_media_edit_dispatch_batch",
-                common,
+                {**common, "kind": "media_edit"},
                 {
                     "run_id": "run-1",
                     "batch_id": "batch-1",
@@ -786,17 +784,18 @@ def test_all_passive_claims_offer_native_standard_and_structured_transport(tmp_p
                 },
             ),
             "performance": (
-                "pandrator_claim_performance_batch",
                 "performance_plan_request",
                 {
+                    "kind": "performance",
                     "session_id": "session",
-                    "plan_id": "plan",
+                    "run_id": "plan",
                     "idempotency_key": "registration:transport",
                 },
                 _performance_claim_payload(),
             ),
         }
-        name, method, arguments, payload = choices[lane]
+        name = "pandrator_claim_dispatch_batch"
+        method, arguments, payload = choices[lane]
         target = getattr(application, method)
         target.side_effect = None
         target.return_value = payload
@@ -805,13 +804,10 @@ def test_all_passive_claims_offer_native_standard_and_structured_transport(tmp_p
             properties = tools[name].input_schema["properties"]
             assert properties["response_mode"]["enum"] == ["standard", "structured"]
             assert properties["response_mode"]["default"] == "standard"
-            if lane in {"subtitle", "speech", "performance"}:
-                assert properties["packet_format"]["default"] == "compact"
-                assert properties["known_manifest_hash"]["anyOf"] == [
-                    {"type": "string", "pattern": "^[a-f0-9]{64}$"},
-                    {"type": "null"},
-                ]
-                assert properties["known_manifest_hash"]["default"] is None
+            assert properties["packet_format"]["default"] == "compact"
+            known = properties["known_manifest_hash"]
+            assert (known["type"], known["pattern"]) == ("string", "^[a-f0-9]{64}$")
+            assert "default" not in known
             envelopes = []
             for mode in ("standard", "structured"):
                 result = await client.call_tool(name, {**arguments, "response_mode": mode})

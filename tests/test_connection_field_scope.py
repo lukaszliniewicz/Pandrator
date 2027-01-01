@@ -1144,9 +1144,9 @@ def test_mcp_tts_selection_keeps_an_owner_stored_connection_field(case):
 
 
 def test_mcp_media_edit_stt_update_and_plan_keep_an_owner_stored_api_base(case, monkeypatch):
-    from pandrator_mcp.schemas.sessions import UpdateSessionSettingsInput
+    from pandrator_mcp.schemas.sessions import PatchSessionSettingsInput
     from pandrator_mcp.schemas.workflow import PlanWorkflowInput
-    from pandrator_mcp.tools.sessions import update_session_settings
+    from pandrator_mcp.tools.sessions import patch_session_settings
     from pandrator_mcp.tools.workflow import plan_workflow
 
     f = _legacy(case)
@@ -1156,12 +1156,13 @@ def test_mcp_media_edit_stt_update_and_plan_keep_an_owner_stored_api_base(case, 
     settings = application.get_session_settings(f.session, "stt")
     # media_edit_workflow.py builds the merged override this way.
     desired = {**settings["override"], "stt_threads": 2}
-    update_session_settings(
+    patch_session_settings(
         runtime,
-        UpdateSessionSettingsInput(
+        PatchSessionSettingsInput(
             session_id=f.session,
             section="stt",
             value=desired,
+            replace=True,
             expected_revision=settings["revision"],
             idempotency_key="mcp-media-edit-stt-1",
         ),

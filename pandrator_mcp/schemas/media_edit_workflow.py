@@ -120,7 +120,7 @@ class PlanMediaEditWorkflowInput(ToolInput):
     @field_validator("stt_overrides")
     @classmethod
     def validate_stt_overrides(cls, value: dict[str, Any]) -> dict[str, Any]:
-        # These values are persisted through pandrator_update_session_settings,
+        # These values are persisted through pandrator_patch_session_settings,
         # so apply that tool's stricter path/connection/credential boundary here
         # instead of producing a next action that its own schema would reject.
         _guard_settings(value)

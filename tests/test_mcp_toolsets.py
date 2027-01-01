@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import re
 from pathlib import Path
 
 import pytest
@@ -13,6 +15,7 @@ from pandrator_mcp.catalog import ACTION_CATALOG
 from pandrator_mcp.context import build_runtime
 from pandrator_mcp.host_config import render_host_config, render_http_host_config
 from pandrator_mcp.http import build_http_app
+from pandrator_mcp.renamed_tools import RENAMED
 from pandrator_mcp.server import build_server
 from pandrator_mcp.settings import McpSettings
 from pandrator_mcp.toolsets import TOOLSETS, WORK, parse_toolsets
@@ -53,6 +56,36 @@ def test_a_tool_of_another_set_says_how_to_get_it(tmp_path) -> None:
     assert "tool_not_loaded" in answer
     assert "--toolsets core,passive,subtitles,speech,voices" in answer
     assert "voices: " in instructions and "passive: " not in instructions
+
+
+def _successor(sentence: str) -> str:
+    return re.match(r"pandrator_[a-z_]+", sentence).group()
+
+
+def test_an_old_name_is_not_a_tool_and_its_successor_is() -> None:
+    registered = {action.name for action in ACTION_CATALOG.list()}
+    assert RENAMED
+    for old, sentence in RENAMED.items():
+        assert old not in registered, old
+        assert _successor(sentence) in registered, sentence
+
+
+def test_a_call_to_an_old_name_names_the_new_tool(tmp_path) -> None:
+    server = _server(tmp_path)
+
+    async def ask():
+        async with Client(server) as client:
+            offered = {item.name for item in (await client.list_tools()).tools}
+            return offered, {old: await client.call_tool(old, {}) for old in RENAMED}
+
+    offered, answers = asyncio.run(ask())
+    assert not offered & set(RENAMED)
+    for old, answer in answers.items():
+        assert answer.is_error, old
+        text = answer.content[0].text
+        refusal, _ = json.JSONDecoder().raw_decode(text[text.index("{") :])
+        assert refusal["code"] == "tool_renamed", old
+        assert f"{old} is now {RENAMED[old]}" == refusal["message"]
 
 
 def test_a_connection_that_may_only_read(tmp_path) -> None:

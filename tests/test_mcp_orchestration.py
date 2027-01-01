@@ -1,4 +1,3 @@
-import json
 import unittest
 from types import SimpleNamespace
 from typing import ClassVar
@@ -13,11 +12,11 @@ from pandrator_mcp.schemas import (
     CreateSpeechOptimizationDispatchRunInput,
     DescribeParametersInput,
     GetWorkInput,
-    PlanOrchestratedWorkflowInput,
+    PlanWorkflowInput,
 )
 from pandrator_mcp.tools.inventory import describe_parameters
 from pandrator_mcp.tools.work import get_work
-from pandrator_mcp.tools.workflow import plan_orchestrated_workflow
+from pandrator_mcp.tools.workflow import plan_workflow
 
 
 class _Application:
@@ -67,8 +66,9 @@ class _Application:
             state = "running"
         return {"id": work_id, "state": state, "poll_after_ms": 12_000}
 
-    def get_work_events(self, work_id, *, limit, newest):
+    def get_work_events(self, work_id, *, after, limit, newest):
         assert newest
+        assert after == 0
         self.calls.append(("events", work_id, limit))
         return {"items": []}
 
@@ -88,46 +88,50 @@ class _Manager:
         return {"items": []}
 
 
+def _planned_export_overrides(**fields):
+    application = _Application()
+    application.create_workflow_plan = Mock(return_value={"plan_id": "p", "plan_digest": "d"})
+    runtime = SimpleNamespace(require_application=lambda: application)
+    plan_workflow(
+        runtime,
+        PlanWorkflowInput(session_id="session-1", target_stage="export", **fields),
+    )
+    return application.create_workflow_plan.call_args.kwargs["overrides"]
+
+
 class OrchestrationSchemaTests(unittest.TestCase):
     def test_planner_guards_and_canonicalizes_inputs(self):
-        configured = PlanOrchestratedWorkflowInput(
+        configured = PlanWorkflowInput(
             session_id="session-1",
-            goal="Produce the final course.",
             passive_stages=("speech_optimization", "translation", "correction"),
-            materialize=True,
-            filename="course.mp4",
         )
         self.assertEqual(
             ("correction", "translation", "speech_optimization"),
             configured.passive_stages,
         )
-        self.assertEqual("current", configured.subtitle_text_source)
+        self.assertIsNone(configured.subtitle_text_source)
         for kwargs in (
-            {"goal": "  "},
-            {"goal": "Invalid format", "packet_format": "tiny"},
-            {"goal": "Invalid source", "subtitle_text_source": "history"},
+            {"target_stage": "export", "subtitle_text_source": "history"},
             {"passive_stages": ("translation", "translation")},
             {"overrides": {"tts": {"api_key": "secret"}}},
-            {"filename": "../course.mp4", "materialize": True},
-            {"filename": "course.mp4"},
+            {"audio_mode": "mixed"},
+            {"generation_run_id": "run-1"},
+            {"current_recordings": True},
+            {"target_stage": "export", "generation_run_id": "run-1", "current_recordings": True},
+            {"target_stage": "translate", "passive_stages": ("translation",)},
+            {
+                "target_stage": "export",
+                "generation_run_id": "run-1",
+                "passive_stages": ("translation",),
+            },
+            {
+                "target_stage": "export",
+                "current_recordings": True,
+                "passive_stages": ("translation",),
+            },
         ):
-            with self.assertRaises(ValidationError):
-                PlanOrchestratedWorkflowInput(session_id="session-1", **kwargs)
-        with self.assertRaises(ValidationError):
-            PlanOrchestratedWorkflowInput(
-                session_id="session-1",
-                goal="Audio only",
-                final_stage="generate_audio",
-                materialize=True,
-            )
-        with self.assertRaises(ValidationError):
-            PlanOrchestratedWorkflowInput(
-                session_id="session-1",
-                goal="Audio only",
-                final_stage="generate_audio",
-                filename="audio.mp3",
-                materialize=True,
-            )
+            with self.subTest(**kwargs), self.assertRaises(ValidationError):
+                PlanWorkflowInput(session_id="session-1", **kwargs)
 
     def test_parameter_discovery_requires_a_filter(self):
         with self.assertRaises(ValidationError):
@@ -139,50 +143,11 @@ class OrchestrationSchemaTests(unittest.TestCase):
 
 
 class OrchestrationToolTests(unittest.TestCase):
-    def test_compact_plan_keeps_actions_and_settings_without_repeated_arguments(self):
-        application = _Application()
-        runtime = SimpleNamespace(require_application=lambda: application)
-        arguments = PlanOrchestratedWorkflowInput(
-            session_id="session-1",
-            goal="Prepare every passive stage",
-            passive_stages=("correction", "translation", "speech_optimization"),
-            context_capsule={"overview": "Retain terminology across the recording."},
-        )
-        compact = plan_orchestrated_workflow(runtime, arguments)
-        standard = plan_orchestrated_workflow(
-            runtime, arguments.model_copy(update={"packet_format": "standard"})
-        )
-        self.assertEqual("compact-v1", compact.result["packet_format"])
-        self.assertNotIn("current_stages", compact.result)
-        self.assertEqual(standard.next_actions, compact.next_actions)
-        self.assertEqual(standard.result["next_action"], compact.result["next_action"])
-        for lean, full in zip(compact.result["phases"], standard.result["phases"], strict=True):
-            if lean["mode"] == "passive":
-                self.assertEqual(full["create_arguments"], lean["create_arguments"])
-                self.assertEqual(full["create_tool"], lean["create_tool"])
-                self.assertEqual({"packet_format": "compact"}, lean["loop"]["claim_arguments"])
-                self.assertEqual(
-                    full["loop"],
-                    {key: value for key, value in lean["loop"].items() if key != "claim_arguments"},
-                )
-                self.assertNotIn("arguments", lean)
-                self.assertNotIn("create", lean)
-            else:
-                self.assertEqual(full["arguments"], lean["arguments"])
-                self.assertEqual(full["execute"], lean["execute"])
-                self.assertNotIn("plan_arguments", lean)
-
-        def serialize(result):
-            return json.dumps(result, ensure_ascii=False).encode("utf-8")
-
-        self.assertLess(len(serialize(compact.result)), len(serialize(standard.result)))
-
     def test_speech_context_and_timing_overrides_are_resolved_and_validated(self):
         application = _Application()
         runtime = SimpleNamespace(require_application=lambda: application)
-        arguments = PlanOrchestratedWorkflowInput(
+        arguments = PlanWorkflowInput(
             session_id="session-1",
-            goal="Prepare speech",
             passive_stages=("speech_optimization",),
             overrides={
                 "text": {
@@ -193,20 +158,20 @@ class OrchestrationToolTests(unittest.TestCase):
                 }
             },
         )
-        compact = plan_orchestrated_workflow(runtime, arguments)
-        packet = compact.result["phases"][0]["create_arguments"]
+        planned = plan_workflow(runtime, arguments)
+        packet = planned.result["phases"][0]["create_arguments"]
         self.assertEqual(0, packet["context_before"])
         self.assertEqual(0, packet["context_after"])
         self.assertFalse(packet["include_timing"])
         self.assertEqual(30_000, packet["char_limit"])
-        default = plan_orchestrated_workflow(
-            runtime, arguments.model_copy(update={"overrides": {}})
-        ).result["phases"][0]["create_arguments"]
+        default = plan_workflow(runtime, arguments.model_copy(update={"overrides": {}})).result[
+            "phases"
+        ][0]["create_arguments"]
         self.assertEqual((4, 2), (default["context_before"], default["context_after"]))
         self.assertTrue(default["include_timing"])
         self.assertNotEqual(default["idempotency_key"], packet["idempotency_key"])
         with self.assertRaises(PandratorMcpError) as caught:
-            plan_orchestrated_workflow(
+            plan_workflow(
                 runtime,
                 arguments.model_copy(update={"overrides": {"text": {"context_before": 21}}}),
             )
@@ -215,35 +180,33 @@ class OrchestrationToolTests(unittest.TestCase):
     def test_planner_is_live_read_only_and_merges_typed_export_options(self):
         application = _Application()
         runtime = SimpleNamespace(require_application=lambda: application)
-        arguments = PlanOrchestratedWorkflowInput(
+        arguments = PlanWorkflowInput(
             session_id="session-1",
-            goal="Produce the final course.",
+            target_stage="export",
             passive_stages=("translation", "correction"),
             overrides={"output": {"custom": "kept"}},
             subtitle_mode="burned",
             subtitle_text_source="generation_run",
             audio_mode="preserve",
-            materialize=True,
-            filename="course.mp4",
-            wait_seconds=19,
         )
-        outcome = plan_orchestrated_workflow(runtime, arguments)
+        outcome = plan_workflow(runtime, arguments)
         self.assertEqual(
-            ["correction", "translation", "export", "materialize"],
+            ["correction", "translation", "export"],
             outcome.result["phase_order"],
         )
         self.assertEqual("pandrator_create_dispatch_run", outcome.next_actions[0].tool)
         self.assertEqual("correction", outcome.next_actions[0].arguments["kind"])
         final = outcome.result["phases"][2]
         self.assertEqual("pandrator_plan_workflow", final["tool"])
-        self.assertEqual("export", final["final_stage"])
+        self.assertEqual("export", final["stage"])
+        self.assertEqual("export", final["arguments"]["target_stage"])
+        self.assertFalse(final["monitor_arguments"]["include_events"])
         self.assertEqual(
             {
                 "custom": "kept",
                 "audio_mode": "preserve",
                 "subtitle_mode": "burned",
                 "subtitle_text_source": "generation_run",
-                "subtitle_format": "srt",
             },
             final["arguments"]["overrides"]["output"],
         )
@@ -252,11 +215,9 @@ class OrchestrationToolTests(unittest.TestCase):
 
     def test_an_export_of_new_speech_after_passive_stages_is_refused_up_front(self):
         def plan(application, **fields):
-            return plan_orchestrated_workflow(
+            return plan_workflow(
                 SimpleNamespace(require_application=lambda: application),
-                PlanOrchestratedWorkflowInput(
-                    session_id="session-1", goal="Produce the final course.", **fields
-                ),
+                PlanWorkflowInput(session_id="session-1", **{"target_stage": "export", **fields}),
             )
 
         refused = (
@@ -327,14 +288,11 @@ class OrchestrationToolTests(unittest.TestCase):
                 "voiceover",
                 {
                     "passive_stages": ("translation",),
-                    "audio_mode": "dubbing_only",
-                    "final_stage": "generate_audio",
+                    "overrides": {"output": {"audio_mode": "dubbing_only"}},
+                    "target_stage": "generate_audio",
                 },
                 None,
             ),
-            # Without passive stages the final plan is the first step, so the
-            # application's own refusal costs nothing.
-            ("voiceover", {"audio_mode": "dubbing_only"}, None),
             (
                 "voiceover",
                 {
@@ -381,8 +339,8 @@ class OrchestrationToolTests(unittest.TestCase):
                 application.settings["output"] = {"effective": {"audio_mode": saved_audio_mode}}
                 outcome = plan(application, **fields)
                 self.assertEqual(
-                    fields.get("final_stage", "export"),
-                    outcome.result["phases"][len(fields.get("passive_stages", ()))]["final_stage"],
+                    fields.get("target_stage", "export"),
+                    outcome.result["phases"][len(fields["passive_stages"])]["stage"],
                 )
 
     def test_the_export_rule_matches_the_application(self):
@@ -414,74 +372,22 @@ class OrchestrationToolTests(unittest.TestCase):
                 self.assertEqual(expected, _export_uses_generated_audio(workflow_kind, settings))
 
     def test_omitted_audio_mode_is_not_forwarded_to_the_export_plan(self):
-        runtime = SimpleNamespace(require_application=lambda: _Application())
-        omitted = plan_orchestrated_workflow(
-            runtime,
-            PlanOrchestratedWorkflowInput(
-                session_id="session-1",
-                goal="Export existing media",
-            ),
-        ).result["phases"][0]["arguments"]["overrides"]["output"]
-        self.assertNotIn("audio_mode", omitted)
-        supplied = plan_orchestrated_workflow(
-            runtime,
-            PlanOrchestratedWorkflowInput(
-                session_id="session-1",
-                goal="Export existing media",
-                audio_mode="mixed",
-            ),
-        ).result["phases"][0]["arguments"]["overrides"]["output"]
-        self.assertEqual("mixed", supplied["audio_mode"])
+        self.assertNotIn("output", _planned_export_overrides())
+        for audio_mode in ("mixed", "dubbing_only"):
+            # Without passive stages the refusal of new speech is the application's.
+            supplied = _planned_export_overrides(audio_mode=audio_mode)
+            self.assertEqual({"audio_mode": audio_mode}, supplied["output"])
         self.assertIsNone(
-            PlanOrchestratedWorkflowInput(
-                session_id="session-1",
-                goal="Export existing media",
-            ).audio_mode
+            PlanWorkflowInput(session_id="session-1", target_stage="export").audio_mode
         )
 
     def test_omitted_typed_selector_preserves_override_and_explicit_auto_wins(self):
-        runtime = SimpleNamespace(require_application=lambda: _Application())
-        arguments = PlanOrchestratedWorkflowInput(
-            session_id="session-1",
-            goal="Export existing media",
-            overrides={"output": {"subtitle_selection": "source"}},
-        )
-        output = plan_orchestrated_workflow(runtime, arguments).result["phases"][0]["arguments"][
-            "overrides"
-        ]["output"]
+        overrides = {"output": {"subtitle_selection": "source"}}
+        output = _planned_export_overrides(overrides=overrides)["output"]
         self.assertEqual("source", output["subtitle_selection"])
-        output = plan_orchestrated_workflow(
-            runtime, arguments.model_copy(update={"subtitle_selection": "auto"})
-        ).result["phases"][0]["arguments"]["overrides"]["output"]
+        output = _planned_export_overrides(overrides=overrides, subtitle_selection="auto")["output"]
         self.assertEqual("auto", output["subtitle_selection"])
-
-    def test_delivery_controls_are_not_native_output_settings(self):
-        application = _Application()
-        runtime = SimpleNamespace(require_application=lambda: application)
-        outcome = plan_orchestrated_workflow(
-            runtime,
-            PlanOrchestratedWorkflowInput(
-                session_id="session-1",
-                goal="Export the course",
-                materialize=True,
-                filename="course.mp4",
-            ),
-        )
-        final = outcome.result["phases"][0]
-        self.assertNotIn("materialize", final["arguments"]["overrides"]["output"])
-        self.assertNotIn("filename", final["arguments"]["overrides"]["output"])
-        delivery = outcome.result["phases"][1]
-        self.assertEqual("course.mp4", delivery["download_arguments"]["filename"])
-
-        no_filename = plan_orchestrated_workflow(
-            runtime,
-            PlanOrchestratedWorkflowInput(
-                session_id="session-1",
-                goal="Export the course",
-                materialize=True,
-            ),
-        )
-        self.assertNotIn("filename", no_filename.result["phases"][1]["download_arguments"])
+        self.assertEqual("source", overrides["output"]["subtitle_selection"])
 
     def test_passive_packets_inherit_effective_settings_and_explicit_overrides(self):
         application = _Application()
@@ -515,11 +421,10 @@ class OrchestrationToolTests(unittest.TestCase):
             }
         )
         runtime = SimpleNamespace(require_application=lambda: application)
-        outcome = plan_orchestrated_workflow(
+        outcome = plan_workflow(
             runtime,
-            PlanOrchestratedWorkflowInput(
+            PlanWorkflowInput(
                 session_id="session-1",
-                goal="Prepare passive outputs",
                 passive_stages=("speech_optimization", "translation", "correction"),
                 overrides={
                     "correction": {"char_limit": 5_000, "source_artifact_id": "a1"},
@@ -557,11 +462,10 @@ class OrchestrationToolTests(unittest.TestCase):
     def test_parallel_delegation_and_shared_capsule_flow_into_every_passive_stage(self):
         application = _Application()
         runtime = SimpleNamespace(require_application=lambda: application)
-        outcome = plan_orchestrated_workflow(
+        outcome = plan_workflow(
             runtime,
-            PlanOrchestratedWorkflowInput(
+            PlanWorkflowInput(
                 session_id="session-1",
-                goal="Keep names and style consistent",
                 passive_stages=("translation", "speech_optimization"),
                 execution_mode="parallel",
                 max_parallel_batches=3,
@@ -579,6 +483,23 @@ class OrchestrationToolTests(unittest.TestCase):
             self.assertEqual(3, arguments["max_parallel_batches"])
             self.assertEqual("narrator", arguments["context_capsule"]["entities"]["Alice"])
 
+    def test_what_was_asked_of_the_plan_holds_after_the_passive_work(self):
+        runtime = SimpleNamespace(require_application=lambda: _Application())
+
+        def final(**fields):
+            arguments = PlanWorkflowInput(
+                session_id="session-1",
+                target_stage="export",
+                passive_stages=("translation",),
+                **fields,
+            )
+            return plan_workflow(runtime, arguments).result["phases"][-1]["arguments"]
+
+        asked = {"rerun_stages": ["transcribe"], "view": "full"}
+        self.assertEqual(asked, {key: final(**asked).get(key) for key in asked})
+        self.assertFalse({"continuation", "reuse_stages", "rerun_stages", "view"} & set(final()))
+        PlanWorkflowInput(**final(**asked))
+
     def test_planner_rejects_workflow_incompatible_passive_and_final_stages(self):
         application = _Application()
         runtime = SimpleNamespace(require_application=lambda: application)
@@ -589,11 +510,10 @@ class OrchestrationToolTests(unittest.TestCase):
             "workflow_kind": "audiobook",
         }
         with self.assertRaises(PandratorMcpError):
-            plan_orchestrated_workflow(
+            plan_workflow(
                 runtime,
-                PlanOrchestratedWorkflowInput(
+                PlanWorkflowInput(
                     session_id="session-1",
-                    goal="Invalid subtitle translation",
                     passive_stages=("translation",),
                 ),
             )
@@ -603,12 +523,12 @@ class OrchestrationToolTests(unittest.TestCase):
             "workflow_kind": "subtitles",
         }
         with self.assertRaises(PandratorMcpError):
-            plan_orchestrated_workflow(
+            plan_workflow(
                 runtime,
-                PlanOrchestratedWorkflowInput(
+                PlanWorkflowInput(
                     session_id="session-1",
-                    goal="Invalid audio generation",
-                    final_stage="generate_audio",
+                    target_stage="generate_audio",
+                    passive_stages=("translation",),
                 ),
             )
 
@@ -628,11 +548,10 @@ class OrchestrationToolTests(unittest.TestCase):
             ("G=H\ninvalid", {"G": "H"}),
         ):
             application.settings["translation"]["effective"]["glossary_enabled"] = False
-            outcome = plan_orchestrated_workflow(
+            outcome = plan_workflow(
                 runtime,
-                PlanOrchestratedWorkflowInput(
+                PlanWorkflowInput(
                     session_id="session-1",
-                    goal="Glossary test",
                     passive_stages=("translation",),
                     overrides={"translation": {"glossary": value}},
                 ),
@@ -640,11 +559,10 @@ class OrchestrationToolTests(unittest.TestCase):
             self.assertEqual(expected, outcome.result["phases"][0]["create_arguments"]["glossary"])
         application.settings["translation"]["effective"]["glossary_enabled"] = True
         application.settings["translation"]["effective"]["glossary"] = {"Persisted": "Yes"}
-        outcome = plan_orchestrated_workflow(
+        outcome = plan_workflow(
             runtime,
-            PlanOrchestratedWorkflowInput(
+            PlanWorkflowInput(
                 session_id="session-1",
-                goal="Glossary test",
                 passive_stages=("translation",),
             ),
         )
@@ -657,12 +575,11 @@ class OrchestrationToolTests(unittest.TestCase):
         application = _Application()
         runtime = SimpleNamespace(require_application=lambda: application)
 
-        def make(goal="Retry", override=None):
-            return plan_orchestrated_workflow(
+        def make(override=None):
+            return plan_workflow(
                 runtime,
-                PlanOrchestratedWorkflowInput(
+                PlanWorkflowInput(
                     session_id="session-1",
-                    goal=goal,
                     passive_stages=("correction",),
                     overrides={"correction": override or {}},
                 ),
@@ -670,7 +587,6 @@ class OrchestrationToolTests(unittest.TestCase):
 
         first = make()
         self.assertEqual(first, make())
-        self.assertNotEqual(first, make(goal="Changed"))
         self.assertNotEqual(first, make(override={"char_limit": 1234}))
         application.settings["correction"]["effective"]["char_limit"] = 1235
         self.assertNotEqual(first, make())
@@ -706,11 +622,11 @@ class OrchestrationToolTests(unittest.TestCase):
             ],
         }
         runtime = SimpleNamespace(require_application=lambda: application)
-        result = plan_orchestrated_workflow(
+        result = plan_workflow(
             runtime,
-            PlanOrchestratedWorkflowInput(
+            PlanWorkflowInput(
                 session_id="session-1",
-                goal="Safe projection",
+                passive_stages=("correction",),
             ),
         ).result["current_stage_statuses"][0]
         self.assertEqual(

@@ -168,12 +168,6 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                     {"work_id": "work-1"},
                     {"id": "work-payload-sentinel"},
                 ),
-                (
-                    "pandrator_get_work_log",
-                    "pandrator_mcp.server.get_work_log",
-                    {"work_id": "work-1"},
-                    {"events": [{"message": "work-payload-sentinel"}]},
-                ),
             )
 
             async with Client(build_server(runtime), mode="auto", raise_exceptions=True) as client:

@@ -440,16 +440,14 @@ class AttachExistingSourceInput(ToolInput):
     idempotency_key: IdempotencyKey
 
 
-class UpdateSessionSettingsInput(ToolInput):
-    """Replace the complete override; omitted fields are removed.
-
-    Use ``PatchSessionSettingsInput`` for ordinary partial edits.
-    """
+class PatchSessionSettingsInput(ToolInput):
+    """Merge top-level fields into one section's override, or replace all of it."""
 
     session_id: str = Field(min_length=1, max_length=80)
     section: _SETTING_SECTIONS
     expected_revision: int = Field(ge=0)
     value: dict[str, Any] = Field(default_factory=dict)
+    replace: bool = False
     idempotency_key: IdempotencyKey
 
     @field_validator("value")
@@ -471,7 +469,3 @@ class UpdateSessionSettingsInput(ToolInput):
         if len(encoded) > 128 * 1024:
             raise ValueError("Session settings exceed the MCP size limit.")
         return value
-
-
-class PatchSessionSettingsInput(UpdateSessionSettingsInput):
-    """Top-level merge into one existing session settings override."""

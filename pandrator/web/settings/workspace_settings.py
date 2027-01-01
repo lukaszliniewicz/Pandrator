@@ -95,6 +95,14 @@ from .settings_policy import (
 from .source_narration_settings import validate_source_narration_settings
 
 
+def _settings_conflict(section: str, current: int, expected: int) -> RevisionConflict:
+    """Each section has a revision of its own, which is easily taken for the project's."""
+    return RevisionConflict(
+        f"The project's {section} settings are at revision {current}, not {expected}. "
+        "Read them again before you change them."
+    )
+
+
 def _session_workspace_id(
     session: Session, session_id: str, *, workspace_id: str | None = None
 ) -> str:
@@ -1434,7 +1442,7 @@ class WorkspaceSettingsService:
         validate_project_speech_preferences(session, session_id, value, stored=stored)
         current = self.get_in_session(session, session_id, "tts")
         if current["revision"] != expected_revision:
-            raise RevisionConflict("Session settings changed in another client.")
+            raise _settings_conflict("tts", current["revision"], expected_revision)
         candidate = dict(value)
         if patch:
             candidate = {
@@ -1561,7 +1569,7 @@ class WorkspaceSettingsService:
         record = session.get(SessionSetting, (session_id, section))
         current_revision = record.revision if record is not None else 0
         if current_revision != expected_revision:
-            raise RevisionConflict("Session settings changed in another client.")
+            raise _settings_conflict(section, current_revision, expected_revision)
         existing = record.value_json if record is not None else {}
         if section == "output" and isinstance(existing, dict):
             existing = clamp_mix_levels(existing)
@@ -1740,7 +1748,7 @@ class WorkspaceSettingsService:
             }
         if record is None:
             if expected_revision != 0:
-                raise RevisionConflict("Session settings were created in another client.")
+                raise _settings_conflict(section, 0, expected_revision)
             record = SessionSetting(
                 session_id=session_id,
                 section=section,
@@ -1750,7 +1758,7 @@ class WorkspaceSettingsService:
             session.add(record)
         else:
             if expected_revision != record.revision:
-                raise RevisionConflict("Session settings changed in another client.")
+                raise _settings_conflict(section, record.revision, expected_revision)
             session.add(
                 SessionSettingHistory(
                     session_id=session_id,

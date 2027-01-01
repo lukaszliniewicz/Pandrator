@@ -239,8 +239,8 @@ class SourceCleaningDispatchHandlerTests(unittest.TestCase):
         self.assertEqual("run-1", created.result["run_id"])
         self.assertNotIn("settings_json", created.result)
         self.assertEqual(
-            "pandrator_get_source_cleaning_dispatch_run",
-            created.next_actions[0].tool,
+            ("pandrator_get_dispatch_run", "source_cleaning"),
+            (created.next_actions[0].tool, created.next_actions[0].arguments["kind"]),
         )
 
         fetched = get_source_cleaning_dispatch_run(
@@ -250,8 +250,8 @@ class SourceCleaningDispatchHandlerTests(unittest.TestCase):
         self.assertNotIn("private_text", fetched.result)
         self.assertNotIn("input_json", fetched.result["batches"][0])
         self.assertEqual(
-            "pandrator_claim_source_cleaning_dispatch_batch",
-            fetched.next_actions[0].tool,
+            ("pandrator_claim_dispatch_batch", "source_cleaning"),
+            (fetched.next_actions[0].tool, fetched.next_actions[0].arguments["kind"]),
         )
 
         claimed = claim_source_cleaning_dispatch_batch(
@@ -299,8 +299,8 @@ class SourceCleaningDispatchHandlerTests(unittest.TestCase):
         )
         self.assertNotIn("normalized_output_json", submitted.result)
         self.assertEqual(
-            "pandrator_claim_source_cleaning_dispatch_batch",
-            submitted.next_actions[0].tool,
+            ("pandrator_claim_dispatch_batch", "source_cleaning"),
+            (submitted.next_actions[0].tool, submitted.next_actions[0].arguments["kind"]),
         )
         call = self.application.calls[-1]
         self.assertEqual("set_metadata", call[1]["result"]["operations"][0]["op"])

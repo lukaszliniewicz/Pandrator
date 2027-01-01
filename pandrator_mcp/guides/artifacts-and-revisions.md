@@ -1,50 +1,59 @@
-# Artifacts, selections, and revisions
+# Files, versions and deletion
 
-Pandrator preserves intermediate and final products as artifacts. An artifact
-has an ID, session, kind, role, state, size, and lineage. Model-facing list tools
-return metadata only: they omit filesystem paths, arbitrary metadata, and
-content.
+Every result is an artifact with an ID, a role and a state. A new result does not replace the old
+one: each stage has one chosen version, and later stages read it. `pandrator_get_workflow` shows
+what is chosen. `pandrator_list_artifacts` finds files by `session_id`, `role` or `kind`; go on with
+`next_offset`. Recordings of single blocks come only with `role="generation_take"`. Choosing an
+older version of an early stage can clear the choices after it.
 
-Stages can produce multiple revisions. A session-stage selection identifies the
-revision currently feeding downstream work. Selecting or restoring an older
-upstream artifact can clear dependent selections so stale outputs are not
-mistaken for current ones.
+`pandrator_download_artifact` puts a file into the approved output folder. It never overwrites: a
+file with other content gets another name. Without an output folder the person has to set one where
+the MCP server runs.
 
-Use the workflow snapshot to understand current selections and stage status.
-Use artifact metadata to identify candidates. Content, subtitle text, voice
-samples, and source documents require purpose-specific bounded tools; do not
-infer their content from filenames or paths.
+## Which recordings an export uses
 
-Deletion, replacement, and selection changes are writes. Inspect revision and
-impact first, then use an exact revision precondition so concurrent edits fail
-with a conflict rather than overwriting newer work.
+Say it in `pandrator_plan_workflow(session_id, target_stage="export")`:
 
-## Removing sessions and outputs
+- `generation_run_id`: what this run recorded, with the blocks it kept from before.
+  `pandrator_list_generation_runs` lists the runs; after a timing repair take
+  `result_generation_run_id`.
+- `current_recordings=true`: the recording chosen now for each block, whichever run made it.
 
-`pandrator_trash_session` requires the inspected session revision. This is
-recoverable trash: files remain, active work blocks the change, and ordinary
-session listings hide it. Use `pandrator_list_sessions(include_trashed=true)` and
-`pandrator_restore_session` with the current revision to restore it.
+The plan makes the whole audio by itself. `pandrator_assemble_generation_run` makes it without an
+export. In the plan, `export_audio.status` says what will be used:
 
-For permanent cleanup, inspect a trashed session with
-`pandrator_preview_session_deletion`. The default durable admission returns a
-work handle; poll it and retrieve `pandrator_get_session_purge_inspection` with
-the inspection job ID. Proceed only when the stored `can_purge` is true, using
-its revision and impact token with
-`pandrator_delete_session_permanently(confirm=true)`. Keep one idempotency key
-for each reviewed request and poll deletion to completion. Work and its target
-ID survive deletion. After journal claim, cancellation is unavailable. Replay
-is guaranteed within the configured reservation retention window (default 24
-hours, maximum 168), not indefinitely. `admission=false` retains the synchronous
-legacy path.
-`pandrator_get_session_trash_policy` and
-`pandrator_update_session_trash_policy` manage automatic retention for future
-trash events only. Setting `days=null` disables automatic cleanup.
+- `chosen_run`: the run you named. If `output_generation_run_id` is set, that run has the audio:
+  name it when `output_run_exportable` is true. If `repaired_generation_run_id` is set, that is the
+  version with the timing repaired; use it unless the person wants the first.
+- `will_be_made`: the export makes the audio first. `named`: there is one that fits. If its
+  `assembly_id` is null, start no other assembly before the export has run.
+- `ambiguous`: choose one of `candidates` whose `run_exportable` is true and plan again with its
+  `generation_run_id` and, where it has one, `audio_version_side`: `before` or `after` a change of
+  voices. For the others read `run_status`: wait for a run that is under way (a `paused` one the
+  person resumes in Pandrator), finish a `partial` one, or name `current_recordings=true`.
 
-`pandrator_delete_output` permanently removes one generated output file. Inspect
-its session and artifact ID first. Active takes, reference samples, source uses,
-active assemblies, and dependent work are protected by the native API. There is
-no restore operation for the removed file. Repeating deletion returns not found;
-inspect artifacts after an uncertain response. Output deletion and session
-trash/restore do not accept an idempotency key; durable purge does. These tools
-never imply deleting other sessions or files.
+An export keeps the captions and recordings it was started with; later changes do not reach it.
+
+## Comparing recordings
+
+`pandrator_create_comparison_export` makes one audio file for listening: two `generation_run_ids`
+and `segment_ids`, or `clips` in your order. It makes no speech and changes no choice.
+
+## Copies and deletion
+
+`pandrator_fork_session` starts another project from a correction or translation, with its
+recording.
+
+- `pandrator_trash_session` puts a project into the trash; `pandrator_restore_session` brings it
+  back. `pandrator_list_sessions(include_trashed=true)` shows it.
+- For good: `pandrator_preview_session_deletion`, wait, read
+  `pandrator_get_session_purge_inspection`. Only if `can_purge` is true and the person has said yes,
+  call `pandrator_delete_session_permanently` with its revision and `impact_token`. It cannot be
+  undone, nor stopped once it has begun.
+- `pandrator_get_session_trash_policy` and `pandrator_update_session_trash_policy`: how many days
+  the trash keeps a project (`days=null`: for ever).
+- `pandrator_delete_output` removes one file for good, without a way back. What is in use is
+  protected. Ask the person first.
+
+Trash, restore and `pandrator_delete_output` have no idempotency key: after a lost answer look what
+is there. Stopping work never means deleting a project.

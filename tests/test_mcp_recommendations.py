@@ -180,6 +180,13 @@ def _branch_recommendation(goal: str, session, project=None) -> dict:
     )
 
 
+def _plans_an_export(step: dict) -> bool:
+    return (
+        step["tool"] == "pandrator_plan_workflow"
+        and step["arguments"].get("target_stage") == "export"
+    )
+
+
 def test_a_translation_branch_plans_its_export_instead_of_a_new_project():
     result = _branch_recommendation(
         "Export the French branch of my multilingual project",
@@ -195,10 +202,13 @@ def test_a_translation_branch_plans_its_export_instead_of_a_new_project():
 
     tools = [step["tool"] for step in result["steps"]]
     assert "pandrator_create_translation_project" not in tools
-    export = next(
-        step for step in result["steps"] if step["tool"] == "pandrator_plan_export_variant"
-    )
-    assert export["arguments"] == {"session_id": "session-1", "current_recordings": True}
+    export = next(step for step in result["steps"] if _plans_an_export(step))
+    assert export["arguments"] == {
+        "session_id": "session-1",
+        "target_stage": "export",
+        "continuation": False,
+        "current_recordings": True,
+    }
 
 
 def test_a_session_outside_a_project_still_creates_one():
@@ -209,7 +219,7 @@ def test_a_session_outside_a_project_still_creates_one():
 
     tools = [step["tool"] for step in result["steps"]]
     assert "pandrator_create_translation_project" in tools
-    assert "pandrator_plan_export_variant" not in tools
+    assert not any(_plans_an_export(step) for step in result["steps"])
 
 
 def test_a_session_read_without_membership_asks_the_project_link():
@@ -221,7 +231,7 @@ def test_a_session_read_without_membership_asks_the_project_link():
 
     tools = [step["tool"] for step in result["steps"]]
     assert "pandrator_create_translation_project" not in tools
-    assert "pandrator_plan_export_variant" in tools
+    assert any(_plans_an_export(step) for step in result["steps"])
 
 
 def _subtitles_recommendation(

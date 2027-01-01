@@ -79,7 +79,12 @@ def apply_speech_selection_batch(
         body=body,
         idempotency_key=arguments.idempotency_key,
     )
-    raw_segment_ids = result.get("affected_segment_ids")
+    # Sounds are mixed in at assembly: a block whose sounds alone changed keeps its recording.
+    # An older program does not tell the two apart.
+    changed = result.get("speech_changed_segment_ids")
+    if changed == []:
+        return ToolOutcome(result=result)
+    raw_segment_ids = changed or result.get("affected_segment_ids")
     segment_ids = (
         [value for value in raw_segment_ids if isinstance(value, str) and value]
         if isinstance(raw_segment_ids, list)

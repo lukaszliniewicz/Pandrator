@@ -7,6 +7,7 @@ from urllib.parse import quote
 
 from ..context import McpRuntime
 from ..errors import NextAction, PandratorMcpError
+from ..next_steps import follow_work
 from ..results import ToolOutcome
 from ..schemas.generation_recast import (
     PreviewRecastInput,
@@ -99,15 +100,32 @@ def preview_recast(runtime: McpRuntime, arguments: PreviewRecastInput) -> ToolOu
     result["segments"] = segments[:50]
     if len(segments) > 50:
         result["segments_total"] = len(segments)
-    return ToolOutcome(result={"schema_version": "1", **result})
+    actions = []
+    chosen = payload.get("selection_hash")
+    if chosen and payload.get("generate_count") and not payload.get("blocked_reason"):
+        actions.append(
+            NextAction(
+                tool="pandrator_recast_voices",
+                arguments={
+                    **arguments.model_dump(mode="json", exclude_defaults=True),
+                    "expected_selection_hash": chosen,
+                    "idempotency_key": f"recast:{chosen[:64]}",
+                },
+                reason="Voice these blocks again. This makes speech, which costs money with a "
+                "paid provider.",
+            )
+        )
+    return ToolOutcome(result={"schema_version": "1", **result}, next_actions=actions)
 
 
 def recast_voices(runtime: McpRuntime, arguments: RecastVoicesInput) -> ToolOutcome:
     payload = _request(runtime, "recast", arguments)
     payload = {"session_id": arguments.session_id, **payload}
+    work = application_work_reference(payload)
     return ToolOutcome(
         result={"schema_version": "1", **_run_receipt(payload, voice_page=True)},
-        work=application_work_reference(payload),
+        work=work,
+        next_actions=[follow_work(work.id, reason="Wait until the changed blocks are voiced.")],
     )
 
 

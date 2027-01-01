@@ -5,7 +5,7 @@ What an answer shows                   Next call
 =====================================  ==================================
 work that is queued or running         get_work, waiting, without events
 a generation operation still running   get_generation_operation, waiting
-speech made for every block            plan_export_variant with its run
+speech made for every block            plan_workflow, export of its run
 an export or assembled file            download_artifact
 another finished job of a project      recommend_next_steps
 a finished model (passive) run         recommend_next_steps
@@ -15,7 +15,7 @@ a finished transcription               transcription_result
 a new or changed voice                 get_voice_catalog for that voice
 a prepared speech plan                 the doubtful blocks (view=review)
 edited blocks                          those blocks, and voicing just them
-a failed job                           get_work_log
+a failed job                           get_work, with its events
 =====================================  ==================================
 """
 
@@ -76,10 +76,14 @@ def export_plan(
     audio_version_side: str | None = None,
     reason: str = "The speech is ready; plan the export of this run.",
 ) -> NextAction:
-    arguments = {"session_id": session_id, "generation_run_id": generation_run_id}
+    arguments = {
+        "session_id": session_id,
+        "target_stage": "export",
+        "generation_run_id": generation_run_id,
+    }
     if audio_version_side:
         arguments["audio_version_side"] = audio_version_side
-    return NextAction(tool="pandrator_plan_export_variant", arguments=arguments, reason=reason)
+    return NextAction(tool="pandrator_plan_workflow", arguments=arguments, reason=reason)
 
 
 def download(artifact_id: str, *, reason: str = "Download the finished file.") -> NextAction:
@@ -255,8 +259,8 @@ def after_work(work: dict[str, Any], state: str) -> list[NextAction]:
     if state == "failed":
         return [
             NextAction(
-                tool="pandrator_get_work_log",
-                arguments={"work_id": work_id},
+                tool="pandrator_get_work",
+                arguments={"work_id": work_id, "include_events": True},
                 reason="Read what failed; its message says what to mend before trying again.",
             )
         ]
@@ -335,11 +339,7 @@ def open_stage(workflow: dict[str, Any], workflow_kind: str | None = None) -> st
     words of a goal.
     """
 
-    stages = {
-        str(item.get("key") or item.get("stage_key") or ""): item
-        for item in workflow.get("stages") or []
-        if isinstance(item, dict)
-    }
+    stages = _stages(workflow)
     if workflow.get("sources") == [] and not any(
         item.get("artifact") or item.get("artifacts") for item in stages.values()
     ):
@@ -368,25 +368,47 @@ def plan_stage(session_id: str, stage: str) -> NextAction:
     )
 
 
-def plan_project_export(session_id: str, workflow_kind: str) -> NextAction:
+def _stages(workflow: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {
+        str(item.get("key") or item.get("stage_key") or ""): item
+        for item in workflow.get("stages") or []
+        if isinstance(item, dict)
+    }
+
+
+def plan_project_export(session_id: str, workflow: dict[str, Any]) -> NextAction:
     """An export of a whole project; narration takes the recordings chosen now."""
 
-    arguments: dict[str, Any] = {"session_id": session_id}
+    workflow_kind = str(workflow.get("workflow_kind") or "")
+
+    arguments: dict[str, Any] = {
+        "session_id": session_id,
+        "target_stage": "export",
+        "continuation": False,
+    }
     if workflow_kind == "subtitles":
         arguments["export_mode"] = "subtitles"
+        # The project's own setting brings the source as well, or alone.
+        if str(_stages(workflow).get("translate", {}).get("status") or "") in _DONE:
+            arguments["subtitle_selection"] = "translation"
     elif workflow_kind in _SPOKEN_KINDS:
         arguments["current_recordings"] = True
         if workflow_kind == "audiobook":
             arguments["export_mode"] = "audio"
     return NextAction(
-        tool="pandrator_plan_export_variant",
+        tool="pandrator_plan_workflow",
         arguments=arguments,
         reason="Everything the export needs is there; plan the file to deliver.",
     )
 
 
 def missing_input(
-    error: PandratorMcpError, application: Any, session_id: str, target: str
+    error: PandratorMcpError,
+    application: Any,
+    session_id: str,
+    target: str,
+    *,
+    current_recordings: bool = False,
 ) -> PandratorMcpError:
     """A refused plan that says what is missing and which call supplies it."""
 
@@ -397,6 +419,19 @@ def missing_input(
         stage = open_stage(workflow)
     except PandratorMcpError:
         return error
+    stages = _stages(workflow)
+    if stage != "import" and target in stages:
+        # What a stage reads is made by one before it, not by the step a project is at.
+        before = list(stages)[: list(stages).index(target)]
+        unfinished = [
+            key
+            for key in before
+            if str(stages[key].get("status") or "") not in _DONE
+            and stages[key].get("included", True)
+            and stages[key].get("executable", True)
+        ]
+        if unfinished:
+            stage = unfinished[0]
     if stage == "import":
         advice = "Import a source into the project first."
         actions = [
@@ -406,6 +441,9 @@ def missing_input(
                 reason="Find the file to import, or create a text source.",
             )
         ]
+    elif stage == target == "export" and not current_recordings:
+        advice = "Name the finished run, or export the recordings chosen now."
+        actions = [plan_project_export(session_id, workflow)]
     elif stage in {target, "export"}:
         advice = "Name the finished run, or ask which step is open."
         actions = [what_is_next(session_id)]

@@ -19,7 +19,6 @@ from ..clients.application import partial_download
 from ..context import McpRuntime
 from ..errors import NextAction, PandratorMcpError
 from ..network_policy import TargetMode
-from ..next_steps import missing_input
 from ..results import ToolOutcome
 from ..schemas.e2e import (
     AudioCppCatalogueInput,
@@ -29,12 +28,10 @@ from ..schemas.e2e import (
     DownloadArtifactInput,
     ImportLocalSourceInput,
     ListGenerationRunsInput,
-    PlanExportVariantInput,
     TtsCatalogInput,
     TtsCatalogRefreshInput,
 )
 from ..waits import effective_wait_seconds
-from ..workflow_results import workflow_plan_outcome
 from .downloads import Transfers
 
 
@@ -1533,46 +1530,6 @@ def list_generation_runs(
         "session_id": arguments.session_id,
         "items": items,
     }
-
-
-def plan_export_variant(
-    runtime: McpRuntime,
-    arguments: PlanExportVariantInput,
-) -> ToolOutcome:
-    output: dict[str, Any] = {
-        "audio_version_side": arguments.audio_version_side,
-        "subtitle_mode": arguments.subtitle_mode,
-        "subtitle_text_source": arguments.subtitle_text_source,
-        "subtitle_format": arguments.subtitle_format,
-    }
-    if arguments.export_mode is not None:
-        output["export_mode"] = arguments.export_mode
-    if arguments.audio_mode is not None:
-        output["audio_mode"] = arguments.audio_mode
-    if arguments.subtitle_selection is not None:
-        output["subtitle_selection"] = arguments.subtitle_selection
-    if arguments.generation_run_id and arguments.current_recordings:
-        raise PandratorMcpError(
-            "validation_error",
-            "Choose one: generation_run_id exports what that run recorded, "
-            "current_recordings the recording chosen now for every passage.",
-        )
-    if arguments.generation_run_id:
-        output["generation_run_id"] = arguments.generation_run_id
-    if arguments.current_recordings:
-        output["current_recordings"] = True
-    application = runtime.require_application()
-    try:
-        plan = application.create_workflow_plan(
-            arguments.session_id,
-            target_stage="export",
-            overrides={"output": output},
-            expires_in_minutes=arguments.expires_in_minutes,
-            continuation=False,
-        )
-    except PandratorMcpError as error:
-        raise missing_input(error, application, arguments.session_id, "export") from error
-    return workflow_plan_outcome(plan, view=arguments.view)
 
 
 _WINDOWS_DEVICES = frozenset(

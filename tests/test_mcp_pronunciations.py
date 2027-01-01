@@ -418,34 +418,30 @@ def test_registration_exposes_typed_signatures_annotations_and_response_mode():
         "pandrator_list_pronunciations": (
             "List pronunciation entries",
             "read",
-            "Find reusable respellings by text, language, scope and review status.",
         ),
         "pandrator_create_pronunciation": (
             "Create pronunciation entry",
             "revisioned-write",
-            "Edit the reusable pronunciation dictionary. Existing audio and manual speech overrides stay unchanged; re-run speech preparation, then refresh changed audio to apply it to existing recordings.",
         ),
         "pandrator_update_pronunciation": (
             "Update pronunciation entry",
             "revisioned-write",
-            "Edit the reusable pronunciation dictionary. Existing audio and manual speech overrides stay unchanged; re-run speech preparation, then refresh changed audio to apply it to existing recordings.",
         ),
         "pandrator_delete_pronunciation": (
             "Delete pronunciation entry",
             "destructive",
-            "Edit the reusable pronunciation dictionary. Existing audio and manual speech overrides stay unchanged; re-run speech preparation, then refresh changed audio to apply it to existing recordings.",
         ),
     }
     for name, (function, title, annotations) in registered.items():
-        expected_title, expected_annotations, expected_docstring = expected[name]
-        assert (title, annotations) == (expected_title, expected_annotations)
-        assert function.__doc__ == expected_docstring
+        assert (title, annotations) == expected[name]
         signature = inspect.signature(function)
         assert "values" not in signature.parameters
         assert signature.parameters["response_mode"].default == "standard"
         assert get_origin(signature.parameters["response_mode"].annotation) is Literal
 
     create_tool = registered["pandrator_create_pronunciation"][0]
+    # A new entry changes no recording by itself, so the way there is said.
+    assert "prepare the speech plan again" in create_tool.__doc__
     session_id_annotation = inspect.signature(create_tool).parameters["session_id"].annotation
     assert get_origin(session_id_annotation) is Annotated
     assert get_args(session_id_annotation)[0] == str | None

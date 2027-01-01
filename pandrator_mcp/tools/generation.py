@@ -29,7 +29,6 @@ from ..schemas.generation import (
     ReviseSpeechBlockPlanInput,
     SelectTakeInput,
     SpeechPlanStatusInput,
-    UpdateGenerationSegmentInput,
     UpdateGenerationSegmentsInput,
 )
 from ..work_mapping import application_work_reference
@@ -738,54 +737,6 @@ def generate_speech_plan(runtime: McpRuntime, arguments: GenerateSpeechPlanInput
         },
         work=application_work_reference(result),
         next_actions=next_actions,
-    )
-
-
-def update_generation_segment(
-    runtime: McpRuntime,
-    arguments: UpdateGenerationSegmentInput,
-) -> ToolOutcome:
-    application = runtime.require_application()
-    changes: dict[str, Any] = {}
-    if arguments.text is not None:
-        changes["text"] = arguments.text
-    if arguments.optimized_text is not None:
-        changes["optimized_text"] = arguments.optimized_text
-    if arguments.removed is not None:
-        changes["removed"] = arguments.removed
-    if arguments.voice_id is not None:
-        changes["voice_id"] = arguments.voice_id
-    if arguments.voice is not None:
-        changes["voice"] = arguments.voice
-    if arguments.language is not None:
-        changes["language"] = arguments.language
-    if arguments.clear_voice_override:
-        changes["voice"] = None
-        changes["voice_id"] = None
-    if arguments.silence_after_ms is not None:
-        changes["silence_after_ms"] = arguments.silence_after_ms
-    if arguments.clear_silence_after:
-        changes["silence_after_ms"] = None
-
-    result = application.update_generation_segment(
-        arguments.segment_id,
-        changes=changes,
-        expected_revision=arguments.expected_revision,
-        idempotency_key=arguments.idempotency_key,
-    )
-    safe_result = (
-        _generation_segment_update_projection(result) if isinstance(result, dict) else result
-    )
-    warnings, fork_actions = _plan_fork_notice(
-        arguments.session_id, [result] if isinstance(result, dict) else []
-    )
-    return ToolOutcome(
-        result=safe_result,
-        warnings=warnings,
-        next_actions=[
-            *after_an_edit(arguments.session_id, [safe_result]),
-            *fork_actions,
-        ],
     )
 
 

@@ -24,14 +24,10 @@ from ..schemas import (
     SelectTakeInput,
     SpeechPlanStatusInput,
     UpdateGenerationSegmentBatchItem,
-    UpdateGenerationSegmentInput,
     UpdateGenerationSegmentsInput,
 )
 from ..schemas.common import IdempotencyKey
 from ..schemas.generation import (
-    CLEAR_SEGMENT_PAUSE_DESCRIPTION,
-    MAX_SEGMENT_PAUSE_MS,
-    SEGMENT_PAUSE_DESCRIPTION,
     GenerationTopologyEdit,
 )
 from ..schemas.generation_fields import GenerationSegmentField
@@ -49,7 +45,6 @@ from ..tools import (
     revise_speech_block_plan_batch,
     select_take,
     speech_plan_status,
-    update_generation_segment,
     update_generation_segments,
 )
 
@@ -442,68 +437,6 @@ def register_generation_execution_tools(
                     "boundaries": boundaries,
                     "max_chars": max_chars,
                     "view": view,
-                },
-            ),
-            response_mode,
-        )
-
-    @server.tool(
-        name="pandrator_update_generation_segment",
-        title="Update generation segment text, voice overrides or pause",
-        annotations=write_action,
-    )
-    def generation_segment_update_tool(
-        session_id: Annotated[str, Field(min_length=1, max_length=80)],
-        segment_id: Annotated[str, Field(min_length=1, max_length=80)],
-        expected_revision: Annotated[int, Field(ge=0)],
-        idempotency_key: IdempotencyKey,
-        text: Annotated[str | None, Field(min_length=1, max_length=2000, pattern=r"\S")] = None,
-        optimized_text: Annotated[str | None, Field(max_length=2000)] = None,
-        removed: bool | None = None,
-        voice_id: Annotated[str | None, Field(max_length=100)] = None,
-        voice: Annotated[str | None, Field(max_length=100)] = None,
-        language: Annotated[str | None, Field(max_length=20)] = None,
-        clear_voice_override: Annotated[
-            bool,
-            Field(
-                description="Set true to inherit the project voice. Leave voice and voice_id unset; null by itself keeps the existing value."
-            ),
-        ] = False,
-        silence_after_ms: Annotated[
-            int | None,
-            Field(ge=0, le=MAX_SEGMENT_PAUSE_MS, description=SEGMENT_PAUSE_DESCRIPTION),
-        ] = None,
-        clear_silence_after: Annotated[
-            bool, Field(description=CLEAR_SEGMENT_PAUSE_DESCRIPTION)
-        ] = False,
-        response_mode: Literal["standard", "structured"] = "standard",
-    ) -> dict[str, Any]:
-        """Update a generation segment's text, voice override or manual pause with revision guard.
-
-        A manual pause change alone (silence_after_ms or clear_silence_after) keeps the segment,
-        its speech-plan revision and its audio: the audio needs only re-assembly, and a reviewed
-        speech plan reads as unreviewed until it is reviewed again.
-        """
-
-        return response(
-            _call_with_validated_input(
-                update_generation_segment,
-                runtime,
-                UpdateGenerationSegmentInput,
-                {
-                    "session_id": session_id,
-                    "segment_id": segment_id,
-                    "expected_revision": expected_revision,
-                    "idempotency_key": idempotency_key,
-                    "text": text,
-                    "optimized_text": optimized_text,
-                    "removed": removed,
-                    "voice_id": voice_id,
-                    "voice": voice,
-                    "language": language,
-                    "clear_voice_override": clear_voice_override,
-                    "silence_after_ms": silence_after_ms,
-                    "clear_silence_after": clear_silence_after,
                 },
             ),
             response_mode,

@@ -1,219 +1,97 @@
-# Durable work and failure diagnosis
+# Work, batches and failures
 
-Long-running application jobs and Manager operations are durable work. Every
-work item has a typed ID, normalized state, progress, cancellation capability,
-and polling interval. Application work uses type `job`; host-management work
-uses type `manager_operation`.
+## Following work
 
-A first installation that kept Pandrator and went on without a component that
-failed ends as `succeeded`; `left_out` then names each missing component and why.
-Plan that component again on its own.
+A tool that starts something long answers with a work ID.
+`pandrator_get_work(work_id, wait_seconds=45)` waits for it and reports `state`: `queued`,
+`running`, `waiting`, `succeeded`, `failed` or `cancelled`. `pandrator_list_work` finds work you
+have lost, by `session_id`, `kinds` and `states`. Work of the Manager has
+`work_type="manager_operation"`.
 
-The MCP work projection deliberately omits raw queue payloads. Logs are bounded
-and redacted. They include operational events and safe identifiers, not source
-documents, prompts, credentials, arbitrary Manager task inputs, or raw results.
+Speech that was started with `pandrator_generate_speech_plan` or `pandrator_regenerate_segments` has
+a `generation_operation_id`: follow it with `pandrator_get_generation_operation`, from the
+preparation to the last recording. At the end `coverage.export_ready` says whether every block has
+audio, and `result_generation_run_id` which run to export. `pandrator_get_generation_run_coverage`
+says the same of any run. The work of a workflow plan is followed with `pandrator_get_work`.
 
-Generation and regeneration return `generation_operation_id`. Use
-`pandrator_get_generation_operation` with that ID to follow preparation into
-synthesis without changing handles. Bounded waits stop at the process ceiling,
-45 seconds by default, and report `timed_out`; structured responses keep the
-routine receipt small. Terminal synthesis includes selected-run
-coverage: included, effective, generated, inherited and missing audio counts, missing-file
-counts and `export_ready`. Read it independently with
-`pandrator_get_generation_run_coverage` for any saved run. Readiness concerns
-available selected audio, not artistic quality or rendering success.
+`pandrator_cancel_work(work_id)` asks for a stop, which can take a moment; for speech `work_id` is
+the `generation_operation_id`. Ask once, then wait for the end.
 
-`audio_version_side="before"` selects the pinned baseline of a recast audio
-version. Ordinary runs, including RVC runs, use `after`; they have no separate
-before/after recast manifest. The generated and inherited counts partition
-effective selections. A run that renders only missing or stale blocks lists
-the takes it keeps instead of copying them, and those listed takes still show
-the run that made them, so `run_audio_count` overlaps the inherited count.
+## Why it waits
 
-The operation ID is the durable admission job ID. Cancellation through
-`pandrator_cancel_work` also follows its validated child after preparation succeeds.
-Legacy `get_work` still returns individual jobs and `followup_work`.
+Queued work says why in `queue.reason`, and names in `blocked_by` the work before it:
 
-## Why work is waiting, and how long it has left
+- `session_busy`: other work in the same project runs. One project does one thing at a time.
+- `resource_busy`: the graphics card or a speech service is in use.
+- `worker_busy`: other projects come first. If it is first (`position` 1), nothing is named and
+  nothing runs, there may be no worker: tell the person.
+- `scheduled`: it tries again at `available_at`.
 
-A queued work item carries `queue`: its `lane` (`main` for long work,
-`delivery` for exports, mix previews, bundles, subtitle evidence, repair
-previews and speech plan preparation), its `position` in that lane (1 is
-next), and a `reason`:
+Waiting is normal. Do not cancel and send it again. `storage_pressure` means that the disk is too
+full: the work stays and looks again each minute. Tell the person how much is missing, and delete
+nothing by yourself.
 
-- `session_busy`: another job in the same session is running (`blocked_by`
-  names it). Jobs in one session run one at a time; subtitle evidence is the
-  exception and may run beside a render.
-- `resource_busy`: another job holds a resource it needs, such as the GPU or a
-  speech provider (`resource` names the key, `blocked_by` the holder).
-- `worker_busy`: its lane is running work from another session (`blocked_by`),
-  or, without `blocked_by`, the worker has not picked it up yet. A job that
-  stays first in line without `blocked_by` while nothing else runs may have no
-  worker to run it: report that to the operator rather than resubmitting.
-- `scheduled`: it is waiting for a retry time (`available_at`).
+Speech that runs may have `retry` (a service refuses for the moment; it goes on by itself) and,
+after 10 blocks or two minutes, `estimate.remaining_seconds`. Before a run, the plan's
+`estimated_seconds` is an upper bound, there when comparable work has been done before.
 
-A blocker in a session the caller cannot see is not named. Waiting is normal;
-do not cancel and resubmit work because it is queued.
+## When something fails
 
-A running generation may carry `retry`: requests waiting on provider retries
-(`pending_requests`, `max_attempt` of `attempt_limit`, `provider`,
-`next_retry_in_seconds`). The progress detail says the same in words. Repeated
-rate limits are worth reporting; the job keeps retrying on its own. After 10
-blocks or 2 minutes it also carries `estimate`: `blocks_done`, `blocks_total`,
-`blocks_per_minute` and `remaining_seconds`, from this run's own pace.
+1. `pandrator_get_work(work_id, include_events=true)` gives the error with the newest lines of its
+   log; `events_after=0` reads the log from the start.
+2. Tell apart what passes by itself (network, a busy service) from what needs a decision (a wrong
+   value, a changed text, a missing model, a quota).
+3. Say what happened and what you propose. Finished recordings are kept: go on with
+   `pandrator_generate_speech_plan(missing_only=true)`, and delete nothing to repair a job.
 
-Before a run, the workflow plan's `generate_audio` step gives
-`estimated_seconds` and `estimate_basis` when the workspace has a recent
-completed run with the same provider, model and request count;
-`estimate_basis: "no_history"` means there was nothing to compare with. The
-estimate counts every block in the plan, so reused audio makes it an upper
-bound.
+**An answer did not come:** `application_response_timeout` does not mean that nothing happened.
+Pandrator is asked what became of the request, and `lookup` says what was found. With
+`operation_outcome` `not_delivered` nothing was sent. Otherwise repeat the call with the same key
+and the same arguments. Where a tool has no key, look first whether it happened. Previews that only
+calculate say `safe_to_retry_read` and can be repeated. `application_unavailable` means that
+Pandrator does not run: see `manager-and-recovery`.
 
-To diagnose work:
+## Batches you work on yourself
 
-1. inspect the work item;
-2. read its bounded log;
-3. distinguish retryable infrastructure failures from validation or revision
-   failures;
-4. inspect current session, provider, or Manager state; and
-5. explain a safe next action before mutating anything.
+Corrections, translations, cleaning, texts for speaking, cuts and speech directions can be your own
+work. Pandrator cuts the text into batches and checks what you return; it calls no language model.
 
-Queued, running, waiting, succeeded, failed, and cancelled are the normalized
-states. Cancellation is a request and may take time while a task reaches a safe
-boundary. Retrying or re-executing must use the idempotency key associated with
-the exact reviewed action.
+1. **Create** the run: `pandrator_create_dispatch_run` (correction, translation),
+   `pandrator_create_source_cleaning_dispatch_run` (PDF, EPUB),
+   `pandrator_create_speech_optimization_dispatch_run` (text for speaking),
+   `pandrator_create_media_edit_dispatch_run` (cuts) or `pandrator_create_performance_plan`
+   (directions).
+2. **Claim** a batch with `pandrator_claim_dispatch_batch(run_id, kind)`. It has the text, the rules
+   and a `lease_token`.
+3. **Submit** with the tool the next action names: `pandrator_submit_dispatch_batch`,
+   `pandrator_submit_source_cleaning_dispatch_batch`,
+   `pandrator_submit_speech_optimization_dispatch_batch`,
+   `pandrator_submit_media_edit_dispatch_batch` or `pandrator_submit_performance_batch`. Go on until
+   the run is complete; the last batch writes the result.
 
-Managed installations use one worker by default. An operator can opt into two
-with `PANDRATOR_WORKER_COUNT=2` when launching Manager.
-The additional process uses more memory. Independent cloud/local/CPU-render work
-can overlap; a shared service, default GPU or session still serializes work.
-Resource-blocked jobs remain queued without spending attempts. Inspect the
-work and normal Manager runtime status before requesting more capacity; use
-managed lifecycle controls for both workers. Provider quotas remain unchanged,
-including quotas shared by separately configured endpoints.
+- **Reading a batch.** `batch.cue_rows` are rows under `cue_columns`, with speakers in `turns`; a
+  column that is empty everywhere is left out. `batch.context` is for reading only: never return its
+  items. `manifest` has the rules. Give its `manifest_hash` as `known_manifest_hash` in later claims
+  only while you still have the manifest before you.
+- **What to return.** Corrections: only what changes. Translations and texts for speaking: every
+  item once, in order. Cleaning: a decision on every proposal, and operations of the phase you are
+  in. Cuts: spans of whole captions with reasons; none is a valid answer.
+- **The lease** lasts 15 minutes (`lease_seconds`). `pandrator_update_dispatch_lease` renews it, or
+  releases a batch you will not finish. A refused result can be mended and sent again under the same
+  lease.
+- **Several at once.** `execution_mode="parallel"` with `max_parallel_batches` 2 to 8 works for
+  subtitles and texts for speaking. Each worker claims with its own `idempotency_key`; finish a wave
+  before the next. `context_capsule` carries names, terms and style into every batch.
+- **States.** `run_preparing`: wait, then claim. `finalizing`: claim once more, which writes the
+  result. `source_changed` or `finalization_conflict`: somebody changed the text and the run has
+  ended; create a new one.
+- **Looking back.** `pandrator_list_dispatch_runs` finds the runs of a project,
+  `pandrator_get_dispatch_run` shows how far one is, `pandrator_get_dispatch_preview` reads what was
+  accepted. After an interruption go on with the open run. End one you give up with
+  `pandrator_terminate_dispatch_run`.
 
-`storage_pressure` on queued work is a recoverable capacity wait, not a failed
-synthesis. Keep the returned work ID and pinned inputs. Progress detail reports
-estimated additional bytes, available space, other reservations and headroom.
-The same job checks again after 60 seconds without spending an attempt; compute
-resources are released while it waits. After space is freed, monitor that work
-instead of creating another generation, assembly or export. Never delete source
-or take files as automatic recovery. Storage admission currently covers assembly,
-soundtracks, project sound mixes and media/caption exports; book-video, PDF/bundle
-creation and model downloads are outside this admission check. Estimates do not preallocate OS
-storage or guarantee a quality-based encoder's eventual file size.
-
-Canceling queued work ends this automatic retry. Its current work record clears
-the wait deadline and retry guidance; the event history retains the earlier wait.
-Canceling running work still waits for the worker to acknowledge the request.
-
-`application_response_timeout` means the app did not reply within the transport
-deadline. When a keyed write loses its answer, MCP first looks the key up for up
-to 12 seconds (10 after a two-minute wait). The lookup says only whether the
-request is running, completed or unknown. For a completed one MCP sends the same
-request with the same key once more, within the same time: Pandrator checks the
-current access and the arguments and returns its stored answer, or refuses.
-Otherwise the error's `lookup` detail says what was found.
-An `operation_outcome` of `not_delivered` means that nothing was sent: repeat the
-request once Pandrator runs again. When `pandrator_control_runtime` answers with
-the state `in_progress`, a service is still starting; read `pandrator_manager_status`
-instead of starting it again.
-A mutation may still have committed. Follow the returned recovery
-actions: inspect current state and replay the exact request with the same
-idempotency key when supported. Never invent a new key or assume failure means
-no change. A connection failure remains `application_unavailable`.
-
-Compilation-only POST previews explicitly report `safe_to_retry_read` on a
-transport timeout. They do not enqueue, adopt, synthesize or refresh provider
-health. Their stage `timings_ms` separates database/cast reads, normalization,
-context, markup parsing, cast resolution and compilation. This is not a promise
-that every POST is read-only. Unkeyed writes with an unknown outcome require
-inspection, and keyed writes require exact replay with the original key.
-
-Permanent session cleanup also uses durable work. Inspection and deletion
-admission return small receipts; the full stored inventory is retrieved through
-`pandrator_get_session_purge_inspection`. Work is deliberately independent of
-the target session's lifetime. Deletion reuses its revision-bound purge journal
-and rejects cancellation after journal claim. Idempotency reservations normally
-last 24 hours (configurable up to 168); retained work remains available after
-that reservation expires.
-
-Comparison export queues `export.comparison` and publishes audio plus an ordered
-take/checksum manifest. It does not synthesize or alter active audio selections.
-Download the returned audio and manifest artifacts rather than requesting raw
-queue payloads or embedding audio in status responses. A downloaded file is there
-only when `state` is `completed`; otherwise call the download again.
-
-## Passive dispatch runs
-
-Subtitle correction and translation dispatch is passive pull work. Create a
-dispatch run, then claim and process one batch at a time; the server does not
-push source text to the MCP sidecar. Run list/get responses contain metadata
-only. A claim is the disclosure boundary for that batch's canonical task,
-source cues, timing policy, bounded boundary context, and short-lived lease
-capability. The authoritative source is `batch.cue_rows` in the default compact
-packet, decoded with `cue_columns` and `turns`, or `batch.cues` when requesting
-`packet_format=standard`. Cue text and optional timing each occur in
-one place. Boundary context is evidence only.
-
-Keep the returned `lease_token` scoped to the matching batch ID. Renew it when
-model work needs more time, or release the batch when abandoning it so another
-worker can claim it. Lease expiry or a stale lease is a state conflict, not a
-reason to submit with a different batch ID. Use idempotency keys for claim,
-renew, release, and submit, retrying a logical request with the same key.
-
-Submit a typed correction or translation `result`; raw `response_text` is a
-legacy adapter path. Accepted batches advance to the next sequential claim. A
-rejected result remains repairable under its valid lease. The final accepted
-batch automatically finalizes the run. If transient materialization trouble
-leaves it `finalizing`, claim once more: that call writes the result and answers
-with the receipt. Repeating the final submission with its key does the same.
-Accepted final batches are committed before expensive caption preparation, so
-they survive a restart.
-
-When the text of a run, a stage selection of its project or its output changes,
-the next claim or submission says so with `source_changed` or
-`finalization_conflict` and the run ends. Create a new run for the present text.
-A new name for the source changes nothing.
-
-PDF/EPUB source cleaning uses the same lease and idempotency principles but a
-separate run type. Creation first queues deterministic extraction and indexing;
-claiming while it is still preparing returns `run_preparing`. Once ready, the
-run exposes six sequential editorial phases. Each phase requires an explicit
-accept/reject decision for every server proposal and permits only phase-scoped
-typed operations over disclosed block IDs.
-
-Initial evidence is bounded, but models are not confined to detector output.
-Use the leased extraction-inspection tool to browse, search, inspect context or
-structure, and batch independent lookups. Returned live blocks become audited
-valid targets. The final text-repair phase can replace a confirmed damaged
-block without rewriting the whole document.
-
-The source-cleaning dispatcher has no provider token or iteration budget.
-`evidence_limit` bounds per-phase disclosure rather than model effort. The
-final accepted phase deterministically applies and validates all operations,
-then registers a selected `clean_text` artifact. A source, selection, or output
-head change produces a finalization conflict instead of rebasing silently.
-
-Speech-text optimization is the third passive run family. It starts ready from
-a managed SRT, narration JSON, or TXT artifact, then exposes sequential batches
-of stable `unit_id` values. Timing is present once on actionable SRT units and
-absent from read-only boundary context. Submit every unit exactly once and in
-order. Character and unit limits bound transport, not model tokens or effort;
-Pandrator calls no model. The final batch registers `tts_optimized` only if the
-pinned source, relevant selections, and previous output head remain unchanged.
-
-Media-edit dispatch is a provider-free whole-recording run. Create it against
-the active prepared media-edit revision, then claim its single immutable batch.
-The claim discloses cue-level transcript evidence and current keep ranges, never
-word arrays; cues wholly outside the recording duration are omitted. Return
-only ordered whole-cue removal spans with reasons; use
-`start_at_media_start=true` for captionless setup before the first cue and
-`end_at_media_end=true` for trailing material after the last cue. An empty
-`cuts` list is valid when no removal is warranted. Renew or release the lease
-while reasoning, and submit with a stable idempotency key. Finalization creates
-one new unreviewed revision only when the pinned revision ID, number, and
-content hash are still active; a changed source fails without rebasing. After a
-completed submission, list cuts with `pandrator_list_media_edit_cuts`, inspect
-the relevant boundaries, refine one edge at a time when needed, then re-list
-and re-inspect before approval and rendering.
+**Cleaning a PDF or EPUB** has six phases, one after the other: `metadata`, `navigation`,
+`boilerplate`, `repeated_elements`, `chapter_marking` and `text_repair`. When the batch shows too
+little, `pandrator_inspect_source_cleaning_dispatch_extraction` searches the whole book, and blocks
+it shows may be changed. The last batch writes the project's `clean_text`. Cleaning does not abridge
+or translate.

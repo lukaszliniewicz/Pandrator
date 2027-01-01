@@ -281,9 +281,10 @@ def test_wait_polls_to_terminal_and_does_not_sleep_after_terminal(monkeypatch):
     assert outcome.result["poll_count"] == 3
     assert outcome.result["timed_out"] is False
     assert sleeps.call_count == 2
-    assert outcome.next_actions[0].tool == "pandrator_plan_export_variant"
+    assert outcome.next_actions[0].tool == "pandrator_plan_workflow"
     assert outcome.next_actions[0].arguments == {
         "session_id": "session-id",
+        "target_stage": "export",
         "generation_run_id": "run-id",
         "audio_version_side": "after",
     }
@@ -453,7 +454,8 @@ def test_terminal_export_action_preserves_selected_before_audio_version():
         GetGenerationOperationInput(operation_id="stable-root-id"),
     )
 
-    assert outcome.next_actions[0].tool == "pandrator_plan_export_variant"
+    assert outcome.next_actions[0].tool == "pandrator_plan_workflow"
+    assert outcome.next_actions[0].arguments["target_stage"] == "export"
     assert outcome.next_actions[0].arguments["audio_version_side"] == "before"
 
 
@@ -497,7 +499,8 @@ def test_terminal_export_action_names_the_run_with_the_timing_repairs():
         "remaining_worst_lag_ms": 1800,
     }
     action = outcome.next_actions[0]
-    assert action.tool == "pandrator_plan_export_variant"
+    assert action.tool == "pandrator_plan_workflow"
+    assert action.arguments["target_stage"] == "export"
     assert action.arguments["generation_run_id"] == "repaired-id"
     assert "the original audio is run run-id" in action.reason
 

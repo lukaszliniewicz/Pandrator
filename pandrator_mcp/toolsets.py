@@ -24,40 +24,26 @@ TOOLSETS: dict[str, Toolset] = {
         "Projects, sources, settings, workflow, work and files.",
         """
         attach_existing_source browse_local_sources cancel_translation_project_operation
-        cancel_work configure_audiobook configure_speech_optimization configure_tts
-        create_session create_text_source describe_parameters download_artifact
-        execute_workflow_plan explain_system get_audiobook_setup get_capabilities
-        get_installation_mode get_provider_status get_session get_session_settings
-        get_system_status get_target_status get_work get_work_log get_workflow
+        cancel_work configure_speech_optimization configure_tts create_session
+        create_text_source describe_parameters download_artifact execute_workflow_plan
+        explain_system get_installation_mode get_provider_status get_session
+        get_session_settings get_system_status get_target_status get_work get_workflow
         get_workflow_inputs import_local_source import_source_url import_subtitles
         list_artifacts list_sessions list_shared_projects list_sources list_work
-        patch_session_settings plan_export_variant plan_orchestrated_workflow
-        plan_workflow recommend_next_steps select_workflow_input source_left_out
-        transcription_cancel update_session update_session_settings
+        patch_session_settings plan_workflow recommend_next_steps select_workflow_input
+        source_left_out transcription_cancel update_session
         """,
     ),
     "passive": _set(
         "Correcting, translating, cleaning and preparing texts yourself, batch by batch.",
         """
-        claim_dispatch_batch claim_media_edit_dispatch_batch claim_performance_batch
-        claim_source_cleaning_dispatch_batch claim_speech_optimization_dispatch_batch
-        create_dispatch_run create_media_edit_dispatch_run
+        claim_dispatch_batch create_dispatch_run create_media_edit_dispatch_run
         create_source_cleaning_dispatch_run create_speech_optimization_dispatch_run
-        get_dispatch_preview get_dispatch_run get_media_edit_dispatch_run
-        get_source_cleaning_dispatch_run get_speech_optimization_dispatch_run
-        inspect_dispatch_split_boundaries inspect_source_cleaning_dispatch_extraction
-        list_dispatch_runs list_media_edit_dispatch_runs
-        list_source_cleaning_dispatch_runs list_speech_optimization_dispatch_runs
-        release_dispatch_batch release_media_edit_dispatch_batch
-        release_performance_batch release_source_cleaning_dispatch_batch
-        release_speech_optimization_dispatch_batch renew_dispatch_batch
-        renew_media_edit_dispatch_batch renew_performance_batch
-        renew_source_cleaning_dispatch_batch renew_speech_optimization_dispatch_batch
+        get_dispatch_preview get_dispatch_run inspect_dispatch_split_boundaries
+        inspect_source_cleaning_dispatch_extraction list_dispatch_runs
         submit_dispatch_batch submit_media_edit_dispatch_batch submit_performance_batch
         submit_source_cleaning_dispatch_batch submit_speech_optimization_dispatch_batch
-        terminate_dispatch_run terminate_media_edit_dispatch_run
-        terminate_source_cleaning_dispatch_run
-        terminate_speech_optimization_dispatch_run
+        terminate_dispatch_run update_dispatch_lease
         """,
     ),
     "subtitles": _set(
@@ -73,36 +59,35 @@ TOOLSETS: dict[str, Toolset] = {
     "speech": _set(
         "Speech plans, passages, recordings, pronunciation and the list of voices.",
         """
-        apply_speech_selection apply_speech_selection_batch assemble_generation_run
+        apply_speech_selection_batch assemble_generation_run configure_voice_setup
         create_pronunciation delete_pronunciation generate_speech_plan
         get_generation_controls get_generation_operation get_generation_run_coverage
         get_speech_plan_status get_speech_selection_context get_tts_catalog
-        get_voice_catalog list_generation_runs list_generation_segments
+        get_voice_catalog get_voice_setup list_generation_runs list_generation_segments
         list_pronunciations list_speech_plan_revisions prepare_speech_plan
-        preview_recast preview_speech_segment preview_speech_selection
-        preview_speech_selection_batch preview_undo_recast recast_voices
-        regenerate_segments repair_generation_timing review_speech_plan
-        revise_speech_block_plan revise_speech_block_plan_batch select_take undo_recast
-        update_generation_controls update_generation_segment update_generation_segments
-        update_pronunciation configure_voice_setup get_voice_setup
+        preview_recast preview_speech_segment preview_speech_selection_batch
+        preview_undo_recast recast_voices regenerate_segments repair_generation_timing
+        review_speech_plan revise_speech_block_plan revise_speech_block_plan_batch
+        select_take undo_recast update_generation_controls update_generation_segments
+        update_pronunciation
         """,
     ),
     "voices": _set(
         "Making, auditioning and describing voices.",
         """
-        audition_voice create_voice create_voice_collection
-        design_google_voice get_audio_cpp_catalogue get_voice_capabilities
-        get_voice_samples import_voice_reference list_voice_collections
-        promote_voice_design publish_voice refresh_tts_catalog review_voice_transcript
-        setup_designed_voice transcribe_voice_sample unpublish_voice
-        update_catalog_voice_metadata update_voice_collection update_voice_metadata
+        audition_voice create_voice create_voice_collection design_google_voice
+        get_audio_cpp_catalogue get_voice_capabilities get_voice_samples
+        import_voice_reference list_voice_collections promote_voice_design publish_voice
+        refresh_tts_catalog review_voice_transcript setup_designed_voice
+        transcribe_voice_sample unpublish_voice update_catalog_voice_metadata
+        update_voice_collection update_voice_metadata
         """,
     ),
     "sounds": _set(
         "Performance directions, sounds and music.",
         """
         adopt_performance_plan analyse_performance_plan create_performance_plan
-        edit_performance_plan generate_sound get_performance_plan import_audio_reference
+        edit_performance_plan edit_project_sounds edit_sound_library generate_sound get_performance_plan import_audio_reference
         list_performance_plans preview_performance_plan project_sounds sound_catalogue
         sound_library
         """,

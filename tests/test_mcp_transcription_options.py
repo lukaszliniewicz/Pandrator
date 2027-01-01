@@ -158,10 +158,10 @@ def test_discovered_transcription_options_are_canonical_and_optional(tmp_path: P
     }.items():
         assert field in schema["properties"]
         property_schema = schema["properties"][field]
-        assert property_schema["default"] is None
+        assert "default" not in property_schema
         assert field not in schema["required"]
         choices = property_schema.get("anyOf", [property_schema])
         assert {value for choice in choices for value in choice.get("enum", [])} == expected
-    assert schema["properties"]["language"]["default"] is None
+    assert "default" not in schema["properties"]["language"]
     assert "language" not in schema["required"]
     assert calls == application.mock_calls == []

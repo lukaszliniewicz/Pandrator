@@ -39,9 +39,8 @@ _MUTATION_EFFECTS = {
     "requires_speech_preparation_for_existing_audio": True,
 }
 _MUTATION_DESCRIPTION = (
-    "Edit the reusable pronunciation dictionary. Existing audio and manual speech "
-    "overrides stay unchanged; re-run speech preparation, then refresh changed audio "
-    "to apply it to existing recordings."
+    " Recordings and spoken forms written by hand stay as they are: prepare the speech plan "
+    "again, then make the changed blocks anew."
 )
 
 
@@ -180,7 +179,8 @@ def register_pronunciation_tools(
         create_pronunciation,
         name="pandrator_create_pronunciation",
         title="Create pronunciation entry",
-        description=_MUTATION_DESCRIPTION,
+        description="Teach the dictionary how to say a word or a name: source_form is what stands in the text, phonetic how it is spoken."
+        + _MUTATION_DESCRIPTION,
         annotations=revisioned_write_action,
     )
     register(
@@ -188,7 +188,7 @@ def register_pronunciation_tools(
         update_pronunciation,
         name="pandrator_update_pronunciation",
         title="Update pronunciation entry",
-        description=_MUTATION_DESCRIPTION,
+        description="Change an entry of the pronunciation dictionary." + _MUTATION_DESCRIPTION,
         annotations=revisioned_write_action,
     )
     register(
@@ -196,7 +196,7 @@ def register_pronunciation_tools(
         delete_pronunciation,
         name="pandrator_delete_pronunciation",
         title="Delete pronunciation entry",
-        description=_MUTATION_DESCRIPTION,
+        description="Take an entry out of the pronunciation dictionary." + _MUTATION_DESCRIPTION,
         annotations=destructive_action,
     )
 

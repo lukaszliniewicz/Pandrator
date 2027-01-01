@@ -2,24 +2,20 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Callable, cast
+from typing import cast
 
 from pydantic import ValidationError
 
 from pandrator_mcp.context import McpRuntime
 from pandrator_mcp.errors import PandratorMcpError
-from pandrator_mcp.registrations.generation import register_generation_execution_tools
 from pandrator_mcp.schemas.generation import (
     AssembleGenerationRunInput,
     GenerateSpeechPlanInput,
-    GenerationSegmentBatchChangesInput,
     ListGenerationSegmentsInput,
     RegenerateSegmentsInput,
     ReviseSpeechBlockPlanBatchInput,
     ReviseSpeechBlockPlanInput,
     SelectTakeInput,
-    UpdateGenerationSegmentBatchItem,
-    UpdateGenerationSegmentInput,
     UpdateGenerationSegmentsInput,
 )
 from pandrator_mcp.schemas.sessions import (
@@ -38,7 +34,6 @@ from pandrator_mcp.tools.generation import (
     revise_speech_block_plan,
     revise_speech_block_plan_batch,
     select_take,
-    update_generation_segment,
     update_generation_segments,
 )
 from pandrator_mcp.tools.sessions import (
@@ -48,6 +43,19 @@ from pandrator_mcp.tools.sessions import (
     preview_subtitles,
     replace_subtitle_text,
 )
+
+
+def _edit(runtime, key, *, revision=3, segment_id="segment-1", **changes):
+    """One passage edited through the tool that edits passages."""
+
+    return update_generation_segments(
+        runtime,
+        UpdateGenerationSegmentsInput(
+            session_id="session-1",
+            idempotency_key=key,
+            updates=[{"id": segment_id, "revision": revision, "changes": changes}],
+        ),
+    )
 
 
 class _FakeApplication:
@@ -356,38 +364,6 @@ class _FakeApplication:
             raise self.topology_batch_error
         return {"plan_revision_id": "plan-revision-4", "revision_number": 4}
 
-    def update_generation_segment(self, segment_id, *, changes, expected_revision, idempotency_key):
-        self.calls.append(
-            (
-                "update_generation_segment",
-                {
-                    "segment_id": segment_id,
-                    "changes": changes,
-                    "expected_revision": expected_revision,
-                    "idempotency_key": idempotency_key,
-                },
-            )
-        )
-        return self._with_retained_voice(
-            {
-                "id": segment_id,
-                "ordinal": 1,
-                "revision": expected_revision + 1,
-                "status": "ready",
-                "start_ms": 0,
-                "end_ms": 2000,
-                "speaker": "Narrator",
-                "text": changes.get("text", "Original cue text"),
-                "removed": changes.get("removed", False),
-                "optimized_text": changes.get("optimized_text", "Optimized spoken text"),
-                "voice_id": changes.get("voice_id", "voice-pl-1"),
-                "voice": changes.get("voice", "Marek"),
-                "language": changes.get("language", "pl"),
-                "selected_take_id": "take-1",
-                "takes": [],
-            }
-        )
-
     def update_generation_segments(self, session_id, *, updates, idempotency_key):
         self.calls.append(
             (
@@ -590,27 +566,22 @@ class PreviewAndGenerationTests(unittest.TestCase):
         self.assertEqual(["mapping"], listed["operation_json_omitted"])
         self.assertEqual(220, listed["speech_block_settings"]["speech_block_max_chars"])
 
-        updated = update_generation_segment(
-            self.runtime,
-            UpdateGenerationSegmentInput(
-                session_id="session-1",
-                segment_id="segment-1",
-                expected_revision=3,
-                optimized_text="Better spoken text",
-                idempotency_key="gen-update:1",
-            ),
-        )
-        self.assertEqual(4, updated.result["revision"])
-        self.assertEqual("Better spoken text", updated.result["optimized_text"])
-        self.assertFalse(updated.result["removed"])
-        single_call = next(
+        updated = _edit(self.runtime, "gen-update:1", optimized_text="Better spoken text")
+        [receipt] = updated.result["items"]
+        self.assertEqual(4, receipt["revision"])
+        self.assertEqual("Better spoken text", receipt["optimized_text"])
+        self.assertFalse(receipt["removed"])
+        edit_call = next(
             payload
             for name, payload in self.application.calls
-            if name == "update_generation_segment"
+            if name == "update_generation_segments"
         )
-        self.assertEqual({"optimized_text": "Better spoken text"}, single_call["changes"])
+        self.assertEqual(
+            [{"optimized_text": "Better spoken text"}],
+            [item["changes"] for item in edit_call["updates"]],
+        )
 
-    def test_retained_voice_is_sanitized_in_full_single_and_batch_projections(self):
+    def test_retained_voice_is_sanitized_in_full_and_update_projections(self):
         runtime = cast(McpRuntime, self.runtime)
         self.application.retained_voice_response = {
             "binding": {
@@ -647,90 +618,40 @@ class PreviewAndGenerationTests(unittest.TestCase):
             runtime,
             ListGenerationSegmentsInput(session_id="session-1", view="full"),
         )
-        updated = update_generation_segment(
+        edited = _edit(
             runtime,
-            UpdateGenerationSegmentInput(
-                session_id="session-1",
-                segment_id="segment-1",
-                expected_revision=3,
-                idempotency_key="gen-update:retained-voice:1",
-                text="Reviewed cue",
-            ),
-        )
-        batched = update_generation_segments(
-            runtime,
-            UpdateGenerationSegmentsInput(
-                session_id="session-1",
-                idempotency_key="gen-batch:retained-voice:1",
-                updates=[
-                    UpdateGenerationSegmentBatchItem(
-                        id="segment-2",
-                        revision=2,
-                        changes=GenerationSegmentBatchChangesInput(text="Reviewed batch cue"),
-                    )
-                ],
-            ),
+            "gen-batch:retained-voice:1",
+            revision=2,
+            segment_id="segment-2",
+            text="Reviewed batch cue",
         )
 
         self.assertEqual(expected, listed["items"][0]["retained_voice"])
-        self.assertEqual(expected, updated.result["retained_voice"])
-        self.assertEqual(expected, batched.result["items"][0]["retained_voice"])
-        self.assertNotIn("speech_block_provenance", batched.result["items"][0])
-        self.assertNotIn("takes", batched.result["items"][0])
+        self.assertEqual(expected, edited.result["items"][0]["retained_voice"])
+        self.assertNotIn("speech_block_provenance", edited.result["items"][0])
+        self.assertNotIn("takes", edited.result["items"][0])
 
     def test_edit_that_forks_the_plan_says_so(self):
         runtime = cast(McpRuntime, self.runtime)
-        single_update = self.application.update_generation_segment
-        batch_update = self.application.update_generation_segments
+        update = self.application.update_generation_segments
 
         def forked(segment):
             return {**segment, "id": f"copy-{segment['id']}", "previous_segment_id": segment["id"]}
 
-        self.application.update_generation_segment = lambda *args, **kwargs: forked(
-            single_update(*args, **kwargs)
-        )
         self.application.update_generation_segments = lambda *args, **kwargs: {
-            "items": [forked(item) for item in batch_update(*args, **kwargs)["items"]]
+            "items": [forked(item) for item in update(*args, **kwargs)["items"]]
         }
 
-        single = update_generation_segment(
-            runtime,
-            UpdateGenerationSegmentInput(
-                session_id="session-1",
-                segment_id="segment-1",
-                expected_revision=3,
-                idempotency_key="gen-update:fork:1",
-                text="Reviewed cue",
-            ),
-        )
-        batch = update_generation_segments(
-            runtime,
-            UpdateGenerationSegmentsInput(
-                session_id="session-1",
-                idempotency_key="gen-batch:fork:1",
-                updates=[
-                    UpdateGenerationSegmentBatchItem(
-                        id="segment-2",
-                        revision=2,
-                        changes=GenerationSegmentBatchChangesInput(text="Reviewed batch cue"),
-                    )
-                ],
-            ),
-        )
+        outcome = _edit(runtime, "gen-batch:fork:1", text="Reviewed cue")
 
-        self.assertEqual("segment-1", single.result["previous_segment_id"])
-        self.assertEqual("segment-2", batch.result["items"][0]["previous_segment_id"])
-        for outcome in (single, batch):
-            self.assertEqual(
-                ["speech_plan_revision_forked"], [item.code for item in outcome.warnings]
-            )
-            self.assertIn("pandrator_regenerate_segments", outcome.warnings[0].message)
-            self.assertEqual("pandrator_list_generation_runs", outcome.next_actions[-1].tool)
+        self.assertEqual("segment-1", outcome.result["items"][0]["previous_segment_id"])
+        self.assertEqual(["speech_plan_revision_forked"], [item.code for item in outcome.warnings])
+        self.assertIn("pandrator_regenerate_segments", outcome.warnings[0].message)
+        self.assertEqual("pandrator_list_generation_runs", outcome.next_actions[-1].tool)
 
     def test_edit_that_replaces_a_segment_in_the_same_plan_says_so(self):
         runtime = cast(McpRuntime, self.runtime)
-        single_update = self.application.update_generation_segment
-        batch_update = self.application.update_generation_segments
+        update = self.application.update_generation_segments
 
         def replaced(segment):
             return {
@@ -744,71 +665,46 @@ class PreviewAndGenerationTests(unittest.TestCase):
         def copied(segment):
             return {**replaced(segment), "plan_revision_id": "plan-revision-2"}
 
-        self.application.update_generation_segment = lambda *args, **kwargs: replaced(
-            single_update(*args, **kwargs)
-        )
+        self.application.update_generation_segments = lambda *args, **kwargs: {
+            "items": [replaced(item) for item in update(*args, **kwargs)["items"]]
+        }
+        alone = _edit(runtime, "gen-update:successor:1", text="Reviewed cue")
+
         self.application.update_generation_segments = lambda *args, **kwargs: {
             "items": [
                 change(item)
-                for item in batch_update(*args, **kwargs)["items"]
+                for item in update(*args, **kwargs)["items"]
                 for change in (replaced, copied)
             ]
         }
-
-        single = update_generation_segment(
+        both = _edit(
             runtime,
-            UpdateGenerationSegmentInput(
-                session_id="session-1",
-                segment_id="segment-1",
-                expected_revision=3,
-                idempotency_key="gen-update:successor:1",
-                text="Reviewed cue",
-            ),
-        )
-        batch = update_generation_segments(
-            runtime,
-            UpdateGenerationSegmentsInput(
-                session_id="session-1",
-                idempotency_key="gen-batch:successor:1",
-                updates=[
-                    UpdateGenerationSegmentBatchItem(
-                        id="segment-2",
-                        revision=2,
-                        changes=GenerationSegmentBatchChangesInput(text="Reviewed batch cue"),
-                    )
-                ],
-            ),
+            "gen-batch:successor:1",
+            revision=2,
+            segment_id="segment-2",
+            text="Reviewed batch cue",
         )
 
-        self.assertEqual("segment-1", single.result["previous_segment_id"])
-        self.assertEqual(["speech_plan_segment_replaced"], [item.code for item in single.warnings])
-        self.assertIn("revision is unchanged", single.warnings[0].message)
+        self.assertEqual("segment-1", alone.result["items"][0]["previous_segment_id"])
+        self.assertEqual(["speech_plan_segment_replaced"], [item.code for item in alone.warnings])
+        self.assertIn("revision is unchanged", alone.warnings[0].message)
         self.assertNotIn(
-            "pandrator_list_generation_runs", [item.tool for item in single.next_actions]
+            "pandrator_list_generation_runs", [item.tool for item in alone.next_actions]
         )
         # One of each in the batch: both are named, each with its own count.
         self.assertEqual(
             ["speech_plan_revision_forked", "speech_plan_segment_replaced"],
-            [item.code for item in batch.warnings],
+            [item.code for item in both.warnings],
         )
-        self.assertTrue(all(item.message.startswith("1 ") for item in batch.warnings))
+        self.assertTrue(all(item.message.startswith("1 ") for item in both.warnings))
 
     def test_edit_in_place_has_no_fork_notice(self):
         runtime = cast(McpRuntime, self.runtime)
-        single = update_generation_segment(
-            runtime,
-            UpdateGenerationSegmentInput(
-                session_id="session-1",
-                segment_id="segment-1",
-                expected_revision=3,
-                idempotency_key="gen-update:no-fork:1",
-                text="Reviewed cue",
-            ),
-        )
-        self.assertEqual([], single.warnings)
-        self.assertNotIn("previous_segment_id", single.result)
+        outcome = _edit(runtime, "gen-update:no-fork:1", text="Reviewed cue")
+        self.assertEqual([], outcome.warnings)
+        self.assertNotIn("previous_segment_id", outcome.result["items"][0])
         self.assertEqual(
-            ["pandrator_list_generation_segments"], [a.tool for a in single.next_actions]
+            ["pandrator_list_generation_segments"], [a.tool for a in outcome.next_actions]
         )
 
     def test_absent_or_invalid_retained_voice_stays_absent(self):
@@ -817,33 +713,15 @@ class PreviewAndGenerationTests(unittest.TestCase):
             runtime,
             ListGenerationSegmentsInput(session_id="session-1", view="full"),
         )
-        single = update_generation_segment(
+        edited = _edit(
             runtime,
-            UpdateGenerationSegmentInput(
-                session_id="session-1",
-                segment_id="segment-1",
-                expected_revision=3,
-                idempotency_key="gen-update:no-retained:1",
-                text="Reviewed cue",
-            ),
-        )
-        batch = update_generation_segments(
-            runtime,
-            UpdateGenerationSegmentsInput(
-                session_id="session-1",
-                idempotency_key="gen-batch:no-retained:1",
-                updates=[
-                    UpdateGenerationSegmentBatchItem(
-                        id="segment-2",
-                        revision=2,
-                        changes=GenerationSegmentBatchChangesInput(text="Reviewed batch cue"),
-                    )
-                ],
-            ),
+            "gen-batch:no-retained:1",
+            revision=2,
+            segment_id="segment-2",
+            text="Reviewed batch cue",
         )
         self.assertNotIn("retained_voice", absent["items"][0])
-        self.assertNotIn("retained_voice", single.result)
-        self.assertNotIn("retained_voice", batch.result["items"][0])
+        self.assertNotIn("retained_voice", edited.result["items"][0])
 
         self.application.retained_voice_response = {
             "binding": {"voice_id": []},
@@ -858,161 +736,42 @@ class PreviewAndGenerationTests(unittest.TestCase):
         self.assertNotIn("retained_voice", malformed["items"][0])
 
     def test_generation_segment_text_and_removed_can_be_updated_and_restored(self):
-        edited = update_generation_segment(
-            self.runtime,
-            UpdateGenerationSegmentInput(
-                session_id="session-1",
-                segment_id="segment-1",
-                expected_revision=3,
-                idempotency_key="gen-update:text:1",
-                text="Reviewed source text",
-                removed=True,
-            ),
-        )
-        restored = update_generation_segment(
-            self.runtime,
-            UpdateGenerationSegmentInput(
-                session_id="session-1",
-                segment_id="segment-1",
-                expected_revision=4,
-                idempotency_key="gen-update:restore:1",
-                removed=False,
-            ),
-        )
+        edited = _edit(self.runtime, "gen-update:text:1", text="Reviewed source text", removed=True)
+        restored = _edit(self.runtime, "gen-update:restore:1", revision=4, removed=False)
 
-        self.assertEqual("Reviewed source text", edited.result["text"])
-        self.assertTrue(edited.result["removed"])
-        self.assertFalse(restored.result["removed"])
-        calls = [
-            payload
+        self.assertEqual("Reviewed source text", edited.result["items"][0]["text"])
+        self.assertTrue(edited.result["items"][0]["removed"])
+        self.assertFalse(restored.result["items"][0]["removed"])
+        changes = [
+            payload["updates"][0]["changes"]
             for name, payload in self.application.calls
-            if name == "update_generation_segment"
+            if name == "update_generation_segments"
         ]
-        self.assertEqual(
-            {"text": "Reviewed source text", "removed": True},
-            calls[0]["changes"],
-        )
-        self.assertEqual({"removed": False}, calls[1]["changes"])
+        self.assertEqual({"text": "Reviewed source text", "removed": True}, changes[0])
+        self.assertEqual({"removed": False}, changes[1])
         with self.assertRaises(ValidationError):
-            UpdateGenerationSegmentInput(
-                session_id="session-1",
-                segment_id="segment-1",
-                expected_revision=5,
-                idempotency_key="gen-update:blank:1",
-                text=" \t ",
-            )
+            _edit(self.runtime, "gen-update:blank:1", revision=5, text=" \t ")
 
-    def test_single_explicit_none_keeps_legacy_no_change_semantics(self):
-        update_generation_segment(
-            self.runtime,
-            UpdateGenerationSegmentInput(
-                session_id="session-1",
-                segment_id="segment-1",
-                expected_revision=3,
-                idempotency_key="gen-update:none:1",
-                text=None,
-                removed=None,
-                voice=None,
-                voice_id=None,
-            ),
-        )
-        application_call = next(
-            payload
-            for name, payload in self.application.calls
-            if name == "update_generation_segment"
-        )
-        self.assertEqual({}, application_call["changes"])
-
-    def test_clear_voice_override_sends_both_nulls_and_preserves_text(self):
+    def test_clearing_a_voice_sends_both_nulls_and_preserves_text(self):
         runtime = cast(McpRuntime, self.runtime)
-        outcome = update_generation_segment(
+        outcome = _edit(
             runtime,
-            UpdateGenerationSegmentInput(
-                session_id="session-1",
-                segment_id="segment-1",
-                expected_revision=3,
-                idempotency_key="gen-update:clear-voice:1",
-                text="Reviewed source text",
-                clear_voice_override=True,
-            ),
+            "gen-update:clear-voice:1",
+            text="Reviewed source text",
+            voice=None,
+            voice_id=None,
         )
 
-        self.assertEqual("Reviewed source text", outcome.result["text"])
+        self.assertEqual("Reviewed source text", outcome.result["items"][0]["text"])
         call = next(
             payload
             for name, payload in self.application.calls
-            if name == "update_generation_segment"
+            if name == "update_generation_segments"
         )
         self.assertEqual(
             {"text": "Reviewed source text", "voice": None, "voice_id": None},
-            call["changes"],
+            call["updates"][0]["changes"],
         )
-
-    def test_clear_voice_override_rejects_explicit_voice_values(self):
-        with self.subTest(field="voice"), self.assertRaises(ValidationError):
-            UpdateGenerationSegmentInput(
-                session_id="session-1",
-                segment_id="segment-1",
-                expected_revision=3,
-                idempotency_key="gen-update:conflict:1",
-                clear_voice_override=True,
-                voice="",
-            )
-        with self.subTest(field="voice_id"), self.assertRaises(ValidationError):
-            UpdateGenerationSegmentInput(
-                session_id="session-1",
-                segment_id="segment-1",
-                expected_revision=3,
-                idempotency_key="gen-update:conflict:1",
-                clear_voice_override=True,
-                voice_id="",
-            )
-
-    def test_registered_native_update_forwards_clear_voice_override(self):
-        class CaptureServer:
-            def __init__(self) -> None:
-                self.tools: dict[str, Callable[..., Any]] = {}
-
-            def tool(
-                self, *, name: str, **_metadata: object
-            ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
-                def register(function: Callable[..., Any]) -> Callable[..., Any]:
-                    self.tools[name] = function
-                    return function
-
-                return register
-
-        server = CaptureServer()
-        captured: list[UpdateGenerationSegmentInput] = []
-
-        def capture(_tool: Any, _runtime: McpRuntime, arguments: Any) -> dict[str, Any]:
-            captured.append(arguments)
-            return {"accepted": True}
-
-        def validated_call(tool: Any, runtime: McpRuntime, model: Any, values: Any) -> Any:
-            return capture(tool, runtime, model.model_validate(values))
-
-        register_generation_execution_tools(
-            server,
-            cast(McpRuntime, self.runtime),
-            capture,
-            validated_call,
-            write_action=None,
-            execute_action=None,
-        )
-        result = server.tools["pandrator_update_generation_segment"](
-            session_id="session-1",
-            segment_id="segment-1",
-            expected_revision=3,
-            idempotency_key="native-clear-voice:1",
-            text="Reviewed source text",
-            clear_voice_override=True,
-        )
-
-        self.assertEqual({"accepted": True}, result)
-        self.assertEqual(1, len(captured))
-        self.assertTrue(captured[0].clear_voice_override)
-        self.assertEqual("Reviewed source text", captured[0].text)
 
     def test_generation_segment_batch_validation_routing_and_compact_projection(self):
         arguments = UpdateGenerationSegmentsInput(

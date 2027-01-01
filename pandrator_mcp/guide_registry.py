@@ -31,6 +31,9 @@ _TOPIC_ALIASES = {
     "manager": "manager-and-recovery",
     "manager recovery": "manager-and-recovery",
     "recovery": "manager-and-recovery",
+    "batches": "durable-work",
+    "dispatch": "durable-work",
+    "passive work": "durable-work",
     "provider": "providers-and-voices",
     "providers": "providers-and-voices",
     "providers and voices": "providers-and-voices",
@@ -42,10 +45,21 @@ _TOPIC_ALIASES = {
     "security": "security-boundaries",
     "security boundary": "security-boundaries",
     "threat model": "security-boundaries",
+    "effects": "sounds",
+    "music": "sounds",
+    "sound": "sounds",
+    "sound effects": "sounds",
+    "sounds and music": "sounds",
+    "sounds and placement": "sounds",
     "subtitle": "subtitles",
     "voiceover": "voiceover-and-dubbing",
     "voice over": "voiceover-and-dubbing",
     "dubbing": "voiceover-and-dubbing",
+    "dubbing voiceover": "voiceover-and-dubbing",
+    "voices": "voice-casting",
+    "recast": "voice-casting",
+    "transcription": "workflows",
+    "media edit": "workflows",
     "multivoice": "multivoice-audiobooks",
     "multi voice": "multivoice-audiobooks",
     "multiple voices": "multivoice-audiobooks",
@@ -60,7 +74,7 @@ def normalize_guide_topic(value: str) -> str:
     hyphenated = supplied.replace(" ", "-")
     if hyphenated in GUIDE_TOPICS:
         return hyphenated
-    return _TOPIC_ALIASES.get(supplied, hyphenated)
+    return _TOPIC_ALIASES.get(supplied.replace("-", " "), hyphenated)
 
 
 class GuideEntry(BaseModel):

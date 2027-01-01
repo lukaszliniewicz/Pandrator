@@ -216,8 +216,12 @@ def test_a_plan_says_what_runs_and_little_else(cut_off) -> None:
     async def ask() -> None:
         async with Client(server) as client:
             answer = await client.call_tool(
-                "pandrator_plan_export_variant",
-                {"session_id": ids.session_id, "generation_run_id": ids.generation_run_id},
+                "pandrator_plan_workflow",
+                {
+                    "session_id": ids.session_id,
+                    "target_stage": "export",
+                    "generation_run_id": ids.generation_run_id,
+                },
             )
         assert not answer.is_error, answer.content
         assert _tokens(answer) < 750

@@ -49,7 +49,13 @@ def _entries() -> list[Any]:
         *next_steps.transcription("transcription-1", "succeeded"),
         next_steps.plan_stage("session-1", "generate_audio"),
         *(
-            next_steps.plan_project_export("session-1", kind)
+            next_steps.plan_project_export(
+                "session-1",
+                {
+                    "workflow_kind": kind,
+                    "stages": [{"key": "translate", "status": "completed"}],
+                },
+            )
             for kind in ("audiobook", "voiceover", "subtitles", "media_edit")
         ),
         *(
@@ -150,6 +156,43 @@ def test_the_open_step_comes_from_the_project_not_the_goal() -> None:
     assert next_steps.open_stage(subtitles, "subtitles") == "translate"
 
 
+def test_translated_subtitles_are_exported_in_the_new_language() -> None:
+    def export(status: str) -> dict[str, Any]:
+        workflow = {
+            "workflow_kind": "subtitles",
+            "stages": [{"key": "translate", "status": status}],
+        }
+        return next_steps.plan_project_export("session-1", workflow).arguments
+
+    assert export("completed")["subtitle_selection"] == "translation"
+    assert "subtitle_selection" not in export("ready")
+
+
+def test_a_refused_stage_names_the_one_before_it() -> None:
+    book = [
+        {"key": "clean_source", "status": "ready"},
+        {"key": "prepare_text", "status": "missing"},
+        {"key": "optimize_tts", "status": "ready", "included": False},
+        {"key": "generate_audio", "status": "missing"},
+        {"key": "export", "status": "missing"},
+    ]
+
+    class Application:
+        def get_workflow(self, _session_id, *, summary=False):
+            return {"workflow_kind": "audiobook", "sources": [{}], "stages": book}
+
+    def missing(target: str) -> str:
+        refused = PandratorMcpError(
+            "workflow_conflict", f"Stage '{target}' is missing a required input artifact."
+        )
+        told = next_steps.missing_input(refused, Application(), "session-1", target)
+        return told.next_actions[0].arguments["target_stage"]
+
+    assert missing("prepare_text") == "clean_source"
+    book[0]["status"] = "completed"
+    assert missing("generate_audio") == "prepare_text"
+
+
 def test_a_refused_export_says_what_is_missing() -> None:
     class Application:
         def get_workflow(self, _session_id, *, summary=False):
@@ -165,6 +208,29 @@ def test_a_refused_export_says_what_is_missing() -> None:
     told = next_steps.missing_input(refused, Application(), "session-1", "export")
     assert "generate_audio" in str(told)
     assert told.next_actions[0].arguments["target_stage"] == "generate_audio"
+
+
+def test_a_refused_export_of_a_voiced_book_names_the_call_that_works() -> None:
+    class Application:
+        def get_workflow(self, _session_id, *, summary=False):
+            return {
+                "workflow_kind": "audiobook",
+                "sources": [{}],
+                "stages": [{"key": "generate_audio", "status": "completed"}],
+            }
+
+    def refused(**choice):
+        error = PandratorMcpError(
+            "workflow_conflict", "Stage 'export' is missing a required input artifact."
+        )
+        return next_steps.missing_input(error, Application(), "session-1", "export", **choice)
+
+    (action,) = refused().next_actions
+    assert action.tool == "pandrator_plan_workflow"
+    assert action.arguments["current_recordings"] is True
+    # Refused again although it asked for them: do not send it round in a circle.
+    (action,) = refused(current_recordings=True).next_actions
+    assert action.tool == "pandrator_recommend_next_steps"
 
 
 @pytest.fixture

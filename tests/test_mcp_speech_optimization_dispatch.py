@@ -184,8 +184,8 @@ class SpeechOptimizationDispatchHandlerTests(unittest.TestCase):
             create_call[1]["context_capsule"]["overview"],
         )
         self.assertEqual(
-            "pandrator_claim_speech_optimization_dispatch_batch",
-            created.next_actions[0].tool,
+            ("pandrator_claim_dispatch_batch", "speech_optimization"),
+            (created.next_actions[0].tool, created.next_actions[0].arguments["kind"]),
         )
 
         fetched = get_speech_optimization_dispatch_run(
@@ -195,8 +195,8 @@ class SpeechOptimizationDispatchHandlerTests(unittest.TestCase):
         self.assertNotIn("private_text", fetched.result)
         self.assertNotIn("input_json", fetched.result["batches"][0])
         self.assertEqual(
-            "pandrator_claim_speech_optimization_dispatch_batch",
-            fetched.next_actions[0].tool,
+            ("pandrator_claim_dispatch_batch", "speech_optimization"),
+            (fetched.next_actions[0].tool, fetched.next_actions[0].arguments["kind"]),
         )
 
         claimed = claim_speech_optimization_dispatch_batch(
@@ -332,8 +332,8 @@ class SpeechOptimizationDispatchHandlerTests(unittest.TestCase):
         )
         self.assertNotIn("normalized_output_json", submitted.result)
         self.assertEqual(
-            "pandrator_claim_speech_optimization_dispatch_batch",
-            submitted.next_actions[0].tool,
+            ("pandrator_claim_dispatch_batch", "speech_optimization"),
+            (submitted.next_actions[0].tool, submitted.next_actions[0].arguments["kind"]),
         )
         call = self.application.calls[-1]
         self.assertEqual(2, call[1]["result"]["items"][1]["unit_id"])
@@ -357,8 +357,8 @@ class SpeechOptimizationDispatchHandlerTests(unittest.TestCase):
         )
         # Only a claim finishes a run whose result was not written.
         self.assertEqual(
-            "pandrator_claim_speech_optimization_dispatch_batch",
-            finalizing.next_actions[0].tool,
+            ("pandrator_claim_dispatch_batch", "speech_optimization"),
+            (finalizing.next_actions[0].tool, finalizing.next_actions[0].arguments["kind"]),
         )
         self.assertIn("could not be written", finalizing.next_actions[0].reason)
 

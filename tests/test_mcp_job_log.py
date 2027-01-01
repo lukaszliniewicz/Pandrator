@@ -14,8 +14,8 @@ from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.execution_actor import HostActor, current_execution_actor
 from pandrator.web.api import create_app
 from pandrator.web.jobs.jobs import Worker
-from pandrator_mcp.schemas import GetWorkInput, GetWorkLogInput
-from pandrator_mcp.tools.work import get_work, get_work_log
+from pandrator_mcp.schemas import GetWorkInput
+from pandrator_mcp.tools.work import get_work
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -98,9 +98,18 @@ def test_an_assistant_reads_the_end_of_the_log(failed: Failed) -> None:
     assert len(json.dumps(result)) < 8_000
     assert "Traceback" not in json.dumps(result)
 
-    log = get_work_log(runtime, GetWorkLogInput(work_id=failed.id, limit=20))
+    log = get_work(runtime, GetWorkInput(work_id=failed.id, events_after=0, event_limit=20)).result[
+        "events"
+    ]
     assert len(log["items"]) == 20
-    rest = get_work_log(
-        runtime, GetWorkLogInput(work_id=failed.id, limit=200, after=log["next_cursor"], full=True)
-    )
+    assert log["next_cursor"] == failed.events(limit=20)["items"][-1]["id"]
+    rest = get_work(
+        runtime,
+        GetWorkInput(
+            work_id=failed.id,
+            events_after=log["next_cursor"],
+            event_limit=200,
+            full_events=True,
+        ),
+    ).result["events"]
     assert "Traceback (most recent call last)" in rest["items"][-1]["data"]["trace"]

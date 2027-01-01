@@ -13,7 +13,6 @@ from ..results import ToolOutcome
 from ..schemas import (
     CancelWorkInput,
     GetWorkInput,
-    GetWorkLogInput,
     ListWorkInput,
 )
 from ..waits import (
@@ -164,16 +163,19 @@ def get_work(
         terminal=_work_is_terminal(work),
     )
     result.update(receipt)
-    if arguments.include_events:
+    if arguments.include_events or arguments.events_after is not None:
         if arguments.work_type == "manager_operation":
             result["events"] = manager_task_log(runtime.manager.operation_tasks(arguments.work_id))
         else:
             assert application is not None
-            result["events"] = brief_events(
-                application.get_work_events(
-                    arguments.work_id, limit=arguments.event_limit, newest=True
-                )
+            # The newest lines, or the log in order from a line on.
+            events = application.get_work_events(
+                arguments.work_id,
+                after=arguments.events_after or 0,
+                limit=arguments.event_limit,
+                newest=arguments.events_after is None,
             )
+            result["events"] = events if arguments.full_events else brief_events(events)
     next_actions: list[NextAction] = []
     if not _work_is_terminal(work):
         next_actions.append(
@@ -268,20 +270,6 @@ def brief_events(page: dict[str, Any]) -> dict[str, Any]:
         "items": lines,
         **({"tracebacks_left_out": traces} if traces else {}),
     }
-
-
-def get_work_log(
-    runtime: McpRuntime,
-    arguments: GetWorkLogInput,
-) -> dict[str, Any]:
-    if arguments.work_type == "manager_operation":
-        return manager_task_log(runtime.manager.operation_tasks(arguments.work_id))
-    events = runtime.require_application().get_work_events(
-        arguments.work_id,
-        after=arguments.after,
-        limit=arguments.limit,
-    )
-    return events if arguments.full else brief_events(events)
 
 
 def cancel_work(

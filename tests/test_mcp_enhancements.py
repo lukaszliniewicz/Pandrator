@@ -13,40 +13,49 @@ from pandrator_mcp.clients.application import ApplicationClient
 from pandrator_mcp.context import build_runtime
 from pandrator_mcp.errors import PandratorMcpError
 from pandrator_mcp.schemas import (
-    PlanOrchestratedWorkflowInput,
     PlanWorkflowInput,
     RegenerateSegmentsInput,
 )
 from pandrator_mcp.server import build_server
 from pandrator_mcp.settings import McpSettings
 from pandrator_mcp.tools.generation import regenerate_segments
-from pandrator_mcp.tools.workflow import plan_orchestrated_workflow, plan_workflow
-from tests.test_mcp_orchestration import _Application
+from pandrator_mcp.tools.workflow import plan_workflow
 
 
 def test_selected_run_export_does_not_request_upstream_generation():
-    runtime = SimpleNamespace(require_application=lambda: _Application())
-    outcome = plan_orchestrated_workflow(
-        runtime,
-        PlanOrchestratedWorkflowInput(
+    app = Mock()
+    app.get_workflow.return_value = {"stages": []}
+    app.create_workflow_plan.return_value = {"plan_id": "p", "plan_digest": "digest"}
+    plan_workflow(
+        SimpleNamespace(require_application=lambda: app),
+        PlanWorkflowInput(
             session_id="s",
-            goal="Export the selected dubbing",
+            target_stage="export",
             generation_run_id="run-1",
             audio_version_side="before",
             subtitle_mode="soft",
         ),
     )
-    action = outcome.next_actions[0]
-    assert action.arguments["continuation"] is False
-    assert action.arguments["overrides"]["output"]["generation_run_id"] == "run-1"
-    assert action.arguments["overrides"]["output"]["subtitle_text_source"] == "current"
-    assert action.arguments["overrides"]["output"]["audio_version_side"] == "before"
-    assert outcome.result["phases"][0]["monitor_arguments"]["include_events"] is False
-    for extra in ({"passive_stages": ("translation",)}, {"final_stage": "generate_audio"}):
+    forwarded = app.create_workflow_plan.call_args.kwargs
+    assert forwarded["continuation"] is False
+    assert forwarded["overrides"]["output"] == {
+        "generation_run_id": "run-1",
+        "audio_version_side": "before",
+        "subtitle_mode": "soft",
+    }
+    plan_workflow(
+        SimpleNamespace(require_application=lambda: app),
+        PlanWorkflowInput(session_id="s", target_stage="export", current_recordings=True),
+    )
+    forwarded = app.create_workflow_plan.call_args.kwargs
+    assert forwarded["continuation"] is False
+    assert forwarded["overrides"]["output"] == {"current_recordings": True}
+    for extra in (
+        {"target_stage": "export", "passive_stages": ("translation",)},
+        {"target_stage": "generate_audio"},
+    ):
         with pytest.raises(ValidationError):
-            PlanOrchestratedWorkflowInput(
-                session_id="s", goal="Export", generation_run_id="run-1", **extra
-            )
+            PlanWorkflowInput(session_id="s", generation_run_id="run-1", **extra)
 
 
 def test_workflow_direct_mode_and_canonical_execution_action():
@@ -157,27 +166,22 @@ async def _native_plan_metadata_and_structured_payload(tmp_path):
     runtime = build_runtime(
         McpSettings(target_name="missing", configuration_path=tmp_path / "missing.json")
     )
-    server = build_server(runtime)
     data = {"plan_id": "p", "plan_digest": "d", "steps": [{"settings": "large-settings " * 1000}]}
+    with patch("pandrator_mcp.server.plan_workflow", return_value=data):
+        server = build_server(runtime)
     async with Client(server, mode="auto", raise_exceptions=True) as client:
-        for name, handler in (
-            ("pandrator_plan_workflow", "plan_workflow"),
-            ("pandrator_plan_export_variant", "plan_export_variant"),
-        ):
-            with patch("pandrator_mcp.server." + handler, return_value=data):
-                full = await client.call_tool(name, {"session_id": "s"})
-                compact = await client.call_tool(
-                    name, {"session_id": "s", "response_mode": "structured"}
-                )
-            assert compact.structured_content["result"] == full.structured_content["result"] == data
-            assert len(compact.content[0].text) < len(full.content[0].text) / 10
-            tool = server._tool_manager.get_tool(name)
-            assert tool.annotations.read_only_hint is False
-            assert ACTION_CATALOG.get(name).risk == RiskClass.WRITE
+        name = "pandrator_plan_workflow"
+        full = await client.call_tool(name, {"session_id": "s"})
+        compact = await client.call_tool(name, {"session_id": "s", "response_mode": "structured"})
+        assert compact.structured_content["result"] == full.structured_content["result"] == data
+        assert len(compact.content[0].text) < len(full.content[0].text) / 10
+        tool = server._tool_manager.get_tool(name)
+        assert tool.annotations.read_only_hint is False
+        assert ACTION_CATALOG.get(name).risk == RiskClass.WRITE
         for name in (
             "pandrator_create_dispatch_run",
             "pandrator_create_speech_optimization_dispatch_run",
-            "pandrator_plan_orchestrated_workflow",
+            "pandrator_plan_workflow",
         ):
             schema = server._tool_manager.get_tool(name).parameters
             assert schema["type"] == "object" and "allOf" not in schema

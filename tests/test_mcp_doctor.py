@@ -217,12 +217,12 @@ class DoctorTests(unittest.TestCase):
 
     def test_the_tools_an_older_application_cannot_serve_are_named(self):
         report = self._diagnose(
-            version="0.21.0", lacking=frozenset({"claimDispatchBatch", "repairGenerationTiming"})
+            version="0.21.0", lacking=frozenset({"createDispatchRun", "repairGenerationTiming"})
         )
         check = next(item for item in report.checks if item.layer == "compatibility")
         self.assertEqual("warning", check.state)
         self.assertEqual(
-            ["pandrator_claim_dispatch_batch", "pandrator_repair_generation_timing"],
+            ["pandrator_create_dispatch_run", "pandrator_repair_generation_timing"],
             sorted(check.details["missing_tools"]),
         )
         self.assertEqual("fail", self._states(self._diagnose(version="0.8.16"))["compatibility"])

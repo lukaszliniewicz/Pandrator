@@ -8,7 +8,6 @@ from typing import Annotated, Any, Literal
 
 from pydantic import Field, field_validator, model_validator
 
-from ..waits import WAIT_DESCRIPTION
 from .common import IdempotencyKey, ToolInput, is_private_setting_name
 from .delegation import DelegationExecutionMixin
 
@@ -53,23 +52,41 @@ def _guard_overrides(
             )
 
 
-class PlanWorkflowInput(ToolInput):
+PassiveStage = Literal["correction", "translation", "speech_optimization"]
+TargetStage = Literal[
+    "transcribe",
+    "correct",
+    "translate",
+    "clean_source",
+    "prepare_text",
+    "optimize_tts",
+    "generate_audio",
+    "export",
+]
+#: What an export may set for itself; all of it left out, the project's own settings hold.
+EXPORT_OPTIONS = (
+    "generation_run_id",
+    "current_recordings",
+    "audio_version_side",
+    "export_mode",
+    "audio_mode",
+    "subtitle_mode",
+    "subtitle_text_source",
+    "subtitle_selection",
+    "subtitle_format",
+)
+
+
+class PlanWorkflowInput(DelegationExecutionMixin):
     session_id: str = Field(min_length=1, max_length=80)
-    target_stage: Literal[
-        "transcribe",
-        "correct",
-        "translate",
-        "clean_source",
-        "prepare_text",
-        "optimize_tts",
-        "generate_audio",
-        "export",
-    ] = "generate_audio"
+    target_stage: TargetStage = "generate_audio"
     overrides: dict[str, Any] = Field(default_factory=dict)
-    expires_in_minutes: int = Field(default=30, ge=1, le=60)
     continuation: bool = Field(
         default=True,
-        description="Include prerequisite workflow stages. Use false for export-only planning from existing inputs/audio.",
+        description=(
+            "Include the stages before the target that are not finished. false exports only "
+            "what is there; naming recordings to export has the same effect."
+        ),
     )
     reuse_stages: list[str] = Field(
         default_factory=list,
@@ -84,6 +101,46 @@ class PlanWorkflowInput(ToolInput):
         max_length=20,
         description="Prerequisite stages to run again even if their results are current.",
     )
+    generation_run_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=80,
+        description="Export: what this run recorded.",
+    )
+    current_recordings: bool = Field(
+        default=False,
+        description=(
+            "Export: the recording chosen now for every passage, whichever run made it. "
+            "Leave out generation_run_id."
+        ),
+    )
+    audio_version_side: Literal["before", "after"] | None = Field(
+        default=None,
+        description="Export, for a run that changed voices: after the change, or before it.",
+    )
+    export_mode: Literal["media", "audio", "subtitles", "text", "video_book"] | None = Field(
+        default=None,
+        description="Export: this and what follows, left out, are the project's own settings.",
+    )
+    audio_mode: Literal["preserve", "mixed", "dubbing_only"] | None = Field(
+        default=None,
+        description=(
+            "mixed keeps the original soundtrack under the voice; dubbing_only replaces it."
+        ),
+    )
+    subtitle_mode: Literal["none", "soft", "burned"] | None = None
+    subtitle_text_source: Literal["current", "generation_run", "selected_artifact"] | None = None
+    subtitle_selection: Literal["auto", "source", "translation", "dual"] | None = None
+    subtitle_format: Literal["srt", "vtt"] | None = None
+    passive_stages: tuple[PassiveStage, ...] = Field(
+        default=(),
+        max_length=3,
+        description=(
+            "Stages whose text you write yourself, batch by batch. The answer is then the "
+            "order of the work with the first call, and no plan to execute yet."
+        ),
+    )
+    expires_in_minutes: int = Field(default=30, ge=1, le=60)
     view: Literal["summary", "full"] = Field(
         default="summary",
         description=(
@@ -93,84 +150,40 @@ class PlanWorkflowInput(ToolInput):
         ),
     )
 
-    @field_validator("overrides")
-    @classmethod
-    def validate_overrides(
-        cls,
-        value: dict[str, Any],
-    ) -> dict[str, Any]:
-        _guard_overrides(value)
-        try:
-            encoded = json.dumps(
-                value,
-                ensure_ascii=False,
-                separators=(",", ":"),
-                allow_nan=False,
-            ).encode("utf-8")
-        except (TypeError, ValueError) as error:
-            raise ValueError("Workflow overrides must be finite JSON values.") from error
-        if len(encoded) > 128 * 1024:
-            raise ValueError("Workflow overrides exceed the MCP size limit.")
-        return value
-
-
-class PlanOrchestratedWorkflowInput(DelegationExecutionMixin):
-    """Arguments for a read-only, model-operated workflow procedure."""
-
-    session_id: str = Field(min_length=1, max_length=80)
-    goal: str = Field(min_length=1, max_length=1_000)
-    passive_stages: tuple[Literal["correction", "translation", "speech_optimization"], ...] = Field(
-        default=(), max_length=3
-    )
-    final_stage: Literal["generate_audio", "export"] = "export"
-    generation_run_id: str | None = Field(default=None, min_length=1, max_length=80)
-    audio_version_side: Literal["before", "after"] = "after"
-    packet_format: Literal["standard", "compact"] = "compact"
-    overrides: dict[str, Any] = Field(default_factory=dict)
-    # Left out, the project's own setting holds.
-    export_mode: Literal["media", "audio", "subtitles", "text", "video_book"] | None = None
-    audio_mode: Literal["preserve", "mixed", "dubbing_only"] | None = Field(
-        default=None,
-        description=(
-            "Omit to use the session's effective audio mode. `mixed` keeps the "
-            "original soundtrack under the voice; `dubbing_only` replaces it."
-        ),
-    )
-    subtitle_mode: Literal["none", "soft", "burned"] = "none"
-    subtitle_text_source: Literal["current", "generation_run", "selected_artifact"] = "current"
-    subtitle_selection: Literal["auto", "source", "translation", "dual"] | None = None
-    subtitle_format: Literal["srt", "vtt"] = "srt"
-    materialize: bool = False
-    filename: str | None = Field(default=None, max_length=255)
-    wait_seconds: int = Field(default=0, ge=0, le=3_600, description=WAIT_DESCRIPTION)
-    expires_in_minutes: int = Field(default=30, ge=1, le=60)
-
     @model_validator(mode="after")
-    def validate_existing_audio_export(self):
-        if self.generation_run_id and (self.final_stage != "export" or self.passive_stages):
+    def validate_what_goes_together(self):
+        chosen = [name for name in EXPORT_OPTIONS if getattr(self, name)]
+        if chosen and self.target_stage != "export":
+            raise ValueError(f"{', '.join(chosen)} belongs to an export: target_stage 'export'.")
+        if self.generation_run_id and self.current_recordings:
             raise ValueError(
-                "A selected generation run requires export with no upstream passive stages."
+                "Choose one: generation_run_id exports what that run recorded, "
+                "current_recordings the recording chosen now for every passage."
             )
+        if self.passive_stages:
+            if self.target_stage not in {"generate_audio", "export"}:
+                raise ValueError(
+                    "passive_stages lead to target_stage 'generate_audio' or 'export'."
+                )
+            if self.generation_run_id or self.current_recordings:
+                raise ValueError(
+                    "An export of recordings that are there has no passive stages before it."
+                )
         return self
-
-    @field_validator("goal")
-    @classmethod
-    def validate_goal(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("Workflow goals must not be blank.")
-        return value
 
     @field_validator("passive_stages")
     @classmethod
-    def normalize_passive_stages(
-        cls,
-        value: tuple[str, ...],
-    ) -> tuple[str, ...]:
+    def normalize_passive_stages(cls, value: tuple[str, ...]) -> tuple[str, ...]:
         if len(value) != len(set(value)):
             raise ValueError("Passive workflow stages must be unique.")
         order = {stage: index for index, stage in enumerate(_PASSIVE_STAGE_ORDER)}
         return tuple(sorted(value, key=order.__getitem__))
 
+    def export_options(self) -> dict[str, Any]:
+        """What this plan sets for the export, by the names of the output settings."""
+
+        return {name: value for name in EXPORT_OPTIONS if (value := getattr(self, name))}
+
     @field_validator("overrides")
     @classmethod
     def validate_overrides(
@@ -190,31 +203,6 @@ class PlanOrchestratedWorkflowInput(DelegationExecutionMixin):
         if len(encoded) > 128 * 1024:
             raise ValueError("Workflow overrides exceed the MCP size limit.")
         return value
-
-    @field_validator("filename")
-    @classmethod
-    def validate_filename(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        if (
-            not value.strip()
-            or value in {".", ".."}
-            or "/" in value
-            or "\\" in value
-            or "\x00" in value
-        ):
-            raise ValueError(
-                "Workflow export filename must be a plain filename without path components."
-            )
-        return value
-
-    @model_validator(mode="after")
-    def validate_materialization(self) -> "PlanOrchestratedWorkflowInput":
-        if self.final_stage != "export" and (self.materialize or self.filename is not None):
-            raise ValueError("Materialization is only available when final_stage is export.")
-        if self.filename is not None and not self.materialize:
-            raise ValueError("A filename requires materialize=true.")
-        return self
 
 
 _PARAMETER_SECTIONS = Literal[

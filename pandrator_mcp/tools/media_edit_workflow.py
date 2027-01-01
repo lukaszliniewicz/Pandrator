@@ -585,8 +585,8 @@ def plan_media_edit_workflow(
                 inputs=update_arguments,
             )
             next_action = _next_action(
-                "pandrator_update_session_settings",
-                update_arguments,
+                "pandrator_patch_session_settings",
+                {**update_arguments, "replace": True},
                 "Apply the merged STT override section at the inspected settings revision.",
             )
             phases[1]["next_action"] = next_action.model_dump(mode="json")
@@ -734,11 +734,12 @@ def plan_media_edit_workflow(
                     if run_status in _ACTIVE_RUN_STATES:
                         phases[4]["status"] = "running"
                         next_action = _next_action(
-                            "pandrator_get_media_edit_dispatch_run",
+                            "pandrator_get_dispatch_run",
                             {
+                                "kind": "media_edit",
                                 "run_id": str(
                                     matching_run.get("id") or matching_run.get("run_id") or ""
-                                )
+                                ),
                             },
                             "Monitor the applicable passive media-edit dispatch run.",
                         )
