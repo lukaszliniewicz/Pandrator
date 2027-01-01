@@ -16,10 +16,10 @@ const TIMING =
 // What the program takes out of WebVTT when it reads a file itself
 // (clean_caption_markup): voice and styling tags and times, not italic, bold or
 // underline, and not angle brackets that are no WebVTT tag.
-const VTT_RUBY_READING = /<rt(?:\.[^>]*)?>.*?(?:<\/rt>|(?=<\/ruby>)|$)/gis;
-const VTT_VOICE = /<v(?:\.[^\s>]+)?\s+([^>]+)>/i;
+const VTT_RUBY_READING = /<rt(?:\.[^<>]*)?>.*?(?:<\/rt>|(?=<\/ruby>)|$)/gis;
+const VTT_VOICE = /<v(?:\.[^\s<>]+)?\s([^<>]+)>/i;
 const VTT_MARKUP =
-  /<(?:(?:\d{2,}:)?\d{2}:\d{2}[.,]\d{1,3}>|\/?([A-Za-z][\w-]*)(?:(?=[\s./>])[^>]*)>)/g;
+  /<(?:(?:\d{2,}:)?\d{2}:\d{2}[.,]\d{1,3}>|\/?([A-Za-z][\w-]*)(?:(?=[\s./>])[^<>]*)>)/g;
 const VTT_TAGS = /^(?:b|br|c|font|i|lang|rt|ruby|s|span|strike|u|v)$/;
 const VTT_KEPT = /^(?:b|i|u)$/;
 const NAMED: Record<string, string> = {
@@ -52,7 +52,8 @@ const milliseconds = (parts: (string | undefined)[]) => {
 
 const letters = (text: string) =>
   text.replace(/&(#\d+|#x[\da-f]+|[a-z]+);/gi, (entity, name: string) => {
-    if (name[0] !== '#') return NAMED[name] ?? entity;
+    if (name[0] !== '#')
+      return Object.hasOwn(NAMED, name) ? NAMED[name] : entity;
     const code = Number(`0${name.slice(1)}`);
     return code <= 0x10ffff ? String.fromCodePoint(code) : entity;
   });

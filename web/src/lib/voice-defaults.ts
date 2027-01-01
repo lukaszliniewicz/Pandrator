@@ -1,7 +1,7 @@
 import type { TtsService, TtsSettingsValue } from './api-models';
 import { canonicalLanguageTag, languageMatches } from './language-registry';
 import { editedRecord, recordById, saveRecord } from './tts-service-records';
-import { serviceMatches } from './tts-provider-policy';
+import { serviceIdentity, serviceMatches } from './tts-provider-policy';
 import type { CatalogVoice } from './voice-library-api';
 
 /** A model that can speak with the voice, and its name for it. */
@@ -96,8 +96,11 @@ export function withSavedDefaultVoice(
   if (Array.isArray(value.service_configs))
     saved.service_configs = (value.service_configs as TtsService[]).map(
       (record) => {
+        // By its id; the name of another service may be the same.
         const own = targets.filter(({ service }) =>
-          serviceMatches(service, record.id || record.name)
+          record.id
+            ? serviceIdentity(service.id) === serviceIdentity(record.id)
+            : serviceMatches(service, record.name)
         );
         return own.length && record.default_voices_by_language
           ? {

@@ -36,8 +36,10 @@ _ONE_RE = re.compile(r"one|eine?s?|une?|un[oa]|een|egy|jed(?:en|na)|один|о�
 # No line of a title that takes two is longer, and no text is wrapped more narrowly.
 _TITLE_WIDTH = 60
 _FEW_WORDS = 8
-# Publishing details say nothing of where the story begins.
-_RIGHTS_RE = re.compile(r"\ball rights reserved\b|^isbn\b", re.IGNORECASE)
+# Publishing details say nothing of where the story begins. A story may speak of
+# them too: "Copyright protects the work of every writer."
+_RIGHTS_RE = re.compile(r"(?:^|[.,;]\s*)all rights reserved\W*$|^isbn\b", re.IGNORECASE)
+_TOLD_RE = re.compile(r"(?i:copyright)\s+(?!(?:by|for|held|in|is|notice|of|page|the)\b)[^\W\d_A-Z]")
 # What a book may open with before its first numbered chapter.
 _OPENING_RE = re.compile(
     r"(?:prologue|prolog|preface|foreword|introduction|wst[eę]p|przedmowa|pr[eé]face|"
@@ -68,7 +70,8 @@ class _Unit:
     @property
     def tells(self) -> bool:
         """Whether this belongs to the story; a title and an author's name do not."""
-        if _IMPRINT_LINE_START_RE.match(self.text) or _RIGHTS_RE.search(self.text):
+        imprint = _IMPRINT_LINE_START_RE.match(self.text) and not _TOLD_RE.match(self.text)
+        if imprint or _RIGHTS_RE.search(self.text):
             return False
         if not _ENDS_SENTENCE_RE.search(self.text):
             return len(self.text) > 100

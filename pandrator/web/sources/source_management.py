@@ -29,6 +29,7 @@ from ..accounts.execution_actor import UserActor, current_execution_actor
 from ..artifacts.artifact_selection import select_source_path
 from ..artifacts.artifacts import sha256_file
 from ..artifacts.source_resolution import (
+    KEPT_RECORDING,
     classify_source,
     resolve_media_source,
     resolve_primary_source,
@@ -666,7 +667,7 @@ def start_new_source_session_in_session(
     for setting in session.scalars(
         select(m.SessionSetting).where(m.SessionSetting.session_id == session_id)
     ):
-        if setting.section != "_recording_timing_review":
+        if setting.section not in {"_recording_timing_review", KEPT_RECORDING}:
             session.add(
                 m.SessionSetting(
                     session_id=created.id,

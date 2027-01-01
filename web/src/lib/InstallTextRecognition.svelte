@@ -29,6 +29,9 @@
     Boolean(operation && !MANAGER_TERMINAL_STATES.has(operation.state))
   );
 
+  // Another operation may have taken its place while this page was away.
+  const installing = $derived(working && operation?.id === started);
+
   async function ask() {
     asking = true;
     error = '';
@@ -81,9 +84,9 @@
 {:else if appState.isAdministrator && managerOperationStore.status?.available}
   <div class="flex flex-wrap items-center gap-3">
     <button class="btn btn-secondary" disabled={asking || working} onclick={ask}
-      >{started ? 'Installing…' : 'Install text recognition'}</button
+      >{installing ? 'Installing…' : 'Install text recognition'}</button
     >
-    {#if started}<span class="muted text-sm" role="status"
+    {#if installing}<span class="muted text-sm" role="status"
         >You can leave this page meanwhile.</span
       >{/if}
   </div>

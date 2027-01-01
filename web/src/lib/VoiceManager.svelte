@@ -549,17 +549,17 @@
         result.items.map((sample) => {
           const old = previous.get(sample.id);
           const draft = transcripts[sample.id];
+          const replaced =
+            takeChanges &&
+            (old?.transcript ?? '') !== (sample.transcript ?? '');
           const dirty =
             old?.artifact_id === sample.artifact_id &&
             draft !== undefined &&
+            !replaced &&
             // Edited since its transcription began, also back to empty.
             ((sample.id in transcribedFrom &&
               draft !== transcribedFrom[sample.id]) ||
-              (draft !== (old.transcript ?? '') &&
-                !(
-                  takeChanges &&
-                  (old.transcript ?? '') !== (sample.transcript ?? '')
-                )));
+              draft !== (old.transcript ?? ''));
           return [sample.id, dirty ? draft : (sample.transcript ?? '')];
         })
       );

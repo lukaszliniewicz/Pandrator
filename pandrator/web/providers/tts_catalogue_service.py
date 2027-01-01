@@ -144,9 +144,10 @@ class TtsCatalogueService:
         self._answers_guard = Lock()
         self._asking: dict[str, Thread] = {}
         # Each time the services are asked gets a number; per connection, the
-        # number of the latest asking whose answer is kept.
+        # number of the latest asking whose answer is kept, for its health and for
+        # its models apart: an asking may end between the two.
         self._askings = count(1)
-        self._answered_asking: OrderedDict[str, int] = OrderedDict()
+        self._answered_asking: OrderedDict[tuple[str, str], int] = OrderedDict()
         self._closed = False
         self._connection_config_cache = _connection_config_cache
         self._connection_cache_day: date | None = None
@@ -205,14 +206,15 @@ class TtsCatalogueService:
             json.dumps(identity, sort_keys=True, default=str).encode()
         ).hexdigest()
 
-    def _latest_asking(self, key: str, asked: int | None) -> bool:
+    def _latest_asking(self, answer: str, key: str, asked: int | None) -> bool:
         """Whether nothing asked later has answered. Call with ``_answers_guard``."""
         asked = next(self._askings) if asked is None else asked
-        if self._answered_asking.get(key, 0) > asked:
+        place = (answer, key)
+        if self._answered_asking.get(place, 0) > asked:
             return False
-        self._answered_asking[key] = asked
-        self._answered_asking.move_to_end(key)
-        while len(self._answered_asking) > self._MAX_HEALTH_OBSERVATIONS:
+        self._answered_asking[place] = asked
+        self._answered_asking.move_to_end(place)
+        while len(self._answered_asking) > 2 * self._MAX_HEALTH_OBSERVATIONS:
             self._answered_asking.popitem(last=False)
         return True
 
@@ -245,7 +247,7 @@ class TtsCatalogueService:
                     "health_checked_at": checked_at,
                 }
                 service["health_checked_at"] = checked_at
-                if not self._latest_asking(key, asked):
+                if not self._latest_asking("health", key, asked):
                     continue
                 self._health_observations[key] = (answered, observation)
                 self._health_observations.move_to_end(key)
@@ -399,7 +401,7 @@ class TtsCatalogueService:
         # refresh behind the previous complete observation on the next read.
         with self._answers_guard:
             cached = self._native_discovery.get(key) if key else None
-            if cached is not None and self._latest_asking(str(key), asked):
+            if cached is not None and self._latest_asking("models", str(key), asked):
                 cached[1]["catalogue"] = deepcopy(service["catalogue"])
 
     def _retain_native_discovery(
@@ -421,7 +423,7 @@ class TtsCatalogueService:
             }
         }
         with self._answers_guard:
-            if not self._latest_asking(key, asked):
+            if not self._latest_asking("models", key, asked):
                 return
             self._native_discovery[key] = (monotonic(), discovery)
             self._native_discovery.move_to_end(key)

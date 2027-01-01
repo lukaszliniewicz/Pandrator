@@ -17,6 +17,7 @@ from pandrator.runtime import DataPaths
 
 from ..artifacts.artifact_lineage import artifact_ancestor_ids
 from ..artifacts.artifacts import ArtifactService, link_or_copy, sha256_file
+from ..artifacts.source_resolution import KEPT_RECORDING
 from ..db.database import Database
 from ..db.json_values import copy_json
 from ..db.models import (
@@ -464,7 +465,7 @@ class SessionForkService:
             for setting in session.scalars(
                 select(SessionSetting).where(SessionSetting.session_id == source_session_id)
             ).all():
-                if setting.section == "multilingual_setup":
+                if setting.section in {"multilingual_setup", KEPT_RECORDING}:
                     continue
                 copied_setting = SessionSetting(
                     session_id=record.id,
@@ -496,19 +497,32 @@ class SessionForkService:
                     )
                 ).all()
             )
+            kept = session.get(SessionSetting, (source_session_id, KEPT_RECORDING))
+            kept_recording = dict(kept.value_json or {}) if kept is not None else {}
             for attachment in source_attachments:
                 attached_asset = session.get(SourceAsset, attachment.source_asset_id)
                 if attached_asset is None or attached_asset.state != "current":
                     raise ValueError("A current source attachment is unavailable for this fork.")
                 validate_source_attachment(session, source_session_id, attached_asset)
                 validate_source_attachment(session, record.id, attached_asset)
-                session.add(
-                    SessionSource(
-                        session_id=record.id,
-                        source_asset_id=attachment.source_asset_id,
-                        role=attachment.role,
-                    )
+                copied = SessionSource(
+                    session_id=record.id,
+                    source_asset_id=attachment.source_asset_id,
+                    role=attachment.role,
                 )
+                session.add(copied)
+                if kept_recording == {
+                    "attachment_id": attachment.id,
+                    "revision": attachment.revision,
+                }:
+                    session.flush()
+                    session.add(
+                        SessionSetting(
+                            session_id=record.id,
+                            section=KEPT_RECORDING,
+                            value_json={"attachment_id": copied.id, "revision": copied.revision},
+                        )
+                    )
             session.flush()
 
             # Source assets are intentionally shared library objects. Their

@@ -121,6 +121,25 @@ test('WebVTT text is cleaned as the program cleans it', () => {
   assert.equal(plain.text, '<Music> 1 < 2');
 });
 
+const vtt = (text) =>
+  parseCaptions(`WEBVTT\n\n00:01.000 --> 00:02.000\n${text}\n`);
+
+test('an unknown entity stays as written', () => {
+  const [caption] = vtt('Rock &amp; roll &constructor; &toString; &hellip;');
+  assert.equal(caption.text, 'Rock & roll &constructor; &toString; &hellip;');
+});
+
+test(
+  'thousands of tags without an end are read at once',
+  { timeout: 20_000 },
+  () => {
+    for (const tag of ['<c ', '<rt.', '<v.a', '<v ', '<v' + ' '.repeat(50)]) {
+      const text = tag.repeat(40_000).trim();
+      assert.equal(vtt(text)[0].text, text);
+    }
+  }
+);
+
 test('empty lines inside a long file are kept out of the captions', () => {
   const gap = '\n'.repeat(5000);
   const captions = parseCaptions(

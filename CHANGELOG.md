@@ -57,6 +57,7 @@ What changed for people who use Pandrator. Every release has its own notes, with
 - **Projects** remembers your search, filters and order when you go back, and its buttons fit on a phone.
 - **Generation:** the keys for deleting, playing and moving act only in the list, never behind an open window. **Undo** says what it takes back and asks before anything larger than one split or merge.
 - **Speakers & delivery** notices when the speech plan was prepared again, and keeps text you have not saved. Voices are found by accent or description.
+- **A project can be renamed while it is being worked on.** The new name was refused whenever something else in the project had changed in the meantime.
 - **Names are found however they are typed**: with accents as one letter or two, and "Straße" with "strasse".
 - Waveforms and short previews no longer wait for another project's narration.
 

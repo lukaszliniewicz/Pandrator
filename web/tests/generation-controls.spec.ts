@@ -797,6 +797,26 @@ test('a typed voice for a new source label keeps the label until it is done', as
     panel.getByText('Source speaker SPEAKER_07', { exact: true })
   ).toBeVisible();
   await expect(label).toHaveValue('');
+
+  // Emptied to be typed anew, the assignment and its field are still there.
+  const assigned = panel
+    .getByLabel('Provider voice ID', { exact: true })
+    .and(panel.locator(':focus'));
+  const fields = panel.getByLabel('Provider voice ID', { exact: true });
+  const given = fields.nth((await fields.count()) - 2);
+  await expect(given).toHaveValue('Charon');
+  await panel
+    .getByText('Manual voice settings', { exact: true })
+    .nth(-2)
+    .click();
+  await given.click();
+  await given.press('ControlOrMeta+a');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.type('Kore');
+  await expect(assigned).toHaveValue('Kore');
+  await expect(
+    panel.getByText('Source speaker SPEAKER_07', { exact: true })
+  ).toBeVisible();
 });
 
 test('a voice typed by hand is unsaved work before the field is left', async ({

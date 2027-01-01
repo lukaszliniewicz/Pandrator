@@ -146,8 +146,10 @@ def run_cancellable(
             **kwargs,
         )
         deadline = None if timeout is None else time.monotonic() + timeout
-        listener = _Listener(stderr_file, on_stderr) if on_stderr is not None else None
+        listener = None
         try:
+            if on_stderr is not None:
+                listener = _Listener(stderr_file, on_stderr)
             while process.poll() is None:
                 if listener is not None:
                     listener.hear()

@@ -73,6 +73,24 @@ test('a job deleted with its project leaves the list, and no error in it', async
   );
 });
 
+test('an event that comes while a single job is read is not undone by it', async () => {
+  const list = new JobList();
+  list.jobs = [...answer(1, 519).items, job(520, 'running')];
+  appApi.jobs = async () => answer(1, 500);
+  jobApi.get = async (id) => {
+    list.heard({
+      everything: false,
+      progressOnly: true,
+      resources: ['jobs'],
+      session_ids: [],
+      events: [{ job_id: id, resource: 'jobs', progress: 0.8 }]
+    });
+    return { ...job(520, 'running'), progress: 0.2 };
+  };
+  await list.refresh();
+  assert.equal(list.jobs.at(-1).progress, 0.8);
+});
+
 test('older rows that answer after the list began again are left out', async () => {
   const list = new JobList();
   list.jobs = answer(101, 140).items;

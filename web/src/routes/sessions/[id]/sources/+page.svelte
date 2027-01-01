@@ -69,8 +69,11 @@
         context.session.revision,
         source.attachment.role
       );
-      message = `${source.display_name} is now the current ${source.attachment.role} source.`;
-      await loadChanged();
+      // First the project as it is now: whoever reads the message may go on at once.
+      await loadChanged().finally(
+        () =>
+          (message = `${source.display_name} is now the current ${source.attachment.role} source.`)
+      );
     } catch (caught) {
       error = errorMessage(caught);
       // The next attempt has to start from the project as it is now.
@@ -92,8 +95,11 @@
         source.attachment.id,
         source.attachment.revision
       );
-      message = 'Source detached. Its library record and file were preserved.';
-      await loadChanged();
+      await loadChanged().finally(
+        () =>
+          (message =
+            'Source detached. Its library record and file were preserved.')
+      );
     } catch (caught) {
       error = errorMessage(caught);
     }

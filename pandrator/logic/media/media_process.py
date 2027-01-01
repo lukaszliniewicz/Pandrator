@@ -156,7 +156,7 @@ def run_media_process(
             raise MediaProcessError(
                 f"Could not start {Path(normalized[0]).name or normalized[0]}: {error}"
             ) from error
-        progress_log = _ProgressLog(stdout_file) if progress_callback is not None else None
+        progress_log: _ProgressLog | None = None
 
         def deliver_progress(*, final: bool = False) -> None:
             if progress_callback is None or progress_log is None:
@@ -170,6 +170,8 @@ def run_media_process(
 
         deadline = time.monotonic() + timeout_seconds if timeout_seconds is not None else None
         try:
+            if progress_callback is not None:
+                progress_log = _ProgressLog(stdout_file)
             while process.poll() is None:
                 deliver_progress()
                 if deadline is not None and time.monotonic() >= deadline:

@@ -35,7 +35,14 @@ from pandrator.web.credentials.credentials import (
     tts_service_credential_key,
 )
 from pandrator.web.db.database import Database
-from pandrator.web.db.models import Artifact, Job, Voice, VoiceSample, WorkspaceSetting
+from pandrator.web.db.models import (
+    Artifact,
+    Job,
+    Voice,
+    VoiceCollectionMember,
+    VoiceSample,
+    WorkspaceSetting,
+)
 from pandrator.web.jobs.jobs import Worker
 from pandrator.web.providers.tts_providers import TtsProviderRegistry
 from pandrator.web.voices import google_voice_design
@@ -590,13 +597,29 @@ def test_a_design_that_never_reached_google_gives_its_name_back(
     handlers = services.workflow_handlers.handlers()
     assert Worker(services.jobs, "design-worker", handlers).run_once()
     assert services.jobs.get(first.get_json()["id"]).status == "failed"
+    kept = first.get_json()["voice_id"]
+    collection = api_fixture.client.post(
+        "/api/v1/voice-collections",
+        json={"name": "Stories"},
+        headers=_api_headers(api_fixture, "design-collection"),
+    ).get_json()
+    member = {"kind": "managed", "voice_id": kept}
+    added = api_fixture.client.patch(
+        f"/api/v1/voice-collections/{collection['id']}",
+        json={"expected_revision": collection["revision"], "add_members": [member]},
+        headers=_api_headers(api_fixture, "design-member"),
+    )
+    assert added.status_code == 200, added.get_json()
 
     again = ask("design-second-attempt")
 
     assert again.status_code == 202, again.get_json()
     with database.session() as session:
         (voice,) = session.scalars(select(Voice).where(Voice.name == "New Google voice"))
-        assert voice.id == again.get_json()["voice_id"]
+        # The same voice, so the collection still has it; the new work owns it.
+        assert voice.id == again.get_json()["voice_id"] == kept
+        assert session.scalar(select(VoiceCollectionMember.managed_voice_id)) == kept
+        assert voice.metadata_json["google_voice_design"]["job_id"] == again.get_json()["id"]
 
 
 def test_openapi_registers_google_voice_design_schema_and_required_header() -> None:

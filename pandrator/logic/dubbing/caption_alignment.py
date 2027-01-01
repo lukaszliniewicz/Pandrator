@@ -851,15 +851,11 @@ def _record_failure(diagnostics: AlignmentDiagnostics, cue_id: str, reason: str)
         reasons.append(reason)
 
 
-def _said_within(words: Sequence[str], others: Sequence[Sequence[str]]) -> bool:
-    """Whether ``words`` stand, one after the other, in any of ``others``."""
+def _said_within(words: Sequence[str], other: Sequence[str]) -> bool:
+    """Whether ``words`` stand, one after the other, in ``other``."""
 
     size = len(words)
-    return any(
-        list(other[at : at + size]) == list(words)
-        for other in others
-        for at in range(len(other) - size + 1)
-    )
+    return any(list(other[at : at + size]) == list(words) for at in range(len(other) - size + 1))
 
 
 def map_ctc_words_to_cues(
@@ -916,15 +912,24 @@ def map_ctc_words_to_cues(
                 else [timed(word, raw_words[slice(*span)]) for word, span in spans if span]
             )
         # Words heard for one caption may be those of another that says the
-        # same and went without: which one was heard is not known.
+        # same about then and went without: which one was heard is not known.
+        spelt = [[letters(word) for word in own] for own in words]
         lost = [
-            [letters(word) for word in own]
-            for own, segment in zip(words, segments, strict=True)
+            (own, cue.start_ms - padding_ms, cue.end_ms + padding_ms)
+            for own, cue, segment in zip(spelt, cues, segments, strict=True)
             if segment is None
         ]
         segments = [
-            None if segment and _said_within([letters(word) for word in own], lost) else segment
-            for own, segment in zip(words, segments, strict=True)
+            None
+            if segment
+            and any(
+                segment[0]["start"] * 1000 < until
+                and segment[-1]["end"] * 1000 > since
+                and _said_within(own, other)
+                for other, since, until in lost
+            )
+            else segment
+            for own, segment in zip(spelt, segments, strict=True)
         ]
 
     output: list[MediaCue] = []

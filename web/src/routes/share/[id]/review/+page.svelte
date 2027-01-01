@@ -347,9 +347,9 @@
   }
   /** The program may have prepared a copy that this browser plays. */
   async function retryVideo() {
-    videoError = '';
     try {
       const data = await publicLinkApi.preview(page.params.id!, offset);
+      videoError = '';
       video = data.video;
       await tick();
       player?.load();

@@ -829,11 +829,13 @@ def strip_note_label(note_text: str, marker: str) -> str:
     plain = rf"|{re.escape(label)}(?:[.):]|(?=\s))" if any(char.isdigit() for char in label) else ""
     stripped = re.sub(rf"^(?:{bracketed}{plain})\s*", "", note_text)
     if stripped == note_text and label.isdecimal() and note_text.startswith(label):
-        # A raised number may stand close to its text, "1See ...", "1A man";
-        # "1st", "3 men" and "3D models" are words.
+        # A raised number may stand close to its text, "1See ...", "1A man",
+        # "1I'm", "1NASA"; "1st", "3 men", "3D models" and "5GHz" are words.
         rest = note_text[len(label) :]
         word = rest[:1].isupper() and (
-            rest[1:2].islower() or (rest[:1] in "AI" and rest[1:2] == " ")
+            rest[1:2].islower()
+            or (rest[:1] in "AI" and rest[1:2] in tuple(" '’"))
+            or (rest[:3].isalpha() and rest[:3].isupper() and len(rest) > 3)
         )
         if word or rest[:1] in tuple("“„«\"'(["):
             return rest

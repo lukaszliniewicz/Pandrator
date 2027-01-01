@@ -493,6 +493,14 @@ def test_what_the_manager_does_leaves_an_external_connection_alone():
     assert key("managed_local", running) != key("managed_local", stopped)
 
 
+def test_an_asking_that_ended_after_the_models_leaves_the_health_to_others(catalogue_case):
+    catalogue, _services = catalogue_case
+    with catalogue._answers_guard:
+        assert catalogue._latest_asking("models", "one", 2)
+        assert catalogue._latest_asking("health", "one", 1)
+        assert not catalogue._latest_asking("models", "one", 1)
+
+
 def test_an_older_check_does_not_replace_a_newer_answer(catalogue_case, monkeypatch):
     catalogue, services = catalogue_case
     _configure_audio_cpp(services)

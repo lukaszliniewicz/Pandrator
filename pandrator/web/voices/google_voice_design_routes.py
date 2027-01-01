@@ -18,7 +18,7 @@ from ..access.job_policy import JobAction, JobNotFound, require_job_access
 from ..access.workspace_policy import WorkspaceAction, require_workspace_access
 from ..accounts.actor_authorization import require_actor_in_session
 from ..accounts.execution_actor import execution_actor_scope
-from ..db.models import Job, Voice, VoiceSample
+from ..db.models import Job, Voice, VoiceSample, utcnow
 from ..http.domain_blueprints import DomainBlueprints
 from ..http.http_idempotency import MutationIdempotency
 from ..http.http_serialization import job_payload as _job_payload
@@ -240,27 +240,27 @@ def register_google_voice_design_routes(app: DomainBlueprints, context: RouteCon
                         return error_response(
                             "already_exists", "A voice with that name already exists.", 409
                         )
-                    # An attempt that was never sent gives its name back.
-                    session.delete(owner)
-                    session.flush()
-                voice = Voice(
-                    workspace_id=workspace_id,
-                    name=payload.name,
-                    language=payload.language,
-                    description=payload.prompt,
-                    metadata_json={
-                        "voice_category": payload.voice_category,
-                        "google_voice_design": {
-                            "state": "queued",
-                            "service_id": payload.service_id,
-                            "model": payload.model,
-                            "prompt": payload.prompt,
-                            "scope_fingerprint": scope["fingerprint"],
-                            "project": scope["project"],
-                        },
+                # An attempt that was never sent is taken up again, so that the
+                # collections and projects that name its voice keep it.
+                voice = owner or Voice(workspace_id=workspace_id, name=payload.name)
+                voice.language = payload.language
+                voice.description = payload.prompt
+                voice.metadata_json = {
+                    "voice_category": payload.voice_category,
+                    "google_voice_design": {
+                        "state": "queued",
+                        "service_id": payload.service_id,
+                        "model": payload.model,
+                        "prompt": payload.prompt,
+                        "scope_fingerprint": scope["fingerprint"],
+                        "project": scope["project"],
                     },
-                )
-                session.add(voice)
+                }
+                if owner is None:
+                    session.add(voice)
+                else:
+                    voice.revision += 1
+                    voice.updated_at = utcnow()
                 session.flush()
                 job_payload: dict[str, Any] = {
                     "workspace_id": workspace_id,

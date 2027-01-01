@@ -189,6 +189,19 @@ def test_publishing_details_do_not_make_a_contents_entry_a_chapter(clean):
     assert cleaned.index(MARK) > cleaned.index("All rights reserved.")
 
 
+@pytest.mark.parametrize(
+    "story",
+    [
+        "Copyright protects the work of every writer.",
+        "All rights reserved for himself, he thought, was no way to love.",
+    ],
+)
+def test_a_story_about_rights_keeps_two_chapters_apart(clean, story):
+    cleaned, _report = clean(f"Chapter 1\n\n{story}\n\nChapter 2\n\n{SEA}\n")
+
+    assert _marked(cleaned) == ["Chapter 1", "Chapter 2"]
+
+
 def test_an_unnumbered_opening_after_the_contents_is_a_chapter(clean):
     text = "\n\n".join(
         ["Contents", "Chapter 1", "Chapter 2", "Prologue", SEA, "Chapter 1", SEA, "Chapter 2", SEA]

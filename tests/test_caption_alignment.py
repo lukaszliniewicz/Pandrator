@@ -608,6 +608,20 @@ def test_one_heard_answer_is_not_given_to_the_first_of_two_captions(tmp_path, se
     assert [(cue.start_ms, cue.end_ms) for cue in result.cues] == [(1000, 2000), (3000, 4000)]
 
 
+def test_a_caption_keeps_its_times_when_the_same_word_comes_much_later(tmp_path):
+    cues = (_cue("first", 1000, 2000, "Yes."), _cue("second", 10_000, 11_000, "Oh, yes."))
+
+    def heard_once(_clip, text, _output, _settings, _event):
+        if text.read_text(encoding="utf-8").startswith("Yes."):
+            return [{"word": "Yes.", "start": 1.1, "end": 1.5}]
+        return []
+
+    result = align_caption_cues(
+        _normalized_wav(tmp_path / "audio.wav"), cues, ctc_runner=heard_once
+    )
+    assert [word.start_ms for word in result.cues[0].words] == [1100]
+
+
 @pytest.mark.parametrize(
     ("text", "words"),
     [

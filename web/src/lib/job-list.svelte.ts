@@ -39,6 +39,8 @@ export class JobList {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private unsubscribe: (() => void) | undefined;
   private closed = false;
+  /** The jobs that events told of while single rows were being read. */
+  private told = new Set<string>();
   /** Counts the times the older rows were dropped. */
   private breaks = 0;
 
@@ -128,12 +130,15 @@ export class JobList {
   /** Rows further down than one answer reaches: those still at work. */
   private async readAgainAtWork(rows: JobRecord[]) {
     const ids = rows.filter((job) => jobIsActive(job)).map((job) => job.id);
+    this.told.clear();
     const read = await Promise.allSettled(ids.map((id) => jobApi.get(id)));
     if (this.closed) return;
     read.forEach((answer, index) => {
       const job = this.jobs.find((item) => item.id === ids[index]);
-      if (job && answer.status === 'fulfilled')
-        Object.assign(job, answer.value);
+      if (answer.status === 'fulfilled') {
+        // An event that came meanwhile is newer than this answer.
+        if (job && !this.told.has(job.id)) Object.assign(job, answer.value);
+      }
       // Deleted with its project meanwhile. After any other failure the row
       // stays as it is until the next look.
       else if (
@@ -151,6 +156,7 @@ export class JobList {
     for (const event of batch.events) {
       const job = this.jobs.find((item) => item.id === event.job_id);
       if (!job) continue;
+      this.told.add(job.id);
       if (isJobStatus(event.status)) job.status = event.status;
       if (event.progress !== undefined) job.progress = Number(event.progress);
       if (event.detail !== undefined) job.progress_detail = event.detail;

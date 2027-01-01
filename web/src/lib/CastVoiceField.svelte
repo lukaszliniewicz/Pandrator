@@ -199,9 +199,12 @@
     VoiceLibraryModal = (await import('./VoiceLibraryModal.svelte')).default;
     libraryOpen = true;
   }
-  /** Typed text counts at once, except where the first letter would assign it. */
+  /**
+   * Typed text counts at once, except where the first letter would assign it. An
+   * emptied field counts when it is left: it may be about to be filled again.
+   */
   function typed(key: keyof VoiceBinding, text: string, done: boolean) {
-    if (done === wholeText) update(key, text);
+    if (done === (wholeText || !text.trim())) update(key, text);
   }
   function update(key: keyof VoiceBinding, text: string) {
     const next = {

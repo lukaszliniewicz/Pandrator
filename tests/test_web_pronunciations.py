@@ -365,6 +365,13 @@ class PronunciationLibraryTests(unittest.TestCase):
         )
         self.assertEqual("zh-tw", again["language"])
         self.assertEqual("zh-hant", hant["language"])
+        # Where the name of today is free, the entry takes it and is found by it.
+        self.library.delete(hant["id"], hant["revision"])
+        free = self.library.update(old["id"], again["revision"], {"notes": "Alone now."})
+        self.assertEqual("zh-hant", free["language"])
+        # An empty language is an answer too: the entry then holds for all of them.
+        every = self.library.update(old["id"], free["revision"], {"language": None})
+        self.assertEqual("und", every["language"])
 
     def test_the_dictionary_is_read_once_for_any_number_of_passages(self):
         for index in range(200):

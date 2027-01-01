@@ -713,11 +713,6 @@ class PronunciationLibrary:
                 "metadata": dict(entry.metadata_json or {}),
             }
             normalized = self._normalized_values({**current, **changes})
-            # A language that is not being changed stays as it is stored: two
-            # older entries may differ only in how they name one language.
-            sent = changes.get("language") or entry.language
-            if _plain_language(sent) == _plain_language(entry.language):
-                normalized["language"] = entry.language
             owner = pronunciation_creation_ownership(
                 session,
                 scope=normalized["scope"],
@@ -726,7 +721,14 @@ class PronunciationLibrary:
             )
             normalized["workspace_id"] = owner.workspace_id
             normalized["project_id"] = owner.project_id
-            if self._duplicate(session, normalized, excluding_id=entry.id):
+            taken = self._duplicate(session, normalized, excluding_id=entry.id)
+            sent = changes.get("language", entry.language)
+            if taken and _plain_language(sent) == _plain_language(entry.language):
+                # Two older entries may differ only in how they name one language.
+                # One whose language is not being changed then keeps its own name.
+                normalized["language"] = entry.language
+                taken = self._duplicate(session, normalized, excluding_id=entry.id)
+            if taken:
                 raise ValueError(
                     "A pronunciation for this written form, language, backend, and scope already exists."
                 )

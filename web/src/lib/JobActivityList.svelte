@@ -321,6 +321,8 @@
       ]);
     } catch (caught) {
       errors[job.id] = errorMessage(caught);
+      // No longer what the log failed with: reading it does not take this back.
+      delete loadError[job.id];
       expanded[job.id] = true;
     } finally {
       canceling[job.id] = false;

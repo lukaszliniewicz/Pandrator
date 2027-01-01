@@ -123,7 +123,8 @@ test('a default in the older records is changed with the others', () => {
         api_base: 'kept',
         default_voices_by_language: { clone: { de: 'old', en: 'eve' } }
       },
-      { id: 'xtts', default_voices_by_language: { a: { de: 'x' } } }
+      // Of another service: only the name of the chosen one is the same.
+      { id: 'audio_cpp_2', default_voices_by_language: { clone: { de: 'x' } } }
     ]
   };
   const saved = withSavedDefaultVoice(value, targets, 'de', true);
@@ -133,4 +134,11 @@ test('a default in the older records is changed with the others', () => {
     default_voices_by_language: { clone: { de: 'anna', en: 'eve' } }
   });
   assert.equal(saved.service_configs[1], value.service_configs[1]);
+  const named = [
+    { ...targets[0], service: { id: 'own', name: 'audio_cpp_2' } }
+  ];
+  assert.equal(
+    withSavedDefaultVoice(value, named, 'de', true).service_configs[1],
+    value.service_configs[1]
+  );
 });

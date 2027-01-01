@@ -81,6 +81,8 @@
   let editingName = $state(false);
   let nameDraft = $state('');
   let nameRevision = $state(0);
+  /** The name that the person saw when they began to change it. */
+  let nameShown = '';
   let savingName = $state(false);
   let nameError = $state('');
   let nameInput = $state<HTMLInputElement>();
@@ -426,7 +428,7 @@
     if (!sourceContext.session) return;
     if (membership)
       await workspace.source.languages.load(true).catch(() => undefined);
-    nameDraft = projectName;
+    nameDraft = nameShown = projectName;
     nameRevision = revisionOfName();
     if (!nameRevision) {
       nameError =
@@ -439,6 +441,24 @@
     nameInput?.focus();
     nameInput?.select();
   }
+  async function sendName(name: string) {
+    if (membership) {
+      const body = { expected_revision: nameRevision, name };
+      const signature = JSON.stringify([membership.id, body]);
+      if (nameMutation?.signature !== signature)
+        nameMutation = { signature, key: createId() };
+      await translationProjectApi.updateName(
+        membership.id,
+        body,
+        nameMutation.key
+      );
+      await workspace.source.languages.load(true);
+      nameMutation = null;
+    } else
+      await sessionApi.update(sourceContext.session!.id, nameRevision, {
+        name
+      });
+  }
   async function saveName() {
     if (!sourceContext.session || savingName || !nameDraft.trim()) return;
     if (nameDraft.trim() === projectName) {
@@ -448,31 +468,11 @@
     savingName = true;
     nameError = '';
     try {
-      if (membership) {
-        const body = {
-          expected_revision: nameRevision,
-          name: nameDraft.trim()
-        };
-        const signature = JSON.stringify([membership.id, body]);
-        if (nameMutation?.signature !== signature)
-          nameMutation = { signature, key: createId() };
-        await translationProjectApi.updateName(
-          membership.id,
-          body,
-          nameMutation.key
-        );
-        await workspace.source.languages.load(true);
-        nameMutation = null;
-      } else
-        await sessionApi.update(sourceContext.session.id, nameRevision, {
-          name: nameDraft.trim()
-        });
-      await sourceContext.reload();
-      await appState.refreshSessions();
-      editingName = false;
-    } catch (caught) {
-      nameError = errorMessage(caught);
-      if (caught instanceof ApiError && caught.status === 409) {
+      try {
+        await sendName(nameDraft.trim());
+      } catch (caught) {
+        if (!(caught instanceof ApiError && caught.status === 409))
+          throw caught;
         // The next attempt has to start from the project as it is now.
         await (
           membership
@@ -480,7 +480,17 @@
             : sourceContext.reload()
         ).catch(() => undefined);
         nameRevision = revisionOfName();
+        const renamed = projectName !== nameShown;
+        nameShown = projectName;
+        // Where something else of the project has changed, nobody is overruled.
+        if (renamed) throw caught;
+        await sendName(nameDraft.trim());
       }
+      await sourceContext.reload();
+      await appState.refreshSessions();
+      editingName = false;
+    } catch (caught) {
+      nameError = errorMessage(caught);
     } finally {
       savingName = false;
     }

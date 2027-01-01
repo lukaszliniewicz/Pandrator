@@ -62,7 +62,10 @@ async function fixture(page: Page, options: Options = {}) {
       plan.read += 1;
       return route.fulfill({
         json: {
-          items: rows,
+          items:
+            plan.id === 'keys-plan'
+              ? rows
+              : rows.map((row) => ({ ...row, text: `${row.text} Changed.` })),
           total: rows.length,
           next_cursor: null,
           plan_revision_id: plan.id,
@@ -280,7 +283,6 @@ test('undo answers for the plan that was shown when it asked', async ({
   });
   await expect(question).toBeVisible();
   // Somebody else changes the plan while the question is open.
-  const read = f.plan.read;
   f.plan.id = 'other-plan';
   const planned = await page.request.post(
     `/api/v1/sessions/${f.id}/generation-plan`,
@@ -290,7 +292,8 @@ test('undo answers for the plan that was shown when it asked', async ({
     }
   );
   expect(planned.ok(), await planned.text()).toBeTruthy();
-  await expect.poll(() => f.plan.read).toBeGreaterThan(read);
+  // The page has taken the other plan over, and not only asked for it.
+  await expect(page.getByText('Block 1 text. Changed.').first()).toBeAttached();
   await question.getByRole('button', { name: 'Undo change' }).click();
   await expect.poll(() => f.plan.expected.at(0)).toContain('keys-plan');
   expect(f.topology.at(0)?.target_revision_id).toBe('keys-plan-parent');

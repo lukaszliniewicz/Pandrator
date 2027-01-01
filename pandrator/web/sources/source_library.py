@@ -20,7 +20,7 @@ from ..access.source_library_policy import (
 )
 from ..accounts.execution_actor import UserActor, current_execution_actor
 from ..artifacts.artifact_selection import select_source_path
-from ..artifacts.source_resolution import classify_source, resolve_media_source
+from ..artifacts.source_resolution import KEPT_RECORDING, classify_source, resolve_media_source
 from ..db.batches import in_batches
 from ..db.database import Database
 from ..db.models import (
@@ -34,9 +34,6 @@ from ..db.models import (
 from ..projects.source_identity import source_creation_workspace, validate_source_attachment
 from ..settings.settings_policy import RevisionConflict
 from ..settings.trash_policy import deleted_after
-
-# Which recording was kept by itself when captions became the source.
-_KEPT_RECORDING = "_kept_recording"
 
 
 class SourceLibraryService:
@@ -223,21 +220,22 @@ class SourceLibraryService:
                 kept = cls._make_current(session, session_id, recording.source_asset.id, "media")
                 session.flush()
                 # A choice made later changes the revision and so stays a choice.
-                mark = session.get(SessionSetting, (session_id, _KEPT_RECORDING))
+                mark = session.get(SessionSetting, (session_id, KEPT_RECORDING))
                 if mark is None:
                     mark = SessionSetting(
-                        session_id=session_id, section=_KEPT_RECORDING, value_json={}
+                        session_id=session_id, section=KEPT_RECORDING, value_json={}
                     )
                     session.add(mark)
                 mark.value_json = {"attachment_id": kept.id, "revision": kept.revision}
         elif arriving in {"audio", "video"}:
-            mark = session.get(SessionSetting, (session_id, _KEPT_RECORDING))
+            mark = session.get(SessionSetting, (session_id, KEPT_RECORDING))
             if mark is None:
                 return
             kept = session.get(SessionSource, mark.value_json.get("attachment_id"))
             session.delete(mark)
             if (
                 kept is None
+                or kept.session_id != session_id
                 or not kept.is_current
                 or kept.revision != mark.value_json.get("revision")
             ):
