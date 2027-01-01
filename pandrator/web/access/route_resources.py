@@ -120,6 +120,7 @@ ITEM_RULES: dict[str, tuple[str, frozenset[str]]] = {
     ),
     "/translation-projects/<project_id>/source": ("translation_project", frozenset({"POST"})),
     "/translation-projects/<project_id>/branches": ("translation_project", frozenset({"POST"})),
+    "/translation-projects/<project_id>/operations": ("translation_project", frozenset({"GET"})),
     "/translation-projects/<project_id>/operations/preview": (
         "translation_project",
         frozenset({"POST"}),

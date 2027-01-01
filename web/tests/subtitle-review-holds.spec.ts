@@ -18,6 +18,9 @@ async function setup(page: Page) {
     }
   });
   expect(response.ok()).toBeTruthy();
+  await page.route('**/api/v1/translation-projects/*/operations', (route) =>
+    route.fulfill({ json: { items: [] } })
+  );
   return { session: await response.json() };
 }
 

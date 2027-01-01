@@ -20,7 +20,7 @@
     WandSparkles,
     X
   } from '@lucide/svelte';
-  import { createId } from '$lib/api';
+  import { ApiError, createId } from '$lib/api';
   import { appState } from '$lib/app-state.svelte';
   import { languageLabel } from '$lib/language-registry';
   import { sessionApi, translationProjectApi } from '$lib/domain-api';
@@ -418,14 +418,16 @@
   function reloadPage() {
     window.location.reload();
   }
+  const revisionOfName = () =>
+    (membership
+      ? workspace.source.languages.value?.project?.revision
+      : sourceContext.session?.revision) ?? 0;
   async function editName() {
     if (!sourceContext.session) return;
     if (membership)
       await workspace.source.languages.load(true).catch(() => undefined);
     nameDraft = projectName;
-    nameRevision = membership
-      ? (workspace.source.languages.value?.project?.revision ?? 0)
-      : sourceContext.session.revision;
+    nameRevision = revisionOfName();
     if (!nameRevision) {
       nameError =
         'Project metadata could not be loaded. Reload before renaming.';
@@ -470,6 +472,15 @@
       editingName = false;
     } catch (caught) {
       nameError = errorMessage(caught);
+      if (caught instanceof ApiError && caught.status === 409) {
+        // The next attempt has to start from the project as it is now.
+        await (
+          membership
+            ? workspace.source.languages.load(true)
+            : sourceContext.reload()
+        ).catch(() => undefined);
+        nameRevision = revisionOfName();
+      }
     } finally {
       savingName = false;
     }

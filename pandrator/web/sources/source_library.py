@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
 from sqlalchemy import case, exists, func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 from sqlalchemy.sql.elements import ColumnElement
 
 from ..access.contracts import ProjectAction
@@ -159,6 +160,83 @@ class SourceLibraryService:
                 expected_session_revision=(expected_session_revision),
             )
 
+    @staticmethod
+    def _retire(attachments: Iterable[SessionSource]) -> None:
+        for current in attachments:
+            current.is_current = False
+            current.revision += 1
+            current.updated_at = utcnow()
+
+    @classmethod
+    def _make_current(
+        cls, session: Session, session_id: str, source_asset_id: str, role: str
+    ) -> SessionSource:
+        cls._retire(
+            session.scalars(
+                select(SessionSource).where(
+                    SessionSource.session_id == session_id,
+                    SessionSource.role == role,
+                    SessionSource.is_current.is_(True),
+                )
+            ).all()
+        )
+        attachment = session.scalar(
+            select(SessionSource).where(
+                SessionSource.session_id == session_id,
+                SessionSource.source_asset_id == source_asset_id,
+                SessionSource.role == role,
+            )
+        )
+        if attachment is None:
+            attachment = SessionSource(
+                session_id=session_id, source_asset_id=source_asset_id, role=role
+            )
+            session.add(attachment)
+        else:
+            attachment.is_current = True
+            attachment.revision += 1
+            attachment.updated_at = utcnow()
+        return attachment
+
+    @classmethod
+    def _settle_recording(cls, session: Session, session_id: str, asset: SourceAsset) -> None:
+        """Keep the recording of a project that gets captions for it.
+
+        The captions become the source of the text. The recording stays what it was,
+        so nothing made from it is out of date. Another recording as the source takes
+        the place of one that was kept this way.
+        """
+        arriving = classify_source(
+            name=asset.display_name, kind=asset.kind, mime_type=asset.mime_type or ""
+        )
+        if arriving == "subtitles":
+            recording = resolve_media_source(session, session_id)
+            if (
+                recording.has_audio
+                and recording.source_asset is not None
+                and recording.attachment is not None
+                and recording.attachment.role == "primary"
+            ):
+                cls._make_current(session, session_id, recording.source_asset.id, "media")
+        elif arriving in {"audio", "video"}:
+            was_source = aliased(SessionSource)
+            cls._retire(
+                session.scalars(
+                    select(SessionSource).where(
+                        SessionSource.session_id == session_id,
+                        SessionSource.role == "media",
+                        SessionSource.is_current.is_(True),
+                        select(was_source.id)
+                        .where(
+                            was_source.session_id == session_id,
+                            was_source.source_asset_id == SessionSource.source_asset_id,
+                            was_source.role == "primary",
+                        )
+                        .exists(),
+                    )
+                ).all()
+            )
+
     def attach_in_session(
         self,
         session: Session,
@@ -212,34 +290,9 @@ class SourceLibraryService:
                     "media_artifact_id": asset.artifact_id,
                 }
                 timing.revision = (timing.revision or 0) + 1
-        for current in session.scalars(
-            select(SessionSource).where(
-                SessionSource.session_id == session_id,
-                SessionSource.role == role,
-                SessionSource.is_current.is_(True),
-            )
-        ).all():
-            current.is_current = False
-            current.revision += 1
-            current.updated_at = utcnow()
-        attachment = session.scalar(
-            select(SessionSource).where(
-                SessionSource.session_id == session_id,
-                SessionSource.source_asset_id == source_asset_id,
-                SessionSource.role == role,
-            )
-        )
-        if attachment is None:
-            attachment = SessionSource(
-                session_id=session_id,
-                source_asset_id=source_asset_id,
-                role=role,
-            )
-            session.add(attachment)
-        else:
-            attachment.is_current = True
-            attachment.revision += 1
-            attachment.updated_at = utcnow()
+        if role == "primary":
+            self._settle_recording(session, session_id, asset)
+        attachment = self._make_current(session, session_id, source_asset_id, role)
         subtitle_revision = None
         if role == "primary":
             if self.artifacts is not None and str(asset.kind).lower() in {"srt", "vtt"}:

@@ -686,6 +686,8 @@ def clean_source(
                 "left_out_source_words": source_words,
                 "left_out_reasons": LEFT_OUT_REASONS,
                 "requested_settings": redact_inline_secrets(settings),
+                # Pages that were not read, which the text itself does not tell.
+                **({"source_warnings": source_warnings} if source_warnings else {}),
             },
             _prepared=clean_prepared,
         )

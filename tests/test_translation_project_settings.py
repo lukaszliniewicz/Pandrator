@@ -200,3 +200,32 @@ def test_a_moved_field_with_the_value_in_use_counts_as_already_set(project):
     assert only["changed"] == {"subtitle_max_chars_per_line": 33}
     assert "subtitle_max_lines" in only["already_set"]
     assert _get(project, "de")["effective"]["max_chars_per_line"] == 33
+
+
+@pytest.mark.parametrize(
+    ("section", "values"),
+    [
+        ("translation", {"target_language": "fr"}),
+        ("translation", {"source_language": "fr"}),
+        ("translation", {"source_artifact_id": "artifact-of-one-language"}),
+        ("output", {"language": "fr"}),
+    ],
+)
+def test_what_belongs_to_one_language_is_not_set_for_all(project, section, values):
+    (key,) = values
+    before = {language: _get(project, language, section) for language in ("de", "ja")}
+    with pytest.raises(PandratorMcpError, match=f"{key} belongs to each language"):
+        _patch(project, section=section, patch=values)
+    assert {language: _get(project, language, section) for language in ("de", "ja")} == before
+
+
+def test_an_exception_cannot_move_a_language_away_from_its_own(project):
+    before = _get(project, "ja", "translation")
+    with pytest.raises(PandratorMcpError, match="ja keeps its language"):
+        _patch(project, section="translation", exceptions={"ja": {"target_language": "fr"}})
+    assert _get(project, "ja", "translation") == before
+    result = _patch(project, section="output", exceptions={"ja": {"language": "ja-JP"}})
+    assert {item["language"]: item["changed"] for item in result["languages"]} == {
+        "de": {},
+        "ja": {"language": "ja-JP"},
+    }

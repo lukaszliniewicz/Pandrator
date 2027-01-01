@@ -25,6 +25,9 @@ TTS_REFUSAL = (
     "Change them in each language project."
 )
 
+# What names the one language of a project, or a file of one project.
+_OF_ONE_LANGUAGE = ("target_language", "language", "source_language", "source_artifact_id")
+
 
 def _canonical_stt_layer(value: dict[str, Any]) -> dict[str, Any]:
     """Use one spelling per field, so an exception replaces the common value."""
@@ -54,6 +57,18 @@ def patch_project_settings(
         raise ValueError(TTS_REFUSAL)
     if any(contains_inline_secret(value) for value in (patch, *exceptions.values())):
         raise ValueError("API keys and other credentials must be saved in provider settings.")
+    if own := next((key for key in _OF_ONE_LANGUAGE if key in patch), None):
+        raise ValueError(
+            f"{own} belongs to each language of the project and cannot be set for all of them at "
+            "once. Leave it out, or change it in the language's own project."
+        )
+    if fixed := next(
+        (name for name, item in exceptions.items() if "target_language" in item), None
+    ):
+        raise ValueError(
+            f"{fixed} keeps its language. To translate into another one, add that language "
+            "to the project."
+        )
     if session.get(TranslationProject, project_id) is None:
         raise KeyError(project_id)
     branches = {

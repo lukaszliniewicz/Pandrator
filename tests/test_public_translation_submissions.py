@@ -209,7 +209,7 @@ def test_sparse_save_has_no_publication_and_safe_paged_projection(case):
     before = _state(case)
     preview = case.service.preview(case.guest, case.link_id, limit=10000)
     assert preview["limit"] == 100 and preview["total"] == 2
-    assert set(preview["items"][0]) == {"id", "ordinal", "start_ms", "end_ms", "text"}
+    assert set(preview["items"][0]) == {"id", "ordinal", "start_ms", "end_ms", "text", "original"}
     assert case.service.preview(case.guest, case.link_id, offset=2)["items"] == []
     saved = _save(case)
     assert saved["status"] == "pending" and saved["change_count"] == 1

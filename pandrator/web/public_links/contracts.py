@@ -15,10 +15,10 @@ SETTING_KEY = "public.links"
 
 
 class PublicLinkError(Exception):
-    def __init__(self, code: str, status_code: int = 400):
+    def __init__(self, code: str, status_code: int = 400, *, message: str = ""):
         self.code = code
         self.status_code = status_code
-        super().__init__(code.replace("_", " "))
+        super().__init__(message or code.replace("_", " "))
 
 
 @dataclass(frozen=True, slots=True)

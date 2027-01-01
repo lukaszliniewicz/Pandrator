@@ -10,8 +10,10 @@ from itertools import pairwise
 from typing import Any
 
 from .headings import (
+    CONTENTS_LABELS,
     STANDALONE_LABELS,
     is_pdf_numbered_heading,
+    match_label_and_number,
 )
 from .headings import (
     is_explicit_chapter_heading_text as _shared_explicit_chapter,
@@ -26,6 +28,7 @@ _STANDALONE_SECTION_RE = re.compile(
     r"conclusion|appendi(?:x|ces)|postscript|act)\b",
     re.IGNORECASE,
 )
+_CONTENTS_LABEL_RE = re.compile(CONTENTS_LABELS, re.IGNORECASE)
 
 
 def _extract_native_lines(page: Any) -> list[dict[str, Any]]:
@@ -670,6 +673,15 @@ def _is_major_section_heading_text(text: str) -> bool:
         return False
     remainder = normalized[match.end() :].strip()
     return bool(not remainder or remainder[0] in ".:;,-–—" or normalized.isupper())
+
+
+def _is_bare_heading_label(text: str) -> bool:
+    """A label and nothing else: "Chapter One", "STAVE II." or "Conclusion", not "Contents"."""
+    normalized = _normalize_space(text).strip(" .:")
+    if _CONTENTS_LABEL_RE.fullmatch(normalized):
+        return False
+    match = match_label_and_number(normalized) or _STANDALONE_SECTION_RE.match(normalized)
+    return match is not None and match.end() == len(normalized)
 
 
 def _join_lines(lines: list[dict[str, Any]]) -> str:

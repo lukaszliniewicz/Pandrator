@@ -2,7 +2,7 @@
   import { apiTimestamp } from '$lib/run-metrics';
   import { page } from '$app/state';
   import { Languages, LoaderCircle, Plus, RefreshCw } from '@lucide/svelte';
-  import { onMount, untrack } from 'svelte';
+  import { getContext, onMount, untrack } from 'svelte';
   import { createId } from '$lib/api';
   import type {
     TranslationProject,
@@ -17,18 +17,26 @@
   import { errorMessage } from '$lib/errors';
   import { invalidationBus } from '$lib/invalidation';
   import { oneReading } from '$lib/one-reading';
+  import { findOperations, NO_OPERATIONS } from '$lib/project-operations';
+  import {
+    PROJECT_WORKSPACE,
+    type ProjectWorkspace
+  } from '$lib/project-workspace.svelte';
   import { useSessionContext } from '$lib/session-context';
   import { projectHref } from '$lib/project-library';
   import AssistantWork from '$lib/AssistantWork.svelte';
+  import ImportSubtitlesDialog from '$lib/ImportSubtitlesDialog.svelte';
   import LanguagePicker from '$lib/LanguagePicker.svelte';
   import ProjectOperationPanel from '$lib/ProjectOperationPanel.svelte';
   import { languageLabel as languageName } from '$lib/language-registry';
   import { translationBranchStatus } from '$lib/translation-project-display';
 
   const context = useSessionContext();
+  const workspace = getContext<ProjectWorkspace>(PROJECT_WORKSPACE);
   const sessionId = $derived(String(page.params.id));
   const folderContextId = $derived(page.url.searchParams.get('folder') ?? '');
   let project = $state<TranslationProject | null>(null);
+  let operations = $state.raw(NO_OPERATIONS);
   let selectedBranches = $state<string[]>([]);
   function statusName(state: ProjectReadiness | undefined) {
     return (state?.status ?? 'unavailable').replaceAll('_', ' ');
@@ -74,6 +82,7 @@
   let request = 0;
   let pending: { signature: string; key: string } | null = null;
   let holdNotes = $state<Record<string, string>>({});
+  let importInto = $state<TranslationProject['branches'][number] | null>(null);
   function canReleaseHold(hold: BranchHold) {
     if (
       !appState.collaborationEnabled ||
@@ -179,7 +188,14 @@
       const catalog = !result.project
         ? await sessionApi.subtitleCatalog(id)
         : null;
+      const found = result.project
+        ? await findOperations(result.project.id)
+        : NO_OPERATIONS;
       if (current === request) {
+        // After a reading that failed, the ones known from before stay.
+        operations = found.error
+          ? { ...operations, error: found.error }
+          : found;
         project = result.project;
         setup = result.setup;
         setupState = result.setup_state;
@@ -220,6 +236,7 @@
 
   $effect(() => {
     project = null;
+    operations = NO_OPERATIONS;
     selectedBranches = [];
     setup = null;
     editingSetup = false;
@@ -271,6 +288,7 @@
         body,
         requestKey(body)
       );
+      await workspace.languagesAdded();
       if (id === sessionId) {
         // An answer from before the project existed must not take it away again.
         request += 1;
@@ -362,6 +380,7 @@
         body,
         requestKey(body)
       );
+      await workspace.languagesAdded();
       if (id === sessionId) {
         project = result.project;
         languages = [];
@@ -708,6 +727,11 @@
                   '/output'
                 )}>Output</a
               >
+              <button
+                type="button"
+                disabled={busy}
+                onclick={() => (importInto = branch)}>Import subtitles…</button
+              >
             </div>
           {/if}
         </section>
@@ -720,6 +744,7 @@
     <ProjectOperationPanel
       {project}
       selected={selectedBranches}
+      found={operations}
       onchanged={() => void load()}
     />
     <form onsubmit={addBranches} class="surface rounded-2xl p-6">
@@ -917,3 +942,9 @@
     </form>
   {/if}
 </div>
+
+{#if importInto}<ImportSubtitlesDialog
+    sessionId={importInto.session_id}
+    language={languageName(importInto.target_language)}
+    onclose={() => (importInto = null)}
+  />{/if}

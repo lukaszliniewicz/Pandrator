@@ -62,6 +62,12 @@ class ProjectLinkCreateRequest(_StrictRequest):
     mode: LinkMode
     expires_in_days: int = Field(default=7, ge=1, le=30)
     target_artifact_id: UuidString | None = None
+    show_original: bool = Field(
+        default=False, description="Reviewers see the original text above each passage."
+    )
+    allow_video: bool = Field(
+        default=False, description="Reviewers can play the video of the project."
+    )
     request_key: UuidString
 
     @field_validator("label")
@@ -75,6 +81,8 @@ class ProjectLinkCreateRequest(_StrictRequest):
     def target_matches_mode(self) -> ProjectLinkCreateRequest:
         if (self.mode == "review_translation") != (self.target_artifact_id is not None):
             raise ValueError("target_artifact_id must match the selected link mode")
+        if self.mode != "review_translation" and (self.show_original or self.allow_video):
+            raise ValueError("show_original and allow_video are for review links only")
         return self
 
 
@@ -151,6 +159,12 @@ class ProjectLink(BaseModel):
     target_hash: str | None
     target_revision_number: int | None
     target_composition_hash: str | None
+    original_artifact_id: UuidString | None = Field(
+        description="The captions shown as the original, or null when the link shows none."
+    )
+    video_artifact_id: UuidString | None = Field(
+        description="The video that the link plays, or null when it plays none."
+    )
     expires_at: str
     revoked_at: str | None
 
@@ -194,6 +208,12 @@ class PublicReviewItem(BaseModel):
     start_ms: int | None
     end_ms: int | None
     text: str
+    original: str | None = Field(description="What is said during the passage, if it is shown.")
+
+
+class PublicReviewVideo(BaseModel):
+    content_url: str
+    mime_type: str | None
 
 
 class PublicTranslationReviewResponse(BaseModel):
@@ -209,6 +229,13 @@ class PublicTranslationReviewResponse(BaseModel):
     total: int = Field(ge=0)
     offset: int = Field(ge=0)
     limit: int = Field(ge=1, le=100)
+    original: Literal["shown", "unavailable"] | None = Field(
+        description="Null when this link does not show the original text."
+    )
+    video_allowed: bool
+    video: PublicReviewVideo | None = Field(
+        description="Null when this link plays no video, or when its file is no longer there."
+    )
     items: list[PublicReviewItem]
 
 
@@ -340,6 +367,7 @@ PUBLIC_LINK_SCHEMAS = {
         ProjectLinkResponse,
         PublicLinkRedeemResponse,
         PublicReviewItem,
+        PublicReviewVideo,
         PublicTranslationReviewResponse,
         PublicTranslationSubmissionResponse,
         LinkSubmissionSummary,

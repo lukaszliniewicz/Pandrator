@@ -1,8 +1,7 @@
 <script lang="ts">
   import { apiTimestamp } from './run-metrics';
   import { projectLinkUrl } from './project-link-context';
-  import { remember as storeLocally, remembered } from './browser-storage';
-  import { onMount } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import type {
     JobRecord,
     ProjectOperation,
@@ -10,23 +9,30 @@
     ProjectExportBundle,
     TranslationProject
   } from './api-models';
+  import type { FoundOperations } from './project-operations';
   import { translationProjectApi, sessionApi } from './domain-api';
-  import { ApiError, apiJson, createId } from './api';
+  import { ApiError, apiJson, createId, wasAnswered } from './api';
   import ProjectExportFiles from './ProjectExportFiles.svelte';
+  import ProjectOperationList from './ProjectOperationList.svelte';
   import { errorMessage } from './errors';
-  import { browserStorageKey } from './browser-identity';
   import { languageLabel } from './language-registry';
 
   let {
     project,
     selected,
+    found,
     onchanged
   }: {
     project: TranslationProject;
     selected: string[];
+    /** What was begun before, read together with the project. */
+    found: FoundOperations;
     onchanged: () => void;
   } = $props();
-  let operation = $state<ProjectOperation | null>(null);
+  let operation = $state<ProjectOperation | null>(untrack(() => found.running));
+  let listed = $derived(found.items);
+  const earlier = $derived(listed.filter((item) => item.id !== operation?.id));
+  let heading = $state<HTMLElement>();
   let exportKind = $state<ProjectOperation['export_kind']>('subtitles');
   let speechMode = $state<'missing' | 'all'>('missing');
   let accepted = $state<string[]>([]);
@@ -54,23 +60,46 @@
       operation.eligible_count > 0 &&
       confirmations.every((item) => accepted.includes(item))
   );
-  const storageKey = $derived(
-    browserStorageKey('project-operation', project.id)
-  );
   const active = $derived(
     operation && ['running', 'canceling'].includes(operation.status)
   );
 
-  function remember(value: ProjectOperation) {
+  function show(value: ProjectOperation) {
     if (operation?.id !== value.id) {
       manifest = null;
       bundle = null;
       bundleKey = '';
       clearTimeout(bundleTimer);
+      // The one that was open goes into the list.
+      if (operation) void readList();
     }
     operation = value;
-    storeLocally(storageKey, value.id, 'sessionStorage');
     schedulePoll();
+  }
+  async function readList() {
+    try {
+      const { items } = await translationProjectApi.operations(project.id);
+      if (alive) listed = items;
+    } catch (caught) {
+      if (alive) error = errorMessage(caught);
+    }
+  }
+  async function open(id: string) {
+    if (busy) return;
+    busy = true;
+    error = '';
+    accepted = [];
+    try {
+      show(await translationProjectApi.operation(id));
+      actionKey = createId();
+      // The line that was pressed has left the list.
+      await tick();
+      heading?.focus();
+    } catch (caught) {
+      error = errorMessage(caught);
+    } finally {
+      busy = false;
+    }
   }
   async function collect() {
     if (!operation || manifestBusy) return;
@@ -124,6 +153,9 @@
           ].includes(caught.code)
         )
           bundleKey = '';
+        // A refusal ends it; after a lost connection the archive may be there.
+        if (bundle && UNDER_WAY.includes(bundle.status) && wasAnswered(caught))
+          endBundle();
         error = errorMessage(caught);
       }
     } finally {
@@ -145,7 +177,13 @@
       if (job && !UNDER_WAY.includes(job.status)) {
         if (job.status === 'succeeded' && !manifestBusy) {
           bundleKey = '';
-          return void makeBundle();
+          await makeBundle();
+          if (
+            !alive ||
+            bundle?.job_id !== jobId ||
+            !UNDER_WAY.includes(bundle.status)
+          )
+            return;
         }
         if (job.status !== 'succeeded')
           return endBundle(
@@ -204,7 +242,7 @@
         const finished =
           ['running', 'canceling'].includes(operation.status) &&
           !['running', 'canceling'].includes(result.status);
-        remember(result);
+        show(result);
         if (finished) onchanged();
       }
     } catch (caught) {
@@ -220,7 +258,7 @@
     error = '';
     accepted = [];
     try {
-      remember(
+      show(
         await translationProjectApi.previewOperation(
           project.id,
           {
@@ -247,7 +285,7 @@
     busy = true;
     error = '';
     try {
-      remember(
+      show(
         await translationProjectApi.executeOperation(
           operation,
           accepted,
@@ -266,7 +304,7 @@
     busy = true;
     error = '';
     try {
-      remember(
+      show(
         await translationProjectApi.cancelOperation(operation.id, createId())
       );
       onchanged();
@@ -282,7 +320,7 @@
     error = '';
     accepted = [];
     try {
-      remember(
+      show(
         await translationProjectApi.retryOperation(
           operation.id,
           project.revision,
@@ -348,7 +386,7 @@
     );
   const languageCount = (count: number) =>
     count === 1 ? 'one language' : `${count} languages`;
-  const heading = $derived(
+  const title = $derived(
     operation
       ? {
           translate: 'Translation',
@@ -398,23 +436,7 @@
   }
   onMount(() => {
     alive = true;
-    const id = remembered(storageKey, 'sessionStorage');
-    // A preview made while this loads replaces the stored operation.
-    const wanted = () =>
-      alive && remembered(storageKey, 'sessionStorage') === id;
-    if (id)
-      void translationProjectApi
-        .operation(id)
-        .then((value) => {
-          if (wanted() && value.project_id === project.id) remember(value);
-        })
-        .catch((caught) => {
-          if (!wanted()) return;
-          // A server that is restarting or updating still has the operation.
-          if (caught instanceof ApiError && caught.status === 404)
-            storeLocally(storageKey, null, 'sessionStorage');
-          else error = errorMessage(caught);
-        });
+    schedulePoll();
     return () => {
       alive = false;
       clearTimeout(timer);
@@ -463,13 +485,18 @@
       onclick={() => preview('export')}>{LOOK_BUTTONS.export}</button
     >
   </div>
-  {#if error}<p class="mt-3 text-sm text-[var(--danger)]" role="alert">
-      {error}
+  {#if error || found.error}<p
+      class="mt-3 text-sm text-[var(--danger)]"
+      role="alert"
+    >
+      {error || found.error}
     </p>{/if}
   {#if operation}
     <div class="mt-5 border-t border-[var(--line)] pt-4">
       <div class="flex flex-wrap items-center justify-between gap-3">
-        <h4 class="font-semibold">{heading}: {statusLabel}</h4>
+        <h4 class="font-semibold" bind:this={heading} tabindex="-1">
+          {title}: {statusLabel}
+        </h4>
         <button
           type="button"
           class="text-sm font-semibold text-[var(--accent)]"
@@ -646,6 +673,7 @@
       {/if}
     </div>
   {/if}
+  <ProjectOperationList items={earlier} onopen={open} />
   <ProjectExportFiles
     projectId={project.id}
     made={bundle?.status === 'ready' ? bundle.artifact_id : null}

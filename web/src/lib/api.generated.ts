@@ -5400,6 +5400,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/translation-projects/{projectId}/operations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List the operations that this principal began in the project, newest first: action, state, times and counts. Previews that ran out are left out; the single read gives the details. */
+        get: operations["listTranslationProjectOperations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/translation-projects/{projectId}/operations/preview": {
         parameters: {
             query?: never;
@@ -8811,6 +8828,11 @@ export interface components {
              * @enum {string}
              */
             mode: "manage_project" | "review_translation";
+            /**
+             * Original Artifact Id
+             * @description The captions shown as the original, or null when the link shows none.
+             */
+            original_artifact_id: string | null;
             /** Project Id */
             project_id: string;
             /** Revision */
@@ -8831,6 +8853,11 @@ export interface components {
             target_revision_number: number | null;
             /** Target Session Id */
             target_session_id: string | null;
+            /**
+             * Video Artifact Id
+             * @description The video that the link plays, or null when it plays none.
+             */
+            video_artifact_id: string | null;
         };
         /** LoginRequest */
         LoginRequest: {
@@ -10069,6 +10096,11 @@ export interface components {
              * @enum {string}
              */
             mode: "manage_project" | "review_translation";
+            /**
+             * Original Artifact Id
+             * @description The captions shown as the original, or null when the link shows none.
+             */
+            original_artifact_id: string | null;
             /** Project Id */
             project_id: string;
             /** Revision */
@@ -10089,9 +10121,20 @@ export interface components {
             target_revision_number: number | null;
             /** Target Session Id */
             target_session_id: string | null;
+            /**
+             * Video Artifact Id
+             * @description The video that the link plays, or null when it plays none.
+             */
+            video_artifact_id: string | null;
         };
         /** ProjectLinkCreateRequest */
         ProjectLinkCreateRequest: {
+            /**
+             * Allow Video
+             * @description Reviewers can play the video of the project.
+             * @default false
+             */
+            allow_video?: boolean;
             /**
              * Expires In Days
              * @default 7
@@ -10106,6 +10149,12 @@ export interface components {
             mode: "manage_project" | "review_translation";
             /** Request Key */
             request_key: string;
+            /**
+             * Show Original
+             * @description Reviewers see the original text above each passage.
+             * @default false
+             */
+            show_original?: boolean;
             /**
              * Target Artifact Id
              * @default null
@@ -10245,6 +10294,51 @@ export interface components {
             session_id: string;
             /** Warnings */
             warnings: components["schemas"]["ProjectLinkServiceWarning"][];
+        };
+        /**
+         * ProjectOperationLine
+         * @description One operation in the list of a project, without what its preview captured.
+         */
+        ProjectOperationLine: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "translate" | "generate" | "export" | "refresh_outputs";
+            /** Completed Count */
+            completed_count: number;
+            /** Created At */
+            created_at: string;
+            /**
+             * Eligible Count
+             * @description Languages it works on.
+             */
+            eligible_count: number;
+            /** Existing Count */
+            existing_count: number;
+            /**
+             * Expires At
+             * @description Until then a preview can be executed.
+             */
+            expires_at: string;
+            /** Failed Count */
+            failed_count: number;
+            /** Finished At */
+            finished_at: string | null;
+            /** Id */
+            id: string;
+            /** Skipped Count */
+            skipped_count: number;
+            /**
+             * Status
+             * @description preview, running, canceling, completed, partial, failed or canceled.
+             */
+            status: string;
+        };
+        /** ProjectOperationsResponse */
+        ProjectOperationsResponse: {
+            /** Items */
+            items: components["schemas"]["ProjectOperationLine"][];
         };
         /** ProjectSizes */
         ProjectSizes: {
@@ -10592,10 +10686,22 @@ export interface components {
             id: string;
             /** Ordinal */
             ordinal: number;
+            /**
+             * Original
+             * @description What is said during the passage, if it is shown.
+             */
+            original: string | null;
             /** Start Ms */
             start_ms: number | null;
             /** Text */
             text: string;
+        };
+        /** PublicReviewVideo */
+        PublicReviewVideo: {
+            /** Content Url */
+            content_url: string;
+            /** Mime Type */
+            mime_type: string | null;
         };
         /** PublicSharingHosting */
         PublicSharingHosting: {
@@ -10700,6 +10806,11 @@ export interface components {
             mode: "review_translation";
             /** Offset */
             offset: number;
+            /**
+             * Original
+             * @description Null when this link does not show the original text.
+             */
+            original: ("shown" | "unavailable") | null;
             /** Project Id */
             project_id: string;
             /** Target Artifact Id */
@@ -10710,6 +10821,10 @@ export interface components {
             target_is_head: boolean;
             /** Total */
             total: number;
+            /** @description Null when this link plays no video, or when its file is no longer there. */
+            video: components["schemas"]["PublicReviewVideo"] | null;
+            /** Video Allowed */
+            video_allowed: boolean;
         };
         /** PublicTranslationSubmissionRequest */
         PublicTranslationSubmissionRequest: {
@@ -30121,6 +30236,44 @@ export interface operations {
             };
             /** @description The ZIP is in use */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    listTranslationProjectOperations: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The operations, newest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectOperationsResponse"];
+                };
+            };
+            /** @description Project not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid limit */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

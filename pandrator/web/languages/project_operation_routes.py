@@ -49,9 +49,37 @@ class OperationRetryPreviewRequest(BaseModel):
     expected_project_revision: StrictInt = Field(ge=1)
 
 
+class ProjectOperationLine(BaseModel):
+    """One operation in the list of a project, without what its preview captured."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    action: Literal["translate", "generate", "export", "refresh_outputs"]
+    status: str = Field(
+        description="preview, running, canceling, completed, partial, failed or canceled."
+    )
+    created_at: str
+    expires_at: str = Field(description="Until then a preview can be executed.")
+    finished_at: str | None
+    eligible_count: int = Field(description="Languages it works on.")
+    skipped_count: int
+    existing_count: int
+    completed_count: int
+    failed_count: int
+
+
+class ProjectOperationsResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[ProjectOperationLine]
+
+
 PROJECT_OPERATION_SCHEMAS = {
     model.__name__: model
     for model in (
+        ProjectOperationLine,
+        ProjectOperationsResponse,
         OperationPreviewRequest,
         OperationExecuteRequest,
         OperationCancelRequest,
@@ -62,6 +90,14 @@ PROJECT_OPERATION_SCHEMAS = {
 
 def project_operation_paths() -> dict:
     specs = (
+        (
+            "/api/v1/translation-projects/{projectId}/operations",
+            "get",
+            "listTranslationProjectOperations",
+            None,
+            "app.read",
+            "List the operations that this principal began in the project, newest first: action, state, times and counts. Previews that ran out are left out; the single read gives the details.",
+        ),
         (
             "/api/v1/translation-projects/{projectId}/operations/preview",
             "post",
@@ -152,6 +188,27 @@ def project_operation_paths() -> dict:
                 },
             }
         paths.setdefault(path, {})[method] = entry
+    listed = paths["/api/v1/translation-projects/{projectId}/operations"]["get"]
+    listed["parameters"].append(
+        {
+            "name": "limit",
+            "in": "query",
+            "required": False,
+            "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 20},
+        }
+    )
+    listed["responses"] = {
+        "200": {
+            "description": "The operations, newest first",
+            "content": {
+                "application/json": {
+                    "schema": {"$ref": "#/components/schemas/ProjectOperationsResponse"}
+                }
+            },
+        },
+        "404": {"description": "Project not found"},
+        "422": {"description": "Invalid limit"},
+    }
     return paths
 
 
@@ -206,6 +263,22 @@ def register_project_operation_routes(app, context) -> None:
                 400 if code == "idempotency_key_required" else 422,
             )
         return jsonify(result), status
+
+    @app.get("/api/v1/translation-projects/<project_id>/operations")
+    @context.guards.require_scope("app.read")
+    def project_operations_list(project_id):
+        def read(_body, principal, target):
+            try:
+                limit = int(request.args.get("limit", "20"))
+            except ValueError:
+                limit = 0
+            if not 1 <= limit <= 100:
+                raise ValueError("limit must be a whole number from 1 to 100.")
+            return operations.recent(
+                project_id, principal=principal, target_identity=target, limit=limit
+            )
+
+        return invoke(None, read, 200)
 
     @app.post("/api/v1/translation-projects/<project_id>/operations/preview")
     @context.guards.require_scope("app.run")

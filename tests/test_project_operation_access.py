@@ -255,6 +255,37 @@ def test_unrelated_admin_and_project_only_roles_cannot_prepare_or_run(team_case,
     case.principal = original
 
 
+def test_the_list_holds_what_the_single_read_gives_this_person(team_case):
+    case = team_case
+    mine = _preview(case)
+
+    def listed(principal):
+        return [
+            item["id"]
+            for item in case.operations.recent(
+                case.project["id"], principal=principal, target_identity=case.target
+            )["items"]
+        ]
+
+    assert listed(case.principal) == [mine["id"]]
+    colleague = _person(case, workspace_id=case.workspace_id)
+    with case.database.immediate_session() as db:
+        db.add(
+            WorkspaceMembership(
+                workspace_id=case.workspace_id, user_id=colleague.user_id, role="member"
+            )
+        )
+    with pytest.raises(ProjectOperationError):
+        case.operations.get(mine["id"], principal=colleague, target_identity=case.target)
+    assert listed(colleague) == []
+    outsider = _person(case, admin=True)
+    with pytest.raises(DENIALS):
+        listed(outsider)
+    _remove(case)
+    with pytest.raises(DENIALS):
+        listed(case.principal)
+
+
 def test_membership_removal_denies_all_operations_and_same_key_replay(team_case):
     case = team_case
     operation, manifest, _body = _queue(case)

@@ -2722,7 +2722,7 @@ def test_refresh_fails_child_when_s3_write_moves_head_during_tts(case):
             "expected_project_revision": case.project["revision"],
             "action": "refresh_outputs",
             "expected_translation_artifact_ids": {case.branch_id: case.initial_artifact_id},
-            "outputs": ["subtitles"],
+            "outputs": ["dub_audio", "subtitles"],
             "override_hold_ids": [],
             "override_note": "",
         },

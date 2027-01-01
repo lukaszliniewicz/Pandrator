@@ -51,6 +51,10 @@
       !REGISTRY_LANGUAGE_OPTIONS.some((option) => option.value === customCode)
     )
   );
+  /** Enter in the search belongs to the search, not to the form around it. */
+  function stayInSearch(event: KeyboardEvent) {
+    if (event.key === 'Enter') event.preventDefault();
+  }
   function selected(code: string) {
     return value.some(
       (item) => (canonicalLanguageTag(item) || item.toLowerCase()) === code
@@ -78,6 +82,7 @@
     <input
       type="search"
       bind:value={search}
+      onkeydown={stayInSearch}
       aria-label={`Search ${label.toLowerCase()}`}
       placeholder="Find a language…"
       class="min-w-0 flex-1 bg-transparent text-sm outline-none"

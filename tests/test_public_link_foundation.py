@@ -475,12 +475,9 @@ def test_normal_user_has_no_link_queries(case: Case) -> None:
     )
 
 
-def migration():
-    path = (
-        Path(__file__).resolve().parents[1]
-        / "pandrator/web/migrations/versions/0087_public_project_links.py"
-    )
-    spec = importlib.util.spec_from_file_location("migration0087", path)
+def migration(name: str = "0087_public_project_links"):
+    path = Path(__file__).resolve().parents[1] / f"pandrator/web/migrations/versions/{name}.py"
+    spec = importlib.util.spec_from_file_location(f"migration{name[:4]}", path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -543,6 +540,24 @@ def test_migration_reconciles_bootstrap_and_refuses_live_downgrade(case: Case) -
         module.upgrade()
         assert connection.execute(text("SELECT COUNT(*) FROM project_links")).scalar_one() == 0
         assert connection.execute(text("PRAGMA foreign_key_check")).first() is None
+
+
+def test_links_from_before_show_neither_the_original_nor_the_video(case: Case) -> None:
+    module = migration("0105_review_link_material")
+    enable(case)
+    link_id = create(case)["link"]["id"]
+    for step in (module.downgrade, module.upgrade, module.upgrade):
+        with (
+            case.database.engine.begin() as connection,
+            Operations.context(MigrationContext.configure(connection)),
+        ):
+            step()
+            row = connection.execute(text("SELECT * FROM project_links")).mappings().one()
+        assert row["id"] == link_id
+        if step is module.downgrade:
+            assert not set(module.COLUMNS) & set(row)
+        else:
+            assert [row[name] for name in module.COLUMNS] == [None, None]
 
 
 @pytest.mark.parametrize("status", ["pending", "accepted", "rejected"])

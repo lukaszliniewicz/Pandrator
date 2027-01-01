@@ -117,6 +117,8 @@ def upgrade() -> None:
         sa.Column("target_hash", sa.String(128)),
         sa.Column("target_revision_number", sa.Integer()),
         sa.Column("target_composition_hash", sa.String(128)),
+        sa.Column("original_artifact_id", sa.String(36)),
+        sa.Column("video_artifact_id", sa.String(36)),
         sa.Column("request_key", sa.String(100)),
         sa.Column("payload_hash", sa.String(64)),
         sa.Column("root_session_id", sa.String(36), nullable=False),

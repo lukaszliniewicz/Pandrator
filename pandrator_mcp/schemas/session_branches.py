@@ -133,7 +133,19 @@ class PreviewTranslationProjectOperationInput(ToolInput):
 
 
 class GetTranslationProjectOperationInput(ToolInput):
-    operation_id: StrictStr = Field(min_length=1, max_length=80)
+    operation_id: StrictStr | None = Field(default=None, min_length=1, max_length=80)
+    project_id: StrictStr | None = Field(
+        default=None,
+        min_length=1,
+        max_length=80,
+        description="Instead of operation_id: list the newest operations of this project.",
+    )
+
+    @model_validator(mode="after")
+    def names_one_of_both(self):
+        if (self.operation_id is None) == (self.project_id is None):
+            raise ValueError("Give operation_id for one operation, or project_id for the list.")
+        return self
 
 
 class ExecuteTranslationProjectOperationInput(ToolInput):

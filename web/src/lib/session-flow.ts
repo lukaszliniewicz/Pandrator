@@ -24,6 +24,8 @@ export type SessionSourceState = {
     source_asset_id: string | null;
     adoption_required: boolean;
     cue_count: number;
+    /** Whether the recording of the project has a picture. */
+    has_video: boolean;
     can_align: boolean;
     word_timing_artifact_id: string | null;
     alignment_note: string | null;

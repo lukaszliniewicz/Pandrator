@@ -6,6 +6,7 @@
   import { jobApi, sessionApi } from '$lib/domain-api';
   import type { AgentRun, AgentStep, SessionSource } from '$lib/api-models';
   import ChoiceDialog from '$lib/ChoiceDialog.svelte';
+  import InstallTextRecognition from '$lib/InstallTextRecognition.svelte';
   import { follow, followJob } from '$lib/job-following';
   import { cleanedText, leftOutSummary } from '$lib/left-out';
   import LeftOutList from '$lib/LeftOutList.svelte';
@@ -24,6 +25,17 @@
   let loadError = $state('');
   let acting = $state(false);
   let cleaned = $state<ReturnType<typeof cleanedText>>(undefined);
+  /** What could not be read of the source, such as scanned pages. */
+  const sourceWarnings = $derived.by(() => {
+    const warnings = cleaned?.metadata_json?.source_warnings;
+    return Array.isArray(warnings) ? warnings.map(String) : [];
+  });
+  // The sentence of the server that says what is missing.
+  const unread = $derived(
+    [error, ...sourceWarnings].some((text) =>
+      text.includes('Install Text recognition')
+    )
+  );
   let askingAgain = $state(false);
   let cleaningNow = $state(false);
   let watching: AbortController | undefined;
@@ -218,6 +230,12 @@
     {#if error}<p role="alert" class="text-sm text-[var(--danger)]">
         {error}
       </p>{/if}
+    {#if !error}{#each sourceWarnings as warning (warning)}<p
+          class="text-sm text-[var(--warning)]"
+        >
+          {warning}
+        </p>{/each}{/if}
+    {#if unread}<InstallTextRecognition />{/if}
     {#if cleaned}
       {@const summary = leftOutSummary(cleaned.metadata_json)}
       <section class="surface rounded-2xl p-5" aria-labelledby="left-out-title">

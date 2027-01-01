@@ -350,8 +350,15 @@ def test_stale_preparation_conflicts_without_children_or_directories(
         )
 
 
-@pytest.mark.parametrize("failure", ["copy", "missing", "corrupt"])
-def test_failed_preparation_cleans_every_owned_tree(simple_case, monkeypatch, failure):
+@pytest.mark.parametrize(
+    ("failure", "answer"),
+    [
+        ("copy", (500, "storage_error")),
+        ("missing", (409, "checkpoint_missing")),
+        ("corrupt", (409, "revision_conflict")),
+    ],
+)
+def test_failed_preparation_cleans_every_owned_tree(simple_case, monkeypatch, failure, answer):
     case = simple_case
     url, payload, headers = _project(case)
     before = {path.name for path in case.paths.sessions.iterdir()}
@@ -376,7 +383,7 @@ def test_failed_preparation_cleans_every_owned_tree(simple_case, monkeypatch, fa
         else:
             path.write_bytes(b"corrupted")
     response = case.client.post(url, json=payload, headers=headers)
-    assert response.status_code == 409, response.get_json()
+    assert (response.status_code, response.get_json()["error"]["code"]) == answer
     assert {path.name for path in case.paths.sessions.iterdir()} == before
     if failure == "copy":
         # Cleaning up linked staging trees removes names, never the source file.

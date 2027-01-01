@@ -2657,6 +2657,7 @@ class WorkflowExecutionPlanService:
         idempotency_key: object,
         execution_guard: Callable[[Session], None] | None = None,
         authorization_guard: Callable[[Session], None] | None = None,
+        check_expiry: bool = True,
     ) -> tuple[dict[str, Any], int, bool]:
         operation_payload = {
             "plan_id": plan_id,
@@ -2699,7 +2700,7 @@ class WorkflowExecutionPlanService:
                     "plan_digest_mismatch",
                     "The supplied workflow plan digest does not match.",
                 )
-            if utc_aware(record.expires_at) <= utcnow():
+            if check_expiry and utc_aware(record.expires_at) <= utcnow():
                 raise WorkflowPlanError(
                     "plan_expired",
                     "The workflow plan expired and must be recreated.",

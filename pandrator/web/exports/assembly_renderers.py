@@ -170,46 +170,31 @@ def _breath_diagnostics(
 def _place_takes_in_speech_frames(
     manifest: list[dict[str, Any]],
     alignment_blocks: list[AudioAlignmentBlock],
-    speech_frames: list[tuple[int, int]],
+    take_frames: list[list[tuple[int, int]]],
     manifest_indices_by_block: dict[str, list[int]],
     sample_rate_hz: int,
-    sentence_gap_ms: int,
 ) -> None:
-    """Write the aligned speech's frame bounds into the takes list.
+    """Write each take's own spoken frames into the takes list.
 
     Sounds before or after a passage use these frames instead of the subtitle
     times, so an assembly with a start delay or an overrunning passage keeps
-    its sounds beside the words that were actually spoken. Merged takes are
-    scaled to fill the spoken span: trimming and tempo adjustment change their
-    lengths, while their original durations only give their relative shares.
+    its sounds beside the words that were actually spoken. The frames are the
+    aligned audio's own, after trimming and tempo change, so each take's ends
+    are where its words are in the written file.
     """
 
-    gap_frames = round(sentence_gap_ms * sample_rate_hz / 1000)
     ordered = sorted(
         alignment_blocks,
         key=lambda item: (item.start_ms, item.end_ms, item.number),
     )
-    for block, (block_start, block_end) in zip(ordered, speech_frames, strict=False):
+    for block, places in zip(ordered, take_frames, strict=True):
         indices = manifest_indices_by_block.get(block.number) or []
         if not indices:
             continue
-        weights = [max(0.0, float(manifest[index].get("duration_ms") or 0)) for index in indices]
-        total_weight = sum(weights)
-        if total_weight <= 0:
-            weights = [1.0] * len(indices)
-            total_weight = float(len(indices))
-        available = max(0, block_end - block_start - gap_frames * (len(indices) - 1))
-        shares = [round(available * weight / total_weight) for weight in weights]
-        shares[-1] += available - sum(shares)
-        cursor = block_start
-        for position, (index, share) in enumerate(zip(indices, shares, strict=True)):
-            if position:
-                cursor += gap_frames
-            end = block_end if position == len(indices) - 1 else cursor + share
+        for index, (start, end) in zip(indices, places, strict=True):
             manifest[index]["sample_rate_hz"] = sample_rate_hz
-            manifest[index]["start_frame"] = cursor
-            manifest[index]["end_frame"] = max(cursor, end)
-            cursor = max(cursor, end)
+            manifest[index]["start_frame"] = start
+            manifest[index]["end_frame"] = end
 
 
 def render_by_subtitles(job: RenderJob, cue_times: dict[str, tuple[int, int, int]]) -> Rendered:
@@ -379,7 +364,7 @@ def render_by_subtitles(job: RenderJob, cue_times: dict[str, tuple[int, int, int
         )
         prove()
         synchronization_sentence_gap_ms = sentence_gap_ms_from_settings(audio_settings)
-        block_speech_frames: list[tuple[int, int]] = []
+        block_take_frames: list[list[tuple[int, int]]] = []
         aligned_path = Path(
             align_audio_blocks(
                 alignment_blocks,
@@ -400,17 +385,16 @@ def render_by_subtitles(job: RenderJob, cue_times: dict[str, tuple[int, int, int
                     0.48 + 0.12 * done / max(1, total),
                     f"Synchronizing {done} of {total} speech blocks",
                 ),
-                speech_frames=block_speech_frames,
+                take_frames=block_take_frames,
             )
         )
         prove()
         _place_takes_in_speech_frames(
             manifest,
             alignment_blocks,
-            block_speech_frames,
+            block_take_frames,
             manifest_indices_by_block,
             sample_rate_hz,
-            synchronization_sentence_gap_ms,
         )
         # Placement is known now, so the cue windows can say how many
         # subtitles appear after their words were spoken, and the block

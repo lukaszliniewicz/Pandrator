@@ -2110,6 +2110,55 @@ class PDFKeepsTextTests(unittest.TestCase):
 
         self.assertEqual(self._clean(draw, pages=5), [" ".join(self.TOP)] * 5)
 
+    def test_the_first_running_head_after_a_chapter_heading_goes_like_the_others(self):
+        def draw(page, index):
+            if index in (0, 5):
+                self._write(page, 120, "STAVE ONE" if index == 0 else "STAVE TWO", x=120, size=17)
+                self._write(
+                    page, 150, "MARLEY'S GHOST" if index == 0 else "The First Visitor", x=120
+                )
+                self._write(page, 200, *self.TOP)
+                return
+            if index % 2 == 0:
+                self._write(page, 36, "STAVE ONE" if index < 5 else "STAVE TWO", x=150, size=8.5)
+            self._write(page, 80, *self.TOP)
+
+        cleaned = self._clean(draw, pages=10)
+        titles = [line for line in cleaned if "STAVE" in line]
+        self.assertEqual(titles, ["[[Chapter]]STAVE ONE", "[[Chapter]]STAVE TWO"])
+        self.assertEqual(cleaned[:2], ["[[Chapter]]STAVE ONE", "MARLEY'S GHOST"])
+
+    def test_only_a_bare_label_above_a_smaller_line_opens_a_chapter(self):
+        for title, opens in (
+            ("Chapter One", True),
+            ("STAVE II.", True),
+            ("Conclusion", True),
+            ("Inhoud", False),
+            ("Appendix A - Work Log 03 / 24", False),
+            ("The Last Boat", False),
+        ):
+
+            def draw(page, _index, title=title):
+                self._write(page, 90, title, size=17)
+                self._write(page, 118, "The Old House", size=12)
+                self._write(page, 170, *self.TOP)
+
+            with self.subTest(title=title):
+                self.assertEqual(self._clean(draw)[0].startswith("[[Chapter]]"), opens)
+
+    def test_a_small_chapter_heading_after_a_list_of_chapters_stays(self):
+        def draw(page, index):
+            if index == 0:
+                for number in range(1, 4):
+                    self._write(page, 80 + number * 60, f"Chapter {number}", x=150, size=16)
+                return
+            self._write(page, 60, f"Chapter {index}", x=150, size=11)
+            self._write(page, 120, *self.TOP)
+
+        cleaned = self._clean(draw, pages=4)
+        for number in range(1, 4):
+            self.assertIn(f"[[Chapter]]Chapter {number}", cleaned)
+
     def test_a_centred_rule_between_two_scenes_starts_no_footnotes(self):
         second = "The second scene begins in the morning when the post came."
 
@@ -2617,6 +2666,26 @@ class SourceWithoutTextTests(unittest.TestCase):
             # What worked is remembered.
             self._clean(source)
             recognize.assert_called_once()
+
+    def test_pages_that_were_not_read_stay_known_with_the_text(self):
+        from pandrator.web.db.models import Artifact
+
+        def told():
+            with self.database.session() as session:
+                texts = session.query(Artifact).filter_by(role="clean_text")
+                newest = texts.order_by(Artifact.created_at.desc()).first()
+                return newest.metadata_json.get("source_warnings")
+
+        source = self._scan(text_page=True)
+        with self._without_ocr():
+            text, report = self._clean(source)
+        self.assertIn("A printed page", text)
+        (warning,) = told()
+        self.assertIn("left as they are: 1. Install Text recognition", warning)
+        self.assertIn(warning, report["warnings"])
+        with self._with_ocr():
+            self._clean(source)
+        self.assertIsNone(told())
 
     def test_a_failed_recognition_is_named_and_tried_again(self):
         source = self._scan()

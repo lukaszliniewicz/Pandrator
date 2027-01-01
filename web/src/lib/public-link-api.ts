@@ -43,6 +43,8 @@ export const publicLinkApi = {
       mode: ProjectLink['mode'];
       expires_in_days: number;
       target_artifact_id?: string;
+      show_original?: boolean;
+      allow_video?: boolean;
       request_key: string;
     }
   ) =>

@@ -116,3 +116,50 @@ test('the dialog stays open while a new project gets its recording', async ({
   release();
   await page.waitForURL(/\/sessions\/[^/?]+$/);
 });
+
+for (const kind of [/Create subtitles/, /Create a voiceover/])
+  test(`${kind.source}: a video and its subtitles make one project, without a transcription`, async ({
+    page
+  }) => {
+    const wizard = await openWizard(page, kind);
+    const next = wizard.getByRole('button', { name: 'Continue' });
+    const own = wizard.getByLabel('Its subtitles');
+    await expect(own).toHaveCount(0);
+    await wizard.getByLabel('Source file').setInputFiles(recording);
+    await own.setInputFiles({
+      name: 'harbour.ass',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('[Script Info]')
+    });
+    await expect(wizard.getByRole('alert')).toContainText(
+      'Choose subtitles in the SRT or WebVTT format.'
+    );
+    await expect(next).toBeDisabled();
+    await own.setInputFiles({
+      name: 'harbour.srt',
+      mimeType: 'application/x-subrip',
+      buffer: Buffer.from(captions)
+    });
+    await expect(wizard.getByRole('alert')).toHaveCount(0);
+    await next.click();
+    await wizard.getByRole('button', { name: 'Review', exact: true }).click();
+    await expect(
+      wizard.getByText('Use subtitles', { exact: true })
+    ).toBeVisible();
+    await expect(wizard.getByText('Transcribe', { exact: true })).toHaveCount(
+      0
+    );
+    await wizard.getByLabel('Project name').fill(`Both ${crypto.randomUUID()}`);
+    await wizard
+      .getByRole('button', { name: 'Create project', exact: true })
+      .click();
+    await page.waitForURL(/\/sessions\/[^/?]+$/);
+    const id = page.url().split('/').pop();
+    const status = await (
+      await page.request.get(`/api/v1/sessions/${id}/sources/status`)
+    ).json();
+    expect(status.primary.filename).toBe('harbour.srt');
+    expect(status.media.filename).toBe('harbour.mp4');
+    expect(status.subtitle.has_video).toBe(true);
+    expect(status.subtitle.cue_count).toBe(1);
+  });

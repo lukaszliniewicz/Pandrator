@@ -3,7 +3,7 @@ from __future__ import annotations
 import collections
 import os
 import re
-from typing import TypedDict
+from typing import Any, TypedDict
 from urllib.parse import unquote
 
 from ..left_out import LeftOut
@@ -894,30 +894,60 @@ def _resolve_target_document(
     return index.resolve(referencing_href, target_file)
 
 
-def _resolve_fragment_index(target_doc: dict, fragment: str) -> int | None:
-    decoded = unquote(str(fragment or ""))
-    ids = dict(target_doc.get("ids") or {})
-    casefolded = decoded.casefold()
-    candidates = {int(value) for key, value in ids.items() if str(key).casefold() == casefolded}
-    blocks = target_doc.get("blocks") or []
-    for block in blocks:
-        block_ids = [block.get("id", ""), *(block.get("nested_ids") or [])]
-        if any(str(value).casefold() == casefolded for value in block_ids if value):
-            candidates.add(int(block.get("block_index", -1)))
+class _NoteTargets:
+    """The notes of one target document, indexed so that each note finds its block quickly.
 
-    candidates = {idx for idx in candidates if 0 <= idx < len(blocks)}
-    if not candidates:
-        return None
+    A note names a fragment, and the blocks that carry that ID (as their own,
+    as a nested ID, or in the document's ID map) are collected in one walk of
+    the document. Each call that reads notes makes its own index, so a change
+    made between two calls is seen by the second.
+    """
 
-    def candidate_score(index: int) -> tuple[int, int, int]:
-        # The arrow behind a note carries the ID of the note as well.
-        direct_text = str(blocks[index].get("text") or "").strip() and not is_marker_only(
-            blocks[index]
-        )
-        resolved_text, _ = get_footnote_text_multi_block(blocks, index)
-        return (bool(direct_text), bool(resolved_text.strip()), -index)
+    def __init__(self, target_doc: dict) -> None:
+        self._doc = target_doc
+        self._blocks = target_doc.get("blocks") or []
+        self._by_fragment: dict[str, list[Any]] | None = None
+        self._unfragmented: int | None = None
+        self._unfragmented_read = False
 
-    return max(candidates, key=candidate_score)
+    def _fragments(self) -> dict[str, list[Any]]:
+        if self._by_fragment is None:
+            by_fragment: dict[str, list[Any]] = {}
+            for key, value in dict(self._doc.get("ids") or {}).items():
+                by_fragment.setdefault(str(key).casefold(), []).append(value)
+            for block in self._blocks:
+                block_ids = [block.get("id", ""), *(block.get("nested_ids") or [])]
+                for value in block_ids:
+                    if value:
+                        by_fragment.setdefault(str(value).casefold(), []).append(
+                            block.get("block_index", -1)
+                        )
+            self._by_fragment = by_fragment
+        return self._by_fragment
+
+    def resolve(self, fragment: str) -> int | None:
+        casefolded = unquote(str(fragment or "")).casefold()
+        blocks = self._blocks
+        candidates = {int(value) for value in self._fragments().get(casefolded, ())}
+        candidates = {idx for idx in candidates if 0 <= idx < len(blocks)}
+        if not candidates:
+            return None
+
+        def candidate_score(index: int) -> tuple[int, int, int]:
+            # The arrow behind a note carries the ID of the note as well.
+            direct_text = str(blocks[index].get("text") or "").strip() and not is_marker_only(
+                blocks[index]
+            )
+            resolved_text, _ = get_footnote_text_multi_block(blocks, index)
+            return (bool(direct_text), bool(resolved_text.strip()), -index)
+
+        return max(candidates, key=candidate_score)
+
+    def unfragmented(self) -> int | None:
+        if not self._unfragmented_read:
+            self._unfragmented = _resolve_unfragmented_footnote_index(self._doc)
+            self._unfragmented_read = True
+        return self._unfragmented
 
 
 def _resolve_unfragmented_footnote_index(target_doc: dict) -> int | None:
@@ -1503,6 +1533,7 @@ def reposition_footnotes_in_document(
     lines_by_href = lines_by_href if lines_by_href is not None else {}
     line_of_index = lines_by_href.setdefault(doc_href, {})
 
+    note_targets: dict[str, _NoteTargets] = {}
     for position, block in enumerate(blocks):
         block_idx = block["block_index"]
         if (doc_href, block_idx) in repositioned_block_ids:
@@ -1554,11 +1585,10 @@ def reposition_footnotes_in_document(
 
             if matched_doc_key:
                 target_doc = parsed_documents[matched_doc_key]
-                block_idx_target = (
-                    _resolve_fragment_index(target_doc, frag_id)
-                    if frag_id
-                    else _resolve_unfragmented_footnote_index(target_doc)
-                )
+                targets = note_targets.get(matched_doc_key)
+                if targets is None:
+                    targets = note_targets[matched_doc_key] = _NoteTargets(target_doc)
+                block_idx_target = targets.resolve(frag_id) if frag_id else targets.unfragmented()
                 if block_idx_target is not None:
                     target_block_text, consumed_idxs = get_footnote_text_multi_block(
                         target_doc["blocks"],
