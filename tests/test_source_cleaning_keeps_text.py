@@ -1116,6 +1116,36 @@ def test_a_note_may_have_a_capital_letter(cleaner):
     assert NOTE in lines[1] and f"{TREATY}A" not in lines[1]
 
 
+def test_a_link_back_to_another_file_does_not_make_an_instruction_a_note(cleaner):
+    instruction = "1. Walk down to the water"
+    lines = cleaner(
+        [
+            (
+                "c.xhtml",
+                f'<h1>Chapter 1</h1><p id="p1">{TREATY}<a href="#n1">1</a></p>'
+                f'<p id="n1">{instruction} <a href="appendix.xhtml#p1">and look</a>.</p>',
+            ),
+            ("appendix.xhtml", '<p id="p1">The map.</p>'),
+        ],
+        settings={"remove_footnotes": True},
+    )
+    assert f"{instruction} and look." in lines
+
+
+def test_a_note_may_begin_with_the_number_of_its_marker(cleaner):
+    note = "3D models show the structure."
+    lines = cleaner(
+        [
+            (
+                "c.xhtml",
+                f'<h1>Chapter 1</h1><p>{TREATY}<a epub:type="noteref" href="#n3">3</a></p>'
+                f'<aside epub:type="footnote" id="n3"><p>{note}</p></aside>',
+            )
+        ]
+    )
+    assert lines[1] == f"{TREATY} [Footnote: {note}]"
+
+
 @pytest.mark.parametrize("attributes", ["", ' class="caption"'])
 def test_a_layout_table_keeps_its_caption(cleaner, attributes):
     lines = cleaner(

@@ -590,6 +590,24 @@ def _captions(said, *, shift=0):
     )
 
 
+@pytest.mark.parametrize("second", ["Yes.", "Oh, yes."])
+def test_one_heard_answer_is_not_given_to_the_first_of_two_captions(tmp_path, second):
+    cues = (_cue("first", 1000, 2000, "Yes."), _cue("second", 3000, 4000, second))
+
+    def heard_once(clip, text, _output, _settings, _event):
+        # Only the second "yes" is heard, whatever was asked for.
+        with wave.open(str(clip), "rb") as source:
+            length = source.getnframes() / 16000
+        if "Yes. " in text.read_text(encoding="utf-8") and length > 4:
+            return [{"word": "Yes.", "start": 3.1, "end": 3.5}]
+        return []
+
+    result = align_caption_cues(
+        _normalized_wav(tmp_path / "audio.wav"), cues, ctc_runner=heard_once
+    )
+    assert [(cue.start_ms, cue.end_ms) for cue in result.cues] == [(1000, 2000), (3000, 4000)]
+
+
 @pytest.mark.parametrize(
     ("text", "words"),
     [

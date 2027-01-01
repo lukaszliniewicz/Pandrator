@@ -63,6 +63,7 @@ class TextRecognitionWorker:
         self._process: subprocess.Popen[bytes] | None = None
         self._answers: queue.Queue[bytes | None] = queue.Queue()
         self._errors: Any | None = None
+        self._writer: threading.Thread | None = None
 
     def read(
         self, *, page: int, width: int, height: int, picture: bytes, language: str
@@ -84,6 +85,10 @@ class TextRecognitionWorker:
         process, self._process = self._process, None
         if process is not None:
             _stop_process(process)
+            # With the program gone, a write that still waits for it fails.
+            writer, self._writer = self._writer, None
+            if writer is not None:
+                writer.join(timeout=10)
             for stream in (process.stdin, process.stdout):
                 if stream is not None:
                     try:
@@ -143,13 +148,14 @@ class TextRecognitionWorker:
 
     def _ask(self, request: bytes) -> dict[str, Any]:
         assert self._process is not None and self._process.stdin is not None
-        try:
-            # The program waits for its next page here, so this does not wait long.
-            self._process.stdin.write(request)
-            self._process.stdin.flush()
-        except OSError:
-            # It has ended; what it said last explains why.
-            pass
+        # A program that takes no more would hold the write, and with it Stop.
+        self._writer = threading.Thread(
+            target=_send,
+            args=(self._process.stdin, request),
+            name="text-recognition-pictures",
+            daemon=True,
+        )
+        self._writer.start()
         return self._next_answer()
 
     def _next_answer(self) -> dict[str, Any]:
@@ -190,6 +196,15 @@ class TextRecognitionWorker:
         self._errors.seek(max(0, self._errors.tell() - 4096))
         lines = self._errors.read().decode("utf-8", errors="replace").strip().splitlines()
         return f" (code {code}){': ' + lines[-1][:300] if lines else ''}"
+
+
+def _send(stream: Any, request: bytes) -> None:
+    try:
+        stream.write(request)
+        stream.flush()
+    except (OSError, ValueError):
+        # It has ended; what it said last explains why.
+        pass
 
 
 def _collect(stream: Any, answers: queue.Queue[bytes | None]) -> None:

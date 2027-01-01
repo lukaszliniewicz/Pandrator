@@ -641,6 +641,22 @@ def _label_rows(rows: int) -> str:
     return f"<table>{body}</table>"
 
 
+def _header_comparisons(markup: str) -> int:
+    from pandrator.logic.source_cleaning import epub_tables
+
+    original = epub_tables._matches
+    calls = 0
+
+    def counting(*args):
+        nonlocal calls
+        calls += 1
+        return original(*args)
+
+    with patch.object(epub_tables, "_matches", counting):
+        blocks(markup)
+    return calls
+
+
 def _find_parent_calls(markup: str) -> int:
     from bs4.element import Tag
 
@@ -663,4 +679,8 @@ def test_row_header_lookups_grow_with_the_rows_not_with_their_square():
     # because the old quadratic walk is slow to run.
     small = _find_parent_calls(_label_rows(250))
     large = _find_parent_calls(_label_rows(500))
+    assert large <= 2.5 * small
+    # Parent lookups are cached, so a scan of every header shows only here.
+    small = _header_comparisons(_label_rows(250))
+    large = _header_comparisons(_label_rows(500))
     assert large <= 2.5 * small

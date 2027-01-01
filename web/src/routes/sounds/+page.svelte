@@ -33,6 +33,8 @@
   let openedFromTake = $state(false);
   let playground = $state<SoundPlayground>();
   function saved(id: string) {
+    // What the person chose in the library meanwhile stays, with its edits.
+    if (tab === 'library' && selectedId) return;
     selectedId = id;
     // The sound was wanted for a project: the way back to it is here.
     if (returnTarget) openSaved(id);
@@ -87,6 +89,7 @@
 <div hidden={tab !== 'playground'}>
   <SoundPlayground
     bind:this={playground}
+    active={tab === 'playground'}
     {workspaceId}
     onsaved={saved}
     onopen={openSaved}

@@ -204,6 +204,8 @@
   /** Full loads begun per job, so that a quiet reading knows it is late. */
   const loadCount: Record<string, number> = {};
   const following: Record<string, boolean> = {};
+  /** What a full load failed with, so that a later reading can take it back. */
+  const loadError: Record<string, string> = {};
 
   async function loadLogs(id: string, force = false) {
     if (loading[id]) {
@@ -228,7 +230,7 @@
       truncated[id] = Boolean(result.truncated);
       if (inspectProvider) providerEffects[id] = details?.external_effect;
     } catch (caught) {
-      errors[id] = errorMessage(caught);
+      errors[id] = loadError[id] = errorMessage(caught);
     } finally {
       loading[id] = false;
       if (reloadAfter[id]) {
@@ -252,6 +254,7 @@
       if (loadCount[id] !== before || !expanded[id]) return;
       logs[id] = result.items;
       truncated[id] = Boolean(result.truncated);
+      if (errors[id] && errors[id] === loadError[id]) errors[id] = '';
     } catch {
       // The next turn tries again; the status change loads it in full.
     } finally {

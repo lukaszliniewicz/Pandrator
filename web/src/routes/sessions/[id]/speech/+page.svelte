@@ -40,7 +40,7 @@
         result.selected_revision_id !== plan?.selected_revision_id &&
         Boolean(plan?.selected_revision_id);
       if (moved && panel?.hasBlockDraft()) {
-        if (result.selected_revision_id !== kept) newer = result;
+        newer = result.selected_revision_id === kept ? null : result;
         return;
       }
       newer = null;

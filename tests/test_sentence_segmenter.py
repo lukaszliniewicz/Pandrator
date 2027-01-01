@@ -339,8 +339,26 @@ class SentenceSegmenterReleaseTests(unittest.TestCase):
             splitting.start()
             self.assertTrue(holding.wait(30))
             self.assertFalse(sentence_segmenter.release_model(wait=False))
-            releasing = threading.Thread(target=sentence_segmenter.release_model)
-            releasing.start()
+            asked = threading.Event()
+            lock = sentence_segmenter._SEGMENTER_LOCK
+
+            class Watched:
+                """The real lock, which says when somebody waits for it."""
+
+                def acquire(self, blocking=True):
+                    asked.set()
+                    return lock.acquire(blocking=blocking)
+
+                def release(self):
+                    lock.release()
+
+            with patch.object(sentence_segmenter, "_SEGMENTER_LOCK", Watched()):
+                releasing = threading.Thread(target=sentence_segmenter.release_model)
+                releasing.start()
+                self.assertTrue(asked.wait(30))
+                releasing.join(0.2)
+                self.assertTrue(releasing.is_alive(), "the release did not wait")
+                self.assertIs(sentence_segmenter._SEGMENTER, model)
             done.set()
             splitting.join(30)
             releasing.join(30)

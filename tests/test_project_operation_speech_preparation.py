@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from contextlib import contextmanager
 from copy import deepcopy
+from datetime import timedelta
+from time import sleep
 from typing import Any
 from unittest.mock import patch
 
@@ -17,6 +19,7 @@ from pandrator.web.accounts.execution_actor import (
     execution_actor_scope,
 )
 from pandrator.web.db import models as m
+from pandrator.web.languages import project_operations
 from tests.test_translation_project_operations import case as case  # noqa: F401
 from tests.test_translation_project_operations import (
     execute,
@@ -404,3 +407,35 @@ def test_rollback_after_start_cleans_preparation_after_writer_exits(case: Any) -
             )
             is None
         )
+
+
+def test_a_long_preparation_keeps_saying_that_it_is_at_work(
+    case: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _branch, operation, _revision_id = _generation_preview(case)
+    generation = case.services.generation
+    prepare_start = generation.prepare_start
+    seen: list[str] = []
+    monkeypatch.setattr(project_operations, "_HEARTBEAT_SECONDS", 0.05, raising=False)
+
+    def slow_prepare(session_id: str, **kwargs: Any) -> dict[str, Any]:
+        # The preview has run out, and nothing was written for a long while.
+        with case.database.immediate_session() as db:
+            row = db.get(m.TranslationProjectOperation, operation["id"])
+            row.expires_at = m.utcnow() - timedelta(minutes=1)
+            row.updated_at = row.updated_at - timedelta(minutes=11)
+        for _ in range(600):
+            shown = case.operations.get(
+                operation["id"], principal=case.principal, target_identity=case.target
+            )
+            if shown["children"][0]["state"] == "pending":
+                break
+            sleep(0.05)
+        seen.append(shown["children"][0]["state"])
+        return prepare_start(session_id, **kwargs)
+
+    with patch.object(generation, "prepare_start", side_effect=slow_prepare):
+        finished = execute(case, operation)
+
+    assert seen == ["pending"]
+    assert finished["children"][0]["state"] == "queued", finished["children"]

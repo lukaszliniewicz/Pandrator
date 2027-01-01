@@ -42,7 +42,8 @@ SECOND = "Second short passage."
 THIRD = "Third short passage."
 FOURTH = "Fourth short passage."
 FIFTH = "Fifth short passage."
-TEXTS = (FIRST, SECOND, THIRD, FOURTH, FIFTH)
+SIXTH = "Sixth short passage."
+TEXTS = (FIRST, SECOND, THIRD, FOURTH, FIFTH, SIXTH)
 
 
 class VoiceoverRegroupTests(unittest.TestCase):
@@ -383,6 +384,48 @@ class VoiceoverRegroupTests(unittest.TestCase):
         attempts = [item for item in self.regroup_attempts() if item["reason"] == "passage_regroup"]
         self.assertEqual("not_applied", attempts[-1]["repair_status"])
         self.assertEqual("duration_misfit", attempts[-1]["repair_reason"])
+
+    def test_an_answer_that_does_not_fit_ends_a_row_of_unanswered_requests(self):
+        from pandrator.logic.tts_handler import TtsGenerationError
+        from pandrator.web.repair import voiceover_regroup
+
+        self.plan(passages=6, turn_ids=["a", "a", "b", "b", "c", "c"])
+        joined = [f"{FIRST} {SECOND}", f"{THIRD} {FOURTH}", f"{FIFTH} {SIXTH}"]
+        asked: list[str] = []
+
+        def synth(text, *_args, **_kwargs):
+            if text not in joined:
+                return Sine(440).to_audio_segment(duration=3000)
+            asked.append(text)
+            if text == joined[1]:
+                # Answered, but far too short for its place.
+                return Sine(440).to_audio_segment(duration=500)
+            raise TtsGenerationError("No answer.", retryable=True, reason="unreachable")
+
+        with patch.object(voiceover_regroup, "MAX_UNANSWERED_IN_A_ROW", 2):
+            result, _ = self.generate(synth)
+        self.assertEqual(joined, list(dict.fromkeys(asked)))
+        self.assertNotIn("regroup_message", result)
+
+    def test_a_reviewed_plan_tells_while_its_saved_words_are_read(self):
+        self.plan(enabled=False)
+        with self.database.session() as session:
+            run = session.get(GenerationRun, self.run_id)
+            run.settings_snapshot_json = {
+                **run.settings_snapshot_json,
+                "speech_plan_frozen": True,
+            }
+        told: list[str] = []
+        with patch(
+            "pandrator.logic.tts_handler.text_to_audio",
+            return_value=Sine(440).to_audio_segment(duration=1000),
+        ):
+            self.handlers.run_generation(
+                {"generation_run_id": self.run_id, "operation": "generate"},
+                lambda _value, detail=None: told.append(str(detail)),
+                threading.Event(),
+            )
+        self.assertTrue([item for item in told if item.startswith("Reading saved wording")])
 
     def test_generation_failure_keeps_original_plan(self):
         self.plan()

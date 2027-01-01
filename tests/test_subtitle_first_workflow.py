@@ -840,6 +840,31 @@ class SubtitleFirstWorkflowTests(unittest.TestCase):
         self.use_source(session_id, first)
         self.assertEqual(self.recording_and_text(session_id), ("first.mp4", "first.mp4"))
 
+    def test_what_was_made_from_a_kept_recording_ends_when_another_takes_its_place(self):
+        session_id = self.create_session()
+        film = self.upload(session_id, "first cut", "first.mp4")
+        history = self.seed_recording_history(session_id, "", film["artifact_id"])
+        self.upload(session_id, SRT, "film.srt")
+
+        self.upload(session_id, "second cut", "second.mp4")
+
+        with self.database.session() as session:
+            assembly = session.get(OutputAssembly, history["assembly_id"])
+            self.assertEqual(assembly.status, "stale")
+            self.assertEqual(session.get(Artifact, history["word_timing_id"]).state, "stale")
+            review = session.get(SessionSetting, (session_id, "_recording_timing_review"))
+            self.assertTrue(review.value_json["required"])
+
+    def test_a_kept_recording_that_is_chosen_again_stays_when_a_source_arrives(self):
+        session_id = self.create_session()
+        first = self.upload(session_id, "first cut", "first.mp4")
+        self.upload(session_id, SRT, "film.srt")
+        self.use_source(session_id, first, role="media")
+
+        self.upload(session_id, "second cut", "second.mp4")
+
+        self.assertEqual(self.recording_and_text(session_id), ("first.mp4", "second.mp4"))
+
     def test_a_recording_chosen_for_captions_is_not_replaced_by_a_source(self):
         session_id = self.create_session()
         self.upload(session_id, SRT, "film.srt")

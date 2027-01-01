@@ -21,10 +21,16 @@ export async function findOperations(
   projectId: string
 ): Promise<FoundOperations> {
   try {
+    const atWork = (item: { status: string }) =>
+      ['running', 'canceling'].includes(item.status);
     const { items } = await translationProjectApi.operations(projectId);
-    const running = items.find((item) =>
-      ['running', 'canceling'].includes(item.status)
-    );
+    let running = items.find(atWork);
+    // A full answer may leave out an older one that still works: 100 is the
+    // most the program gives.
+    if (!running && items.length === 20)
+      running = (
+        await translationProjectApi.operations(projectId, 100)
+      ).items.find(atWork);
     return {
       items,
       running: running

@@ -275,7 +275,7 @@ class PublicTranslationReviewService:
             link = self._guest(session, context, link_id)
             shows_original = link.original_artifact_id is not None
             originals = original_texts(session, link, shown) if shows_original else None
-            video = video_to_play(session, context, link)
+            video = video_to_play(session, context, link, self.subtitle_review.artifacts.paths)
         return {
             "link_id": link.id,
             "project_id": link.project_id,

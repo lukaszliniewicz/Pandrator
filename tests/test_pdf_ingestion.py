@@ -1805,6 +1805,44 @@ class PDFIngestionTests(unittest.TestCase):
             all(block.role_score("deterministic_chapter") < 0.85 for block in outline_entries)
         )
 
+    def test_large_contents_entries_do_not_make_the_heading_a_running_head(self):
+        document = SourceDocument(
+            source_type="pdf_structured",
+            source_path="book.pdf",
+            filename="book.pdf",
+        )
+        prose = "The wind turned in the night, and nobody in the harbour went out to sea."
+        lines = [
+            (1, "Contents", 90, 18),
+            (1, "Chapter 1", 150, 16),
+            (1, "Chapter 2", 190, 16),
+            (2, "Chapter 1", 40, 11),
+            *[(2, prose, 140 + row * 40, 11) for row in range(8)],
+        ]
+        for index, (page, text, y, size) in enumerate(lines, start=1):
+            document.blocks.append(
+                SourceBlock(
+                    block_id=f"line:{index}",
+                    text=text,
+                    line_start=index,
+                    line_end=index,
+                    source_index=index,
+                    page=page,
+                    tag="p",
+                    attributes={
+                        "bbox": [72, y, 430, y + 20],
+                        "page_size": [500, 700],
+                        "font_size": size,
+                        "source_lines": 1,
+                        "role_evidence": {},
+                    },
+                )
+            )
+
+        _annotate_structural_roles(document)
+
+        self.assertLess(document.blocks[3].role_score("repeated_marginal"), 0.95)
+
     def test_pdf_toc_boilerplate_and_roman_footnotes_are_safe_to_remove(self):
         with tempfile.TemporaryDirectory() as directory:
             path = os.path.join(directory, "front-matter.pdf")

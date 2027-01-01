@@ -13,17 +13,63 @@ export type FileCaption = {
 const LIMIT = 20 * 1024 * 1024;
 const TIMING =
   /^\s*(?:(\d{1,3}):)?([0-5]\d):([0-5]\d)[,.](\d{3})\s*-->\s*(?:(\d{1,3}):)?([0-5]\d):([0-5]\d)[,.](\d{3})(?:\s.*)?$/;
-const VTT_VOICE = /^<v(?:\.[^\s>]+)?\s+([^>]+)>(.*?)(?:<\/v>([ \t]*))?$/s;
+// What the program takes out of WebVTT when it reads a file itself
+// (clean_caption_markup): voice and styling tags and times, not italic, bold or
+// underline, and not angle brackets that are no WebVTT tag.
+const VTT_RUBY_READING = /<rt(?:\.[^>]*)?>.*?(?:<\/rt>|(?=<\/ruby>)|$)/gis;
+const VTT_VOICE = /<v(?:\.[^\s>]+)?\s+([^>]+)>/i;
+const VTT_MARKUP =
+  /<(?:(?:\d{2,}:)?\d{2}:\d{2}[.,]\d{1,3}>|\/?([A-Za-z][\w-]*)(?:(?=[\s./>])[^>]*)>)/g;
+const VTT_TAGS = /^(?:b|br|c|font|i|lang|rt|ruby|s|span|strike|u|v)$/;
+const VTT_KEPT = /^(?:b|i|u)$/;
+const NAMED: Record<string, string> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: '\u00a0',
+  lrm: '\u200e',
+  rlm: '\u200f'
+};
 const SRT_SPEAKER = /^\[([^\]]+)\]:\s*(.*)$/s;
 const VTT_BLOCKS = ['WEBVTT', 'NOTE', 'STYLE', 'REGION'];
 
-const withoutEmptyEnds = (text: string) => text.replace(/^\n+|\n+$/g, '');
+/** Looks from each end once: a pattern for this takes far longer on long runs. */
+function withoutEmptyEnds(text: string) {
+  let start = 0;
+  let end = text.length;
+  while (start < end && text[start] === '\n') start += 1;
+  while (end > start && text[end - 1] === '\n') end -= 1;
+  return text.slice(start, end);
+}
 const milliseconds = (parts: (string | undefined)[]) => {
   const [hours, minutes, seconds, rest] = parts.map((part) =>
     Number(part ?? 0)
   );
   return hours * 3_600_000 + minutes * 60_000 + seconds * 1000 + rest;
 };
+
+const letters = (text: string) =>
+  text.replace(/&(#\d+|#x[\da-f]+|[a-z]+);/gi, (entity, name: string) => {
+    if (name[0] !== '#') return NAMED[name] ?? entity;
+    const code = Number(`0${name.slice(1)}`);
+    return code <= 0x10ffff ? String.fromCodePoint(code) : entity;
+  });
+
+function cleanVtt(payload: string) {
+  const spoken = payload.replace(VTT_RUBY_READING, '');
+  const speaker = VTT_VOICE.exec(spoken)?.[1].trim() ?? null;
+  const text = spoken.replace(VTT_MARKUP, (tag, name?: string) => {
+    if (!name) return '';
+    const known = name.toLowerCase();
+    if (VTT_KEPT.test(known))
+      return tag[1] === '/' ? `</${known}>` : `<${known}>`;
+    if (known === 'br') return '\n';
+    return VTT_TAGS.test(known) ? '' : tag;
+  });
+  return { speaker, text: letters(text) };
+}
 
 export async function readCaptionFile(file: File) {
   if (file.size > LIMIT)
@@ -83,12 +129,12 @@ export function parseCaptions(
       );
     let text = withoutEmptyEnds(body.join('\n'));
     let speaker: string | null = null;
-    const voice = webvtt ? VTT_VOICE.exec(text) : null;
     const labelled =
       !webvtt && speakerLabels ? SRT_SPEAKER.exec(text.trim()) : null;
-    if (voice) {
-      speaker = voice[1].trim();
-      text = withoutEmptyEnds(voice[2] + (voice[3] ?? ''));
+    if (webvtt) {
+      const cleaned = cleanVtt(text);
+      speaker = cleaned.speaker;
+      text = withoutEmptyEnds(cleaned.text);
     } else if (labelled) {
       speaker = labelled[1].trim();
       text = labelled[2].trim();

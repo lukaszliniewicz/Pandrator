@@ -176,6 +176,30 @@ def test_the_chapters_of_a_text_are_marked_named_and_narrated(clean, text, langu
     assert ": ".join(narrated) == ": ".join(chapters)
 
 
+SEA = "Morning came slowly over the harbour, and nobody went out to sea that day."
+
+
+def test_publishing_details_do_not_make_a_contents_entry_a_chapter(clean):
+    title = "Chapter 1: The Harbour"
+    text = f"Contents\n\n{title}\n\nCopyright 2026. All rights reserved.\n\n{title}\n\n{SEA}\n"
+
+    cleaned, _report = clean(text)
+
+    assert _marked(cleaned) == [title]
+    assert cleaned.index(MARK) > cleaned.index("All rights reserved.")
+
+
+def test_an_unnumbered_opening_after_the_contents_is_a_chapter(clean):
+    text = "\n\n".join(
+        ["Contents", "Chapter 1", "Chapter 2", "Prologue", SEA, "Chapter 1", SEA, "Chapter 2", SEA]
+    )
+
+    cleaned, _report = clean(text + "\n")
+
+    assert _marked(cleaned) == ["Prologue", "Chapter 1", "Chapter 2"]
+    assert cleaned.index(f"{MARK}Prologue") > cleaned.index("Chapter 2")
+
+
 CHAPTERS = "\n\n".join(
     f"Chapter {number}: {title}\n\nOn day {number} the wind turned, and nobody went out to sea."
     for number, title in enumerate(["The Harbour", "The Lake", "The Storm"], start=1)

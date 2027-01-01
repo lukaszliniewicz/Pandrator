@@ -79,6 +79,9 @@ class _Listener:
             except Exception as error:
                 self._tell(error)
 
+    def close(self) -> None:
+        self._output.close()
+
     def _tell(self, error: Exception) -> None:
         if not self._told:
             logger.warning("Could not follow the output of a program", exc_info=error)
@@ -165,6 +168,9 @@ def run_cancellable(
         except BaseException:
             _stop_process(process)
             raise
+        finally:
+            if listener is not None:
+                listener.close()
 
         stdout: str | bytes | None = None
         stderr: str | bytes | None = None

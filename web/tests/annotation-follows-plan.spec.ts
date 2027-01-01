@@ -95,3 +95,30 @@ test('loading the new plan drops the text of the old one', async ({ page }) => {
     'Second block.'
   );
 });
+
+test('choosing the kept plan again takes the notice of a later one away', async ({
+  page
+}) => {
+  const { panel, prepare } = await annotating(page);
+  await panel.getByLabel('Block delivery direction').fill('Quietly.');
+  await prepare('Second');
+  await panel.getByRole('button', { name: 'Keep my text here' }).click();
+  const id = page.url().match(/sessions\/([^/]+)/)![1];
+  const second = (
+    await (
+      await page.request.get(`/api/v1/sessions/${id}/generation-plan/status`)
+    ).json()
+  ).selected_revision_id as string;
+  await prepare('Third');
+  await expect(panel.getByText(notice)).toBeVisible();
+  // The second plan is chosen again elsewhere.
+  await page.route(`**/generation-plan/status*`, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      json: { ...(await response.json()), selected_revision_id: second }
+    });
+  });
+  await prepare('Fourth');
+  await expect(panel.getByText(notice)).toHaveCount(0);
+});

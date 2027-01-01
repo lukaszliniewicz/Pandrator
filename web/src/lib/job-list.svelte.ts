@@ -1,11 +1,13 @@
+import { ApiError } from './api';
 import type { JobRecord } from './api-models';
-import { appApi } from './domain-api';
+import { appApi, jobApi } from './domain-api';
 import { errorMessage } from './errors';
 import {
   invalidates,
   invalidationBus,
   type InvalidationBatch
 } from './invalidation';
+import { jobIsActive } from './job-following';
 import { isJobStatus } from './job-status';
 import { apiTimestamp } from './run-metrics';
 
@@ -37,6 +39,8 @@ export class JobList {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private unsubscribe: (() => void) | undefined;
   private closed = false;
+  /** Counts the times the older rows were dropped. */
+  private breaks = 0;
 
   constructor(private readonly sessionId?: string) {}
 
@@ -70,15 +74,19 @@ export class JobList {
       // Rows further down than this answer stay, unless so many jobs arrived
       // that there would be a hole between the two.
       let kept: JobRecord[] = [];
-      if (next && last && this.jobs.length && !behind(this.jobs[0], last)) {
+      if (next && last && this.jobs.length) {
+        if (behind(this.jobs[0], last)) this.breaks += 1;
         const ids = new Set(fresh.map((job) => job.id));
-        kept = this.jobs.filter((job) => !ids.has(job.id) && behind(job, last));
+        kept = behind(this.jobs[0], last)
+          ? []
+          : this.jobs.filter((job) => !ids.has(job.id) && behind(job, last));
       }
       this.jobs = [...fresh, ...kept];
       if (!kept.length) this.olderCursor = next;
       this.counts = page.counts ?? null;
       this.loaded = true;
       this.error = '';
+      await this.readAgainAtWork(kept);
     } catch (caught) {
       if (!this.closed) this.error = errorMessage(caught);
     } finally {
@@ -95,13 +103,15 @@ export class JobList {
     if (!this.olderCursor || this.loadingOlder) return;
     this.loadingOlder = true;
     this.olderError = '';
+    const breaks = this.breaks;
     try {
       const page = await appApi.jobs(PAGE, {
         sessionId: this.sessionId,
         compact: true,
         cursor: this.olderCursor
       });
-      if (this.closed) return;
+      // The list began again meanwhile: these rows belong to the old one.
+      if (this.closed || breaks !== this.breaks) return;
       const ids = new Set(this.jobs.map((job) => job.id));
       this.jobs = [
         ...this.jobs,
@@ -113,6 +123,26 @@ export class JobList {
     } finally {
       this.loadingOlder = false;
     }
+  }
+
+  /** Rows further down than one answer reaches: those still at work. */
+  private async readAgainAtWork(rows: JobRecord[]) {
+    const ids = rows.filter((job) => jobIsActive(job)).map((job) => job.id);
+    const read = await Promise.allSettled(ids.map((id) => jobApi.get(id)));
+    if (this.closed) return;
+    read.forEach((answer, index) => {
+      const job = this.jobs.find((item) => item.id === ids[index]);
+      if (job && answer.status === 'fulfilled')
+        Object.assign(job, answer.value);
+      // Deleted with its project meanwhile. After any other failure the row
+      // stays as it is until the next look.
+      else if (
+        answer.status === 'rejected' &&
+        answer.reason instanceof ApiError &&
+        answer.reason.status === 404
+      )
+        this.jobs = this.jobs.filter((item) => item.id !== ids[index]);
+    });
   }
 
   private heard(batch: InvalidationBatch) {

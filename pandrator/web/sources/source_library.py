@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from sqlalchemy import case, exists, func, select
-from sqlalchemy.orm import Session, aliased
+from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
 from ..access.contracts import ProjectAction
@@ -34,6 +34,9 @@ from ..db.models import (
 from ..projects.source_identity import source_creation_workspace, validate_source_attachment
 from ..settings.settings_policy import RevisionConflict
 from ..settings.trash_policy import deleted_after
+
+# Which recording was kept by itself when captions became the source.
+_KEPT_RECORDING = "_kept_recording"
 
 
 class SourceLibraryService:
@@ -217,25 +220,53 @@ class SourceLibraryService:
                 and recording.attachment is not None
                 and recording.attachment.role == "primary"
             ):
-                cls._make_current(session, session_id, recording.source_asset.id, "media")
-        elif arriving in {"audio", "video"}:
-            was_source = aliased(SessionSource)
-            cls._retire(
-                session.scalars(
-                    select(SessionSource).where(
-                        SessionSource.session_id == session_id,
-                        SessionSource.role == "media",
-                        SessionSource.is_current.is_(True),
-                        select(was_source.id)
-                        .where(
-                            was_source.session_id == session_id,
-                            was_source.source_asset_id == SessionSource.source_asset_id,
-                            was_source.role == "primary",
-                        )
-                        .exists(),
+                kept = cls._make_current(session, session_id, recording.source_asset.id, "media")
+                session.flush()
+                # A choice made later changes the revision and so stays a choice.
+                mark = session.get(SessionSetting, (session_id, _KEPT_RECORDING))
+                if mark is None:
+                    mark = SessionSetting(
+                        session_id=session_id, section=_KEPT_RECORDING, value_json={}
                     )
-                ).all()
+                    session.add(mark)
+                mark.value_json = {"attachment_id": kept.id, "revision": kept.revision}
+        elif arriving in {"audio", "video"}:
+            mark = session.get(SessionSetting, (session_id, _KEPT_RECORDING))
+            if mark is None:
+                return
+            kept = session.get(SessionSource, mark.value_json.get("attachment_id"))
+            session.delete(mark)
+            if (
+                kept is None
+                or not kept.is_current
+                or kept.revision != mark.value_json.get("revision")
+            ):
+                return
+            previous = resolve_media_source(session, session_id).artifact
+            if previous is not None and previous.id != asset.artifact_id:
+                cls._change_recording(session, session_id, previous.id, asset.artifact_id)
+            cls._retire([kept])
+
+    @staticmethod
+    def _change_recording(
+        session: Session, session_id: str, previous_id: str | None, artifact_id: str | None
+    ) -> None:
+        """What depends on the timing of the former recording no longer holds."""
+        from .source_management import _invalidate_recording_outputs, assert_session_idle
+
+        assert_session_idle(session, session_id)
+        _invalidate_recording_outputs(session, session_id, previous_id)
+        timing = session.get(SessionSetting, (session_id, "_recording_timing_review"))
+        if timing is None:
+            timing = SessionSetting(
+                session_id=session_id, section="_recording_timing_review", value_json={}
             )
+            session.add(timing)
+        timing.value_json = {
+            "required": bool(previous_id or (timing.value_json or {}).get("required")),
+            "media_artifact_id": artifact_id,
+        }
+        timing.revision = (timing.revision or 0) + 1
 
     def attach_in_session(
         self,
@@ -265,10 +296,7 @@ class SourceLibraryService:
         ) not in {"audio", "video"}:
             raise ValueError("A media target must be an audio or video source, not subtitle text.")
         if role == "media":
-            from .source_management import (
-                _invalidate_recording_outputs,
-                assert_session_idle,
-            )
+            from .source_management import assert_session_idle
 
             assert_session_idle(session, session_id)
             previous_media = resolve_media_source(session, session_id)
@@ -278,18 +306,7 @@ class SourceLibraryService:
                 else None
             )
             if previous_id != asset.artifact_id:
-                _invalidate_recording_outputs(session, session_id, previous_id)
-                timing = session.get(SessionSetting, (session_id, "_recording_timing_review"))
-                if timing is None:
-                    timing = SessionSetting(
-                        session_id=session_id, section="_recording_timing_review", value_json={}
-                    )
-                    session.add(timing)
-                timing.value_json = {
-                    "required": bool(previous_id or (timing.value_json or {}).get("required")),
-                    "media_artifact_id": asset.artifact_id,
-                }
-                timing.revision = (timing.revision or 0) + 1
+                self._change_recording(session, session_id, previous_id, asset.artifact_id)
         if role == "primary":
             self._settle_recording(session, session_id, asset)
         attachment = self._make_current(session, session_id, source_asset_id, role)

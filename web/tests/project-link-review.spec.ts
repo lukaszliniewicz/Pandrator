@@ -1,5 +1,6 @@
 import { Buffer } from 'node:buffer';
 import { expect, test, type Page, type Route } from '@playwright/test';
+import { tinyVideo } from './helpers/tiny-video';
 
 const LINK_ID = '11111111-1111-4111-8111-111111111111';
 const PROJECT_ID = '22222222-2222-4222-8222-222222222222';
@@ -1000,4 +1001,30 @@ test('the list of links says which ones still work, and why the others do not', 
   ).toBeDisabled();
   // This project has no translation to review.
   await expect(page.getByLabel('Link access')).toHaveValue('manage_project');
+});
+
+test('a video that cannot be played is asked for again, and the prepared copy plays', async ({
+  page
+}) => {
+  await page.route('**/videos/**', (route) =>
+    route.request().url().includes('prepared')
+      ? route.fulfill({ contentType: 'video/webm', body: tinyVideo() })
+      : route.fulfill({ contentType: 'video/webm', body: 'no video' })
+  );
+  const { preview } = await openReview(page, {
+    preview: {
+      video_allowed: true,
+      video: { content_url: '/videos/original' }
+    }
+  });
+  const alert = page.getByText('Your browser could not play this video.');
+  await expect(alert).toBeVisible();
+  Object.assign(preview, { video: { content_url: '/videos/prepared' } });
+  await page.getByRole('button', { name: 'Try again' }).click();
+  const video = page.getByLabel('Video of this translation');
+  await expect(video).toHaveAttribute('src', /prepared/);
+  await expect
+    .poll(() => video.evaluate((element: HTMLVideoElement) => element.duration))
+    .toBeGreaterThan(0);
+  await expect(alert).toHaveCount(0);
 });

@@ -303,7 +303,11 @@ def apply_cleaning_operations(
                         }
                     )
                     continue
-                selector_targets = blocks_matching_selector(document.blocks, selector)
+                # A review sees the book without what was deleted before; so does this.
+                left = [
+                    block for block in document.blocks if block.block_id not in deleted_block_ids
+                ]
+                selector_targets = blocks_matching_selector(left, selector)
                 if not selector_targets:
                     skipped.append(
                         {
@@ -313,7 +317,7 @@ def apply_cleaning_operations(
                         }
                     )
                     continue
-                count, blocks = len(selector_targets), len(document.blocks)
+                count, blocks = len(selector_targets), len(left)
                 if index > trusted_operations and blocks > 20 and count * 2 > blocks:
                     skipped.append(
                         {

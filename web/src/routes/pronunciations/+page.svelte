@@ -103,6 +103,8 @@
   const PAGE_SIZE = 100;
   /** Only the newest reading of the list is taken. */
   let request = 0;
+  /** Rows changed here, which an answer on its way does not know of. */
+  let changes = 0;
 
   function listQuery(cursor?: string) {
     const parameters = new URLSearchParams({ limit: String(PAGE_SIZE) });
@@ -147,6 +149,7 @@
   async function showMore() {
     if (!nextCursor || loadingMore) return;
     const serial = request;
+    const before = changes;
     loadingMore = true;
     error = '';
     try {
@@ -157,7 +160,7 @@
       // An entry approved after it was shown can come again.
       const shown = new Set(items.map((item) => item.id));
       items = [...items, ...result.items.filter((item) => !shown.has(item.id))];
-      counts = result.counts;
+      if (before === changes) counts = result.counts;
       nextCursor = result.next_cursor;
     } catch (caught) {
       if (serial === request) error = errorMessage(caught);
@@ -167,6 +170,7 @@
   }
 
   function count(item: Pronunciation, by: number) {
+    changes += 1;
     if (!counts) return;
     counts[item.status] += by;
     if (item.scope === 'global') counts.global += by;
@@ -186,6 +190,17 @@
     count(before, -1);
     items[at] = { ...updated, session_name };
     count(items[at], 1);
+  }
+
+  function mayLeave(before: Pronunciation, after: Pronunciation) {
+    const differs = (...keys: (keyof Pronunciation)[]) =>
+      keys.some((key) => before[key] !== after[key]);
+    return Boolean(
+      (asked.language && differs('language')) ||
+      (asked.scope && differs('scope')) ||
+      (asked.status && differs('status')) ||
+      (asked.query && differs('source_form', 'phonetic', 'notes'))
+    );
   }
 
   function createEntry() {
@@ -229,14 +244,16 @@
     };
     try {
       if (editing) {
-        replaceRow(
-          await pronunciationApi.update<Pronunciation>(
-            editing.id,
-            editing.revision,
-            payload
-          )
+        const before = editing;
+        const updated = await pronunciationApi.update<Pronunciation>(
+          before.id,
+          before.revision,
+          payload
         );
         if (form === submitted) editorOpen = false;
+        // The list is filtered by what was changed: the row may not belong.
+        if (mayLeave(before, updated)) await load();
+        else replaceRow(updated);
       } else {
         await pronunciationApi.create<Pronunciation>(payload);
         if (form === submitted) editorOpen = false;
@@ -388,7 +405,7 @@
       <div class="grid min-h-64 place-items-center">
         <span class="section-label">Loading pronunciations…</span>
       </div>
-    {:else if !items.length}
+    {:else if !items.length && !nextCursor}
       <div class="grid min-h-72 place-items-center px-6 text-center">
         <div>
           <Languages class="mx-auto text-[var(--accent)]" size={34} />

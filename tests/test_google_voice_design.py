@@ -36,6 +36,7 @@ from pandrator.web.credentials.credentials import (
 )
 from pandrator.web.db.database import Database
 from pandrator.web.db.models import Artifact, Job, Voice, VoiceSample, WorkspaceSetting
+from pandrator.web.jobs.jobs import Worker
 from pandrator.web.providers.tts_providers import TtsProviderRegistry
 from pandrator.web.voices import google_voice_design
 from pandrator.web.voices.google_voice_design import (
@@ -563,6 +564,39 @@ def test_route_rejects_duplicate_local_voice_name_with_conflict(
     assert response.get_json()["error"]["code"] == "already_exists"
     with database.session() as session:
         assert session.scalar(select(Job.id).where(Job.kind == "voice.google_design")) is None
+
+
+def test_a_design_that_never_reached_google_gives_its_name_back(
+    api_fixture: ApiFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    services = api_fixture.extension["services"]
+    database = api_fixture.extension["database"]
+    _config, key_env, credential = _configure_service(database, "gemini")
+    monkeypatch.setenv(key_env, credential)
+
+    def ask(key: str):
+        return api_fixture.client.post(
+            "/api/v1/voices/design/google",
+            json=_request_body(),
+            headers=_api_headers(api_fixture, key),
+        )
+
+    first = ask("design-first-attempt")
+    assert first.status_code == 202, first.get_json()
+    # Queued work keeps its name.
+    assert ask("design-while-queued").status_code == 409
+    # The key changes under the queued work, which therefore ends before Google is asked.
+    monkeypatch.setenv(key_env, "another-fixture-key")
+    handlers = services.workflow_handlers.handlers()
+    assert Worker(services.jobs, "design-worker", handlers).run_once()
+    assert services.jobs.get(first.get_json()["id"]).status == "failed"
+
+    again = ask("design-second-attempt")
+
+    assert again.status_code == 202, again.get_json()
+    with database.session() as session:
+        (voice,) = session.scalars(select(Voice).where(Voice.name == "New Google voice"))
+        assert voice.id == again.get_json()["voice_id"]
 
 
 def test_openapi_registers_google_voice_design_schema_and_required_header() -> None:

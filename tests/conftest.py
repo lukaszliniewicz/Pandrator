@@ -112,7 +112,7 @@ def _forget_google_credentials() -> None:
     """Tests use the same made-up key, so no kept token may outlive its test."""
     module = sys.modules.get("pandrator.logic.tts_handler")
     if module is not None:
-        module.forget_vertex_credentials()
+        module._vertex_credentials.clear()
 
 
 @pytest.fixture

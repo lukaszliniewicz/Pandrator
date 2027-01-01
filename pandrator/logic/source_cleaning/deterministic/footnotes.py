@@ -3,6 +3,7 @@ from __future__ import annotations
 import collections
 import os
 import re
+from collections.abc import Callable
 from typing import Any, TypedDict
 from urllib.parse import unquote
 
@@ -777,7 +778,13 @@ def _may_lead_to_short_note(anchor: dict) -> bool:
     )
 
 
-def _is_short_note(block: dict, anchor: dict, note_text: str, target: list[dict]) -> bool:
+def _is_short_note(
+    block: dict,
+    anchor: dict,
+    note_text: str,
+    target: list[dict],
+    leads_back_here: Callable[[str], bool],
+) -> bool:
     """Whether what "#n1" leads to is a note and no figure, step or chapter.
 
     A note repeats its number, and its number in the text is raised, in brackets
@@ -789,11 +796,12 @@ def _is_short_note(block: dict, anchor: dict, note_text: str, target: list[dict]
     if anchor.get("raised") or marker[:1] in _MARKER_OPENING:
         return True
     places = {str(block.get("id") or ""), *map(str, block.get("nested_ids") or [])} - {""}
-    return any(
-        unquote(str(part.get("href") or "").partition("#")[2]) in places
-        for other in target
-        for part in other.get("parts", [])
-    )
+    for other in target:
+        for part in other.get("parts", []):
+            target_file, _, fragment = str(part.get("href") or "").partition("#")
+            if unquote(fragment) in places and leads_back_here(target_file):
+                return True
+    return False
 
 
 def clean_footnote_text(text: str, marker: str = "") -> str:
@@ -821,9 +829,13 @@ def strip_note_label(note_text: str, marker: str) -> str:
     plain = rf"|{re.escape(label)}(?:[.):]|(?=\s))" if any(char.isdigit() for char in label) else ""
     stripped = re.sub(rf"^(?:{bracketed}{plain})\s*", "", note_text)
     if stripped == note_text and label.isdecimal() and note_text.startswith(label):
-        # A raised number may stand close to its text, "1See ..."; "1st" and "3 men" are words.
+        # A raised number may stand close to its text, "1See ...", "1A man";
+        # "1st", "3 men" and "3D models" are words.
         rest = note_text[len(label) :]
-        if rest[:1].isupper() or rest[:1] in tuple("“„«\"'(["):
+        word = rest[:1].isupper() and (
+            rest[1:2].islower() or (rest[:1] in "AI" and rest[1:2] == " ")
+        )
+        if word or rest[:1] in tuple("“„«\"'(["):
             return rest
     return stripped or note_text
 
@@ -1642,7 +1654,16 @@ def reposition_footnotes_in_document(
             marker = str(anchor.get("content") or "").strip()
             note_text = str(target_block["text"])
             if not is_footnote_ref(anchor, detected_lang) and (
-                not _is_short_note(block, anchor, note_text, note_blocks)
+                not _is_short_note(
+                    block,
+                    anchor,
+                    note_text,
+                    note_blocks,
+                    lambda back, note_file=target_doc_key_resolved: (
+                        _resolve_target_document(note_file, back, parsed_documents, index)
+                        == doc_href
+                    ),
+                )
                 # It was read with the file before this one.
                 or target_block["block_index"] in lines_by_href.get(target_doc_key_resolved, {})
             ):

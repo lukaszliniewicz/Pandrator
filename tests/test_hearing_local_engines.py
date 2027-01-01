@@ -246,6 +246,23 @@ def test_messages_arrive_while_the_program_works_and_an_error_in_them_does_not_m
         assert len(caplog.records) == 1
 
 
+def test_reading_along_moves_nothing_that_the_program_writes():
+    """On Windows a look used to send the program back to the start of its own file."""
+    child = (
+        "import sys, time\n"
+        "for block in range(5):\n"
+        "    for line in range(2000): print(f'{block} {line}', file=sys.stderr)\n"
+        "    sys.stderr.flush(); time.sleep(0.25)\n"
+    )
+    written = [f"{block} {line}" for block in range(5) for line in range(2000)]
+    heard = []
+    ended = run_cancellable(
+        [sys.executable, "-c", child], check=True, capture_output=True, on_stderr=heard.append
+    )
+    assert heard == written
+    assert ended.stderr.decode("ascii").splitlines() == written
+
+
 def test_the_bar_says_whole_percents_once_a_second_and_never_goes_back():
     now = [100.0]
     shown = []
@@ -728,6 +745,31 @@ def test_a_cancel_while_the_speakers_are_told_apart_ends_the_run(
             cancel_event=event,
         )
     assert engines.calls == []
+
+
+def test_speakers_are_numbered_by_who_says_the_first_word():
+    def word(text, speaker, at):
+        return {"text": text, "speaker": speaker, "offsets": {"from": at, "to": at + 300}}
+
+    # The passage carries the speaker of most of it, who does not begin it.
+    payload = {
+        "transcription": [
+            {
+                "text": "Twenty one of them left.",
+                "speaker": "(speaker 1)",
+                "offsets": {"from": 0, "to": 2000},
+                "words": [
+                    word("21", "(speaker 0)", 0),
+                    word("of", "(speaker 1)", 400),
+                    word("them", "(speaker 1)", 800),
+                ],
+            }
+        ]
+    }
+    crispasr.normalize_speakers(payload)
+    passage = payload["transcription"][0]
+    assert [item["speaker"] for item in passage["words"]][:2] == ["(speaker 1)", "(speaker 2)"]
+    assert passage["speaker"] == "(speaker 2)"
 
 
 def _given(

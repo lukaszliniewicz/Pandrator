@@ -111,3 +111,114 @@ test('the panel of references closes with the list it came from', async ({
   await page.getByRole('switch', { name: 'Trash' }).click();
   await expect(page.getByText('Used in projects')).toHaveCount(0);
 });
+
+/** The pronunciations of a server that keeps the list, two to a page. */
+async function smallList(page: Page) {
+  await signIn(page);
+  const entry = (name: string, language = 'en') => ({
+    id: name,
+    scope: 'global',
+    session_id: null,
+    session_name: null,
+    source_form: name,
+    language,
+    phonetic: 'ee',
+    backend: '*',
+    status: 'proposed',
+    source: 'manual',
+    notes: null,
+    metadata: {},
+    revision: 1,
+    updated_at: '2026-01-01T00:00:00Z'
+  });
+  const kept = [entry('Anna'), entry('Berta'), entry('Clara')];
+  const server = { later: Promise.resolve() };
+  await page.route('**/api/v1/pronunciations**', async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const id = url.pathname.split('/').at(-1)!;
+    const at = kept.findIndex((item) => item.id === id);
+    if (request.method() === 'DELETE') {
+      kept.splice(at, 1);
+      return route.fulfill({ status: 204 });
+    }
+    if (request.method() !== 'GET') {
+      Object.assign(kept[at], request.postDataJSON(), {
+        revision: kept[at].revision + 1
+      });
+      return route.fulfill({ json: kept[at] });
+    }
+    const language = url.searchParams.get('language');
+    const matching = kept.filter(
+      (item) => !language || item.language === language
+    );
+    const after = url.searchParams.get('cursor');
+    const rest = after
+      ? matching.filter((item) => item.id > after)
+      : matching.slice();
+    const counts = {
+      proposed: matching.filter((item) => item.status === 'proposed').length,
+      reviewed: matching.filter((item) => item.status === 'reviewed').length,
+      disabled: 0,
+      global: matching.length
+    };
+    const items = structuredClone(rest.slice(0, 2));
+    if (after) await server.later;
+    return route.fulfill({
+      json: {
+        items,
+        counts,
+        next_cursor: rest.length > 2 ? items.at(-1)!.id : null,
+        can_edit: true
+      }
+    });
+  });
+  await page.goto('/pronunciations');
+  const rows = page.locator('article.entry-row');
+  await expect(rows).toHaveCount(2);
+  const waiting = page.locator('.metric-card', { hasText: 'Needs review' });
+  return { server, rows, waiting: waiting.locator('strong') };
+}
+
+test('a page on its way does not put back the counts of before an approval', async ({
+  page
+}) => {
+  const f = await smallList(page);
+  let release = () => {};
+  f.server.later = new Promise<void>((resolve) => (release = resolve));
+  await page.getByRole('button', { name: 'Show more' }).click();
+  await f.rows.first().getByRole('button', { name: 'Approve' }).click();
+  await expect(f.waiting).toHaveText('2');
+  release();
+  await expect(f.rows).toHaveCount(3);
+  await expect(f.waiting).toHaveText('2');
+});
+
+test('an entry edited out of the filter leaves the list and its counts', async ({
+  page
+}) => {
+  const f = await smallList(page);
+  await page.getByRole('textbox', { name: 'Language filter' }).fill('en');
+  await page.getByRole('button', { name: 'Filter' }).click();
+  await expect(f.waiting).toHaveText('3');
+  await page.getByRole('button', { name: 'Edit Anna' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Language', { exact: false }).first().fill('fr');
+  await dialog.getByRole('button', { name: /^Save/ }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(f.rows.getByText('Anna', { exact: true })).toHaveCount(0);
+  await expect(f.waiting).toHaveText('2');
+});
+
+test('further entries can be shown after the shown ones are deleted', async ({
+  page
+}) => {
+  const f = await smallList(page);
+  page.on('dialog', (dialog) => void dialog.accept());
+  for (const name of ['Anna', 'Berta'])
+    await page.getByRole('button', { name: `Delete ${name}` }).click();
+  await expect(f.rows).toHaveCount(0);
+  await expect(page.getByText('No matching pronunciations')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Show more' }).click();
+  await expect(f.rows).toHaveCount(1);
+});

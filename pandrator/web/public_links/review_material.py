@@ -10,7 +10,9 @@ from collections.abc import Sequence
 from typing import Any
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
+
+from pandrator.runtime import DataPaths
 
 from ..access.artifact_policy import (
     ArtifactContent,
@@ -139,13 +141,18 @@ def playable_files(session: Session, link: ProjectLink) -> list[str]:
     """Everything the link opens: copies made for browsers, newest first, and the video."""
     if link.mode != "review_translation" or not link.video_artifact_id:
         return []
+    recording = aliased(Artifact)
     copies = session.scalars(
         select(Artifact.id)
         .join(ArtifactEdge, ArtifactEdge.child_artifact_id == Artifact.id)
         .where(
             ArtifactEdge.parent_artifact_id == link.video_artifact_id,
             Artifact.role == PREVIEW_ROLE,
-            Artifact.project_id == link.project_id,
+            # Stored with the recording, which may be one of another project.
+            Artifact.project_id
+            == select(recording.project_id)
+            .where(recording.id == link.video_artifact_id)
+            .scalar_subquery(),
             Artifact.state == "current",
         )
         .order_by(Artifact.created_at.desc(), Artifact.id.desc())
@@ -154,14 +161,14 @@ def playable_files(session: Session, link: ProjectLink) -> list[str]:
 
 
 def video_to_play(
-    session: Session, access: AccessContext, link: ProjectLink
+    session: Session, access: AccessContext, link: ProjectLink, paths: DataPaths
 ) -> ArtifactContent | None:
-    """The first of these files that the visitor may have now."""
+    """The first of these files that the visitor may have now and that is there."""
     for artifact_id in playable_files(session, link):
         try:
             content = require_artifact_content_access(session, access, artifact_id)
         except ArtifactNotFound:
             continue
-        if content.state != "deleted":
+        if content.state != "deleted" and paths.managed_path(content.relative_path).is_file():
             return content
     return None

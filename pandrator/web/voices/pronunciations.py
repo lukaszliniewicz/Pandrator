@@ -341,7 +341,7 @@ def _decode_list_cursor(value: str) -> tuple[int, datetime, str, str]:
         ):
             raise ValueError("not a cursor")
         return state, _naive_utc(datetime.fromisoformat(updated_text)), source_form, entry_id
-    except (ValueError, TypeError, UnicodeError) as error:
+    except (ValueError, TypeError, UnicodeError, OverflowError) as error:
         raise PronunciationCursorInvalid() from error
 
 
@@ -713,6 +713,11 @@ class PronunciationLibrary:
                 "metadata": dict(entry.metadata_json or {}),
             }
             normalized = self._normalized_values({**current, **changes})
+            # A language that is not being changed stays as it is stored: two
+            # older entries may differ only in how they name one language.
+            sent = changes.get("language") or entry.language
+            if _plain_language(sent) == _plain_language(entry.language):
+                normalized["language"] = entry.language
             owner = pronunciation_creation_ownership(
                 session,
                 scope=normalized["scope"],

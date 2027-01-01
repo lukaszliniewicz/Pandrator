@@ -22,7 +22,7 @@ from .headings import (
 )
 from .left_out import CHAPTER_MARK
 from .pdf_native_layout import _is_major_section_heading_text
-from .pdf_structure import _NON_NARRATIVE_HEADING_RE
+from .pdf_structure import _IMPRINT_LINE_START_RE, _NON_NARRATIVE_HEADING_RE
 from .pdf_text_adapter import (
     _ENDS_SENTENCE_RE,
     _has_blank_line_inside,
@@ -36,6 +36,15 @@ _ONE_RE = re.compile(r"one|eine?s?|une?|un[oa]|een|egy|jed(?:en|na)|один|о�
 # No line of a title that takes two is longer, and no text is wrapped more narrowly.
 _TITLE_WIDTH = 60
 _FEW_WORDS = 8
+# Publishing details say nothing of where the story begins.
+_RIGHTS_RE = re.compile(r"\ball rights reserved\b|^isbn\b", re.IGNORECASE)
+# What a book may open with before its first numbered chapter.
+_OPENING_RE = re.compile(
+    r"(?:prologue|prolog|preface|foreword|introduction|wst[eę]p|przedmowa|pr[eé]face|"
+    r"avant-propos|vorwort|einleitung|prefacio|introducci[oó]n|pref[aá]cio|introdu[cç][aã]o|"
+    r"inleiding|bevezet[eé]s|el[oő]sz[oó])\b",
+    re.IGNORECASE,
+)
 
 
 @dataclass
@@ -59,6 +68,8 @@ class _Unit:
     @property
     def tells(self) -> bool:
         """Whether this belongs to the story; a title and an author's name do not."""
+        if _IMPRINT_LINE_START_RE.match(self.text) or _RIGHTS_RE.search(self.text):
+            return False
         if not _ENDS_SENTENCE_RE.search(self.text):
             return len(self.text) > 100
         # "Who Goes There?" may be a title too.
@@ -260,7 +271,8 @@ def _contents_entries(run: list[int], units: list[_Unit]) -> list[int]:
         own.add(unit.kind)
         first -= 1
     last = headings[-1]
-    if first == len(run) and last.number and kinds[last.kind] == 1:
+    opening = last.number or _OPENING_RE.match(last.text)
+    if first == len(run) and opening and kinds[last.kind] == 1:
         if any(unit.tells for unit in units[run[-1] + 1 : run[-1] + 3]):
             first -= 1
     return run[:first]

@@ -1090,6 +1090,29 @@ def normalize_speakers(payload: dict[str, Any]) -> None:
                 return 0
         return 0
 
+    def cluster_of(item: dict[str, Any], *, in_text: bool) -> str:
+        match = _SPEAKER_LABEL_RE.fullmatch(str(item.get("speaker") or "").strip())
+        if match is None and in_text:
+            match = _SPEAKER_PREFIX_RE.match(str(item.get("text") or ""))
+        cluster = match.group("cluster") if match is not None else "?"
+        return "" if cluster == "?" else cluster
+
+    # Numbered in the order the words are said. A passage that was not divided
+    # carries the speaker of most of it, who may not be the one who begins.
+    heard: list[tuple[int, str]] = []
+    for segment in (item for item in segments if isinstance(item, dict)):
+        words = segment.get("words")
+        timed = [
+            (start_ms(word), cluster_of(word, in_text=False))
+            for word in (words if isinstance(words, list) else [])
+            if isinstance(word, dict) and isinstance(word.get("offsets"), dict)
+        ]
+        spoken = [pair for pair in timed if pair[1]]
+        heard += spoken or [(start_ms(segment), cluster_of(segment, in_text=True))]
+    for _start, cluster in sorted(heard, key=lambda pair: pair[0]):
+        if cluster and cluster not in ordinals:
+            ordinals[cluster] = f"(speaker {len(ordinals) + 1})"
+
     def normalize(item: dict[str, Any], *, strip_text: bool) -> None:
         label = str(item.get("speaker") or "").strip()
         match = _SPEAKER_LABEL_RE.fullmatch(label)

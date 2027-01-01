@@ -510,8 +510,7 @@ def make_spoken_forms(
     forms.share = 0.2 if rewrites else 0.0
 
     def report(value: float, detail: str | None = None) -> None:
-        if not frozen:
-            progress(float(value) * forms.share, detail)
+        progress(float(value) * forms.share, detail)
 
     alternate_service: dict[str, Any] | None = None
     language: str | None = None
