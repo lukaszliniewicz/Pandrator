@@ -36,6 +36,7 @@ What changed for people who use Pandrator. Every release has its own notes, with
 ### When something goes wrong
 
 - **Activity** shows a job as finished that ends just while the page is being opened. In 0.23.3 it could stay on "Running" until something else happened.
+- **Ending the work of an assistant.** The question before it no longer closes by itself when the page is brought up to date in that moment.
 - **Logs can be read.** In `worker.log` every job writes its beginning, its end and its result, and each of its lines carries its number. An unexpected error on a page shows a reference that leads to the line in the log.
 
 For those who run Pandrator from source: LiteLLM is 1.101 now. Its security notice concerns the semantic cache, which Pandrator does not use.
