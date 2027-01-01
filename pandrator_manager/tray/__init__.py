@@ -308,7 +308,10 @@ class TrayApplication:
         if self._newer_manager.due(version, idle=idle) and version is not None:
             command = newer_tray_command(layout, version)
             if command is not None:
-                self.successor = (command, version)
+                with self._busy_guard:
+                    # Something may have been chosen from the menu meanwhile.
+                    if not self._busy:
+                        self.successor = (command, version)
 
     def _engine_group_label(self, _item=None) -> str:
         snapshot = self._engine_snapshot
@@ -525,9 +528,15 @@ class TrayApplication:
         """Keep the menu answering while actions run, one at a time per service."""
 
         with self._busy_guard:
+            leaving = self.successor is not None
             if service in self._busy:
                 return
-            self._busy.add(service)
+            if not leaving:
+                self._busy.add(service)
+        if leaving:
+            # It would be cut off in the middle.
+            self.notify(failure, "This icon is just being renewed. Try again in a few seconds.")
+            return
 
         def run() -> None:
             try:

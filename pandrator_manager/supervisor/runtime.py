@@ -11,7 +11,7 @@ import socket
 import subprocess
 import threading
 import time
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -700,6 +700,13 @@ class ProcessSupervisor:
                 names.add(service_id)
                 names.add(component_id)
             return names
+
+    def starts_again(self, service_ids: Collection[str]) -> bool:
+        """Whether one of these has ended and comes back by itself, or does so now."""
+
+        return any(service_id in self._pending for service_id in service_ids) or not (
+            self.starting_names().isdisjoint(service_ids)
+        )
 
     @contextmanager
     def _within_reach_of_stop(

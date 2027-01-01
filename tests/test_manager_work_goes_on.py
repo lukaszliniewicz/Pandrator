@@ -398,8 +398,13 @@ class WorkGoesOnTests(unittest.TestCase):
         self.assertIsNotNone(self._process(PANDRATOR_API_SERVICE))
         operation = self._submit(OperationKind.UPDATE)
         engine = self._engine()
+        # One that has crashed comes back by itself and takes the job up.
+        again = mock.Mock(due_monotonic=time.monotonic() + 3600)
+        self.supervisor._pending[PANDRATOR_WORKER_SERVICE] = again
         engine.start()
         engine.enqueue(operation)
+        self._waiting(operation)
+        self.supervisor._pending.clear()
         self.assertEqual(self._ended(operation), OperationState.SUCCEEDED)
         self.assertEqual("two", self._version())
 

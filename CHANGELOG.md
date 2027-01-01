@@ -13,14 +13,14 @@ What changed for people who use Pandrator. Every release has its own notes, with
 ### Downloads and updates
 
 - **Speech goes on while the Manager downloads.** A new speech model, or an update of Pandrator, used to stop the service first and fetch gigabytes afterwards. Now everything is fetched and prepared beside your work. Then the Manager waits until the narration has finished, and the service is away for the change alone. If you cancel during the wait, nothing was stopped.
-- **An operation that was interrupted ends well.** After a power cut, a restart or a full disk it goes on where it stopped, or puts everything back as it was.
+- **An operation that was interrupted ends well.** After a power cut, a restart or a full disk it goes on where it stopped, or puts everything back as it was. What cannot be put back at once, because another program holds a file for example, is named, and **Finish undoing** does the rest later.
 - **An update never leaves the old version running.** That could happen when an assistant began it, or with "Update all".
-- **The tray icon follows its Manager** after an update, also where the Manager cannot restart it. Until now an old icon could stay until the next login.
+- **The tray icon follows its Manager** after an update, also where the Manager cannot restart it. Until now an old icon could stay until the next login, and with this one update, from 0.9.46, it still can.
 
 ### The Manager
 
 - **One Manager at a time.** After sleep or a corrected clock a second one could start beside the first, and an update could stop for the same reason.
-- **On Linux, stopping or restarting the tray icon no longer stops Pandrator** and the narration with it.
+- **On Linux, Pandrator and its narration go on when the icon's service is restarted** or the icon fails. **Quit tray** in its menu still ends both where the desktop runs the icon as a service.
 - **The tray and an open Manager page cost next to nothing.** Each used to read about 42 MB a minute from the Manager, even when nobody looked; now it is less than 20 kB.
 - **"Check" offers a repair only where one helps.** A stopped service gets **Start**, a part that is damaged gets **Review repair**, and everything else gets one sentence that says what to do.
 - **Removing Pandrator** first looks whether something of it still runs, says what that is, and removes nothing until it has ended.
@@ -36,7 +36,7 @@ What changed for people who use Pandrator. Every release has its own notes, with
 ### When something goes wrong
 
 - **Activity** shows a job as finished that ends just while the page is being opened. In 0.23.3 it could stay on "Running" until something else happened.
-- **Logs can be read.** Every job writes its beginning, its end and its result, and each of its lines carries its number. An unexpected error on a page shows a reference that leads to the line in the log.
+- **Logs can be read.** In `worker.log` every job writes its beginning, its end and its result, and each of its lines carries its number. An unexpected error on a page shows a reference that leads to the line in the log.
 
 For those who run Pandrator from source: LiteLLM is 1.101 now. Its security notice concerns the semantic cache, which Pandrator does not use.
 

@@ -203,6 +203,7 @@ def test_publishing_details_do_not_make_a_contents_entry_a_chapter(clean, detail
         "Copyright protects the work of every writer.",
         "All rights reserved for himself, he thought, was no way to love.",
         "Published by the local newspaper, her story soon reached every house in the town.",
+        "Published by the local newspaper, in a few days her story reached every house in town.",
     ],
 )
 def test_a_story_about_rights_keeps_two_chapters_apart(clean, story):
@@ -211,8 +212,16 @@ def test_a_story_about_rights_keeps_two_chapters_apart(clean, story):
     assert _marked(cleaned) == ["Chapter 1", "Chapter 2"]
 
 
-def test_a_notice_of_the_publisher_does_not_end_the_contents(clean):
-    notice = "Published by the author, with illustrations by John Smith and Mary Jones."
+@pytest.mark.parametrize(
+    "credit",
+    [
+        "with illustrations by John Smith and Mary Jones.",
+        "in association with Example Books and the Example Trust.",
+        "under licence from Example Books and the Example Trust.",
+    ],
+)
+def test_a_notice_of_the_publisher_does_not_end_the_contents(clean, credit):
+    notice = f"Published by the author, {credit}"
     text = "\n\n".join(
         ["Contents", "Preface", "Introduction", notice, "Preface", SEA, "Introduction", SEA]
     )

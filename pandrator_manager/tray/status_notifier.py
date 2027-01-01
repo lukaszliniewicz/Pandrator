@@ -666,7 +666,7 @@ async def _serve(
                 raise StatusNotifierUnavailable(
                     "This desktop has no place for StatusNotifier icons."
                 ) from None
-        if engine_provider is not None:
+        if engine_provider is not None or finished is not None:
             refresh_now = asyncio.Event()
             if engine_wake is not None:
                 loop = asyncio.get_running_loop()
@@ -680,7 +680,7 @@ async def _serve(
                 engine_wake(wake)
             poll_task = asyncio.create_task(
                 _poll_engine_status(
-                    engine_provider,
+                    engine_provider or EngineMenuSnapshot,
                     menu,
                     notifier,
                     quit_event,

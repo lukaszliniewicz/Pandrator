@@ -121,14 +121,20 @@ def create_api_server(
     adjustments.setdefault("max_request_body_size", MAX_REQUEST_BODY_BYTES)
     adjustments["channel_request_lookahead"] = REQUEST_LOOKAHEAD
     server = create_server(application, map=socket_map, **adjustments)
-    if loopback_too and _leaves_loopback_out(str(adjustments["host"])):
+    if (
+        loopback_too
+        and _leaves_loopback_out(str(adjustments["host"]))
+        and isinstance(server, TcpWSGIServer)
+        and server.socket is not None
+    ):
         try:
             # It shares the map and the threads, so it is served and closed with the first.
             TcpWSGIServer(
                 application,
                 map=socket_map,
                 dispatcher=server.task_dispatcher,
-                **{**adjustments, "host": LOOPBACK},
+                # Port 0 means any free one, and both have to have the same.
+                **{**adjustments, "host": LOOPBACK, "port": server.socket.getsockname()[1]},
             )
         except OSError:
             close_waitress_connections(socket_map)

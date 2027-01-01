@@ -98,6 +98,12 @@ def test_a_name_that_is_taken_is_no_reason_to_go_without(layout, systemd):
     assert process.unit.startswith(f"{user_scope._scope_name(layout)}-")
 
 
+def test_without_an_answer_about_the_logout_there_is_no_scope(layout, systemd):
+    systemd.answers.clear()
+    assert user_scope.start_in_own_scope(layout, COMMAND, systemd.start) is None
+    assert not systemd.processes
+
+
 @pytest.mark.parametrize("outcomes", [["refuses", "refuses"], ["hangs"]])
 def test_without_a_scope_the_manager_starts_as_before(layout, systemd, monkeypatch, outcomes):
     monkeypatch.setattr(user_scope, "_ENTER_SECONDS", 0.05)

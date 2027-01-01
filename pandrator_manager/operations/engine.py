@@ -40,6 +40,7 @@ from ..models import (
 )
 from ..release_tags import is_newer
 from ..releases.authority import ReleaseAuthority
+from ..runtime_specs import PANDRATOR_WORKER_SERVICES
 from ..state import ManagerStore
 from ..supervisor import ProcessSupervisor
 from ..updates import installed_pandrator
@@ -779,7 +780,11 @@ class OperationEngine:
         """False if it does not; what its database calls running is no work then."""
 
         # Without a supervisor nobody knows.
-        return self.supervisor is None or application_works(self.store)
+        return (
+            self.supervisor is None
+            or application_works(self.store)
+            or self.supervisor.starts_again(PANDRATOR_WORKER_SERVICES)
+        )
 
     def _say(self, operation: OperationRecord, detail: str) -> None:
         if operation.detail == detail:

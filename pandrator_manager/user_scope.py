@@ -103,6 +103,9 @@ def start_in_own_scope(
     ):
         return None
     known = _properties(_systemctl("show", starter, "--property=PartOf,Slice"))
+    if not known:
+        # Without an answer nobody knows what ends the Manager at logout.
+        return None
     options = [f"--slice={known['Slice']}"] if known.get("Slice") else []
     # The desktop's session, with which the tray's unit ends at logout.
     options.extend(f"--property=PartOf={unit}" for unit in known.get("PartOf", "").split())
