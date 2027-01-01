@@ -1167,14 +1167,15 @@ class OperationEngine:
         while engines and (waiting := self._work(engines, final=False)) is not None:
             self._say(operation, waiting)
             self._pause(unless)
+        work = ApplicationWork(self.supervisor, saved_secret(self.context.layout.credential))
         if application:
             # No task of an update stops Pandrator alone, so undoing them starts nothing.
+            # The stop before may have ended only some of it.
+            application.update(operation.recovery.get("starts_again", ()))
             operation.recovery = {**operation.recovery, "starts_again": sorted(application)}
             self.store.update_operation(operation)
             try:
-                ApplicationWork(
-                    self.supervisor, saved_secret(self.context.layout.credential)
-                ).pause(
+                work.pause(
                     goes_on=True,
                     report=lambda detail: self._say(operation, detail),
                     cancellation=DirectStartSignal(self._stop_event),
@@ -1201,8 +1202,13 @@ class OperationEngine:
                         "desired_running": service.desired_running,
                     },
                 )
-        for service in reversed(running):
-            self.supervisor.stop(service.id)
+        try:
+            for service in reversed(running):
+                self.supervisor.stop(service.id)
+        except Exception:
+            if application:
+                work.go_on()
+            raise
 
     def _rollback(
         self,

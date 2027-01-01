@@ -364,6 +364,21 @@ class WorkGoesOnTests(unittest.TestCase):
         self.assertEqual(before, [self._process(service) for service in services])
 
         with mock.patch.object(engine_module, "ApplicationWork") as work:
+            # The first attempt ends the worker and not the other, which goes on.
+            stop = self.supervisor.stop
+
+            def stop_one(service_id):
+                if service_id == PANDRATOR_API_SERVICE:
+                    raise OSError("not ours")
+                return stop(service_id)
+
+            with (
+                mock.patch.object(self.supervisor, "stop", side_effect=stop_one),
+                self.assertRaisesRegex(OSError, "not ours"),
+            ):
+                engine._stop_before_undoing(self._operation(update))
+            work.return_value.go_on.assert_called_once_with()
+            self.assertIsNone(self._process(PANDRATOR_WORKER_SERVICE))
             self.application.finish_undo(update)
             self.assertEqual(self._ended(update), OperationState.FAILED)
         self.assertIs(True, work.return_value.pause.call_args.kwargs["goes_on"])
