@@ -75,7 +75,7 @@ class _UninstallSupervisor(ProcessSupervisor):
         self.store.save_service(self.services["fixture.service"])
         self.started: list[str] = []
 
-    def starts_again(self, service_ids) -> bool:
+    def runs_or_comes_back(self, service_ids) -> bool:
         return False
 
     def snapshot(self, *, wait_seconds: float = -1) -> list[ManagedService]:

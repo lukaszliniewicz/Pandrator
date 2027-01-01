@@ -20,7 +20,6 @@ from ..errors import CancellationRequested, ManagerError
 from ..failures import explain
 from ..model_maintenance import (
     FINISH_UNDO,
-    application_works,
     can_undo,
     ensure_application_quiescent_for_model_maintenance,
     has_begun,
@@ -777,13 +776,15 @@ class OperationEngine:
         return waiting_for(work) if work else None
 
     def _application_may_work(self) -> bool:
-        """False if it does not; what its database calls running is no work then."""
+        """False if it does not; what its database calls running is no work then.
+
+        Only a worker ends a job. Without one nothing uses an engine, and a job in
+        the queue would be waited for in vain: none starts while the engine changes.
+        """
 
         # Without a supervisor nobody knows.
-        return (
-            self.supervisor is None
-            or application_works(self.store)
-            or self.supervisor.starts_again(PANDRATOR_WORKER_SERVICES)
+        return self.supervisor is None or self.supervisor.runs_or_comes_back(
+            PANDRATOR_WORKER_SERVICES
         )
 
     def _say(self, operation: OperationRecord, detail: str) -> None:

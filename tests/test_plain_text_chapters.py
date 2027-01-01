@@ -218,6 +218,8 @@ def test_a_story_about_rights_keeps_two_chapters_apart(clean, story):
         "with illustrations by John Smith and Mary Jones.",
         "in association with Example Books and the Example Trust.",
         "under licence from Example Books and the Example Trust.",
+        "in the spring of 1923 by the local press.",
+        "from the original manuscript in the family collection.",
     ],
 )
 def test_a_notice_of_the_publisher_does_not_end_the_contents(clean, credit):

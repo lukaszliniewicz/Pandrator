@@ -24,7 +24,6 @@ from .models import (
     OperationTaskRecord,
     TaskState,
 )
-from .runtime_specs import PANDRATOR_WORKER_SERVICES
 from .state import ManagerStore
 
 AUDIO_CPP_COMPONENT_ID = "audio_cpp"
@@ -140,19 +139,6 @@ def operation_that_changes(store: ManagerStore) -> OperationRecord | None:
         ):
             return operation
     return None
-
-
-def application_works(store: ManagerStore) -> bool:
-    """Whether Pandrator, as the Manager started it, is there to work on its jobs.
-
-    Only a worker does that. Without one nothing uses an engine, and a job in the
-    queue would be waited for in vain: no worker starts while the engine changes.
-    """
-
-    return any(
-        service.id in PANDRATOR_WORKER_SERVICES and service.process is not None
-        for service in store.list_services()
-    )
 
 
 def _needs(component_ids: Collection[str], kind: str, keys: object) -> bool:

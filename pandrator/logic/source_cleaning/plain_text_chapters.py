@@ -42,8 +42,9 @@ _FEW_WORDS = 8
 # "Published by the author, with illustrations by John Smith and Mary Jones."
 _RIGHTS_RE = re.compile(r"(?:^|[.,;]\s*)all rights reserved\W*$|^isbn\b", re.IGNORECASE)
 _CREDIT_GOES_ON = (
-    r"(?:and|by|for|of|or|with)\b|under\s+(?:licen[cs]e|(?:the\s+)?imprint)\b"
-    r"|(?:at|from|in|on)\s+(?:[A-Z\d]|(?:arrangement|association|behalf|collaboration|"
+    r"(?:and|by|for|from|of|or|with)\b|under\s+(?:licen[cs]e|(?:the\s+)?imprint)\b"
+    r"|in\s+(?:the\s+)?(?:spring|summer|autumn|fall|winter|month|year)\b"
+    r"|(?:at|in|on)\s+(?:[A-Z\d]|(?:arrangement|association|behalf|collaboration|"
     r"conjunction|co-?operation|partnership)\b)"
 )
 _TOLD_RE = re.compile(
