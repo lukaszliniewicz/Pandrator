@@ -605,6 +605,16 @@ test('while something is being installed it is not called installed, and Pandrat
     recovery: { detail: 'Downloading Kokoro: 10 of 80 MB' }
   };
   let working = 'kokoro';
+  // Only Pandrator stops for its update; until then it is as it was.
+  let running = true;
+  await page.route('**/v1/application', (route) =>
+    fulfillJson(route, {
+      installed: true,
+      component_state: 'present',
+      running,
+      healthy: running
+    })
+  );
   await page.route('**/v1/operations', (route) =>
     fulfillJson(route, { items: [{ ...operation, id: `op-${working}` }] })
   );
@@ -626,8 +636,20 @@ test('while something is being installed it is not called installed, and Pandrat
   expect(await rewritten()).toEqual({});
 
   working = 'pandrator';
-  await expect(page.locator('#application-state')).toHaveText('Updating');
-  await expect(page.locator('#application-primary')).toBeDisabled();
+  const state = page.locator('#application-state');
+  const primary = page.locator('#application-primary');
+  await expect(state).toHaveText('Updating');
+  await expect(primary).toHaveText('Open Pandrator');
+  await expect(primary).toBeEnabled();
+  running = false;
+  await expect(primary).toBeDisabled();
+  await expect(state).toHaveText('Updating');
+
+  // What is not in use yet does not keep anybody from the other services.
+  await page.getByRole('tab', { name: 'Activity' }).click();
+  await page.getByText('Advanced service details').click();
+  await page.getByRole('button', { name: 'Stop Kokoro' }).last().click();
+  await expect(page.locator('#message')).toHaveText('Kokoro stopped.');
 });
 
 test('access for other devices waits on the page, and is not lost in silence', async ({

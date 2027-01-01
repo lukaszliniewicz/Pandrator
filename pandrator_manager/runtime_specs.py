@@ -133,7 +133,7 @@ def application_pixi_environment(layout: WorkspaceLayout) -> dict[str, str]:
     return pixi_environment(layout)
 
 
-def _pixi_python(layout: WorkspaceLayout, root: Path) -> tuple[str, ...]:
+def pixi_python(layout: WorkspaceLayout, root: Path) -> tuple[str, ...]:
     # `pixi run` creates/synchronizes the private environment from the
     # checked-in lock file. A frozen manager executable is not a Python
     # interpreter and must never receive `-m pandrator`.
@@ -159,7 +159,7 @@ def python_command(layout: WorkspaceLayout) -> tuple[str, ...]:
         return (str(python),)
     active = active_component_path(layout, "pandrator")
     if active is not None and (active / "pixi.toml").is_file():
-        command = _pixi_python(layout, active)
+        command = pixi_python(layout, active)
         if Path(command[0]).is_file():
             return command
     for name in ("python3", "python"):
@@ -241,7 +241,7 @@ def pandrator_runtime_specs(
     active = active_component_path(layout, "pandrator")
     manifest = root / "pixi.toml"
     if active is not None and manifest.is_file():
-        executable, *prefix = _pixi_python(layout, root)
+        executable, *prefix = pixi_python(layout, root)
         command_prefix = tuple(prefix)
     else:
         executable = str(runtime_python(layout))

@@ -148,6 +148,10 @@
           <div>
             <h2 id="failure-title">The installation did not finish</h2>
             <p id="failure-message"></p>
+            <div id="failure-left" class="hidden">
+              <p>Not everything is as it was before:</p>
+              <ul id="failure-left-list"></ul>
+            </div>
           </div>
           <button id="dismiss-failure" class="button secondary" type="button">
             Dismiss
@@ -177,6 +181,9 @@
         <div class="actions failure-actions">
           <button id="retry-failed" class="button primary hidden" type="button">
             Try again
+          </button>
+          <button id="finish-undo" class="button primary hidden" type="button">
+            Finish undoing
           </button>
           <button
             id="download-failure-diagnostics"

@@ -75,6 +75,13 @@ def _started_outside(
     return found
 
 
+def _name_of(process: psutil.Process) -> str:
+    try:
+        return f"{process.name()} (process {process.pid})"
+    except psutil.Error:
+        return f"process {process.pid}"
+
+
 class UninstallTasks:
     """Stateless whole-product uninstall task methods used by the handler."""
 
@@ -131,11 +138,11 @@ class UninstallTasks:
         )
         if outside:
             # Asked before anything is stopped, so that a refusal changes nothing.
-            numbers = ", ".join(str(process.pid) for process in outside[:5])
+            named = ", ".join(_name_of(process) for process in outside[:5])
             raise ManagerError(
                 "installation_in_use",
                 "A program that the Manager did not start still runs from this "
-                f"installation (process {numbers}). Close it, then remove Pandrator "
+                f"installation: {named}. Close it, then remove Pandrator "
                 "again; an assistant connected to Pandrator counts too. Nothing was "
                 "stopped or removed.",
                 {"process_ids": [process.pid for process in outside]},

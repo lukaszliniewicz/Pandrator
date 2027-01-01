@@ -167,6 +167,20 @@ class _StartCancellation:
             raise CancellationRequested()
 
 
+@contextmanager
+def _when(
+    may_start: Callable[[], bool], lifecycle_lock: Any, cancellation: CancellationSignal | None
+) -> Iterator[None]:
+    """Hold the lock at a moment when a service may be started."""
+
+    while True:
+        with lifecycle_lock:
+            if (cancellation is not None and cancellation.requested) or may_start():
+                yield
+                return
+        time.sleep(0.5)
+
+
 class ProcessSupervisor:
     def __init__(
         self,
@@ -230,6 +244,16 @@ class ProcessSupervisor:
         with self._lock:
             selected = self._specs.get(service_id)
             return selected.model_copy(deep=True) if selected is not None else None
+
+    def component_specs(self, component_id: str) -> tuple[ManagedProcessSpec, ...]:
+        """The launch contracts of every service of a component."""
+
+        with self._lock:
+            return tuple(
+                spec.model_copy(deep=True)
+                for spec in self._specs.values()
+                if spec.component_id == component_id
+            )
 
     @contextmanager
     def service_transition_guard(self):
@@ -1235,6 +1259,7 @@ class ProcessSupervisor:
         *,
         cancellation: CancellationSignal | None = None,
         lifecycle_lock: Any = None,
+        may_start: Callable[[], bool] = lambda: True,
     ) -> dict[str, str]:
         """Restore persisted desired-running services after daemon startup.
 
@@ -1243,7 +1268,8 @@ class ProcessSupervisor:
         and which are no longer alive.  Failures are isolated per service so a
         broken optional backend cannot prevent the manager API from starting.
         ``lifecycle_lock`` is taken for each service's own start, so another
-        service can open or stop between them.
+        service can open or stop between them.  While ``may_start`` says no,
+        somebody else decides what runs, so nothing is started.
         """
 
         self.validate_complete()
@@ -1261,7 +1287,7 @@ class ProcessSupervisor:
                         stoppable=True,
                     )
                 else:
-                    with lifecycle_lock:
+                    with _when(may_start, lifecycle_lock, cancellation):
                         if cancellation is not None and cancellation.requested:
                             break
                         if not self._restore_is_wanted(service_id):

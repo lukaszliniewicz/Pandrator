@@ -753,9 +753,9 @@ class JobQueue:
                     )
                 require_job_allowed_under_review_holds(session, session_id, kind, payload or {})
             # The flush has acquired the app SQLite writer transaction.  The
-            # manager guard must run before the queue event and return so a busy
-            # check raises into the caller's transaction and removes this job.
-            ensure_app_job_allowed(self.database.path)
+            # manager guard must run before the queue event and return so a
+            # refusal raises into the caller's transaction and removes this job.
+            ensure_app_job_allowed(self.database.path, job.kind, job.resource_keys_json)
             self._event(
                 session,
                 job.id,

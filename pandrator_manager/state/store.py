@@ -730,6 +730,40 @@ class ManagerStore:
             rows = connection.execute(query, parameters).fetchall()
         return [OperationRecord.model_validate_json(row["record_json"]) for row in rows]
 
+    def reopen_to_undo(self, record: OperationRecord) -> None:
+        """Let an operation that could not be undone to the end go on with it."""
+
+        with self.transaction(write=True) as connection:
+            terminal = sorted(state.value for state in TERMINAL_OPERATION_STATES)
+            active = connection.execute(
+                "SELECT operation_id FROM operations "
+                f"WHERE state NOT IN ({','.join('?' for _ in terminal)}) LIMIT 1",
+                terminal,
+            ).fetchone()
+            if active is not None:
+                raise ConflictError(
+                    "Another manager operation is already in progress.",
+                    {"active_operation_id": str(active["operation_id"])},
+                )
+            changed = connection.execute(
+                """
+                UPDATE operations
+                SET state=?, record_json=?, updated_at=?, finished_at=NULL, cancel_requested=0
+                WHERE operation_id=? AND state=?
+                """,
+                (
+                    record.state.value,
+                    record.model_dump_json(),
+                    _timestamp(record.updated_at),
+                    record.id,
+                    OperationState.RECOVERY_REQUIRED.value,
+                ),
+            )
+            if changed.rowcount != 1:
+                raise ConflictError(
+                    "There is nothing left to undo here.", {"operation_id": record.id}
+                )
+
     def request_cancellation(self, operation_id: str) -> bool:
         with self.transaction(write=True) as connection:
             row = connection.execute(

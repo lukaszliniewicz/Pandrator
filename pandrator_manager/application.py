@@ -22,6 +22,7 @@ from .doctor import ManagerDoctor
 from .errors import ConflictError, ManagerError
 from .legacy import LegacyImporter
 from .lifecycle import LifecyclePlanner, unused_export_destination
+from .model_maintenance import can_undo
 from .models import (
     ComponentInspection,
     DesiredComponentState,
@@ -616,6 +617,29 @@ class ManagerApplication:
             "This operation cannot be planned again. Start it from the Manager instead.",
             {"operation_id": operation_id},
         )
+
+    def finish_undo(self, operation_id: str) -> OperationRecord:
+        """Undo the rest of an operation that could not be undone to the end."""
+
+        operation = self.store.get_operation(operation_id)
+        if not can_undo(self.store, operation):
+            raise ConflictError(
+                "There is nothing to undo here any more: it is undone already, or these "
+                "programs were changed again since.",
+                {"operation_id": operation_id, "state": operation.state.value},
+            )
+        if self.operation_queue is None:
+            raise ManagerError(
+                "operation_engine_unavailable",
+                "The Manager does not carry out operations at the moment. Start it again.",
+                http_status=503,
+            )
+        operation.state = OperationState.ROLLING_BACK
+        operation.finished_at = None
+        operation.updated_at = datetime.fromtimestamp(self.context.clock.time(), timezone.utc)
+        self.store.reopen_to_undo(operation)
+        self.operation_queue.enqueue(operation.id)
+        return operation
 
     def submit_operation(
         self,

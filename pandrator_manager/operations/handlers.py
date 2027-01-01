@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 from pathlib import Path
@@ -10,6 +11,7 @@ from ..artifacts import ArtifactDownloader
 from ..components.kept_downloads import keep_packages
 from ..components.kept_downloads import tidy as tidy_kept_downloads
 from ..components.slots import component_container
+from ..control_files import remove_tree
 from ..environments import PIXI_VERSION, PixiBootstrapper, pixi_asset_for
 from ..errors import ManagerError
 from ..legacy_data import (
@@ -348,7 +350,12 @@ class FilesystemTaskHandler(
                 operation_staging,
                 roots=(execution.context.layout.staging,),
             )
-            shutil.rmtree(operation_staging)
+            try:
+                remove_tree(operation_staging, attempts=10)
+            except OSError as error:
+                # Models in it can be links to files that the running engine reads.
+                # What is left goes with the next operation or the next start.
+                logging.warning("Could not remove %s yet: %s", operation_staging, error)
         if succeeded:
             backup = execution.context.layout.backups / execution.operation.id
             if backup.exists():

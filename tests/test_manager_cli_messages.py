@@ -371,32 +371,30 @@ def test_the_application_is_asked_in_utf8(tmp_path):
     assert run.call_args.kwargs["env"]["PYTHONUTF8"] == "1"
 
 
+@pytest.mark.parametrize("running", [True, False])
 @pytest.mark.parametrize("no_restart", [False, True])
-def test_update_restarts_pandrator_unless_asked_not_to(tmp_path, no_restart):
+def test_update_leaves_pandrator_as_it_was_and_says_so(tmp_path, no_restart, running):
     _installed(tmp_path)
     sent = []
-    plan = SimpleNamespace(tasks=[], confirmations=())
 
     def create_plan(kind, desired, **_):
         sent.append(desired["pandrator"].options)
-        return plan
+        return SimpleNamespace(tasks=[], confirmations=(), desired=desired)
 
     client = SimpleNamespace(
         status=lambda: {"configuration_revision": 1},
         components=list,
         create_plan=create_plan,
         submit_operation=lambda *_args, **_kwargs: {"status": "queued"},
-        services=lambda: [{"id": "pandrator.api", "process": {"pid": 1}}],
+        services=lambda: [{"id": "pandrator.api", "process": {"pid": 1} if running else None}],
     )
     arguments = ["--workspace", str(tmp_path), "update", "--component", "pandrator", "--yes"]
     code, _, errors = _run(arguments + (["--no-restart"] if no_restart else []), client)
     assert code == 0
-    if no_restart:
-        assert sent == [{"start_after_install": False, "restart_if_running": False}]
-        assert "goes on running the old version" in errors
-    else:
-        assert sent == [{"start_after_install": True}]
-        assert "old version" not in errors
+    declined = {"restart_if_running": False} if no_restart else {}
+    assert sent == [{"start_after_install": False, **declined}]
+    assert ("goes on running the old version" in errors) is (running and no_restart)
+    assert ("runtime-start pandrator" in errors) is not running
 
 
 def test_a_manager_that_ends_while_starting_is_reported_with_its_last_lines(tmp_path):

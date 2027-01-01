@@ -402,7 +402,8 @@ class OperationLifetimeTests(unittest.TestCase):
                     for task in application.store.operation_tasks(updated.id)
                     if task.task.kind == "stop_service"
                 )
-                self.assertEqual(recovered_stop.attempt, 2)
+                # The first attempt ended before it reached the service, so it does not count.
+                self.assertEqual(recovered_stop.attempt, 1)
                 self.assertTrue(recovered_stop.result["desired_running"])
                 self.assertEqual(application.store.configuration_revision(), 2)
                 active = active_component_path(application.context.layout, "fixture")

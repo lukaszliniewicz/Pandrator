@@ -6,20 +6,31 @@ import json
 import os
 import shutil
 from contextlib import nullcontext
+from dataclasses import dataclass
 from pathlib import Path
 
 from ..components.kept_downloads import keep_packages
 from ..components.runtime_bootstrap import generated_runtime_files
-from ..components.slots import component_container, component_pointer
+from ..components.slots import active_component_path, component_container, component_pointer
 from ..control_files import atomic_json as _atomic_json
-from ..control_files import move_path
-from ..models import OperationKind, TaskSpec
+from ..control_files import move_path, remove_tree
+from ..models import ComponentDefinition, OperationKind, TaskSpec
+from ..runtime_specs import application_pixi_environment, pixi_python
 from .contracts import OperationTaskContext
-from .source_tasks import ComponentSourceTasks
+from .service_tasks import keep_launch_contracts
+from .staging_tasks import ComponentStagingTasks
 from .task_files import _sha256_file
 
 
-class ComponentActivationTasks(ComponentSourceTasks):
+@dataclass(frozen=True, slots=True)
+class _PlannedSlot:
+    destination: Path
+    revision: str
+    created: bool
+    previous_pointer: object
+
+
+class ComponentActivationTasks(ComponentStagingTasks):
     """Stateless tasks for owned component slots and activation journals."""
 
     def _execute_verify_component(
@@ -34,6 +45,10 @@ class ComponentActivationTasks(ComponentSourceTasks):
             root,
             roots=(execution.context.layout.staging,),
         )
+        prepare = bool(task.inputs.get("prepare_environment"))
+        if prepare and not root.exists():
+            # An attempt that was cut off has moved it to its place already.
+            root = self._planned_slot(execution, definition, stage).destination
         source_markers = self._source_markers(execution, definition)
         missing = [marker for marker in source_markers if not (root / marker).exists()]
         if missing:
@@ -44,16 +59,17 @@ class ComponentActivationTasks(ComponentSourceTasks):
             "verified_path": str(root),
             "markers": list(source_markers),
             "revision": stage["revision"],
+            **(self._prepare_environment(execution, definition, stage) if prepare else {}),
         }
 
-    def _execute_activate_component(
+    def _planned_slot(
         self,
         execution: OperationTaskContext,
-        task: TaskSpec,
-    ) -> dict:
-        execution.check_cancelled()
-        definition = self._definition(execution, task)
-        stage = self._stage_result(execution, definition.id)
+        definition: ComponentDefinition,
+        stage: dict,
+    ) -> _PlannedSlot:
+        """Where the staged version goes, decided once and read from then on."""
+
         staged = Path(stage["staged_path"]).resolve(strict=False)
         layout = execution.context.layout
         layout.require_within(
@@ -179,6 +195,85 @@ class ComponentActivationTasks(ComponentSourceTasks):
                     "previous_pointer": previous_pointer,
                 },
             )
+        return _PlannedSlot(
+            destination=destination,
+            revision=safe_revision,
+            created=created_slot,
+            previous_pointer=previous_pointer,
+        )
+
+    def _prepare_environment(
+        self,
+        execution: OperationTaskContext,
+        definition: ComponentDefinition,
+        stage: dict,
+    ) -> dict:
+        """Make the environment of a new version in the folder where it will run.
+
+        An environment cannot be moved, so its source goes there first. Nothing
+        points to that folder yet, and the version in use goes on working.
+        """
+
+        layout = execution.context.layout
+        slot = self._planned_slot(execution, definition, stage)
+        destination = slot.destination
+        if active_component_path(layout, definition.id) == destination.resolve(strict=False):
+            return {"environment": "in use"}
+        if not destination.exists():
+            # Windows can hold a folder for a moment after it was written.
+            move_path(Path(stage["staged_path"]).resolve(strict=False), destination)
+        command = pixi_python(layout, destination)
+        if not (destination / "pixi.toml").is_file() or not Path(command[0]).is_file():
+            return {"environment": "made at the first start"}
+        self._prepare_python(
+            execution,
+            application_pixi_environment(layout),
+            0.0,
+            command=command,
+            message=f"Downloading the Python packages of the new {definition.label}",
+        )
+        return {"environment": "made"}
+
+    def _rollback_verify_component(
+        self,
+        execution: OperationTaskContext,
+        task: TaskSpec,
+        result: dict,
+    ) -> None:
+        """Take away the new version that was prepared and never put into use."""
+
+        del result
+        if not task.inputs.get("prepare_environment"):
+            return
+        definition = self._definition(execution, task)
+        slot = self._journalled_slot(execution, definition)
+        if slot is None or not slot["created_slot"]:
+            return
+        layout = execution.context.layout
+        path = Path(slot["active_path"]).resolve(strict=False)
+        # A version that is in use is the business of the task that activates it.
+        if path.exists() and active_component_path(layout, definition.id) != path:
+            layout.require_within(
+                path, roots=(component_container(layout, definition.id) / "versions",)
+            )
+            remove_tree(path)
+
+    def _execute_activate_component(
+        self,
+        execution: OperationTaskContext,
+        task: TaskSpec,
+    ) -> dict:
+        execution.check_cancelled()
+        definition = self._definition(execution, task)
+        stage = self._stage_result(execution, definition.id)
+        staged = Path(stage["staged_path"]).resolve(strict=False)
+        layout = execution.context.layout
+        keep_launch_contracts(execution, definition.id)
+        slot = self._planned_slot(execution, definition, stage)
+        source_markers = self._source_markers(execution, definition)
+        destination = slot.destination
+        container = component_container(layout, definition.id)
+        pointer = component_pointer(layout, definition.id)
         if destination.is_dir():
             if not self._markers_present(
                 destination,
@@ -200,7 +295,7 @@ class ComponentActivationTasks(ComponentSourceTasks):
             move_path(staged, destination)
         pointer_payload = {
             "component_id": definition.id,
-            "version": safe_revision,
+            "version": slot.revision,
             "path": str(destination),
             "activated_by": execution.operation.id,
         }
@@ -211,17 +306,45 @@ class ComponentActivationTasks(ComponentSourceTasks):
             "owner_id": definition.id,
             "evidence": {
                 "operation_id": execution.operation.id,
-                "revision": safe_revision,
+                "revision": slot.revision,
                 "markers": list(source_markers),
             },
         }
         return {
             "pointer": str(pointer),
             "active_path": str(destination),
-            "revision": safe_revision,
-            "created_slot": created_slot,
-            "previous_pointer": previous_pointer,
+            "revision": slot.revision,
+            "created_slot": slot.created,
+            "previous_pointer": slot.previous_pointer,
             "ownership": ownership,
+        }
+
+    def _journalled_slot(
+        self, execution: OperationTaskContext, definition: ComponentDefinition
+    ) -> dict | None:
+        """What the journal of an activation says, for a task that did not finish."""
+
+        layout = execution.context.layout
+        journal_path = layout.staging / execution.operation.id / definition.id / "activation.json"
+        layout.require_within(journal_path, roots=(layout.staging,))
+        if not journal_path.is_file():
+            return None
+        try:
+            journal = json.loads(journal_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError, json.JSONDecodeError) as error:
+            raise RuntimeError(
+                f"{definition.label} activation rollback journal is invalid."
+            ) from error
+        if (
+            not isinstance(journal, dict)
+            or journal.get("component_id") != definition.id
+            or not isinstance(journal.get("destination"), str)
+        ):
+            raise RuntimeError(f"{definition.label} activation rollback journal is invalid.")
+        return {
+            "active_path": journal["destination"],
+            "created_slot": bool(journal.get("created_slot")),
+            "previous_pointer": journal.get("previous_pointer"),
         }
 
     def _rollback_activate_component(
@@ -232,35 +355,10 @@ class ComponentActivationTasks(ComponentSourceTasks):
     ) -> None:
         definition = self._definition(execution, task)
         if not result:
-            journal_path = (
-                execution.context.layout.staging
-                / execution.operation.id
-                / definition.id
-                / "activation.json"
-            )
-            execution.context.layout.require_within(
-                journal_path,
-                roots=(execution.context.layout.staging,),
-            )
-            if not journal_path.is_file():
+            journalled = self._journalled_slot(execution, definition)
+            if journalled is None:
                 return
-            try:
-                journal = json.loads(journal_path.read_text(encoding="utf-8"))
-            except (OSError, ValueError, TypeError, json.JSONDecodeError) as error:
-                raise RuntimeError(
-                    f"{definition.label} activation rollback journal is invalid."
-                ) from error
-            if (
-                not isinstance(journal, dict)
-                or journal.get("component_id") != definition.id
-                or not isinstance(journal.get("destination"), str)
-            ):
-                raise RuntimeError(f"{definition.label} activation rollback journal is invalid.")
-            result = {
-                "active_path": journal.get("destination"),
-                "created_slot": bool(journal.get("created_slot")),
-                "previous_pointer": journal.get("previous_pointer"),
-            }
+            result = journalled
         removal_guard = nullcontext()
         if execution.supervisor is not None:
             removal_guard = execution.supervisor.component_slot_removal_guard(definition.id)

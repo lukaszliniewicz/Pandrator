@@ -7,20 +7,22 @@ from contextlib import ExitStack, closing
 from pathlib import Path
 
 from pandrator.web.db.database import Database, upgrade_database
+from pandrator.web.jobs import model_maintenance as application_side
 from pandrator.web.jobs.jobs import JobQueue
 from pandrator.web.jobs.model_maintenance import (
     MANAGER_TERMINAL_OPERATION_STATES,
+    engines_being_changed,
     ensure_app_job_allowed,
-    has_active_audio_cpp_maintenance,
     managed_manager_database,
 )
+from pandrator_manager import model_maintenance as manager_side
 from pandrator_manager.context import WorkspaceLayout
 from pandrator_manager.errors import ManagerError
 from pandrator_manager.model_maintenance import (
     ensure_application_quiescent_for_model_maintenance,
     plan_touches_audio_cpp,
 )
-from pandrator_manager.models import TERMINAL_OPERATION_STATES
+from pandrator_manager.models import PREPARING_KINDS, TERMINAL_OPERATION_STATES
 
 
 def _create_manager_database(root: Path, *, state: str, component_id: str) -> Path:
@@ -97,6 +99,11 @@ class ModelMaintenanceGuardTests(unittest.TestCase):
             {state.value for state in TERMINAL_OPERATION_STATES},
         )
 
+    def test_both_programs_have_the_same_lists(self):
+        for name in ("SERVICE_KEYS", "JOBS_WITHOUT_ENGINE"):
+            self.assertEqual(getattr(application_side, name), getattr(manager_side, name), name)
+        self.assertEqual(application_side.PREPARING_KINDS, PREPARING_KINDS)
+
     def test_standalone_app_skips_manager_lookup(self):
         with tempfile.TemporaryDirectory() as directory:
             database = Path(directory) / "pandrator.sqlite3"
@@ -117,7 +124,7 @@ class ModelMaintenanceGuardTests(unittest.TestCase):
             cleanup.callback(database.dispose)
             queue = JobQueue(database)
 
-            with self.assertRaisesRegex(ValueError, "audio.cpp model maintenance"):
+            with self.assertRaisesRegex(ValueError, "changing audio.cpp at the moment"):
                 with database.session() as session:
                     queue.enqueue_in_session(session, "noop", {})
 
@@ -125,13 +132,69 @@ class ModelMaintenanceGuardTests(unittest.TestCase):
                 count = connection.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]
             self.assertEqual(0, count)
 
+    def test_the_phase_and_the_engine_decide_which_work_has_to_wait(self):
+        def refused(stop: dict | None, state: str, attempt: int, kind: str, *keys: str) -> bool:
+            owner = {"component_id": "audio_cpp"}
+            tasks = [{"id": "stage", "kind": "stage_audio_cpp", **owner}]
+            if stop is not None:
+                tasks.append({"id": "stop", "kind": "stop_service", "inputs": stop, **owner})
+            tasks.append({"id": "activate", "kind": "activate_component", **owner})
+            changes = ("stop", "activate") if stop is not None else ("activate",)
+            with closing(sqlite3.connect(manager_database)) as connection, connection:
+                connection.execute("UPDATE plans SET plan_json=?", (json.dumps({"tasks": tasks}),))
+                connection.execute("DELETE FROM operation_tasks")
+                connection.executemany(
+                    "INSERT INTO operation_tasks VALUES ('operation-1', ?, ?, ?)",
+                    [
+                        ("stage", "succeeded", 1),
+                        (changes[0], state, attempt),
+                        *((task, "pending", 0) for task in changes[1:]),
+                    ],
+                )
+            try:
+                ensure_app_job_allowed(application_database, kind, keys)
+            except ValueError as error:
+                self.assertIn("changing audio.cpp at the moment", str(error))
+                return True
+            return False
+
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory) / "Pandrator"
+            application_database = base / "data" / "pandrator.sqlite3"
+            _create_minimal_application_database(application_database)
+            manager_database = _create_manager_database(
+                base, state="running", component_id="audio_cpp"
+            )
+            with closing(sqlite3.connect(manager_database)) as connection, connection:
+                connection.execute(
+                    "CREATE TABLE operation_tasks "
+                    "(operation_id TEXT, task_id TEXT, state TEXT, attempt INTEGER)"
+                )
+            speaks = ("generation.run", "session:1", "service:tts:audio_cpp")
+            elsewhere = ("generation.run", "session:1", "service:tts:openai")
+            waits = {"waits_for_work": True}
+            # A first installation has nothing to stop.
+            for stop in (waits, None):
+                # It downloads.
+                self.assertFalse(refused(stop, "pending", 0, *speaks))
+                # It is at work on its first change, or was interrupted in it.
+                self.assertTrue(refused(stop, "running", 1, *speaks))
+                self.assertTrue(refused(stop, "pending", 1, *speaks))
+                self.assertFalse(refused(stop, "running", 1, *elsewhere))
+                self.assertFalse(refused(stop, "running", 1, "sound.mix", "session:1"))
+                # An export can run a program of audio.cpp, and does not say so.
+                self.assertTrue(refused(stop, "running", 1, "export.create", "session:1"))
+            # An older Manager stops the engine first, and gives up beside any work.
+            self.assertTrue(refused({}, "pending", 0, *speaks))
+            self.assertTrue(refused({}, "pending", 0, *elsewhere))
+
     def test_terminal_or_unrelated_manager_operation_does_not_block_app(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory) / "Pandrator"
             database_path = base / "data" / "pandrator.sqlite3"
             _create_application_database(database_path)
             _create_manager_database(base, state="succeeded", component_id="xtts")
-            self.assertFalse(has_active_audio_cpp_maintenance(base / "state" / "manager.sqlite3"))
+            self.assertEqual({}, engines_being_changed(base / "state" / "manager.sqlite3"))
             ensure_app_job_allowed(database_path)
 
     def test_malformed_known_manager_database_fails_closed(self):
@@ -251,7 +314,7 @@ class ModelMaintenanceGuardTests(unittest.TestCase):
                 state="running",
                 component_id="audio_cpp",
             )
-            self.assertTrue(has_active_audio_cpp_maintenance(manager_database))
+            self.assertEqual({"audio_cpp": False}, engines_being_changed(manager_database))
             with self.assertRaises(ValueError):
                 ensure_app_job_allowed(app_database)
 

@@ -19,6 +19,7 @@ from .application_work import ApplicationWork
 from .context import DirectStartSignal
 from .control_files import is_loopback
 from .errors import CancellationRequested, ManagerError
+from .model_maintenance import operation_that_changes
 from .models import (
     HealthState,
     ManagedProcessSpec,
@@ -109,20 +110,17 @@ class ApplicationRuntime:
         if not self.application.lifecycle_lock.acquire(blocking=False):
             raise ManagerError(
                 "maintenance_in_progress",
-                "Manager maintenance is active; retry the runtime action after it completes.",
+                "The Manager is changing an installation at the moment. Try again when it has finished.",
                 {"action": action},
                 409,
             )
         try:
-            active = self.application.store.list_operations(
-                active_only=True,
-                limit=1,
-            )
-            if active:
-                operation = active[0]
+            # One that only downloads and unpacks leaves the programs alone.
+            operation = operation_that_changes(self.application.store)
+            if operation is not None:
                 raise ManagerError(
                     "maintenance_in_progress",
-                    "Manager maintenance is active; retry the runtime action after it completes.",
+                    "The Manager is changing an installation at the moment. Try again when it has finished.",
                     {
                         "action": action,
                         "active_operation_id": operation.id,

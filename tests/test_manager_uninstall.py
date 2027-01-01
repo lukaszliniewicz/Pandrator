@@ -218,7 +218,7 @@ class ManagerUninstallTests(unittest.TestCase):
 
         ended = self.application.store.get_operation(operation.id)
         self.assertNotEqual(ended.state, OperationState.HANDOFF_PENDING)
-        self.assertIn(str(by_hand.pid), ended.model_dump_json())
+        self.assertIn(f"waits (process {by_hand.pid})", str(ended.error_message))
         self.assertTrue(self.supervisor.services["fixture.service"].desired_running)
         self.assertTrue(program.is_file())
 

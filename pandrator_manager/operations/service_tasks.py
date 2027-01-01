@@ -23,12 +23,22 @@ from ..components.audiocpp_first_sentence import (
     speech_check_request_language,
     speech_check_voice,
 )
-from ..components.slots import active_component_path
+from ..components.slots import active_component_path, component_pointer
 from ..control_files import atomic_json as _atomic_json
 from ..errors import CancellationRequested, ManagerError
 from ..failures import explain
-from ..model_maintenance import ensure_application_quiescent_for_model_maintenance
-from ..models import HealthState, ManagedProcessSpec, TaskSpec, TaskState
+from ..model_maintenance import (
+    can_undo,
+    ensure_application_quiescent_for_model_maintenance,
+    has_begun,
+)
+from ..models import (
+    TERMINAL_OPERATION_STATES,
+    HealthState,
+    ManagedProcessSpec,
+    TaskSpec,
+    TaskState,
+)
 from ..network import load_network_configuration
 from ..runtime_specs import (
     PANDRATOR_CORE_SERVICES,
@@ -39,6 +49,7 @@ from ..runtime_specs import (
     PANDRATOR_WORKER_SERVICES,
     pandrator_runtime_specs,
 )
+from ..state import ManagerStore
 from .application_recovery import (
     _ApplicationServiceState,
     _ApplicationStartJournal,
@@ -192,6 +203,112 @@ def _speech_check_request(
     if not isinstance(response, requests.Response):
         raise RuntimeError("audio.cpp gave no answer.")
     return response
+
+
+def _task_journal(layout, operation_id: str, folder: str, task_id: str) -> Path:
+    staging = layout.require_within(layout.staging, roots=(layout.root,))
+    operation_staging = layout.require_within(staging / operation_id, roots=(staging,))
+    filename = hashlib.sha256(task_id.encode("utf-8")).hexdigest() + ".json"
+    return layout.require_within(
+        operation_staging / folder / filename,
+        roots=(operation_staging,),
+    )
+
+
+def service_stop_journal(layout, operation_id: str, task_id: str) -> Path:
+    """Where a task writes down what ran before it stops a service."""
+
+    return _task_journal(layout, operation_id, "service-stops", task_id)
+
+
+def keep_launch_contracts(execution: OperationTaskContext, component_id: str) -> None:
+    """Write down how the services of a component started before it is changed.
+
+    The choices for the new version are stored at the end of the operation. A
+    Manager that starts again in between cannot work out either from what it has:
+    the new folder is in use already, with the choices for the old one.
+    """
+
+    if execution.supervisor is None:
+        return
+    layout = execution.context.layout
+    path = _task_journal(layout, execution.operation.id, "launch-contracts", component_id)
+    try:
+        pointer = json.loads(component_pointer(layout, component_id).read_text(encoding="utf-8"))
+        changed = pointer.get("activated_by") == execution.operation.id
+    except (OSError, ValueError, AttributeError):
+        changed = False
+    if changed or path.is_file():
+        return
+    _atomic_json(
+        path,
+        {
+            "component_id": component_id,
+            "specs": [
+                spec.model_dump(mode="json")
+                for spec in execution.supervisor.component_specs(component_id)
+            ],
+        },
+    )
+
+
+def journalled_launch_contracts(
+    layout, store: ManagerStore
+) -> dict[str, tuple[ManagedProcessSpec, ...]]:
+    """How the services of components that an unfinished operation holds start.
+
+    A component that is missing here is as its stored choices and its folder say.
+    """
+
+    found: dict[str, tuple[ManagedProcessSpec, ...]] = {}
+    for operation in store.list_operations(limit=500):
+        if operation.state in TERMINAL_OPERATION_STATES and not can_undo(store, operation):
+            continue
+        said: dict[str, tuple[ManagedProcessSpec, ...]] = {}
+        for record in store.operation_tasks(operation.id):
+            task = record.task
+            if (
+                task.component_id is None
+                or record.state == TaskState.ROLLED_BACK
+                or not has_begun((record,))
+            ):
+                continue
+            try:
+                specs = _contracts_in(layout, operation.id, task)
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                logging.warning("The journal of %s in %s is unreadable", task.id, operation.id)
+                continue
+            if specs is not None:
+                # A later task of the operation knows better than one before it.
+                said[task.component_id] = specs
+        found = {**said, **found}
+    return found
+
+
+def _contracts_in(
+    layout, operation_id: str, task: TaskSpec
+) -> tuple[ManagedProcessSpec, ...] | None:
+    """What the journal of one task says is registered, if it has one."""
+
+    folders = {
+        "activate_component": ("launch-contracts", task.component_id),
+        "validate_service": ("service-validation", task.id),
+        "start_application": ("application-starts", task.id),
+    }
+    if task.kind not in folders:
+        return None
+    path = _task_journal(layout, operation_id, *folders[task.kind])
+    if not path.is_file():
+        return None
+    journal = json.loads(path.read_text(encoding="utf-8"))
+    if task.kind == "activate_component":
+        said = journal["specs"]
+    elif task.kind == "validate_service":
+        said = [journal["target_spec"]]
+    else:
+        previous = {key: state["spec"] for key, state in journal["previous"].items()}
+        said = [spec for spec in {**previous, **journal["target"]}.values() if spec is not None]
+    return tuple(ManagedProcessSpec.model_validate(spec) for spec in said)
 
 
 class ServiceTasks(ComponentSourceTasks):
@@ -1060,17 +1177,7 @@ class ServiceTasks(ComponentSourceTasks):
         execution: OperationTaskContext,
         task: TaskSpec,
     ) -> Path:
-        layout = execution.context.layout
-        staging = layout.require_within(layout.staging, roots=(layout.root,))
-        operation_staging = layout.require_within(
-            staging / execution.operation.id,
-            roots=(staging,),
-        )
-        filename = hashlib.sha256(task.id.encode("utf-8")).hexdigest() + ".json"
-        return layout.require_within(
-            operation_staging / "service-stops" / filename,
-            roots=(operation_staging,),
-        )
+        return service_stop_journal(execution.context.layout, execution.operation.id, task.id)
 
     @staticmethod
     def _load_service_stop_receipt(
