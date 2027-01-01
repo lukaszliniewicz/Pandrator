@@ -26,7 +26,7 @@ from tests.test_mcp_speech_optimization_dispatch import _Application as SpeechAp
 
 SENTINEL = "generic dispatch registration fixture stdout"
 MARKER = "private-generic-fixture-" * 8
-MANIFEST_HASH = "fb6cc309f434761518f479c62ea9dae872aa8793d7fe12c149c9af30d5c41494"
+MANIFEST_HASH = "d7aefe1e9b9b0133d101ac1eadc559e0dbded94b4f439abc6210cf6fbe527118"
 
 
 @dataclass(frozen=True)
@@ -272,7 +272,7 @@ EXTRAS = [
             "run_id": "run-1",
             "idempotency_key": "registration:generic:1",
             "packet_format": "compact",
-            "known_manifest_hash": "fb6cc309f434761518f479c62ea9dae872aa8793d7fe12c149c9af30d5c41494",
+            "known_manifest_hash": "d7aefe1e9b9b0133d101ac1eadc559e0dbded94b4f439abc6210cf6fbe527118",
         },
         ("run-1",),
         {"lease_seconds": 900, "idempotency_key": "registration:generic:1"},

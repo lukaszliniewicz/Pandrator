@@ -22,6 +22,7 @@ from pandrator_manager.application import create_application
 from pandrator_manager.context import WorkspaceLayout
 from pandrator_manager.daemon import create_manager_server, keep_loopback_proxy_headers
 from pandrator_manager.models import (
+    ComponentState,
     HealthProbeSpec,
     HealthState,
     ManagedService,
@@ -503,9 +504,9 @@ class NetworkChangeRestartsRunningServicesTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.application = create_application(directory.name)
         self.application.instance_id = "network-test"
-        installed = [{"definition": {"id": "pandrator"}, "inspection": {"state": "present"}}]
+        installed = SimpleNamespace(state=ComponentState.PRESENT)
         for patcher in (
-            mock.patch.object(self.application, "list_components", return_value=installed),
+            mock.patch.object(self.application, "inspect_component", return_value=installed),
             mock.patch.object(runtime_module, "pandrator_runtime_specs", return_value=()),
         ):
             patcher.start()
@@ -1010,8 +1011,8 @@ class NetworkChangeRollbackTests(unittest.TestCase):
         with closing(sqlite3.connect(layout.data / "pandrator.sqlite3")) as database, database:
             database.execute("create table owner_account(id integer)")
             database.execute("insert into owner_account values(1)")
-        installed = [{"definition": {"id": "pandrator"}, "inspection": {"state": "present"}}]
-        patcher = mock.patch.object(self.application, "list_components", return_value=installed)
+        installed = SimpleNamespace(state=ComponentState.PRESENT)
+        patcher = mock.patch.object(self.application, "inspect_component", return_value=installed)
         patcher.start()
         self.addCleanup(patcher.stop)
 

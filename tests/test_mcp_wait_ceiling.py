@@ -21,7 +21,7 @@ from pandrator_mcp.waits import (
 )
 
 
-def settings_runtime(application, ceiling: int | None = 25):
+def settings_runtime(application, ceiling: int | None = 45):
     return SimpleNamespace(
         require_application=lambda: application,
         manager=SimpleNamespace(operation=getattr(application, "get_work", None)),
@@ -49,7 +49,7 @@ def clock(monkeypatch, module):
 
 def test_ceiling_defaults_from_the_environment(monkeypatch):
     monkeypatch.delenv("PANDRATOR_MCP_MAX_WAIT_SECONDS", raising=False)
-    assert McpSettings(target_name="local").maximum_wait_seconds == 25
+    assert McpSettings(target_name="local").maximum_wait_seconds == 45
     monkeypatch.setenv("PANDRATOR_MCP_MAX_WAIT_SECONDS", "40")
     assert McpSettings(target_name="local").maximum_wait_seconds == 40
     monkeypatch.setenv("PANDRATOR_MCP_MAX_WAIT_SECONDS", "0")
@@ -69,10 +69,10 @@ def test_wait_receipt_reports_requested_effective_and_timeout():
         bounded_suggestion(SimpleNamespace(settings=SimpleNamespace(maximum_wait_seconds=5)), 60)
         == 5
     )
-    assert bounded_suggestion(SimpleNamespace(), 0) == 25
-    assert effective_wait_seconds(SimpleNamespace(), 60) == 25
+    assert bounded_suggestion(SimpleNamespace(), 0) == 45
+    assert effective_wait_seconds(SimpleNamespace(), 60) == 45
     assert effective_wait_seconds(SimpleNamespace(), 0) == 0
-    assert wait_ceiling(SimpleNamespace()) == 25
+    assert wait_ceiling(SimpleNamespace()) == 45
 
 
 def test_get_work_clamps_a_long_wait_to_the_ceiling(monkeypatch):
@@ -97,13 +97,13 @@ def test_get_work_clamps_a_long_wait_to_the_ceiling(monkeypatch):
         GetWorkInput(work_id="job-1", wait_seconds=240),
     )
 
-    assert elapsed[0] == 25
-    assert sum(sleeps) == 25
+    assert elapsed[0] == 45
+    assert sum(sleeps) == 45
     assert outcome.result["wait_requested_seconds"] == 240
-    assert outcome.result["wait_effective_seconds"] == 25
+    assert outcome.result["wait_effective_seconds"] == 45
     assert outcome.result["timed_out"] is True
     assert "wait" not in outcome.result
-    assert outcome.next_actions[0].arguments["wait_seconds"] == 25
+    assert outcome.next_actions[0].arguments["wait_seconds"] == 45
 
 
 def test_get_work_without_a_wait_suggests_the_ceiling_and_gives_one_receipt(monkeypatch):
@@ -182,25 +182,25 @@ def test_get_generation_operation_clamps_and_suggests_within_the_ceiling(monkeyp
         GetGenerationOperationInput(operation_id="operation-1", wait_seconds=60),
     )
 
-    assert elapsed[0] == 25
+    assert elapsed[0] == 45
     assert outcome.result["wait_requested_seconds"] == 60
-    assert outcome.result["wait_effective_seconds"] == 25
+    assert outcome.result["wait_effective_seconds"] == 45
     assert outcome.result["timed_out"] is True
     # No single poll waits past the ceiling or past what is left of it, and no
     # poll starts once the ceiling has already been spent.
-    deadline = 25.0
+    deadline = 45.0
     # The first poll is a plain status read with the client's own timeout.
     first, *timeouts = application.poll_timeouts
     assert first is None
-    assert timeouts and all(timeout is not None and 1.0 <= timeout <= 25.0 for timeout in timeouts)
-    assert timeouts[0] == 24.0
+    assert timeouts and all(timeout is not None and 1.0 <= timeout <= 45.0 for timeout in timeouts)
+    assert timeouts[0] == 44.0
     assert len(application.poll_starts) == len(application.poll_timeouts)
     for started_at, timeout in zip(application.poll_starts[1:], timeouts, strict=True):
         assert started_at < deadline
         assert timeout is not None
         assert timeout <= max(1.0, deadline - started_at)
     assert outcome.next_actions[0].tool == "pandrator_get_generation_operation"
-    assert outcome.next_actions[0].arguments["wait_seconds"] == 25
+    assert outcome.next_actions[0].arguments["wait_seconds"] == 45
 
 
 def test_media_edit_suggestion_and_wait_respect_the_ceiling():
@@ -243,14 +243,14 @@ def test_transcription_wait_is_clamped_and_reported():
             return {"id": identifier, "status": "running"}
 
     application = Application()
-    runtime = settings_runtime(application)
+    runtime = settings_runtime(application, ceiling=20)
 
     outcome = transcription.get_transcription(
         runtime,
         GetTranscriptionInput(id="transcription-1", wait_seconds=30),
     )
 
-    assert application.waits == [25]
+    assert application.waits == [20]
     assert outcome.result["wait_requested_seconds"] == 30
-    assert outcome.result["wait_effective_seconds"] == 25
+    assert outcome.result["wait_effective_seconds"] == 20
     assert outcome.result["timed_out"] is True

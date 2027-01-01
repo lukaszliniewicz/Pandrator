@@ -11,7 +11,7 @@ from ..compact_packets import compact_manifest_packet
 from ..context import McpRuntime
 from ..errors import NextAction
 from ..native_enums import native_nullable_enum
-from ..next_steps import follow_work
+from ..next_steps import IF_THE_MANIFEST_IS_KNOWN, follow_work, submit_batch
 from ..performance_actions import PERFORMANCE_ACTIONS
 from ..results import ToolOutcome
 from ..schemas import performance as schemas
@@ -52,8 +52,17 @@ def performance_action(runtime: McpRuntime, action: str, arguments) -> ToolOutco
                     "idempotency_key": "performance-claim:"
                     + hashlib.sha256(claim_identity).hexdigest(),
                 },
-                reason="Claim a bounded batch. The target supplies the selected XML or pSSML contract, read-only context and immutable actionable text.",
+                reason="Claim a bounded batch. The target supplies the selected XML or pSSML contract, read-only context and immutable actionable text."
+                + (f" {IF_THE_MANIFEST_IS_KNOWN}" if action == "submit" else ""),
             )
+        )
+    elif action == "claim" and isinstance(payload.get("batch"), dict):
+        next_actions += submit_batch(
+            "pandrator_submit_performance_batch",
+            payload if payload.get("lease_token") else payload["batch"],
+            "items: one for each unit of the batch",
+            session_id=arguments.session_id,
+            plan_id=plan_id,
         )
     elif action in {"create", "analyse"} and payload.get("job_id"):
         next_actions.append(follow_work(str(payload["job_id"])))

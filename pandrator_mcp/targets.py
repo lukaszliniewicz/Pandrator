@@ -6,6 +6,7 @@ import ipaddress
 import json
 import os
 import tempfile
+import time
 import uuid
 from collections.abc import Callable, Iterable
 from pathlib import Path
@@ -341,6 +342,10 @@ class ResolvedTarget(BaseModel):
 LocalDiscovery = Callable[[TargetProfile], tuple[str, str | None]]
 
 
+#: How long the address that the local Manager named is used without asking again.
+_ADDRESS_KEPT_SECONDS = 5.0
+
+
 class TargetBinding:
     """Opaque process-selected target handle passed to downstream clients."""
 
@@ -354,6 +359,11 @@ class TargetBinding:
         """Re-resolve through policy before each downstream request."""
 
         return self.__registry.resolve(self.name)
+
+    def forget_address(self) -> bool:
+        """Ask for the address again next time; False if it was not one kept from before."""
+
+        return self.__registry.forget_address(self.name)
 
     def __repr__(self) -> str:
         return f"TargetBinding(name={self.name!r})"
@@ -375,6 +385,7 @@ class TargetRegistry:
             raise ValueError("Target profile names must be unique.")
         self._network_policy = network_policy or NetworkPolicy()
         self._local_discovery = local_discovery
+        self._discovered: dict[str, tuple[float, tuple[str, str | None]]] = {}
 
     @classmethod
     def from_file(
@@ -407,6 +418,9 @@ class TargetRegistry:
         self.get(name)
         return TargetBinding(self, name)
 
+    def forget_address(self, name: str) -> bool:
+        return self._discovered.pop(name, None) is not None
+
     def resolve(self, name: str) -> ResolvedTarget:
         profile = self.get(name)
         discovered_manager_instance_id = None
@@ -415,7 +429,11 @@ class TargetRegistry:
                 raise TargetResolutionError(
                     "Local Manager discovery is unavailable in this installation."
                 )
-            application_origin, discovered_manager_instance_id = self._local_discovery(profile)
+            asked, address = self._discovered.get(name, (None, None))
+            if asked is None or address is None or time.monotonic() - asked > _ADDRESS_KEPT_SECONDS:
+                address = self._local_discovery(profile)
+                self._discovered[name] = (time.monotonic(), address)
+            application_origin, discovered_manager_instance_id = address
         else:
             application_origin = str(profile.application_origin)
         application = self._network_policy.resolve(

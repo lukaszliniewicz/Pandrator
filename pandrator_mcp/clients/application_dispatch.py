@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any, Literal
 from urllib.parse import quote
 
-from .application_requests import ApplicationRequests
+from .application_requests import PREVIEW_TIMEOUT_SECONDS, ApplicationRequests
 
 
 class ApplicationDispatchMethods(ApplicationRequests):
@@ -256,6 +256,8 @@ class ApplicationDispatchMethods(ApplicationRequests):
         return self._request_json(
             f"/api/v1/dispatch-batches/{quote(batch_id, safe='')}/split-boundaries",
             method="POST",
+            read_only_operation=True,
+            request_timeout_seconds=PREVIEW_TIMEOUT_SECONDS,
             body={"lease_token": lease_token, "cue_id": cue_id, "offset": offset, "limit": limit},
         )
 

@@ -88,7 +88,7 @@ class PlanWorkflowInput(ToolInput):
         default="summary",
         description=(
             "Summary keeps the steps, warnings, confirmations, digest, expiry and "
-            "effective settings; full also returns settings.resolved_snapshot. "
+            "effective settings; full also returns their origins and settings.resolved_snapshot. "
             "Execution accepts either view."
         ),
     )
@@ -127,7 +127,8 @@ class PlanOrchestratedWorkflowInput(DelegationExecutionMixin):
     audio_version_side: Literal["before", "after"] = "after"
     packet_format: Literal["standard", "compact"] = "compact"
     overrides: dict[str, Any] = Field(default_factory=dict)
-    export_mode: Literal["media", "audio", "subtitles", "text", "video_book"] = "media"
+    # Left out, the project's own setting holds.
+    export_mode: Literal["media", "audio", "subtitles", "text", "video_book"] | None = None
     audio_mode: Literal["preserve", "mixed", "dubbing_only"] | None = Field(
         default=None,
         description=(

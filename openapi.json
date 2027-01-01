@@ -23154,11 +23154,18 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DispatchBatchClaimResponse"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/DispatchBatchClaimResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/DispatchBatchSubmitResponse"
+                    }
+                  ]
                 }
               }
             },
-            "description": "Claimed subtitle batch"
+            "description": "Claimed subtitle batch, or the receipt of a run that this call finished"
           }
         },
         "security": [
@@ -41685,11 +41692,18 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SourceCleaningDispatchBatchClaimResponse"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SourceCleaningDispatchBatchClaimResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SourceCleaningDispatchBatchSubmitResponse"
+                    }
+                  ]
                 }
               }
             },
-            "description": "Claimed source-cleaning phase packet"
+            "description": "Claimed source-cleaning phase packet, or the receipt of a run that this call finished"
           }
         },
         "security": [
@@ -42366,11 +42380,18 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SpeechOptimizationDispatchBatchClaimResponse"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SpeechOptimizationDispatchBatchClaimResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SpeechOptimizationDispatchBatchSubmitResponse"
+                    }
+                  ]
                 }
               }
             },
-            "description": "Claimed speech-text optimization batch"
+            "description": "Claimed speech-text optimization batch, or the receipt of a run that this call finished"
           }
         },
         "security": [
@@ -47274,6 +47295,15 @@
             "name": "limit",
             "schema": {
               "default": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Only the newest events, this many.",
+            "in": "query",
+            "name": "tail",
+            "schema": {
               "minimum": 1,
               "type": "integer"
             }

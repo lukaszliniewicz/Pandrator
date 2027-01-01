@@ -1191,7 +1191,7 @@ class PreviewAndGenerationTests(unittest.TestCase):
             ["pandrator_get_generation_operation"], [action.tool for action in outcome.next_actions]
         )
         self.assertEqual(
-            {"operation_id": "admission-job-1", "wait_seconds": 25, "include_coverage": True},
+            {"operation_id": "admission-job-1", "wait_seconds": 45, "include_coverage": True},
             outcome.next_actions[0].arguments,
         )
         self.assertTrue(self.application.calls[-1][1]["admission"])

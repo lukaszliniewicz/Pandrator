@@ -43,20 +43,6 @@ def _split_model_reference(value: str) -> tuple[str, str]:
         provider_hint, separator, native_model = remainder.partition("/")
         return (native_model if separator else remainder), provider_hint
     if "/" in model_value:
-        provider_hint, native_model = model_value.rsplit("/", 1)
-        return native_model, provider_hint
-    return model_value, ""
-
-
-def _split_noninitial_model_reference(value: str) -> tuple[str, str]:
-    """Parse only the canonical provider ID/key hint forms for workspaces."""
-
-    model_value = str(value or "").strip()
-    if model_value.casefold().startswith("custom:"):
-        remainder = model_value[len("custom:") :]
-        provider_hint, separator, native_model = remainder.partition("/")
-        return (native_model if separator else remainder), provider_hint
-    if "/" in model_value:
         provider_hint, _separator, native_model = model_value.partition("/")
         return native_model, provider_hint
     return model_value, ""
@@ -93,22 +79,20 @@ class ContextBudgetService:
         session_id: str | None = None,
         workspace_id: str | None = None,
     ) -> ContextBudget:
-        model_value = str(model or "")
+        model_value = str(model or "").strip()
         with self.database.snapshot_session() as session:
             namespace = provider_namespace(
                 session, session_id=session_id, workspace_id=workspace_id
             )
-            if namespace.legacy_host_access:
-                model_id, provider_hint = _split_model_reference(model_value)
-            else:
-                model_id, provider_hint = _split_noninitial_model_reference(model_value)
+            model_id, provider_hint = _split_model_reference(model_value)
             candidates = list(
                 session.execute(
                     select(ProviderModel, Provider)
                     .join(Provider, Provider.id == ProviderModel.provider_id)
                     .where(
                         Provider.workspace_id == namespace.workspace_id,
-                        ProviderModel.model_id == model_id,
+                        # Some models have a slash in their own name.
+                        ProviderModel.model_id.in_({model_id, model_value}),
                     )
                     .order_by(
                         ProviderModel.is_default.desc(),
@@ -121,7 +105,8 @@ class ContextBudgetService:
                 (
                     model_record
                     for model_record, provider in candidates
-                    if provider_hint
+                    if model_record.model_id == model_id
+                    and provider_hint
                     in {
                         str(provider.id),
                         str(provider.provider_key),
@@ -136,14 +121,17 @@ class ContextBudgetService:
                 (
                     model_record
                     for model_record, provider in candidates
-                    if provider_hint in {str(provider.id), str(provider.provider_key)}
+                    if model_record.model_id == model_id
+                    and provider_hint in {str(provider.id), str(provider.provider_key)}
                 ),
                 None,
             )
         else:
             matched = None
         if provider_hint:
-            record = matched
+            record = matched or next(
+                (row for row, _provider in candidates if row.model_id == model_value), None
+            )
         else:
             record = matched or (candidates[0][0] if candidates else None)
         context = max(

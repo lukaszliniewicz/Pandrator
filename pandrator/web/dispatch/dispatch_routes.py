@@ -241,12 +241,18 @@ def register_dispatch_routes(app: DomainBlueprints, context: RouteContext) -> No
                     services.idempotency.validate_key(key)
                 except ValueError as error:
                     return idempotency_error(error)
-                result = dispatch.claim_in_session(
-                    db_session,
-                    run_id=run_id,
-                    claim_key=key,
-                    **payload.model_dump(),
-                )
+                try:
+                    result = dispatch.claim_in_session(
+                        db_session,
+                        run_id=run_id,
+                        claim_key=key,
+                        **payload.model_dump(),
+                    )
+                except DispatchError as error:
+                    # Inside the transaction: a run that ended here stays ended.
+                    return dispatch_error(error)
+            if result["status"] == "finalizing" and "batch" not in result:
+                result, _status = dispatch.finalize_pending(run_id)
             return jsonify(result)
         except DispatchError as error:
             return dispatch_error(error)

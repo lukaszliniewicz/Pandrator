@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -1066,6 +1067,75 @@ class McpEndToEndToolTests(unittest.TestCase):
                     ),
                 )
             self.assertEqual("network_policy_denied", captured.exception.code)
+
+    def test_a_home_folder_shows_no_hidden_files_and_its_newest_recording_first(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve(strict=True)
+            keys = root / ".ssh"
+            keys.mkdir()
+            (keys / "id_test").write_text("not a real key", encoding="utf-8")
+            (root / ".settings").write_text("mine", encoding="utf-8")
+            old = 1_700_000_000
+            for number in range(60):
+                folder = root / f"archive {number:02}"
+                folder.mkdir()
+                for name in range(100):
+                    file = folder / f"{name}.txt"
+                    file.touch()
+                    os.utime(file, (old, old))
+                os.utime(folder, (old, old))
+            recordings = root / "recordings" / "today"
+            recordings.mkdir(parents=True)
+            newest = recordings / "talk.wav"
+            newest.write_bytes(b"sound")
+            os.utime(newest, (old + 9_000_000_000, old + 9_000_000_000))
+            runtime, _application = _runtime(root)
+
+            def browse(**arguments):
+                return browse_local_sources(
+                    runtime, BrowseLocalSourcesInput(root="downloads", **arguments)
+                )
+
+            listed = browse(recursive=True, limit=200)
+            self.assertEqual("recordings/today/talk.wav", listed["items"][0]["relative_path"])
+            near = [item["name"] for item in browse(sort="name_asc", limit=200)["items"]]
+            self.assertEqual(61, len(near))
+            self.assertFalse([name for name in near if name.startswith(".")])
+            self.assertEqual([], browse(recursive=True, query="id_test")["items"])
+
+            with self.assertRaises(PandratorMcpError) as captured:
+                browse(directory=".ssh")
+            self.assertEqual("network_policy_denied", captured.exception.code)
+            for system in ("posix", "nt"):
+                for path in (".ssh/id_test", ".settings"):
+                    with (
+                        self.subTest(system=system, path=path),
+                        mock.patch("pandrator_mcp.tools.e2e.os.name", system),
+                        self.assertRaises(PandratorMcpError) as captured,
+                    ):
+                        _open_contained_file(root, tuple(path.split("/")))
+                    self.assertEqual("network_policy_denied", captured.exception.code)
+
+            # A person may approve such a folder itself.
+            runtime, _application = _runtime(keys)
+            self.assertEqual(["id_test"], [item["name"] for item in browse()["items"]])
+            os.close(_open_contained_file(keys, ("id_test",)))
+
+    @unittest.skipUnless(os.name == "nt", "Windows marks hidden folders with an attribute.")
+    def test_what_windows_hides_is_not_shown_either(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve(strict=True)
+            hidden = root / "AppData"
+            hidden.mkdir()
+            (hidden / "settings.txt").write_text("mine", encoding="utf-8")
+            subprocess.run(["attrib", "+h", str(hidden)], check=True)
+            runtime, _application = _runtime(root)
+            listed = browse_local_sources(
+                runtime, BrowseLocalSourcesInput(root="downloads", recursive=True)
+            )
+            self.assertEqual([], listed["items"])
+            with self.assertRaises(PandratorMcpError):
+                _open_contained_file(root, ("AppData", "settings.txt"))
 
     def test_local_import_has_a_windows_safe_open_path(self):
         with tempfile.TemporaryDirectory() as directory:

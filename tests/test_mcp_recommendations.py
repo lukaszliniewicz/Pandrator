@@ -20,7 +20,7 @@ class _Application:
             "revision": 1,
         }
 
-    def get_workflow(self, _session_id):
+    def get_workflow(self, _session_id, *, summary=False):
         return {"stages": []}
 
     def get_media_edit(self, _session_id):
@@ -235,7 +235,7 @@ def _subtitles_recommendation(
                 "revision": revision,
             }
 
-        def get_workflow(self, _session_id):
+        def get_workflow(self, _session_id, *, summary=False):
             return {"sources": [{"id": "upload-1"}], "stages": stages}
 
     runtime = cast(McpRuntime, SimpleNamespace(require_application=lambda: _Subtitles(None)))

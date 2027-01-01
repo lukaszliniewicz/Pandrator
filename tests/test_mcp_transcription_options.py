@@ -86,7 +86,7 @@ def test_native_transcription_options_forwarded(
         "id": "transcription-1",
         "status": "queued",
         "wait_requested_seconds": 30,
-        "wait_effective_seconds": 25,
+        "wait_effective_seconds": 30,
         "timed_out": True,
     }
     assert value["work"] is None
@@ -111,7 +111,7 @@ def test_native_transcription_options_forwarded(
         "idempotency_key": KEY,
     }
     assert calls[1]["args"] == ["transcription-1"]
-    assert calls[1]["kwargs"] == {"format": "txt", "wait_seconds": 25}
+    assert calls[1]["kwargs"] == {"format": "txt", "wait_seconds": 30}
     assert len(application.mock_calls) == len(calls) == 2
     assert all(c["headers"]["X-Request-ID"] == value["request_id"] for c in calls)
     captured = capsys.readouterr()

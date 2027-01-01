@@ -1989,6 +1989,75 @@ class DispatchWebTests(unittest.TestCase):
             response.get_json()["error"]["details"]["changed_stage_keys"],
         )
 
+    def test_a_changed_text_ends_the_run_at_the_next_step(self):
+        for step in ("claim", "submit"):
+            with self.subTest(step):
+                session_id, source_id = self._source(texts=("One.", "Two.", "Three."))
+                newer = self._stage_artifact(
+                    session_id,
+                    name="edited.srt",
+                    role="transcription",
+                    text="Somebody corrected this.",
+                    parent_id=source_id,
+                )
+                with self.extension["database"].session() as session:
+                    choose_artifact(session, session_id, "transcribe", source_id)
+                run = self._create(
+                    session_id, source_artifact_id=source_id, max_segments_per_batch=1
+                )
+                claim = self._claim(run["id"], f"changed-{step}-1")
+                if step == "claim":
+                    answer = self._submit_correction(claim, f"changed-{step}-submit-1")
+                    self.assertEqual(200, answer.status_code, answer.get_json())
+                with self.extension["database"].session() as session:
+                    choose_artifact(session, session_id, "transcribe", newer)
+
+                url = f"/api/v1/dispatch-runs/{run['id']}/claim"
+                if step == "claim":
+                    refused = self.client.post(
+                        url, json={}, headers=self._headers(f"changed-{step}-2")
+                    )
+                else:
+                    refused = self._submit_correction(claim, "changed-submit-late")
+                self.assertEqual(409, refused.status_code, refused.get_json())
+                error = refused.get_json()["error"]
+                self.assertEqual("finalization_conflict", error["code"])
+                self.assertIn("create a new one for the present text", error["message"])
+
+                # It stays ended, and says why to whoever comes later.
+                with self.extension["database"].session() as session:
+                    record = session.get(DispatchRun, run["id"])
+                    self.assertEqual("failed", record.status)
+                    self.assertEqual("finalization_conflict", record.error_code)
+                late = self.client.post(url, json={}, headers=self._headers(f"changed-{step}-3"))
+                self.assertEqual("run_not_claimable", late.get_json()["error"]["code"])
+                self.assertEqual(error["message"], late.get_json()["error"]["message"])
+
+    def test_a_claim_writes_the_result_that_a_full_disk_prevented(self):
+        session_id, source_id = self._source()
+        run = self._create(session_id, source_artifact_id=source_id)
+        claim = self._claim(run["id"], "full-disk-claim-1")
+        with patch.object(
+            self.extension["dispatch"],
+            "_prepare_materialization",
+            side_effect=OSError("No space left on device"),
+        ):
+            accepted = self._submit_correction(claim, "full-disk-submit")
+        self.assertEqual(202, accepted.status_code, accepted.get_json())
+        self.assertEqual("finalizing", accepted.get_json()["run_status"])
+
+        receipt = self._claim(run["id"], "full-disk-claim-2")
+        self.assertNotIn("batch", receipt)
+        self.assertTrue(receipt["finalized"])
+        self.assertTrue(receipt["result_artifact_id"])
+        DispatchBatchSubmitResponse.model_validate(receipt)
+        again = self.client.post(
+            f"/api/v1/dispatch-runs/{run['id']}/claim",
+            json={},
+            headers=self._headers("full-disk-claim-3"),
+        )
+        self.assertIn("is complete", again.get_json()["error"]["message"])
+
     def test_output_selection_change_fences_finalization(self):
         session_id, source_id = self._source()
         correction_one_id = self._stage_artifact(

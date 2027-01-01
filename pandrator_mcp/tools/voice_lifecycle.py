@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from itertools import islice
 from typing import Annotated, Any, Callable
 
+from ..briefly import known, languages
 from ..context import McpRuntime
 from ..errors import NextAction, PandratorMcpError
 from ..next_steps import follow_work, voice_in_catalog
@@ -424,6 +425,34 @@ def _job_outcome(
     )
 
 
+def _voice_line(voice: dict[str, Any]) -> dict[str, Any]:
+    """A voice in a list. What each of its models can do, fields=["compatibility"] tells."""
+
+    return known(voice) | {
+        "compatibility": [
+            known(
+                {
+                    **{
+                        key: item.get(key)
+                        for key in (
+                            "service_id",
+                            "model",
+                            "voice",
+                            "ready",
+                            "prepared",
+                            "status",
+                            "availability_reason",
+                        )
+                    },
+                    "languages": languages(item.get("supported_languages")),
+                }
+            )
+            for item in voice.get("compatibility") or []
+            if isinstance(item, dict)
+        ]
+    }
+
+
 def voice_catalog(runtime: McpRuntime, arguments: VoiceCatalogInput) -> dict[str, Any]:
     forwarded_arguments = arguments.model_dump(mode="json", exclude_none=True)
     forwarded_arguments.pop("view", None)
@@ -431,7 +460,8 @@ def voice_catalog(runtime: McpRuntime, arguments: VoiceCatalogInput) -> dict[str
     payload = runtime.require_application().voice_catalog(**forwarded_arguments)
     is_legacy_full = arguments.view == "full" and arguments.fields is None
     fields = arguments.fields
-    if arguments.view == "compact" and fields is None:
+    short = arguments.view == "compact" and fields is None
+    if short:
         fields = list(VOICE_CATALOG_COMPACT_FIELDS)
     envelope_fields = ("facets", "taxonomy") if is_legacy_full else ()
     result = {
@@ -447,11 +477,12 @@ def voice_catalog(runtime: McpRuntime, arguments: VoiceCatalogInput) -> dict[str
         if key in payload
     }
     result["schema_version"] = str(result.get("schema_version") or "1")
-    result["items"] = [
+    items = [
         safe_voice_projection(item, fields)
         for item in (payload.get("items") or [])
         if isinstance(item, dict)
     ]
+    result["items"] = [_voice_line(item) for item in items] if short else items
     collections = payload.get("collections") if is_legacy_full else None
     if isinstance(collections, list):
         result["collections"] = [
@@ -517,9 +548,72 @@ def voice_catalog_capabilities(
                 if key in item
             }
         )
-    result["models"] = models
     result.setdefault("schema_version", "1")
-    return result | safe_scope_projection(payload)
+    return result | _capabilities_asked_for(models, arguments) | safe_scope_projection(payload)
+
+
+def _abilities(model: dict[str, Any]) -> list[str]:
+    modes = model.get("modes") or {}
+    return [
+        name
+        for name in (
+            "prebuilt",
+            "cloning",
+            "design",
+            "instructions",
+            "reference_with_instructions",
+            "vocal_events",
+        )
+        if modes.get(name) not in (None, False, "none", [])
+    ]
+
+
+def _capabilities_asked_for(
+    models: list[dict[str, Any]], arguments: VoiceCatalogCapabilitiesInput
+) -> dict[str, Any]:
+    """Everything about one model, a line for each of a service, or a line for each service."""
+
+    if arguments.model:
+        return {"models": models}
+    if arguments.service_id:
+        return {
+            "models": [
+                known(
+                    {
+                        "service_id": item.get("service_id"),
+                        "model": item.get("model"),
+                        "available": item.get("available"),
+                        "availability_reason": item.get("availability_reason"),
+                        "can": _abilities(item),
+                        "languages": languages(item.get("languages")),
+                        "commercial_use": (item.get("license") or {}).get("commercial_use"),
+                    }
+                )
+                for item in models
+            ],
+            "more": "Name a model for its languages, licence and voice modes.",
+        }
+    services: dict[str, list[dict[str, Any]]] = {}
+    for item in models:
+        services.setdefault(str(item.get("service_id")), []).append(item)
+    return {
+        "services": [
+            known(
+                {
+                    "service_id": service,
+                    "models": len(rows),
+                    "available": [row.get("model") for row in rows if row.get("available")][:20],
+                    "can": {
+                        ability: count
+                        for ability in ("prebuilt", "cloning", "design")
+                        if (count := sum(ability in _abilities(row) for row in rows))
+                    },
+                }
+            )
+            for service, rows in services.items()
+        ],
+        "more": "Name a service_id for its models, and a model for everything about it.",
+    }
 
 
 def create_voice(runtime: McpRuntime, arguments: VoiceCreateInput) -> ToolOutcome:

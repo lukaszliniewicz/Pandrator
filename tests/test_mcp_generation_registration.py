@@ -490,7 +490,7 @@ async def invoke_case(
             ]
             assert value["next_actions"][0]["arguments"] == {
                 "operation_id": "admission-job-1",
-                "wait_seconds": 25,
+                "wait_seconds": 45,
                 "include_coverage": True,
             }
     assert value["request_id"] == calls[0]["headers"]["X-Request-ID"]
@@ -570,7 +570,7 @@ def test_repair_generation_timing_registers_preview_and_queue_paths(tmp_path: Pa
             for action in envelope(response)["next_actions"]
             if action["tool"] == "pandrator_get_work"
         )
-        assert poll["arguments"] == {"work_id": "job-3", "work_type": "job", "wait_seconds": 25}
+        assert poll["arguments"] == {"work_id": "job-3", "work_type": "job", "wait_seconds": 45}
         # A next action the tool would reject is a dead end.
         assert set(poll["arguments"]) <= set(get_work["properties"])
     queued_value = envelope(queued)["result"]

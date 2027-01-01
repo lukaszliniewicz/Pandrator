@@ -22,6 +22,10 @@ def workspace_parameters(value: object) -> dict[str, str]:
     return {"workspace_id": value}
 
 
+#: A preview changes nothing, but the first one in a language takes a while.
+PREVIEW_TIMEOUT_SECONDS = 45.0
+
+
 class ApplicationRequests(ABC):
     timeout_seconds: float
 
@@ -41,7 +45,8 @@ class ApplicationRequests(ABC):
         maximum_response_bytes: int | None = None,
         request_timeout_seconds: float | None = None,
         request_timeout_limit_seconds: float = 120.0,
-        _allow_local_retry: bool = True,
+        _allow_retry: bool = True,
+        _recover_lost_answer: bool = True,
     ) -> dict[str, Any]:
         raise NotImplementedError
 
@@ -56,6 +61,6 @@ class ApplicationRequests(ABC):
         extra_headers: dict[str, str] | None = None,
         parameters: dict[str, str] | None = None,
         replay_safe: bool = False,
-        _allow_local_retry: bool = True,
+        _allow_retry: bool = True,
     ) -> dict[str, Any]:
         raise NotImplementedError

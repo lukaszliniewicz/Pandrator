@@ -51,11 +51,18 @@ def _public_entry(payload: Mapping[str, Any]) -> dict[str, Any]:
 
 def list_pronunciations(runtime: McpRuntime, arguments: ListPronunciationsInput) -> ToolOutcome:
     request = arguments.model_dump(mode="json", exclude_none=True)
+    # One more than asked for tells whether there are more.
+    request["limit"] = arguments.limit + 1
     payload = runtime.require_application().pronunciation_request("list", request)
     items = payload.get("items")
     if not isinstance(items, list) or any(not isinstance(item, Mapping) for item in items):
         raise ValueError("The pronunciation API returned an invalid list response.")
-    return ToolOutcome(result={"items": [_public_entry(item) for item in items]})
+    return ToolOutcome(
+        result={
+            "items": [_public_entry(item) for item in items[: arguments.limit]],
+            "truncated": len(items) > arguments.limit,
+        }
+    )
 
 
 def create_pronunciation(runtime: McpRuntime, arguments: CreatePronunciationInput) -> ToolOutcome:

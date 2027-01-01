@@ -45,7 +45,7 @@ class _Application:
             "credential": "must not leak",
         }
 
-    def get_workflow(self, session_id):
+    def get_workflow(self, session_id, *, summary=False):
         self.calls.append(("workflow", session_id))
         return {
             "revision": 4,
@@ -67,7 +67,8 @@ class _Application:
             state = "running"
         return {"id": work_id, "state": state, "poll_after_ms": 12_000}
 
-    def get_work_events(self, work_id, *, limit):
+    def get_work_events(self, work_id, *, limit, newest):
+        assert newest
         self.calls.append(("events", work_id, limit))
         return {"items": []}
 
@@ -239,7 +240,6 @@ class OrchestrationToolTests(unittest.TestCase):
         self.assertEqual(
             {
                 "custom": "kept",
-                "export_mode": "media",
                 "audio_mode": "preserve",
                 "subtitle_mode": "burned",
                 "subtitle_text_source": "generation_run",
@@ -674,7 +674,7 @@ class OrchestrationToolTests(unittest.TestCase):
         self.assertNotEqual(first, make(override={"char_limit": 1234}))
         application.settings["correction"]["effective"]["char_limit"] = 1235
         self.assertNotEqual(first, make())
-        application.get_workflow = lambda session_id: {
+        application.get_workflow = lambda session_id, *, summary=False: {
             "revision": 5,
             "stages": [],
         }
@@ -682,7 +682,7 @@ class OrchestrationToolTests(unittest.TestCase):
 
     def test_stage_projection_excludes_secret_and_path_metadata(self):
         application = _Application()
-        application.get_workflow = lambda session_id: {
+        application.get_workflow = lambda session_id, *, summary=False: {
             "revision": 4,
             "stages": [
                 {

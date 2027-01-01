@@ -299,7 +299,7 @@ def recommend_next_steps(
         }
     application = runtime.require_application()
     session = application.get_session(arguments.session_id)
-    workflow = application.get_workflow(arguments.session_id)
+    workflow = application.get_workflow(arguments.session_id, summary=True)
     # A session already inside a translation project works in its own branch;
     # only a session outside one needs a project created first.
     in_translation_project = multilingual and _session_translation_project(

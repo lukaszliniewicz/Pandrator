@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
+from ..briefly import known
 from ..context import McpRuntime
 from ..errors import NextAction, PandratorMcpError
 from ..next_steps import after_work, follow_work
@@ -30,6 +31,11 @@ from ..work_mapping import (
 )
 
 _TERMINAL_WORK_STATES = frozenset({"succeeded", "failed", "cancelled"})
+# The same in every row, or of use only while following one job.
+_LEFT_OUT_OF_A_LIST = frozenset({"schema_version", "type", "poll_after_ms", "updated_at"})
+# Bookkeeping, and tracebacks of thousands of characters.
+_LEFT_OUT_OF_A_LOG = frozenset({"changed_entities", "logger", "trace"})
+_ON_EVERY_LINE = frozenset({"code", "detail", "level", "message", "reason"})
 # A finished job is noticed within this.
 _MAXIMUM_POLL_SECONDS = 2.0
 
@@ -47,12 +53,22 @@ def list_work(
     runtime: McpRuntime,
     arguments: ListWorkInput,
 ) -> dict[str, Any]:
-    return runtime.require_application().list_work(
+    # One more than asked for tells whether there are more.
+    answer = runtime.require_application().list_work(
         session_id=arguments.session_id,
         kinds=arguments.kinds,
         states=arguments.states,
-        limit=arguments.limit,
+        limit=arguments.limit + 1,
     )
+    rows = answer.get("items") or []
+    return {
+        **answer,
+        "items": [
+            known({key: value for key, value in row.items() if key not in _LEFT_OUT_OF_A_LIST})
+            for row in rows[: arguments.limit]
+        ],
+        "truncated": len(rows) > arguments.limit,
+    }
 
 
 def get_work(
@@ -93,7 +109,14 @@ def get_work(
         after_sleep = time.monotonic()
         no_clock_progress = after_sleep <= before_sleep
         previous_work = work
-        result = inspect()
+        try:
+            result = inspect()
+        except PandratorMcpError as error:
+            # One question without an answer says nothing about the work.
+            if not error.retryable or no_clock_progress:
+                raise
+            poll_delay = _MAXIMUM_POLL_SECONDS
+            continue
         if arguments.work_type == "manager_operation":
             work = manager_work_reference(result)
         else:
@@ -146,9 +169,10 @@ def get_work(
             result["events"] = manager_task_log(runtime.manager.operation_tasks(arguments.work_id))
         else:
             assert application is not None
-            result["events"] = application.get_work_events(
-                arguments.work_id,
-                limit=arguments.event_limit,
+            result["events"] = brief_events(
+                application.get_work_events(
+                    arguments.work_id, limit=arguments.event_limit, newest=True
+                )
             )
     next_actions: list[NextAction] = []
     if not _work_is_terminal(work):
@@ -210,17 +234,54 @@ def get_work(
     )
 
 
+def brief_events(page: dict[str, Any]) -> dict[str, Any]:
+    """The log as somebody reads it: when, what, and what was said.
+
+    Which project or run a line belongs to stands where it changes. A traceback is left
+    out: the full log has it.
+    """
+
+    lines: list[dict[str, Any]] = []
+    known: dict[str, Any] = {}
+    traces = 0
+    for event in page.get("items") or []:
+        data = event.get("data") or {}
+        traces += bool(data.get("trace"))
+        said = {
+            key: value
+            for key, value in data.items()
+            if key not in _LEFT_OUT_OF_A_LOG
+            and value not in (None, "")
+            and (key, value) != ("level", "INFO")
+            and (key in _ON_EVERY_LINE or known.get(key) != value)
+        }
+        known |= data
+        lines.append(
+            {
+                "at": str(event.get("created_at") or "")[:19],
+                "event": event.get("event_type"),
+                **said,
+            }
+        )
+    return {
+        **{key: value for key, value in page.items() if key != "items"},
+        "items": lines,
+        **({"tracebacks_left_out": traces} if traces else {}),
+    }
+
+
 def get_work_log(
     runtime: McpRuntime,
     arguments: GetWorkLogInput,
 ) -> dict[str, Any]:
     if arguments.work_type == "manager_operation":
         return manager_task_log(runtime.manager.operation_tasks(arguments.work_id))
-    return runtime.require_application().get_work_events(
+    events = runtime.require_application().get_work_events(
         arguments.work_id,
         after=arguments.after,
         limit=arguments.limit,
     )
+    return events if arguments.full else brief_events(events)
 
 
 def cancel_work(

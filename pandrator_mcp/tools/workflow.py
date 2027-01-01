@@ -571,7 +571,7 @@ def plan_orchestrated_workflow(
             "Subtitle-only workflows cannot generate audio.",
             details={"workflow_kind": workflow_kind, "final_stage": "generate_audio"},
         )
-    workflow = application.get_workflow(arguments.session_id)
+    workflow = application.get_workflow(arguments.session_id, summary=True)
     recovery = _subtitle_adoption_needed(workflow, arguments.session_id)
     if recovery is not None:
         return recovery
@@ -586,12 +586,13 @@ def plan_orchestrated_workflow(
         merged_output = dict(output) if isinstance(output, dict) else {}
         merged_output.update(
             {
-                "export_mode": arguments.export_mode,
                 "subtitle_mode": arguments.subtitle_mode,
                 "subtitle_text_source": arguments.subtitle_text_source,
                 "subtitle_format": arguments.subtitle_format,
             }
         )
+        if arguments.export_mode is not None:
+            merged_output["export_mode"] = arguments.export_mode
         if arguments.audio_mode is not None:
             merged_output["audio_mode"] = arguments.audio_mode
         if arguments.subtitle_selection is not None:
@@ -768,7 +769,7 @@ def plan_workflow(
 ) -> ToolOutcome:
     application = runtime.require_application()
     recovery = _subtitle_adoption_needed(
-        application.get_workflow(arguments.session_id), arguments.session_id
+        application.get_workflow(arguments.session_id, summary=True), arguments.session_id
     )
     if recovery is not None:
         return recovery

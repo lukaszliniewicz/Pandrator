@@ -176,6 +176,7 @@ def test_previews_keep_compact_metadata_and_bound_segments():
             if key not in {"segments", "settings_snapshot"}
         },
         "segments": preview["segments"][:50],
+        "segments_total": 80,
     }
     assert application.generation_recast_request.call_args.args == (
         "preview",
@@ -352,7 +353,6 @@ def test_export_variant_forwards_explicit_and_default_version_side(side, audio_m
     expected_output = {
         "generation_run_id": "run-1",
         "audio_version_side": side or "after",
-        "export_mode": "media",
         "subtitle_mode": "none",
         "subtitle_text_source": "current",
         "subtitle_format": "srt",

@@ -117,7 +117,7 @@ def test_declared_arguments_keep_native_success_and_correlation(
         expected.update(
             {
                 "wait_requested_seconds": 30 if kind == "nested" else 0,
-                "wait_effective_seconds": 25 if kind == "nested" else 0,
+                "wait_effective_seconds": 30 if kind == "nested" else 0,
                 "timed_out": kind == "nested",
             }
         )

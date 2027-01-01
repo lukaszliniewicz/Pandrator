@@ -118,7 +118,7 @@ class JobLogHandler(logging.Handler):
             trace = logging.Formatter().formatException(record.exc_info) if record.exc_info else ""
             pending = _PendingJobLog(
                 self._bounded_text(record.levelname),
-                self._bounded_text(record.getMessage()),
+                self._bounded_text(getattr(record, "job_message", None) or record.getMessage()),
                 self._bounded_text(record.name),
                 self._bounded_text(trace),
                 datetime.fromtimestamp(record.created, timezone.utc).isoformat(),

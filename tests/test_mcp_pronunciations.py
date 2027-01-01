@@ -319,8 +319,11 @@ def test_tools_project_safe_results_and_report_only_static_speech_effects():
     assert listed.result == {
         "items": [
             {key: value for key, value in _entry().items() if key not in {"metadata", "api_key"}}
-        ]
+        ],
+        "truncated": False,
     }
+    # One more than asked for tells whether there are more.
+    assert application.calls[-1][1]["limit"] == 21
 
     created = create_pronunciation(
         runtime,

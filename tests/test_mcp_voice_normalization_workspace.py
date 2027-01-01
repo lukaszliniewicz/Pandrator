@@ -499,7 +499,7 @@ def test_queued_voice_normalization_jobs_keep_work_id_and_scope_fallback(
     assert outcome.next_actions[0].arguments == {
         "work_id": "job-1",
         "work_type": "job",
-        "wait_seconds": 25,
+        "wait_seconds": 45,
     }
     sample_action = outcome.next_actions[1]
     assert sample_action.tool == "pandrator_get_voice_samples"

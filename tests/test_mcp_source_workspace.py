@@ -254,7 +254,7 @@ def test_url_import_tool_returns_the_queued_work_handle(tmp_path):
     assert outcome.next_actions[0].arguments == {
         "work_type": "job",
         "work_id": "job-url-1",
-        "wait_seconds": 25,
+        "wait_seconds": 45,
     }
 
 

@@ -6,6 +6,7 @@ from typing import Any
 from urllib.parse import quote
 
 from .application_requests import ApplicationRequests
+from .manager_gateway import DOCTOR_TIMEOUT_SECONDS, RUNTIME_ACTION_TIMEOUT_SECONDS
 
 
 class ApplicationWorkManagerMethods(ApplicationRequests):
@@ -26,8 +27,11 @@ class ApplicationWorkManagerMethods(ApplicationRequests):
             parameters["state"] = list(states)
         return self._request_json("/api/v1/work", parameters=parameters)
 
-    def get_work(self, work_id: str) -> dict[str, Any]:
-        return self._request_json(f"/api/v1/work/{quote(work_id, safe='')}")
+    def get_work(self, work_id: str, *, timeout_seconds: float | None = None) -> dict[str, Any]:
+        return self._request_json(
+            f"/api/v1/work/{quote(work_id, safe='')}",
+            request_timeout_seconds=timeout_seconds,
+        )
 
     def get_work_events(
         self,
@@ -35,12 +39,15 @@ class ApplicationWorkManagerMethods(ApplicationRequests):
         *,
         after: int = 0,
         limit: int = 50,
+        newest: bool = False,
     ) -> dict[str, Any]:
+        size = max(1, min(int(limit), 200))
         return self._request_json(
             f"/api/v1/work/{quote(work_id, safe='')}/events",
             parameters={
                 "after": max(0, int(after)),
-                "limit": max(1, min(int(limit), 200)),
+                "limit": size,
+                **({"tail": size} if newest else {}),
             },
         )
 
@@ -122,7 +129,11 @@ class ApplicationWorkManagerMethods(ApplicationRequests):
             path = allowed[resource]
         except KeyError as error:
             raise ValueError("The Manager proxy resource is not allowlisted.") from error
-        return self._request_json(path, parameters=parameters)
+        return self._request_json(
+            path,
+            parameters=parameters,
+            request_timeout_seconds=DOCTOR_TIMEOUT_SECONDS if resource == "doctor" else None,
+        )
 
     def manager_operation(self, operation_id: str) -> dict[str, Any]:
         return self._request_json(f"/api/v1/manager/operations/{quote(operation_id, safe='')}")
@@ -187,6 +198,9 @@ class ApplicationWorkManagerMethods(ApplicationRequests):
             method="POST",
             body={"service_ids": list(service_ids)},
             idempotency_key=idempotency_key,
+            request_timeout_seconds=RUNTIME_ACTION_TIMEOUT_SECONDS,
+            # Only the Manager knows this key.
+            _recover_lost_answer=False,
         )
 
     def manager_cancel_operation(

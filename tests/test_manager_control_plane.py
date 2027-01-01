@@ -37,6 +37,7 @@ from pandrator_manager.daemon import ManagerAlreadyRunning, ManagerInstanceLock
 from pandrator_manager.launcher_runtime import LauncherRuntime
 from pandrator_manager.models import (
     API_VERSION,
+    ComponentState,
     DesiredComponentState,
     HealthProbeSpec,
     ManagedProcessSpec,
@@ -1488,13 +1489,8 @@ class ApiContractTests(unittest.TestCase):
         with (
             mock.patch.object(
                 self.application,
-                "list_components",
-                return_value=[
-                    {
-                        "definition": {"id": "pandrator"},
-                        "inspection": {"state": "present"},
-                    }
-                ],
+                "inspect_component",
+                return_value=SimpleNamespace(state=ComponentState.PRESENT),
             ),
             mock.patch.object(
                 self.supervisor,
@@ -1551,13 +1547,8 @@ class ApiContractTests(unittest.TestCase):
         with (
             mock.patch.object(
                 self.application,
-                "list_components",
-                return_value=[
-                    {
-                        "definition": {"id": "pandrator"},
-                        "inspection": {"state": "present"},
-                    }
-                ],
+                "inspect_component",
+                return_value=SimpleNamespace(state=ComponentState.PRESENT),
             ),
             mock.patch.object(
                 self.supervisor,
@@ -1594,10 +1585,8 @@ class ApiContractTests(unittest.TestCase):
         with (
             mock.patch.object(
                 self.application,
-                "list_components",
-                return_value=[
-                    {"definition": {"id": "pandrator"}, "inspection": {"state": "present"}}
-                ],
+                "inspect_component",
+                return_value=SimpleNamespace(state=ComponentState.PRESENT),
             ),
             mock.patch.object(
                 self.supervisor,
@@ -1644,13 +1633,8 @@ class ApiContractTests(unittest.TestCase):
         with (
             mock.patch.object(
                 self.application,
-                "list_components",
-                return_value=[
-                    {
-                        "definition": {"id": "pandrator"},
-                        "inspection": {"state": "present"},
-                    }
-                ],
+                "inspect_component",
+                return_value=SimpleNamespace(state=ComponentState.PRESENT),
             ),
             mock.patch.object(
                 self.supervisor,

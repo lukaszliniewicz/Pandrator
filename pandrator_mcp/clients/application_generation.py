@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import quote
 
-from .application_requests import ApplicationRequests
+from .application_requests import PREVIEW_TIMEOUT_SECONDS, ApplicationRequests
 
 # A recast and its preview rebuild every segment's cast and markup, which took 13-16 s on a
 # 5,000-segment book. The default limit cut them off; undo shares the same floor. No higher
@@ -149,6 +149,8 @@ class ApplicationGenerationMethods(ApplicationRequests):
         return self._request_json(
             f"/api/v1/sessions/{quote(session_id, safe='')}/speech-plan/preview",
             method="POST",
+            read_only_operation=True,
+            request_timeout_seconds=PREVIEW_TIMEOUT_SECONDS,
             body=body,
         )
 
@@ -156,6 +158,8 @@ class ApplicationGenerationMethods(ApplicationRequests):
         return self._request_json(
             f"/api/v1/sessions/{quote(session_id, safe='')}/speech-plan/selection-preview",
             method="POST",
+            read_only_operation=True,
+            request_timeout_seconds=PREVIEW_TIMEOUT_SECONDS,
             body=body,
             maximum_body_bytes=512 * 1024,
         )
@@ -166,6 +170,8 @@ class ApplicationGenerationMethods(ApplicationRequests):
         return self._request_json(
             f"/api/v1/sessions/{quote(session_id, safe='')}/speech-plan/selection-context",
             method="POST",
+            read_only_operation=True,
+            request_timeout_seconds=PREVIEW_TIMEOUT_SECONDS,
             body=body,
         )
 

@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import socket
 import sys
+import threading
+import time
 from typing import Any, cast
 from urllib.parse import urlsplit
 
 from requests.adapters import HTTPAdapter
+from requests.exceptions import ConnectTimeout, RequestException
 from requests.models import PreparedRequest
 from urllib3.connection import HTTPConnection, HTTPSConnection
 from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
@@ -66,7 +69,28 @@ class PinnedHTTPSConnection(_PinnedConnection, HTTPSConnection):
     pass
 
 
-class PinnedHTTPConnectionPool(HTTPConnectionPool):
+#: A connection that has rested longer is opened anew: whoever is at the other end, or a
+#: router between, may have dropped it, and a write sent into it would be of unknown fate.
+_RESTING_SECONDS = 20.0
+
+
+class _FreshConnections:
+    """Keep connections for the next request, but not for long."""
+
+    def _put_conn(self, conn: Any) -> None:
+        if conn is not None:
+            conn.resting_since = time.monotonic()
+        super()._put_conn(conn)  # pyright: ignore[reportAttributeAccessIssue]
+
+    def _get_conn(self, timeout: float | None = None) -> Any:
+        conn = super()._get_conn(timeout)  # pyright: ignore[reportAttributeAccessIssue]
+        since = getattr(conn, "resting_since", None)
+        if since is not None and time.monotonic() - since > _RESTING_SECONDS:
+            conn.close()
+        return conn
+
+
+class PinnedHTTPConnectionPool(_FreshConnections, HTTPConnectionPool):
     # urllib3 accepts custom ConnectionCls and forwards pool kwargs at runtime;
     # its type declaration rejects the required pinned_addresses constructor kwarg.
     ConnectionCls = PinnedHTTPConnection  # pyright: ignore[reportAssignmentType]
@@ -87,7 +111,7 @@ class PinnedHTTPConnectionPool(HTTPConnectionPool):
         )
 
 
-class PinnedHTTPSConnectionPool(HTTPSConnectionPool):
+class PinnedHTTPSConnectionPool(_FreshConnections, HTTPSConnectionPool):
     # Same urllib3 custom-connection declaration limitation as the HTTP pool.
     ConnectionCls = PinnedHTTPSConnection  # pyright: ignore[reportAssignmentType]
 
@@ -108,17 +132,22 @@ class PinnedHTTPSConnectionPool(HTTPSConnectionPool):
 
 
 class PinnedAddressAdapter(HTTPAdapter):
-    """Keep Host/SNI intact while bypassing a second untrusted DNS lookup."""
+    """Keep Host/SNI intact while bypassing a second untrusted DNS lookup.
 
-    def __init__(self, origin: str, addresses: tuple[str, ...]) -> None:
-        super().__init__(pool_connections=1, pool_maxsize=1, max_retries=0)
+    Several threads may send through one adapter. It keeps up to ``connections`` open.
+    """
+
+    def __init__(self, origin: str, addresses: tuple[str, ...], *, connections: int = 1) -> None:
+        super().__init__(pool_connections=1, pool_maxsize=connections, max_retries=0)
+        self.connections = connections
         parsed = urlsplit(origin)
         self.origin = origin
         self.scheme = parsed.scheme
         self.host = str(parsed.hostname)
         self.port = int(parsed.port or (443 if self.scheme == "https" else 80))
         self.addresses = tuple(addresses)
-        self._pools: list[HTTPConnectionPool] = []
+        self._pools: dict[tuple[Any, Any], HTTPConnectionPool] = {}
+        self._pools_guard = threading.Lock()
 
     def get_connection_with_tls_context(
         self,
@@ -146,6 +175,15 @@ class PinnedAddressAdapter(HTTPAdapter):
             or int(parsed.port or self.port) != self.port
         ):
             raise ValueError("The request escaped its pinned target origin.")
+        with self._pools_guard:
+            pool = self._pools.get((verify, cert))
+            if pool is None:
+                pool = self._pools[(verify, cert)] = self._new_pool(request, verify, cert)
+            return pool
+
+    def _new_pool(
+        self, request: PreparedRequest, verify: bool | str, cert: Any
+    ) -> HTTPConnectionPool:
         host_params, pool_kwargs = self.build_connection_pool_key_attributes(
             request,
             verify,
@@ -156,17 +194,26 @@ class PinnedAddressAdapter(HTTPAdapter):
         )
         if self.scheme == "http":
             pool_kwargs = {}
-        pool = pool_class(
+        return pool_class(
             str(host_params["host"]),
             int(host_params.get("port") or self.port),
             pinned_addresses=self.addresses,
+            maxsize=self.connections,
             **pool_kwargs,
         )
-        self._pools.append(pool)
-        return pool
 
     def close(self) -> None:
-        for pool in self._pools:
+        with self._pools_guard:
+            pools, self._pools = list(self._pools.values()), {}
+        for pool in pools:
             pool.close()
-        self._pools.clear()
         super().close()
+
+
+def never_connected(error: BaseException) -> bool:
+    """Whether a request failed before anything of it was sent."""
+
+    if isinstance(error, ConnectTimeout):
+        return True
+    cause = error.args[0] if isinstance(error, RequestException) and error.args else None
+    return isinstance(getattr(cause, "reason", None), NewConnectionError)

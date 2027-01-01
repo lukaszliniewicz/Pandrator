@@ -52,21 +52,59 @@ def _confirmation_sentence(code: str, plan: dict[str, Any]) -> UserConsentRequir
     )
 
 
+#: Who made the plan, for which program, and what it locks: the server's own business.
+_NOT_FOR_THE_READER = ("creator", "target", "resource_locks", "created_at")
+
+
+def _values(settings: Any) -> Any:
+    """Settings as they apply, without the account of where each one came from."""
+
+    if isinstance(settings, dict):
+        if "effective" in settings and not isinstance(settings["effective"], dict):
+            return settings["effective"]
+        return {
+            key: value
+            for key, item in settings.items()
+            if (value := _values(item)) not in (None, "", [], {})
+        }
+    if isinstance(settings, list):
+        return [_values(item) for item in settings]
+    return settings
+
+
 def _plan_summary(plan: dict[str, Any]) -> dict[str, Any]:
-    """Drop the bulky resolved settings snapshot; keep the plan digest intact.
+    """What will run, with what, at what cost; keep the plan digest intact.
 
     Execution is decided by the stored plan and the digest, so the receipt may be
     smaller without changing what ``pandrator_execute_workflow_plan`` accepts.
     """
 
-    result = dict(plan)
+    result = {key: value for key, value in plan.items() if key not in _NOT_FOR_THE_READER}
+    omitted = [key for key in _NOT_FOR_THE_READER if key in plan]
     settings = plan.get("settings")
-    omitted: list[str] = []
+    effective = settings.get("effective") if isinstance(settings, dict) else None
+    effective = effective if isinstance(effective, dict) else {}
     if isinstance(settings, dict):
-        kept = {key: value for key, value in settings.items() if key != "resolved_snapshot"}
+        chosen = {
+            key: item["origin"]
+            for key, item in effective.items()
+            if isinstance(item, dict) and item.get("origin") not in (None, "builtin")
+        }
+        result["settings"] = {
+            **{key: value for key, value in settings.items() if key != "resolved_snapshot"},
+            **({"effective": _values(effective)} if "effective" in settings else {}),
+            # Every other value is the program's own.
+            **({"chosen": chosen} if chosen else {}),
+        }
         if "resolved_snapshot" in settings:
             omitted.append("settings.resolved_snapshot")
-        result["settings"] = kept
+    if "subtitle_review" in plan:
+        kind = (plan.get("session") or {}).get("workflow_kind")
+        if kind == "audiobook" and _values(effective.get("subtitle_mode")) == "none":
+            del result["subtitle_review"]
+            omitted.append("subtitle_review")
+        else:
+            result["subtitle_review"] = _values(plan["subtitle_review"])
     result["view"] = "summary"
     result["omitted"] = omitted
     return result

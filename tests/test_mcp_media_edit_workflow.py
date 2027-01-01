@@ -701,6 +701,36 @@ class MediaEditWorkflowPlannerTests(unittest.TestCase):
         self.assertEqual("pandrator_get_work", result.result["next_action"]["tool"])
         self.assertEqual("job-render", result.result["next_action"]["arguments"]["work_id"])
 
+    def test_a_render_or_run_that_ended_is_not_answered_with_again(self):
+        def key(**application):
+            action = _plan(_Application(**application)).result["next_action"]
+            return action["tool"], action["arguments"]["idempotency_key"]
+
+        run = {
+            "id": "run-1",
+            "status": "failed",
+            "source_revision_id": "revision-1",
+            "instructions": "Trim the setup chatter.",
+        }
+        first = key()
+        after_failure = key(runs=[run])
+        self.assertEqual("pandrator_create_media_edit_dispatch_run", after_failure[0])
+        self.assertNotEqual(first, after_failure)
+        self.assertEqual(after_failure, key(runs=[run]))
+        self.assertNotEqual(after_failure, key(runs=[{**run, "id": "run-2"}]))
+
+        media = _state(reviewed=True)
+        first = key(media=media)
+        self.assertEqual("pandrator_render_media_edit", first[0])
+        failed = [{"id": "render-1", "state": "failed"}]
+        after_failure = key(media=media, work=failed)
+        self.assertEqual("pandrator_render_media_edit", after_failure[0])
+        self.assertNotEqual(first, after_failure)
+        self.assertEqual(after_failure, key(media=media, work=failed))
+        # A film that was made, and then other output settings.
+        made = [{"id": "render-2", "state": "succeeded"}, *failed]
+        self.assertNotEqual(after_failure, key(media=media, work=made))
+
     def test_wrong_kind_attached_caption_block_and_idempotency(self):
         application = _Application()
         application.get_session = lambda _session_id: {"workflow_kind": "voiceover"}

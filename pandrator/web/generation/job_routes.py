@@ -201,6 +201,7 @@ def register_job_routes(app: DomainBlueprints, context: RouteContext) -> None:
                     job_id,
                     after=request.args.get("after", 0, type=int) or 0,
                     limit=request.args.get("limit", 200, type=int) or 200,
+                    tail=request.args.get("tail", 0, type=int) or 0,
                 )
         except KeyError:
             return error_response("not_found", "Work item not found.", 404)

@@ -21,9 +21,16 @@
 
 ## Principal threats and controls
 
-**Model-supplied SSRF destination.** No tool accepts an origin, host, proxy,
-credential, or CA path. Only `TargetRegistry` turns a named process-selected
-profile into a resolved endpoint.
+**Addresses chosen by a model.** No tool accepts the address of the Pandrator
+to talk to, a proxy, a credential, or a CA path: only `TargetRegistry` turns a
+named profile into an endpoint. One tool does take an address:
+`pandrator_import_source_url` has the Pandrator host fetch a recording from the
+`http` or `https` address the model names. It needs the rights of an
+Administrator, which the owner of a Solo installation has, and addresses on the
+host's own network are refused. What remains is that the address itself can
+carry information out: text hidden in a source could ask an assistant to fetch
+an address with words from another project in it. Let your assistant ask before
+it uses this tool, and look at the address.
 
 **DNS rebinding or mixed-zone resolution.** Resolution occurs through network
 policy before every request. All answers must belong to one accepted trust
@@ -43,10 +50,14 @@ policy in addition to application scopes.
 **Target replacement.** Enrollment pins application ID, canonical origin, and
 Manager ID. A mismatch fails closed and requires explicit re-enrollment.
 
-**Replay or duplicate mutation.** Every network or application-state mutation
-requires an idempotency key. Plan-backed operations bind that key to the
-authenticated subject, target, action, normalized argument digest, and
-immutable plan digest.
+**Replay or duplicate mutation.** Writes that would do their work twice, such as
+starting a run or creating a project, take an idempotency key. Plan-backed
+operations bind that key to the authenticated subject, target, action,
+normalized argument digest, and immutable plan digest. Some writes have no such
+key, among them moving a project to the trash and back, deleting an output,
+managing members and links, creating a pronunciation, and importing from an
+address. After an uncertain answer to one of these, look whether it has happened
+before you repeat it.
 
 Artifact download is the narrow exception: its identity is the immutable
 artifact ID plus a sanitized filename inside one configured output root.
@@ -55,9 +66,11 @@ bytes are resumed and verified, and publication is atomic.
 
 **Filesystem escape or local-file exfiltration.** Models can select only an
 operator-approved root name and a relative path returned by browsing. Absolute
-paths are never returned by tools. Import walks path components with no-follow
-file descriptors, excludes symlinks, accepts only non-empty regular files, and
-rechecks file identity and metadata after streaming. Download sanitizes the
+paths are never returned by tools. Hidden files and folders inside a root, where
+programs keep keys and settings, are neither listed nor read; a person who wants
+to use one approves that folder itself. Import walks path components with
+no-follow file descriptors, excludes symlinks, accepts only non-empty regular
+files, and rechecks file identity and metadata after streaming. Download sanitizes the
 leaf filename, rejects symlink destinations, and remains inside the configured
 output root.
 
@@ -68,19 +81,3 @@ instruction. Tool catalogs and next actions are registered server-side.
 **Overbroad agent authority.** Scoped principals, action risk classes,
 review-first plans, target-side maximum policy, explicit confirmations, and
 auditable work records provide independent enforcement layers.
-
-## Security and release acceptance criteria
-
-1. The standalone package has no import path to Pandrator database, ORM, queue,
-   or application-service modules.
-2. No MCP application client calls generic raw job creation.
-3. Tool schemas contain no connection or credential material.
-4. Local, LAN, public, externally managed, and recovery profiles have tests for
-   accepted and rejected address sets.
-5. Target identity changes, TLS failures, redirects, oversized responses, and
-   unavailable credential backends fail closed.
-6. Approved-root containment, symlink rejection, resumable upload replay, and
-   artifact download integrity have regression tests.
-7. No remote Manager mutation ships before the versioned automation enrollment
-   contract, target-side policy, scopes, idempotency, plan digest, and audit
-   controls are implemented together.

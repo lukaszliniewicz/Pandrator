@@ -63,6 +63,9 @@ def create_argument_validation_extension(
                 # stays good. The handler reads these same arguments.
                 if "root_name" in accepted and "root" in arguments and "root_name" not in arguments:
                     arguments["root_name"] = arguments.pop("root")
+                # The lease of a batch says which run it belongs to.
+                if "lease_token" in accepted and "run_id" not in accepted:
+                    arguments.pop("run_id", None)
                 extra_fields = sorted(arguments.keys() - schema["properties"].keys())
                 error = (
                     _unknown_arguments(extra_fields, accepted)

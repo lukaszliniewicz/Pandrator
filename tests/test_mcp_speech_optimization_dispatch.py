@@ -207,6 +207,15 @@ class SpeechOptimizationDispatchHandlerTests(unittest.TestCase):
                 packet_format="standard",
             ),
         )
+        self.assertEqual(
+            ("pandrator_submit_speech_optimization_dispatch_batch", "batch-1", "lease-capability"),
+            (
+                claimed.next_actions[0].tool,
+                claimed.next_actions[0].arguments["batch_id"],
+                claimed.next_actions[0].arguments["lease_token"],
+            ),
+        )
+        claimed = claimed.result
         self.assertEqual("lease-capability", claimed["lease_token"])
         self.assertEqual([1, 2], claimed["batch"]["valid_unit_ids"])
         self.assertEqual("parallel", claimed["delegation"]["execution_mode"])
@@ -252,7 +261,7 @@ class SpeechOptimizationDispatchHandlerTests(unittest.TestCase):
                 ClaimSpeechOptimizationDispatchBatchInput(
                     run_id="run-1", idempotency_key="speech:compact", **values
                 ),
-            )
+            ).result
 
         standard = claim(packet_format="standard")
         compact = claim()
@@ -293,7 +302,7 @@ class SpeechOptimizationDispatchHandlerTests(unittest.TestCase):
                     ClaimSpeechOptimizationDispatchBatchInput(
                         run_id="run-1", idempotency_key="speech:terminal", packet_format=mode
                     ),
-                )
+                ).result
                 for mode in ("standard", "compact")
             ]
             self.assertEqual(outputs[0], outputs[1])
@@ -346,10 +355,12 @@ class SpeechOptimizationDispatchHandlerTests(unittest.TestCase):
                 idempotency_key="speech:submit-2",
             ),
         )
+        # Only a claim finishes a run whose result was not written.
         self.assertEqual(
-            "pandrator_get_speech_optimization_dispatch_run",
+            "pandrator_claim_speech_optimization_dispatch_batch",
             finalizing.next_actions[0].tool,
         )
+        self.assertIn("could not be written", finalizing.next_actions[0].reason)
 
         self.application.run_status = "completed"
         completed = get_speech_optimization_dispatch_run(

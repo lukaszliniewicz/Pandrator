@@ -71,7 +71,8 @@ def _guard_settings(
 
 
 class ListSessionsInput(ToolInput):
-    limit: int = Field(default=50, ge=1, le=100)
+    limit: int = Field(default=20, ge=1, le=100)
+    offset: int = Field(default=0, ge=0, le=100_000)
     include_trashed: bool = Field(
         default=False,
         description="Include sessions in recoverable trash in the bounded listing.",
@@ -283,7 +284,8 @@ class ListSourcesInput(ToolInput):
     query: str | None = Field(default=None, max_length=160)
     kind: str | None = Field(default=None, max_length=80)
     mime_type: str | None = Field(default=None, max_length=160)
-    limit: int = Field(default=50, ge=1, le=100)
+    limit: int = Field(default=20, ge=1, le=100)
+    offset: int = Field(default=0, ge=0, le=100_000)
 
 
 class MultilingualSetup(ToolInput):

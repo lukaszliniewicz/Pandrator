@@ -8,6 +8,7 @@ from typing import Any
 from ..compact_packets import compact_manifest_packet
 from ..context import McpRuntime
 from ..errors import NextAction
+from ..next_steps import A_KEY_FOR_EACH_WORKER, IF_THE_MANIFEST_IS_KNOWN, finish_run, submit_batch
 from ..results import ToolOutcome
 from ..schemas import (
     ClaimSpeechOptimizationDispatchBatchInput,
@@ -236,7 +237,7 @@ def _get_action(run_id: str) -> NextAction:
     )
 
 
-def _claim_action(run_id: str, sequence: str) -> NextAction:
+def _claim_action(run_id: str, sequence: str, note: str = "") -> NextAction:
     return NextAction(
         tool="pandrator_claim_speech_optimization_dispatch_batch",
         arguments={
@@ -246,7 +247,7 @@ def _claim_action(run_id: str, sequence: str) -> NextAction:
         },
         reason=(
             "Claim the next available speech-text batch, optimize every actionable "
-            "unit, and retain the lease token only for that batch."
+            "unit, and retain the lease token only for that batch." + (f" {note}" if note else "")
         ),
     )
 
@@ -285,7 +286,15 @@ def create_speech_optimization_dispatch_run(
     run_id = _run_id(result)
     return ToolOutcome(
         result=_metadata(result),
-        next_actions=[_claim_action(run_id, "0")] if run_id else [],
+        next_actions=[
+            _claim_action(
+                run_id,
+                "0",
+                A_KEY_FOR_EACH_WORKER if arguments.execution_mode == "parallel" else "",
+            )
+        ]
+        if run_id
+        else [],
     )
 
 
@@ -321,7 +330,7 @@ def get_speech_optimization_dispatch_run(
             )
         )
     elif state == "finalizing":
-        next_actions.append(_get_action(arguments.run_id))
+        next_actions.append(finish_run(_claim_action(arguments.run_id, "finish")))
     elif state == "completed" and str(result.get("session_id") or ""):
         next_actions.append(_workflow_action(str(result["session_id"])))
     return ToolOutcome(result=_metadata(result), next_actions=next_actions)
@@ -330,12 +339,14 @@ def get_speech_optimization_dispatch_run(
 def claim_speech_optimization_dispatch_batch(
     runtime: McpRuntime,
     arguments: ClaimSpeechOptimizationDispatchBatchInput,
-) -> dict[str, Any]:
+) -> ToolOutcome:
     payload = runtime.require_application().claim_speech_optimization_dispatch_batch(
         arguments.run_id,
         lease_seconds=arguments.lease_seconds,
         idempotency_key=arguments.idempotency_key,
     )
+    if not isinstance(payload.get("batch"), dict):
+        return _receipt(payload, sequence=arguments.idempotency_key)
     projected = _claim(payload)
     task = projected.get("task")
     batch = projected.get("batch")
@@ -354,7 +365,14 @@ def claim_speech_optimization_dispatch_batch(
         )
         projected["task"] = _fields(task, ("kind", "output_role"))
         projected.pop("character_dictionary", None)
-    return projected
+    return ToolOutcome(
+        result=projected,
+        next_actions=submit_batch(
+            "pandrator_submit_speech_optimization_dispatch_batch",
+            payload,
+            'result={"kind": "speech_optimization", "items": [...]}',
+        ),
+    )
 
 
 def renew_speech_optimization_dispatch_batch(
@@ -394,16 +412,22 @@ def submit_speech_optimization_dispatch_batch(
         character_proposals=arguments.character_proposals,
         idempotency_key=arguments.idempotency_key,
     )
+    return _receipt(result, sequence=arguments.batch_id)
+
+
+def _receipt(result: dict[str, Any], *, sequence: str) -> ToolOutcome:
+    """What a batch or a finished run brought, and what comes after it."""
+
     projected = {"schema_version": "1", **_fields(result, _SUBMIT_KEYS)}
     run_id = _run_id(result)
     state = _status(result)
     next_actions: list[NextAction] = []
-    if run_id and (
-        result.get("finalized")
-        or state in {"completed", "failed", "finalizing"}
-        or result.get("error_code")
+    if run_id and state == "finalizing":
+        next_actions.append(finish_run(_claim_action(run_id, "finish")))
+    elif run_id and (
+        result.get("finalized") or state in {"completed", "failed"} or result.get("error_code")
     ):
         next_actions.append(_get_action(run_id))
     elif run_id and result.get("accepted"):
-        next_actions.append(_claim_action(run_id, arguments.batch_id))
+        next_actions.append(_claim_action(run_id, sequence, IF_THE_MANIFEST_IS_KNOWN))
     return ToolOutcome(result=projected, next_actions=next_actions)

@@ -16,7 +16,7 @@ documents, prompts, credentials, arbitrary Manager task inputs, or raw results.
 Generation and regeneration return `generation_operation_id`. Use
 `pandrator_get_generation_operation` with that ID to follow preparation into
 synthesis without changing handles. Bounded waits stop at the process ceiling,
-25 seconds by default, and report `timed_out`; structured responses keep the
+45 seconds by default, and report `timed_out`; structured responses keep the
 routine receipt small. Terminal synthesis includes selected-run
 coverage: included, effective, generated, inherited and missing audio counts, missing-file
 counts and `export_ready`. Read it independently with
@@ -114,6 +114,10 @@ request is running, completed or unknown. For a completed one MCP sends the same
 request with the same key once more, within the same time: Pandrator checks the
 current access and the arguments and returns its stored answer, or refuses.
 Otherwise the error's `lookup` detail says what was found.
+An `operation_outcome` of `not_delivered` means that nothing was sent: repeat the
+request once Pandrator runs again. When `pandrator_control_runtime` answers with
+the state `in_progress`, a service is still starting; read `pandrator_manager_status`
+instead of starting it again.
 A mutation may still have committed. Follow the returned recovery
 actions: inspect current state and replay the exact request with the same
 idempotency key when supported. Never invent a new key or assume failure means
@@ -162,10 +166,15 @@ Submit a typed correction or translation `result`; raw `response_text` is a
 legacy adapter path. Accepted batches advance to the next sequential claim. A
 rejected result remains repairable under its valid lease. The final accepted
 batch automatically finalizes the run. If transient materialization trouble
-leaves it `finalizing`, retry the same final submission and idempotency key.
-Accepted final batches are committed before expensive caption preparation.
-An accepted `finalizing` receipt retains that work across a process restart;
-exact replay resumes publication and returns the same winning output.
+leaves it `finalizing`, claim once more: that call writes the result and answers
+with the receipt. Repeating the final submission with its key does the same.
+Accepted final batches are committed before expensive caption preparation, so
+they survive a restart.
+
+When the text of a run, a stage selection of its project or its output changes,
+the next claim or submission says so with `source_changed` or
+`finalization_conflict` and the run ends. Create a new run for the present text.
+A new name for the source changes nothing.
 
 PDF/EPUB source cleaning uses the same lease and idempotency principles but a
 separate run type. Creation first queues deterministic extraction and indexing;

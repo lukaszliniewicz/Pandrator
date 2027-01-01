@@ -12,12 +12,12 @@ from typing import Any
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
-from ..accounts.actor_models import JobActorRecord
-from ..accounts.execution_actor import actor_from_storage, execution_actor_scope
+from ..accounts.execution_actor import execution_actor_scope
 from ..accounts.installation_mode import installation_mode_in_session
 from ..db.database import Database
 from ..db.models import AppSetting, GenerationRun, Job, SessionRecord, utcnow
 from ..generation.generation_run_control import GenerationRunControl
+from ..jobs.generation_scheduling import run_actor
 from ..jobs.job_hold import hold_new_jobs, release_new_jobs
 from ..jobs.jobs import JobQueue
 from ..library.tasks import LibraryTasks
@@ -212,11 +212,5 @@ class RunningWork:
 
     def _actor(self, run_id: str):
         with self._database.snapshot_session() as session:
-            record = session.scalar(
-                select(JobActorRecord)
-                .join(GenerationRun, GenerationRun.job_id == JobActorRecord.job_id)
-                .where(GenerationRun.id == run_id)
-            )
-            if record is None:
-                return None
-            return actor_from_storage(record.user_id, record.auth_revision, record.context_json)
+            run = session.get(GenerationRun, run_id)
+            return run_actor(session, run) if run is not None else None

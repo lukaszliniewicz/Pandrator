@@ -2077,7 +2077,14 @@ class Worker:
                     safe_message,
                 )
             else:
-                logging.error("Worker job %s failed: %s\n%s", job.id, safe_message, safe_trace)
+                logging.error(
+                    "Worker job %s failed: %s\n%s",
+                    job.id,
+                    safe_message,
+                    safe_trace,
+                    # The failure itself keeps the trace.
+                    extra={"job_message": f"Worker job {job.id} failed: {safe_message}"},
+                )
             flush_terminal_logs()
             if canceled:
                 self._record_cancellation(job, lease_generation)

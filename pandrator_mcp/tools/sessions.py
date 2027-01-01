@@ -9,6 +9,7 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
+from ..briefly import known, one_page
 from ..context import McpRuntime
 from ..errors import NextAction, PandratorMcpError
 from ..next_steps import follow_work
@@ -178,7 +179,6 @@ def list_sessions(
     arguments: ListSessionsInput,
 ) -> dict[str, Any]:
     payload = runtime.require_application().list_sessions(
-        limit=arguments.limit,
         query=arguments.query,
         include_trashed=arguments.include_trashed or arguments.state == "trashed",
     )
@@ -202,11 +202,16 @@ def list_sessions(
             )
             if not any(query_term in field.casefold() for field in match_fields):
                 continue
-        filtered.append(_session_projection(item))
-    return {
-        "schema_version": "1",
-        "items": filtered[: arguments.limit],
-    }
+        filtered.append(
+            known(
+                {
+                    **_session_projection(item),
+                    # Where its sources are, and until when it can come back.
+                    **{key: item.get(key) for key in ("workspace_id", "trashed_at", "purge_after")},
+                }
+            )
+        )
+    return {"schema_version": "1", **one_page(filtered, arguments.limit, arguments.offset)}
 
 
 def trash_session(
@@ -376,13 +381,12 @@ def list_sources(
         items.append(
             {
                 "source_asset_id": item.get("id"),
-                **({"workspace_id": item["workspace_id"]} if item.get("workspace_id") else {}),
+                "workspace_id": item.get("workspace_id"),
                 "artifact_id": item.get("artifact_id"),
                 "display_name": item.get("display_name"),
                 "kind": item.get("kind"),
                 "mime_type": item.get("mime_type"),
                 "size_bytes": item.get("size_bytes"),
-                "content_hash": item.get("content_hash"),
                 "state": item.get("state"),
                 "revision": item.get("revision"),
                 "reference_count": item.get("reference_count"),
@@ -391,9 +395,8 @@ def list_sources(
                 "updated_at": item.get("updated_at"),
             }
         )
-        if len(items) >= arguments.limit:
-            break
-    return {"schema_version": "1", "items": items}
+    listed = one_page(items, arguments.limit, arguments.offset)
+    return {"schema_version": "1", **listed, "items": [known(item) for item in listed["items"]]}
 
 
 def create_session(

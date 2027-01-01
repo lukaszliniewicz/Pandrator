@@ -292,6 +292,7 @@ class McpArchitectureTests(unittest.TestCase):
             require_application=lambda: application,
             manager=Manager(),
             profile=SimpleNamespace(mode=TargetMode.PRIVATE_NETWORK),
+            compatible=None,
         )
         # This partial runtime double supplies only the ports exercised below.
         outcome = system_status(

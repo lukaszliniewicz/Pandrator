@@ -104,7 +104,6 @@ def build_openapi(*, session_cookie: str) -> dict:
         ("get", "/v1/releases/manager-update"): "manager.read",
         ("post", "/v1/plans"): "manager.read",
         ("post", "/v1/releases/plans"): "manager.read",
-        ("post", "/v1/uninstall/plans"): "manager.read",
         ("get", "/v1/operations"): "manager.read",
         ("get", "/v1/operations/{operation_id}"): "manager.read",
         (

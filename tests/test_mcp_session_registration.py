@@ -72,7 +72,7 @@ CASES = [
         {},
         "list_sessions",
         (),
-        {"limit": 50, "query": None, "include_trashed": False},
+        {"query": None, "include_trashed": False},
     ),
     Case("pandrator_get_session", {"session_id": SESSION}, "get_session", (SESSION,), {}),
     Case(

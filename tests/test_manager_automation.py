@@ -4,6 +4,7 @@ import re
 import tempfile
 import unittest
 import uuid
+from datetime import UTC, datetime
 from urllib.parse import parse_qs, urlsplit
 
 from pandrator_manager.api import create_api
@@ -14,6 +15,7 @@ from pandrator_manager.auth import (
     RecoverySessionManager,
     derive_browser_session_keys,
 )
+from pandrator_manager.models import OperationRecord, OperationState
 from pandrator_manager.network import AccessMode, EndpointExposure
 from pandrator_manager.supervisor import ProcessSupervisor
 
@@ -92,7 +94,25 @@ class ManagerAutomationApiTests(unittest.TestCase):
         )
         return verifier, challenge
 
-    def _authorize(self, *, scopes=("manager.read",)):
+    def _post_from_page(self, page, *, decision):
+        """Send the form as a browser does: it names the origin only if the page allows it."""
+
+        nonce = re.search(
+            r'name="authorization_nonce" value="([^"]+)"', page.get_data(as_text=True)
+        )
+        self.assertIsNotNone(nonce)
+        told = page.headers["Referrer-Policy"] != "no-referrer"
+        return self.client.post(
+            "/v1/automation/authorize",
+            data={
+                "authorization_nonce": nonce.group(1),
+                "csrf_token": self.browser_session.csrf_token,
+                "decision": decision,
+            },
+            headers={**self.forwarded, "Origin": "https://setup.example" if told else "null"},
+        )
+
+    def _authorize(self, *, scopes=("manager.read",), decision="approve"):
         verifier, challenge = self._pkce()
         client_id = str(uuid.uuid4())
         redirect_uri = "http://127.0.0.1:43123/callback"
@@ -116,27 +136,14 @@ class ManagerAutomationApiTests(unittest.TestCase):
             headers=self.forwarded,
         )
         self.assertEqual(200, response.status_code, response.get_json())
-        nonce = re.search(
-            r'name="authorization_nonce" value="([^"]+)"',
-            response.get_data(as_text=True),
-        )
-        self.assertIsNotNone(nonce)
-        approved = self.client.post(
-            "/v1/automation/authorize",
-            data={
-                "authorization_nonce": nonce.group(1),
-                "csrf_token": self.browser_session.csrf_token,
-                "decision": "approve",
-            },
-            headers={
-                **self.forwarded,
-                "Origin": "https://setup.example",
-            },
-        )
+        self.consent = response.get_data(as_text=True)
+        approved = self._post_from_page(response, decision=decision)
         self.assertEqual(302, approved.status_code, approved.get_json())
         callback = urlsplit(approved.headers["Location"])
         parameters = parse_qs(callback.query)
         self.assertEqual([state], parameters["state"])
+        if decision != "approve":
+            return parameters
         exchanged = self.client.post(
             "/v1/automation/token",
             json={
@@ -254,6 +261,89 @@ class ManagerAutomationApiTests(unittest.TestCase):
         database_files = list(self.application.context.layout.state.glob("manager.sqlite3*"))
         persisted = b"".join(path.read_bytes() for path in database_files if path.is_file())
         self.assertNotIn(access_token.encode("utf-8"), persisted)
+
+    def test_the_access_page_says_what_an_assistant_may_do(self):
+        refused = self._authorize(scopes=("manager.read",), decision="deny")
+        self.assertEqual(["access_denied"], refused["error"])
+        self.assertNotIn("code", refused)
+        self.assertIn("see what is installed", self.consent)
+        self.assertNotIn("carry out what was prepared", self.consent)
+        self.assertIn("cannot uninstall Pandrator", self.consent)
+        self.assertIn("For 1 hour it could", self.consent)
+
+        stranger = self.api.test_client().get("/v1/automation/authorize", headers=self.forwarded)
+        self.assertEqual(401, stranger.status_code)
+        self.assertIn("pandrator-manager open --recovery", stranger.get_data(as_text=True))
+        self.assertNotIn("<form", stranger.get_data(as_text=True))
+
+    def test_only_a_person_uninstalls(self):
+        enrollment = self._authorize(scopes=("manager.read", "manager.mutate"))
+        client = self.api.test_client()
+
+        def as_assistant(path, body):
+            return client.post(
+                path,
+                json=body,
+                headers={
+                    **self.forwarded,
+                    "Authorization": f"Bearer {enrollment['access_token']}",
+                    "Idempotency-Key": uuid.uuid4().hex,
+                },
+            )
+
+        refused = [as_assistant("/v1/uninstall/plans", {"purge_data": True})]
+        # Nor what the owner has planned, or tried before.
+        plan = self.application.uninstall_plan(purge_data=False)
+        submission = {
+            "plan_id": plan.id,
+            "plan_digest": plan.digest,
+            "accepted_confirmations": [item.key for item in plan.confirmations],
+        }
+        refused.append(as_assistant("/v1/operations", submission))
+        self.assertEqual([], self.application.store.list_operations())
+        now = datetime.now(UTC)
+        operation, _created = self.application.store.begin_operation(
+            plan,
+            OperationRecord(
+                id=str(uuid.uuid4()),
+                plan_id=plan.id,
+                kind=plan.kind,
+                state=OperationState.FAILED,
+                created_at=now,
+                updated_at=now,
+            ),
+            idempotency_key="the owner's own",
+            request_payload=submission,
+            now=now,
+            actual_revision=self.application.store.configuration_revision(),
+        )
+        refused.append(as_assistant(f"/v1/operations/{operation.id}/retry", {}))
+        for answer in refused:
+            self.assertEqual(403, answer.status_code, answer.get_json())
+            self.assertEqual("automation_route_denied", answer.get_json()["error"]["code"])
+
+    def test_what_an_assistant_looks_at_does_not_fill_the_activity(self):
+        enrollment = self._authorize(scopes=("manager.read",))
+        authorization = {
+            **self.forwarded,
+            "Authorization": f"Bearer {enrollment['access_token']}",
+        }
+
+        def requests_in_activity():
+            return [
+                event
+                for event in self.application.store.recent_events(limit=200)
+                if event.event_type == "automation.request"
+            ]
+
+        with self.assertLogs("pandrator_manager.api.app", level="INFO") as log:
+            for _ in range(20):
+                self.client.get("/v1/status", headers=authorization)
+        self.assertEqual(20, len(log.records))
+        self.assertEqual([], requests_in_activity())
+        # What is refused or changes something still shows.
+        self.client.get("/v1/network", headers=authorization)
+        self.assertEqual([403], [item.payload["status_code"] for item in requests_in_activity()])
 
     def test_openapi_distinguishes_local_browser_and_automation_authority(
         self,

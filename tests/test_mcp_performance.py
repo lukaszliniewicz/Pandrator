@@ -414,7 +414,16 @@ def test_performance_submit_next_claim_then_complete_review_and_terminal_shape()
         ),
     )
     assert claimed.result["batch"]["items"]
-    assert claimed.next_actions == []
+    # Batch and lease are filled in; the work is the assistant's to add.
+    assert [action.tool for action in claimed.next_actions] == [
+        "pandrator_submit_performance_batch"
+    ]
+    SubmitPerformanceBatchInput.model_validate(
+        {
+            **claimed.next_actions[0].arguments,
+            "items": [{"segment_id": "segment-1", "annotation": {"decision": "none"}}],
+        }
+    )
     terminal = {"plan_id": "plan", "batch": None, "complete": True}
     application.performance_plan_request.return_value = terminal
     outcomes = [

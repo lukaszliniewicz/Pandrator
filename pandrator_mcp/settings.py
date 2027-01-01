@@ -7,7 +7,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
 
-DEFAULT_MAXIMUM_WAIT_SECONDS = 25
+DEFAULT_MAXIMUM_WAIT_SECONDS = 45
 
 
 def default_maximum_wait_seconds() -> int:

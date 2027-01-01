@@ -73,7 +73,9 @@ lists, bounded annotation reads, and explicit segment IDs. For several speech
 changes, use one batch preview/apply rather than copying a plan per phrase.
 Ordinary regeneration uses current session settings; historical settings require
 an explicit selector. Read the focused references below for these contracts.
-For Manager status, select `detail="summary"` when advertised; use the scoped
+Lists and catalogues answer briefly and say what they left out; name one thing
+(a service, a model, a query) for everything about it.
+For Manager status, select `detail="summary"`; use the scoped
 model catalogue for descriptors rather than fetching full status repeatedly.
 For service/model discovery alone, set `include_managed_voices=false` when
 advertised; browse saved voices through the filtered voice catalogue as needed.
@@ -132,7 +134,7 @@ for the distinct result contracts.
   conflicts; do not force an earlier snapshot onto changed work.
 - Keep `generation_operation_id` from generation/regeneration receipts. When
   advertised, use `pandrator_get_generation_operation` with a bounded wait (the
-  server waits at most 25 seconds per call by default; poll again while
+  server waits at most 45 seconds per call by default; poll again while
   `timed_out` is true): it follows preparation and synthesis under that same
   ID. Inspect
   `coverage.export_ready` before dependent audio export. Older servers expose

@@ -2,6 +2,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 from pandrator_manager import application_runtime as runtime_module
@@ -9,6 +10,7 @@ from pandrator_manager.application import create_application
 from pandrator_manager.application_runtime import ApplicationRuntime
 from pandrator_manager.errors import ManagerError
 from pandrator_manager.models import (
+    ComponentState,
     HealthResult,
     HealthState,
     ManagedProcessSpec,
@@ -125,13 +127,8 @@ class ApplicationRuntimeTests(unittest.TestCase):
         self.layout = self.application.context.layout
         self.installed = mock.patch.object(
             self.application,
-            "list_components",
-            return_value=[
-                {
-                    "definition": {"id": "pandrator"},
-                    "inspection": {"state": "present"},
-                }
-            ],
+            "inspect_component",
+            return_value=SimpleNamespace(state=ComponentState.PRESENT),
         )
         self.installed.start()
         self.addCleanup(self.installed.stop)
