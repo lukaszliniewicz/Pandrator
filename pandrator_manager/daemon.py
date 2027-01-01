@@ -11,17 +11,16 @@ import subprocess
 import sys
 import threading
 import time
-import uuid
 from collections.abc import Callable
 from datetime import datetime, timezone
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any, Protocol, cast
 
-import psutil
 from waitress import wasyncore
 from waitress.channel import HTTPChannel
 from waitress.proxy_headers import PROXY_HEADERS, clear_untrusted_headers
+from waitress.server import TcpWSGIServer
 from waitress.server import create_server as _create_server
 
 from ._version import __version__
@@ -41,10 +40,15 @@ from .control_files import (
 )
 from .desktop import host_process_environment
 from .errors import ManagerError
+from .instance_lock import (
+    ManagerAlreadyRunning,
+    ManagerInstanceLock,
+    manager_holds_lock,
+    manager_process,
+)
 from .launcher_runtime import (
     _launcher_is_running,
-    _newer_than,
-    _recorded_version,
+    launcher_renewal_needed,
     refresh_stable_launcher,
 )
 from .model_maintenance import operation_that_changes
@@ -53,21 +57,16 @@ from .models import (
     DesiredComponentState,
     ManagedProcessSpec,
     OperationState,
-    ProcessIdentity,
 )
 from .network import (
     EndpointExposure,
+    http_address,
     load_network_configuration,
 )
 from .operations import OperationEngine
 from .operations.service_tasks import journalled_launch_contracts
 from .operations.tidy import remove, set_aside
-from .processes.identity import (
-    IdentityInspectionFailed,
-    IdentityMismatch,
-    capture_identity,
-    validate_identity,
-)
+from .processes.identity import IdentityInspectionFailed, IdentityMismatch
 from .releases.handoff import (
     ManagerHandoffCoordinator,
     _handoff_helper_alive,
@@ -132,13 +131,10 @@ class _ApiServer(Protocol):
 FORWARDED_HEADERS = tuple(sorted(PROXY_HEADERS))
 
 
-# bind_host is a validated numeric IP with one listener; installed stubs omit
+# Each address is a validated numeric IP with one listener; installed stubs omit
 # consumed server fields and the dispatcher's supported float timeout.
 create_server = cast(Callable[..., _ApiServer], _create_server)
-
-
-class ManagerAlreadyRunning(RuntimeError):
-    pass
+_add_listener = cast(Callable[..., object], TcpWSGIServer)
 
 
 def _close_api_connections(channels: dict[int, wasyncore.dispatcher]) -> None:
@@ -150,103 +146,6 @@ def _close_api_connections(channels: dict[int, wasyncore.dispatcher]) -> None:
     # Waitress's stubs describe sockets here; its native map holds dispatchers.
     close_all = cast(Callable[[dict[int, wasyncore.dispatcher]], None], wasyncore.close_all)
     close_all(channels)
-
-
-class ManagerInstanceLock:
-    def __init__(self, path: Path) -> None:
-        self.path = path
-        self.instance_id = str(uuid.uuid4())
-        self.acquired = False
-        self.identity: ProcessIdentity | None = None
-
-    def acquire(self) -> ProcessIdentity:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        protect_path(self.path.parent, directory=True)
-        identity = capture_identity(
-            psutil.Process(os.getpid()),
-            manager_instance_id=self.instance_id,
-        )
-        payload = {
-            **identity.model_dump(mode="json"),
-            "created_at": time.time(),
-        }
-        for _attempt in range(2):
-            try:
-                descriptor = os.open(
-                    self.path,
-                    os.O_CREAT | os.O_EXCL | os.O_WRONLY,
-                    0o600,
-                )
-            except FileExistsError:
-                try:
-                    current = json.loads(self.path.read_text(encoding="utf-8"))
-                except (OSError, json.JSONDecodeError):
-                    current = {}
-                raw_pid = 0
-                try:
-                    raw_pid = int(current.get("pid") or 0)
-                except (AttributeError, TypeError, ValueError):
-                    pass
-                try:
-                    existing_identity = ProcessIdentity.model_validate(
-                        {
-                            key: current.get(key)
-                            for key in (
-                                "pid",
-                                "create_time",
-                                "executable",
-                                "manager_instance_id",
-                            )
-                        }
-                    )
-                    identity_complete = True
-                    owner = validate_identity(existing_identity)
-                except ValueError:
-                    identity_complete = False
-                    owner = None
-                except IdentityMismatch:
-                    identity_complete = True
-                    owner = None
-                except IdentityInspectionFailed as error:
-                    raise ManagerAlreadyRunning(
-                        "Could not safely inspect the existing manager owner."
-                    ) from error
-                if owner is not None:
-                    raise ManagerAlreadyRunning(
-                        f"Workspace is already managed by PID {owner.pid}."
-                    ) from None
-                if not identity_complete and raw_pid > 0 and psutil.pid_exists(raw_pid):
-                    raise ManagerAlreadyRunning(
-                        "A live legacy manager lock cannot be verified safely."
-                    ) from None
-                try:
-                    self.path.unlink()
-                except FileNotFoundError:
-                    pass
-                continue
-            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-                json.dump(payload, handle, sort_keys=True)
-                handle.flush()
-                os.fsync(handle.fileno())
-            protect_path(self.path)
-            self.acquired = True
-            self.identity = identity
-            return identity
-        raise ManagerAlreadyRunning("Could not acquire the manager instance lock.")
-
-    def release(self) -> None:
-        if not self.acquired:
-            return
-        try:
-            payload = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            payload = {}
-        if payload.get("manager_instance_id") == self.instance_id:
-            try:
-                self.path.unlink()
-            except FileNotFoundError:
-                pass
-        self.acquired = False
 
 
 def _remove_descriptor(path: Path, instance_id: str) -> None:
@@ -346,10 +245,7 @@ _RENEWAL_SHUTDOWN_TIMEOUT_SECONDS = 20.0
 
 
 def _launcher_renewal_needed(layout: WorkspaceLayout) -> bool:
-    if not bool(getattr(sys, "frozen", False)):
-        return False
-    recorded = _recorded_version(layout)
-    return recorded is not None and _newer_than(__version__, recorded)
+    return bool(getattr(sys, "frozen", False)) and launcher_renewal_needed(layout)
 
 
 def _launcher_workspace_idle(layout: WorkspaceLayout, store: Any) -> bool:
@@ -471,15 +367,15 @@ def _renew_launcher_and_tray(
             available, reason = tray_available()
             if not available:
                 logging.info(
-                    "The stable launcher was not renewed because the running tray "
-                    "cannot be restarted: %s",
+                    "The stable launcher is renewed once the running tray, which cannot be "
+                    "restarted from here, has started itself again: %s",
                     reason,
                 )
                 return False
             if tray_ends_with_this_process(layout):
                 logging.info(
-                    "The stable launcher was not renewed because the system "
-                    "would stop the Manager together with its tray."
+                    "The stable launcher is renewed once the tray has started itself again. "
+                    "The system would stop the Manager together with it."
                 )
                 return False
         stopped_tray = False
@@ -510,21 +406,43 @@ def _renew_launcher_and_tray(
 
 
 def create_manager_server(api: Any, exposure: EndpointExposure) -> _ApiServer:
-    """The waitress server that serves the Manager's API on ``exposure``."""
+    """The waitress server that serves the Manager's API on ``exposure``.
+
+    The first address is the one the programs of this computer use. The server
+    for it also serves the connections of a second one, and closes them.
+    """
 
     application: Any = api
     options: dict[str, Any] = {}
     if exposure.proxy_hops:
         application = keep_loopback_proxy_headers(api)
         options["clear_untrusted_proxy_headers"] = False
-    return create_server(
-        application,
-        host=exposure.bind_host,
-        port=exposure.port,
-        threads=8,
-        channel_timeout=120,
-        **options,
-    )
+    first, *others = exposure.listen_hosts
+    options.update(threads=8, channel_timeout=120)
+    server = create_server(application, host=first, port=exposure.port, **options)
+    for host in others:
+        known = set(server._map)
+        try:
+            _add_listener(
+                application,
+                map=server._map,
+                dispatcher=server.task_dispatcher,
+                host=host,
+                port=server.effective_port,
+                **options,
+            )
+        except OSError as error:
+            # What it has registered by then would keep the event loop busy.
+            for unfinished in [server._map[key] for key in set(server._map) - known]:
+                unfinished.close()
+            # Without this Manager nobody could choose another address.
+            logging.warning(
+                "The address %s could not be opened (%s), so the Manager answers on this "
+                "computer only. Connect the network it belongs to and start the Manager again.",
+                host,
+                error,
+            )
+    return server
 
 
 def _recorded_manager_alive(layout: WorkspaceLayout) -> bool:
@@ -534,13 +452,10 @@ def _recorded_manager_alive(layout: WorkspaceLayout) -> bool:
         )
         if Path(descriptor.workspace).resolve(strict=False) != layout.workspace:
             return False
-        process = psutil.Process(descriptor.pid)
-        return abs(process.create_time() - descriptor.process_create_time) <= 0.01
-    except psutil.NoSuchProcess:
-        return False
-    except psutil.AccessDenied:
+        return manager_holds_lock(layout) or manager_process(layout, descriptor)[0] is not None
+    except IdentityInspectionFailed:
         return True
-    except (OSError, ValueError):
+    except (IdentityMismatch, OSError, ValueError):
         return False
 
 
@@ -1004,11 +919,10 @@ def run_daemon(
         owner_password = ""
         server = create_manager_server(api, manager_exposure)
         effective_port = int(server.effective_port)
-        descriptor_host = "[::1]" if ":" in manager_exposure.probe_host else "127.0.0.1"
         descriptor = ConnectionDescriptor(
             manager_version=__version__,
             workspace=str(layout.workspace),
-            base_url=f"http://{descriptor_host}:{effective_port}",
+            base_url=http_address(manager_exposure.probe_host, effective_port),
             public_url=manager_exposure.public_url,
             instance_id=lock.instance_id,
             pid=identity.pid,

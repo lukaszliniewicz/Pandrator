@@ -128,7 +128,7 @@ def installed_launcher(
 
     executable = stable_launcher_path(layout)
     metadata = launcher_metadata_path(layout)
-    if not os.path.lexists(executable) and not os.path.lexists(metadata):
+    if not os.path.lexists(executable) and (not strict or not os.path.lexists(metadata)):
         return None
     try:
         _require_real_directory(layout.bin)
@@ -285,9 +285,7 @@ def _install_launcher(
     with _launcher_lock(
         layout, timeout=_REFRESH_LOCK_SECONDS if newer_than_recorded else _LAUNCHER_LOCK_SECONDS
     ):
-        if newer_than_recorded and not _newer_than(
-            __version__, _recorded_version(layout) or __version__
-        ):
+        if newer_than_recorded and not launcher_renewal_needed(layout):
             return None
         _discard_replaced_launchers(stable_launcher_path(layout))
         with _previous_launcher_kept(layout, size=size, digest=source_digest):
@@ -443,6 +441,55 @@ def version_is_same(first: str | None, second: str | None) -> bool:
         return False
 
 
+def launcher_renewal_needed(layout: WorkspaceLayout) -> bool:
+    """Whether bin's launcher is older than this Manager, or only half installed.
+
+    The launcher is written before its record, and on Windows the one that
+    runs is moved aside first. After a power cut in between, the record names
+    an older version, or this very one without the launcher it describes, or
+    it has not been written at all.
+    """
+
+    recorded = _recorded_version(layout)
+    if recorded is None:
+        # A record that cannot be read may be a newer Manager's.
+        return os.path.lexists(stable_launcher_path(layout)) and not os.path.lexists(
+            launcher_metadata_path(layout)
+        )
+    if _newer_than(__version__, recorded):
+        return True
+    return version_is_same(__version__, recorded) and not _launcher_has_its_size(layout)
+
+
+def _launcher_has_its_size(layout: WorkspaceLayout) -> bool:
+    """Whether the launcher can be the recorded one, without reading all of it."""
+
+    try:
+        record = json.loads(launcher_metadata_path(layout).read_text(encoding="utf-8"))
+        return stable_launcher_path(layout).stat().st_size == record["size_bytes"]
+    except (OSError, KeyError, TypeError, ValueError):
+        return False
+
+
+def _waits_for_another_tray(
+    layout: WorkspaceLayout, process: psutil.Process, destination: str
+) -> bool:
+    """Whether this is the first process of a tray that now runs another program.
+
+    A packaged program unpacks itself and waits for the process that does the
+    work. When the tray has started again in place, only that wait is left.
+    """
+
+    try:
+        return process_is_workspace_tray(layout, process) and any(
+            process_is_workspace_tray(layout, child)
+            and os.path.normcase(Path(child.exe()).resolve(strict=False)) != destination
+            for child in process.children()
+        )
+    except (psutil.Error, OSError):
+        return False
+
+
 def _launcher_is_running(
     layout: WorkspaceLayout,
     *,
@@ -463,6 +510,8 @@ def _launcher_is_running(
             continue
         if not include_tray and process_is_workspace_tray(layout, process):
             continue
+        if _waits_for_another_tray(layout, process, destination):
+            continue
         return True
     return False
 
@@ -482,19 +531,19 @@ def refresh_stable_launcher(
     its own file when it first needs them, so the tray, or the helper of an
     update that waits for this Manager, would find another program there.
     Nothing is installed when no launcher was installed before, or
-    when this is not a packaged Manager. A launcher that a crash left without
-    its own record is put right, because the record still names the older
-    version. When a launcher cannot be replaced, the start goes on.
+    when this is not a packaged Manager. A renewal that a crash interrupted is
+    completed. When a launcher cannot be replaced, the start goes on.
     """
 
     if source is None and not bool(getattr(sys, "frozen", False)):
         return None
     try:
-        recorded = _recorded_version(layout)
-        if recorded is None or not _newer_than(__version__, recorded):
+        if not launcher_renewal_needed(layout):
             return None
         if _launcher_is_running(layout):
-            _LOGGER.info("The stable launcher %s is in use and stays for now.", recorded)
+            _LOGGER.info(
+                "The stable launcher %s is in use and stays for now.", _recorded_version(layout)
+            )
             return None
         return _install_launcher(layout, source, newer_than_recorded=True)
     except (OSError, RuntimeError, ManagerError) as error:

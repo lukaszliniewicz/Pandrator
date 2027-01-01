@@ -54,6 +54,7 @@ from .desktop_entry import remove_desktop_entry
 from .errors import ManagerError
 from .failures import explain_uninstall
 from .file_lock import FileLock, is_locked
+from .instance_lock import manager_holds_lock
 from .launcher_runtime import (
     current_runtime_executable,
     external_cleanup_runtime,
@@ -696,20 +697,23 @@ def _wait_for_old_manager(
     payload: UninstallHandoffPayload,
     timeout: float,
 ) -> None:
+    layout = WorkspaceLayout.from_value(payload.workspace)
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
             process = psutil.Process(payload.old_pid)
-            if abs(process.create_time() - payload.old_create_time) > 0.01 or Path(
+            matches = abs(process.create_time() - payload.old_create_time) <= 0.01 and Path(
                 process.exe()
-            ).resolve(strict=False) != Path(payload.old_python).resolve(strict=False):
-                return
+            ).resolve(strict=False) == Path(payload.old_python).resolve(strict=False)
         except psutil.NoSuchProcess:
             return
         except (psutil.AccessDenied, OSError) as error:
             raise RuntimeError(
                 "The retiring manager process identity could not be verified."
             ) from error
+        # A corrected clock makes the same process look like another one.
+        if not matches and not manager_holds_lock(layout):
+            return
         time.sleep(0.1)
     raise TimeoutError("The retiring manager did not exit before uninstall.")
 

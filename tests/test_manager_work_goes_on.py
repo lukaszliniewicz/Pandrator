@@ -39,6 +39,7 @@ from pandrator_manager.release_tags import ReleaseTag
 from pandrator_manager.runtime_specs import PANDRATOR_API_SERVICE, PANDRATOR_WORKER_SERVICE
 from pandrator_manager.supervisor import ProcessSupervisor
 from tests import test_manager_application_recovery as application_recovery
+from tests.manager_sentence_model import have_sentence_model
 
 ENGINE = "tts.xtts"
 NARRATION = ["session:one", "service:tts:xtts"]
@@ -98,7 +99,7 @@ class WorkGoesOnTests(unittest.TestCase):
             ),
             (MarkerComponentDriver(),),
         )
-        looks = mock.patch.object(engine_module, "WORK_LOOK_SECONDS", 0.05, create=True)
+        looks = mock.patch.object(engine_module, "WORK_LOOK_SECONDS", 0.05)
         looks.start()
         self.addCleanup(looks.stop)
         self.supervisors: list[ProcessSupervisor] = []
@@ -135,6 +136,7 @@ class WorkGoesOnTests(unittest.TestCase):
 
     def _open(self) -> None:
         self.application = create_application(self.base / "workspace", registry=self.registry)
+        have_sentence_model(self.application.context.layout)
         self.supervisor = ProcessSupervisor(
             self.application.context,
             self.application.store,
@@ -308,18 +310,17 @@ class WorkGoesOnTests(unittest.TestCase):
 
     def test_a_run_that_starts_just_before_the_stop_delays_it(self) -> None:
         operation = self._submit(OperationKind.UPDATE)
-        look = getattr(engine_module, "work_in_the_way", None)
+        look = engine_module.work_in_the_way
         started: list[str] = []
 
         def look_and_lose_the_race(*arguments, final: bool):
-            assert look is not None
             found = look(*arguments, final=final)
             if not final and not found and not started:
                 started.append(self._narrate())
             return found
 
         with mock.patch.object(
-            engine_module, "work_in_the_way", side_effect=look_and_lose_the_race, create=True
+            engine_module, "work_in_the_way", side_effect=look_and_lose_the_race
         ):
             engine = self._engine()
             engine.start()
@@ -376,7 +377,7 @@ class WorkGoesOnTests(unittest.TestCase):
         # As for audio.cpp, which used to refuse beside a job in the database.
         with mock.patch.object(engine_module, "plan_touches_audio_cpp", return_value=True):
             installed = mock.patch.object(
-                engine_module, "installed_pandrator", return_value="0.23.4", create=True
+                engine_module, "installed_pandrator", return_value="0.23.4"
             )
             with installed, self.assertRaises(PowerCut):
                 self._set(narration, "succeeded")
@@ -508,7 +509,6 @@ class PreparedVersionTests(unittest.TestCase):
             activation_tasks,
             "pixi_python",
             side_effect=lambda _layout, slot: (sys.executable, str(self.pixi), str(slot)),
-            create=True,
         )
         command.start()
         self.addCleanup(command.stop)

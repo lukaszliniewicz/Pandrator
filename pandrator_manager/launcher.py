@@ -23,6 +23,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import requests
+
 from ._version import __version__
 from .client import ManagerApiError, ManagerClient, ManagerUnavailable
 from .context import WorkspaceLayout, workspace_for_folder_choice
@@ -694,6 +696,35 @@ def _open_pandrator(
     return 0
 
 
+def _ends_with_the_tray(layout: WorkspaceLayout) -> bool:
+    """Whether a Manager runs that the system would stop together with its tray."""
+
+    from .tray_lifecycle import tray_ends_with
+
+    try:
+        manager = ManagerClient.discover(layout.workspace)
+    except (ManagerUnavailable, ManagerApiError, requests.RequestException):
+        return False
+    return tray_ends_with(layout, manager.descriptor.pid)
+
+
+def _stop_tray_for_setup(layout: WorkspaceLayout) -> tuple[bool, str]:
+    """Stop the tray, which runs from the launcher that the setup replaces.
+
+    A Manager that would end with it is asked to end first, since it may be at
+    work. Where it goes on, so does the tray. That one starts again by itself
+    when its Manager has become newer.
+    """
+
+    from .tray_lifecycle import stop_tray_background
+
+    if _ends_with_the_tray(layout):
+        ManagerClient.stop_older(layout.workspace, than=__version__)
+        if _ends_with_the_tray(layout):
+            return False, ""
+    return stop_tray_background(layout)
+
+
 def main(argv: list[str] | None = None) -> int:
     if getattr(sys, "frozen", False):
         # The Manager, its tray and its helpers are started from this same file
@@ -836,11 +867,10 @@ def _run_launcher_command(
                 ),
             )
             from .tray import desktop_session_available
-            from .tray_lifecycle import stop_tray_background
 
             _clear_completed_uninstalls(layout)
             if desktop_session_available():
-                tray_stopped, tray_reason = stop_tray_background(layout)
+                tray_stopped, tray_reason = _stop_tray_for_setup(layout)
                 if tray_reason:
                     warnings.append(f"The desktop tray could not be stopped: {tray_reason}")
             installed = install_stable_launcher(layout)

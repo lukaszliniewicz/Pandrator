@@ -47,6 +47,17 @@ container or network namespace, `--network-bind-host 0.0.0.0` may be necessary;
 restrict that listener with firewall or platform network policy. Do not expose
 it broadly merely because the application also has authentication.
 
+`--network-bind-host` also takes the address of one network, such as the one of
+your VPN. Manager and Pandrator then listen there and on 127.0.0.1, where the
+programs on this computer reach them, and nowhere else. `::` stands for every
+IPv6 address, again with 127.0.0.1 beside it. If the address is missing when
+Manager starts, because the VPN is not connected yet, Manager answers on this
+computer only and says so in its log; Pandrator does not start until the address
+is there.
+
+Besides the public address, people can sign in to Manager at every trusted host
+name, as long as the page comes from that same host and port.
+
 The recovery origin serves the bounded remote enrollment/recovery interface.
 Keep its credentials in the approved credential store and the Manager's permanent
 local client endpoint private.

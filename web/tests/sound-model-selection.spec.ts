@@ -843,14 +843,12 @@ test('a save that ends late leaves the clip open in the library as it is', async
   const details = page.getByRole('region', { name: 'Sound or music details' });
   const name = details.getByRole('textbox', { name: 'Name', exact: true });
   await name.fill('Kettle, boiling');
-  const answered = page.waitForResponse('**/api/v1/sounds/save');
   release();
-  await answered;
-  await s.playground.click();
+  // The playground is hidden behind the library and says it there.
   await expect(
     page.getByText('“Village bells” is in the library.')
-  ).toBeVisible();
-  await s.library.click();
+  ).toBeAttached();
+  await expect(name).toHaveValue('Kettle, boiling');
   await expect(
     details.getByRole('heading', { name: 'Kettle', exact: true })
   ).toBeVisible();

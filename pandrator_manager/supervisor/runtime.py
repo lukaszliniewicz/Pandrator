@@ -33,6 +33,7 @@ from ..models import (
     ManagedService,
     ProcessIdentity,
 )
+from ..network import http_address
 from ..processes.identity import (
     IdentityInspectionFailed,
     IdentityMismatch,
@@ -434,14 +435,21 @@ class ProcessSupervisor:
         )
 
     @staticmethod
-    def _port_available(port: int) -> bool:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+    def _port_available(port: int, host: str = "127.0.0.1") -> bool:
+        family = socket.AF_INET6 if ":" in host else socket.AF_INET
+        with socket.socket(family, socket.SOCK_STREAM) as probe:
             probe.settimeout(0.25)
-            return probe.connect_ex(("127.0.0.1", port)) != 0
+            return probe.connect_ex((host, port)) != 0
+
+    @staticmethod
+    def _endpoint(spec: ManagedProcessSpec) -> str | None:
+        """Where the programs of this computer reach a service, as its probe does."""
+
+        return http_address(spec.readiness.local_host, spec.ports[0]) if spec.ports else None
 
     def _check_ports(self, spec: ManagedProcessSpec) -> None:
         for port in spec.ports:
-            if not self._port_available(port):
+            if not self._port_available(port, spec.readiness.local_host):
                 raise RuntimeError(
                     f"{spec.label} cannot start because port {port} is in use "
                     "by an unrecognized process."
@@ -455,13 +463,12 @@ class ProcessSupervisor:
         desired_running: bool = True,
     ) -> ManagedService:
         port = runtime.spec.ports[0] if runtime.spec.ports else None
-        endpoint = f"http://127.0.0.1:{port}" if port is not None else None
         return ManagedService(
             id=runtime.spec.service_id,
             component_id=runtime.spec.component_id,
             service_key=runtime.spec.service_id,
             desired_running=desired_running,
-            endpoint=endpoint,
+            endpoint=self._endpoint(runtime.spec),
             port=port,
             health=health,
             process=runtime.identity,
@@ -655,7 +662,7 @@ class ProcessSupervisor:
             component_id=spec.component_id,
             service_key=spec.service_id,
             desired_running=desired_running,
-            endpoint=f"http://127.0.0.1:{port}" if port is not None else None,
+            endpoint=self._endpoint(spec),
             port=port,
             health=HealthResult(
                 state=health_state,
@@ -1367,7 +1374,7 @@ class ProcessSupervisor:
                             id=service_id,
                             component_id=spec.component_id,
                             service_key=service_id,
-                            endpoint=(f"http://127.0.0.1:{port}" if port is not None else None),
+                            endpoint=self._endpoint(spec),
                             port=port,
                             health=HealthResult(
                                 state=HealthState.STOPPED,

@@ -48,6 +48,7 @@ from pandrator_manager.operations.contracts import OperationTaskContext
 from pandrator_manager.operations.handlers import FilesystemTaskHandler
 from pandrator_manager.supervisor import ProcessSupervisor
 from pandrator_manager.supervisor import runtime as supervisor_runtime
+from tests.manager_sentence_model import have_sentence_model
 
 
 class _StopInterrupted(BaseException):
@@ -97,6 +98,7 @@ class ServiceRecoveryTests(unittest.TestCase):
             (MarkerComponentDriver(),),
         )
         self.application = create_application(self.base / "workspace", registry=self.registry)
+        have_sentence_model(self.application.context.layout)
         self.supervisor = self._supervisor(self.application)
 
     def _commit(self, contents: str) -> None:
@@ -942,7 +944,7 @@ class ServiceRecoveryTests(unittest.TestCase):
 
     def _work_with_short_pauses(self) -> None:
         for name, seconds in (("FIRST_RETRY_SECONDS", 0.05), ("LONGEST_RETRY_SECONDS", 0.2)):
-            pause = mock.patch.object(engine_module, name, seconds, create=True)
+            pause = mock.patch.object(engine_module, name, seconds)
             pause.start()
             self.addCleanup(pause.stop)
 

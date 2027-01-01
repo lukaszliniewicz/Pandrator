@@ -3,6 +3,43 @@
 What changed for people who use Pandrator. Every release has its own notes, with the downloads, on
 [GitHub Releases](https://github.com/lukaszliniewicz/Pandrator/releases); this page keeps the last versions.
 
+## [0.23.4](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.23.4)
+
+### Updating
+
+- **Versions.** Pandrator 0.23.4, Manager 0.9.47 and MCP 0.9.19, which has not changed. Update both: speech goes on during a download only when both are new.
+- **The database** does not change if you come from 0.23.3.
+
+### Downloads and updates
+
+- **Speech goes on while the Manager downloads.** A new speech model, or an update of Pandrator, used to stop the service first and fetch gigabytes afterwards. Now everything is fetched and prepared beside your work. Then the Manager waits until the narration has finished, and the service is away for the change alone. If you cancel during the wait, nothing was stopped.
+- **An operation that was interrupted ends well.** After a power cut, a restart or a full disk it goes on where it stopped, or puts everything back as it was.
+- **An update never leaves the old version running.** That could happen when an assistant began it, or with "Update all".
+- **The tray icon follows its Manager** after an update, also where the Manager cannot restart it. Until now an old icon could stay until the next login.
+
+### The Manager
+
+- **One Manager at a time.** After sleep or a corrected clock a second one could start beside the first, and an update could stop for the same reason.
+- **On Linux, stopping or restarting the tray icon no longer stops Pandrator** and the narration with it.
+- **The tray and an open Manager page cost next to nothing.** Each used to read about 42 MB a minute from the Manager, even when nobody looked; now it is less than 20 kB.
+- **"Check" offers a repair only where one helps.** A stopped service gets **Start**, a part that is damaged gets **Review repair**, and everything else gets one sentence that says what to do.
+- **Removing Pandrator** first looks whether something of it still runs, says what that is, and removes nothing until it has ended.
+- Old copies of Pixi are deleted once nothing needs them (70 to 90 MB each).
+- On the command line, `update` leaves a Pandrator that was stopped as it is and says how to start it.
+
+### In your network
+
+- **One network only.** Pandrator and the Manager can be opened at the address of one network, such as that of your VPN. The Manager did not start that way.
+- **Every host name you trust works for signing in to the Manager**, also behind an HTTPS proxy.
+- When the address is missing, because the VPN is not connected, the Manager stays reachable on this computer and says so.
+
+### When something goes wrong
+
+- **Activity** shows a job as finished that ends just while the page is being opened. In 0.23.3 it could stay on "Running" until something else happened.
+- **Logs can be read.** Every job writes its beginning, its end and its result, and each of its lines carries its number. An unexpected error on a page shows a reference that leads to the line in the log.
+
+For those who run Pandrator from source: LiteLLM is 1.101 now. Its security notice concerns the semantic cache, which Pandrator does not use.
+
 ## [0.23.3](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.23.3)
 
 ### Updating

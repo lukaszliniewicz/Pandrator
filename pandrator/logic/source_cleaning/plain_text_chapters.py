@@ -38,11 +38,13 @@ _TITLE_WIDTH = 60
 _FEW_WORDS = 8
 # Publishing details say nothing of where the story begins. A story may speak of
 # them too: "Copyright protects the work of every writer.", "Published by the
-# local newspaper, her story soon reached every house in the town."
+# local newspaper, her story soon reached every house in the town." Not so
+# "Published by the author, with illustrations by John Smith and Mary Jones."
 _RIGHTS_RE = re.compile(r"(?:^|[.,;]\s*)all rights reserved\W*$|^isbn\b", re.IGNORECASE)
 _TOLD_RE = re.compile(
     r"(?i:copyright)\s+(?!(?:by|for|held|in|is|notice|of|page|the)\b)[^\W\d_A-Z]"
-    r"|(?i:published by)(?:\s+[a-z][\w'’-]*){2,8},\s+[a-z][\w'’-]*(?:\s+\S+){5}"
+    r"|(?i:published by)(?:\s+[a-z][\w'’-]*){2,8},"
+    r"\s+(?!(?:and|at|by|for|from|in|of|on|or|under|with)\b)[a-z][\w'’-]*(?:\s+\S+){5}"
 )
 # What a book may open with before its first numbered chapter.
 _OPENING_RE = re.compile(

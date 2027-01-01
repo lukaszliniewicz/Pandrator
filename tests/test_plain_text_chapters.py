@@ -211,6 +211,18 @@ def test_a_story_about_rights_keeps_two_chapters_apart(clean, story):
     assert _marked(cleaned) == ["Chapter 1", "Chapter 2"]
 
 
+def test_a_notice_of_the_publisher_does_not_end_the_contents(clean):
+    notice = "Published by the author, with illustrations by John Smith and Mary Jones."
+    text = "\n\n".join(
+        ["Contents", "Preface", "Introduction", notice, "Preface", SEA, "Introduction", SEA]
+    )
+
+    cleaned, _report = clean(text + "\n")
+
+    assert _marked(cleaned) == ["Preface", "Introduction"]
+    assert cleaned.index(MARK) > cleaned.index(notice)
+
+
 def test_an_unnumbered_opening_after_the_contents_is_a_chapter(clean):
     text = "\n\n".join(
         ["Contents", "Chapter 1", "Chapter 2", "Prologue", SEA, "Chapter 1", SEA, "Chapter 2", SEA]

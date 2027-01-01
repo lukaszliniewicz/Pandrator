@@ -41,6 +41,7 @@ from pandrator_manager.runtime_specs import (
     PANDRATOR_WORKER_SERVICE,
 )
 from pandrator_manager.supervisor import ProcessSupervisor
+from tests.manager_sentence_model import have_sentence_model
 
 
 class _StartupCut(BaseException):
@@ -116,6 +117,7 @@ class ApplicationRecoveryTests(unittest.TestCase):
         self.processes: list[subprocess.Popen] = []
         self.addCleanup(self._cleanup)
         self.application = create_application(self.base / "workspace", registry=self.registry)
+        have_sentence_model(self.application.context.layout)
         self.supervisor = self._supervisor(self.application)
 
     def _cleanup(self) -> None:

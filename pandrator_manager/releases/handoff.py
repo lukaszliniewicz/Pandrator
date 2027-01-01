@@ -41,6 +41,7 @@ from ..control_files import (
     detached_process_options,
     is_link_or_junction,
     move_path,
+    record_owner_alive,
     remove_tree,
     require_regular_file,
     restart_previous_manager,
@@ -54,6 +55,8 @@ from ..environments.temporary import (
     packaged_process_environment,
 )
 from ..errors import ConflictError, ManagerError, UnsafePathError
+from ..file_lock import FileLock, is_locked
+from ..instance_lock import manager_holds_lock
 from ..launcher_runtime import (
     LauncherRuntime,
     _require_real_directory,
@@ -81,6 +84,9 @@ from .slots import (
 )
 
 _OPERATION_ID = re.compile(OPERATION_ID_PATTERN)
+
+# Who asks whether a helper works holds its lock for a moment.
+_HELPER_LOCK_SECONDS = 2.0
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -155,6 +161,15 @@ def manager_helper_launcher(
         manager_helpers_root(layout) / selected / launcher_filename(),
         roots=(layout.root / "manager",),
     )
+
+
+def staged_manager_helper(layout: WorkspaceLayout, operation_id: str) -> LauncherRuntime | None:
+    """The retiring Manager's own copy that a broken-off update had started, if any."""
+
+    helper = manager_helper_launcher(layout, operation_id)
+    if is_link_or_junction(helper) or not helper.is_file():
+        return None
+    return LauncherRuntime(mode="native_launcher", executable=helper)
 
 
 def cleanup_manager_helpers(layout: WorkspaceLayout) -> None:
@@ -884,6 +899,7 @@ class ManagerHandoffCoordinator:
 
 
 def _wait_for_old_manager(payload: ManagerHandoffPayload, timeout: float) -> None:
+    layout = WorkspaceLayout.from_value(payload.workspace)
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
@@ -897,7 +913,8 @@ def _wait_for_old_manager(payload: ManagerHandoffPayload, timeout: float) -> Non
             raise RuntimeError(
                 "The retiring manager process identity could not be verified."
             ) from error
-        if not matches:
+        # A corrected clock makes the same process look like another one.
+        if not matches and not manager_holds_lock(layout):
             return
         time.sleep(0.1)
     raise TimeoutError("The retiring manager did not exit before handoff.")
@@ -1249,22 +1266,18 @@ def restore_manager_pointer(
         _unlink_with_retries(pointer, label="manager pointer")
 
 
+def _helper_lock_path(descriptor: Path) -> Path:
+    return descriptor.with_suffix(".helper.lock")
+
+
 def _handoff_helper_alive(layout: WorkspaceLayout, operation_id: str) -> bool:
     """Whether the external handoff helper for an operation is still alive."""
 
-    lock_path = handoff_descriptor_path(layout, operation_id).with_suffix(".lock")
-    try:
-        owner = json.loads(lock_path.read_text(encoding="ascii").strip())
-        pid = int(owner["pid"])
-        created = float(owner["create_time"])
-        process = psutil.Process(pid)
-        return abs(process.create_time() - created) <= 0.01
-    except psutil.NoSuchProcess:
-        return False
-    except psutil.AccessDenied:
-        return True
-    except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError):
-        return False
+    descriptor = handoff_descriptor_path(layout, operation_id)
+    # A helper of an older version has only the record.
+    return is_locked(_helper_lock_path(descriptor)) or record_owner_alive(
+        descriptor.with_suffix(".lock")
+    )
 
 
 def handoff_operation_waiting(layout: WorkspaceLayout, operation_id: str) -> bool:
@@ -1350,9 +1363,39 @@ def run_handoff(
         lock_path,
         label="manager handoff lock",
     )
-    lock_descriptor = acquire_handoff_lock(lock_path)
-    if lock_descriptor is None:
+    # The system's lock decides between helpers of this version, also while the
+    # record of the owner is being written or replaced.
+    helper_lock = FileLock(_helper_lock_path(descriptor))
+    if not helper_lock.acquire(timeout=_HELPER_LOCK_SECONDS) and not helper_lock.unsupported:
         return 0
+    try:
+        lock_descriptor = acquire_handoff_lock(lock_path)
+        if lock_descriptor is None:
+            return 0
+        try:
+            return _run_locked_handoff(
+                layout,
+                payload,
+                descriptor,
+                shutdown_timeout=shutdown_timeout,
+                health_timeout=health_timeout,
+            )
+        finally:
+            os.close(lock_descriptor)
+            lock_path.unlink(missing_ok=True)
+    finally:
+        helper_lock.release()
+
+
+def _run_locked_handoff(
+    layout: WorkspaceLayout,
+    payload: ManagerHandoffPayload,
+    descriptor: Path,
+    *,
+    shutdown_timeout: float,
+    health_timeout: float,
+) -> int:
+    operation_id = payload.operation_id
     backup_root = layout.backups / operation_id / "manager-handoff"
     database_backup = backup_root / "manager.sqlite3"
     old_exited = False
@@ -1481,12 +1524,6 @@ def run_handoff(
                 ) from rollback_error
             return 2
         raise
-    finally:
-        os.close(lock_descriptor)
-        try:
-            lock_path.unlink()
-        except FileNotFoundError:
-            pass
 
 
 def probe_runtime(

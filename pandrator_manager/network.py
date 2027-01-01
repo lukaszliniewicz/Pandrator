@@ -23,6 +23,9 @@ from .context import WorkspaceLayout
 from .control_files import atomic_write, is_loopback
 from .models import StrictModel
 
+# What a browser on this computer calls it.
+LOCAL_HOST_NAMES: tuple[str, ...] = ("localhost", "127.0.0.1", "::1")
+
 
 class AccessMode(StrEnum):
     LOCAL = "local"
@@ -84,6 +87,12 @@ def _normalize_trusted_host(value: str) -> str:
     ):
         raise ValueError("Trusted host is not a valid hostname.")
     return candidate
+
+
+def http_address(host: str, port: int) -> str:
+    """The HTTP origin of an address, with an IPv6 address in brackets."""
+
+    return f"http://[{host}]:{port}" if ":" in host else f"http://{host}:{port}"
 
 
 class EndpointExposure(StrictModel):
@@ -165,7 +174,7 @@ class EndpointExposure(StrictModel):
 
     @property
     def allowed_hosts(self) -> tuple[str, ...]:
-        values = ["localhost", "127.0.0.1", "::1"]
+        values = list(LOCAL_HOST_NAMES)
         if self.public_hostname:
             values.append(self.public_hostname)
         values.extend(self.trusted_hosts)
@@ -173,12 +182,32 @@ class EndpointExposure(StrictModel):
 
     @property
     def probe_host(self) -> str:
-        return "::1" if ":" in self.bind_host and "." not in self.bind_host else "127.0.0.1"
+        """Where the programs of this computer reach the service.
+
+        It is 127.0.0.1 for every network address, IPv6 included: Pandrator
+        does not accept an IPv6 address as the name of a host.
+        """
+
+        if not self.remote_enabled and ":" in self.bind_host and "." not in self.bind_host:
+            return "::1"
+        return "127.0.0.1"
+
+    @property
+    def listen_hosts(self) -> tuple[str, ...]:
+        """Where the service listens: the chosen address and, beside a network's, loopback.
+
+        The Manager's own key is accepted from loopback only. An address of
+        one network leaves that out, and the Manager would not reach itself.
+        Loopback comes first, since the other address may be missing for now.
+        """
+
+        if not self.remote_enabled or self.bind_host in {self.probe_host, "0.0.0.0"}:
+            return (self.bind_host,)
+        return (self.probe_host, self.bind_host)
 
     @property
     def local_base_url(self) -> str:
-        host = f"[{self.probe_host}]" if ":" in self.probe_host else self.probe_host
-        return f"http://{host}:{self.port}"
+        return http_address(self.probe_host, self.port)
 
     @property
     def browser_base_url(self) -> str:

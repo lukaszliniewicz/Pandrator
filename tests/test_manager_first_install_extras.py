@@ -21,6 +21,7 @@ from pandrator_manager.models import (
     TaskState,
 )
 from pandrator_manager.operations import OperationEngine
+from tests.manager_sentence_model import have_sentence_model
 
 
 class _ManagerStopped(BaseException):
@@ -72,6 +73,7 @@ class FirstInstallExtrasTests(unittest.TestCase):
 
     def open(self):
         self.application = create_application(self.base / "workspace", registry=self.registry)
+        have_sentence_model(self.application.context.layout)
         self.store = self.application.store
 
     def submit(self, *component_ids):
