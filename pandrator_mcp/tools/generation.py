@@ -6,7 +6,12 @@ from typing import Any
 
 from ..context import McpRuntime
 from ..errors import NextAction, PandratorMcpError
-from ..next_steps import follow_generation_operation, follow_work, speech_plan_review
+from ..next_steps import (
+    after_an_edit,
+    follow_generation_operation,
+    follow_work,
+    speech_plan_review,
+)
 from ..results import ToolOutcome
 from ..schemas.common import WarningMessage
 from ..schemas.generation import (
@@ -234,8 +239,8 @@ def _plan_fork_notice(
                     f"{forked} edited segment(s) were copied into a new speech-plan revision, "
                     "because the previous revision was reviewed or used by a generation run, and "
                     "now have new ids (previous_segment_id names the old one). Runs already "
-                    "started on the previous revision keep its text. Resume generation on the "
-                    "active plan with missing_only to voice the edits."
+                    "started on the previous revision keep its text. To voice the edits, give the "
+                    "new ids to pandrator_regenerate_segments."
                 ),
             )
         )
@@ -262,6 +267,8 @@ def _plan_fork_notice(
 
 
 _SHORT_OPERATION_KEYS = frozenset({"action", "batch", "target_revision_id"})
+#: What a found passage is edited with. Its text is whole: an edit replaces all of it.
+_FOUND_FIELDS = ("id", "ordinal", "revision", "text", "optimized_text", "status", "removed")
 
 
 def list_generation_segments(
@@ -289,6 +296,11 @@ def list_generation_segments(
         options["operation"] = "full"
     if arguments.around_ordinal is not None or arguments.source_cue_id is not None:
         options["radius"] = arguments.radius
+    if arguments.search is not None:
+        for key in ("search", "match_case", "whole_word", "text_field"):
+            options[key] = getattr(arguments, key)
+        if arguments.view == "compact":
+            options.setdefault("fields", list(_FOUND_FIELDS))
     payload = application.list_generation_segments(
         arguments.session_id,
         cursor=arguments.cursor,
@@ -298,6 +310,8 @@ def list_generation_segments(
         **options,
     )
     items = payload.get("items") or []
+    if arguments.search is not None and arguments.view == "compact":
+        return _found_passages(arguments, payload)
     operation = dict(payload.get("operation_json") or {})
     if arguments.view != "full" and arguments.operation != "full":
         # The short views keep only these keys; the omitted list names every key
@@ -334,6 +348,32 @@ def list_generation_segments(
         "operation_json_omitted": sorted(omitted),
         "speech_block_settings": payload.get("speech_block_settings") or {},
     }
+
+
+def _found_passages(
+    arguments: ListGenerationSegmentsInput, payload: dict[str, Any]
+) -> dict[str, Any]:
+    """The passages with these words, and nothing about the plan around them."""
+    result: dict[str, Any] = {
+        "schema_version": "1",
+        "session_id": arguments.session_id,
+        "items": [
+            {key: value for key, value in item.items() if value is not None}
+            for item in payload.get("items") or []
+            if isinstance(item, dict)
+        ],
+        "total": payload.get("total"),
+        "next_cursor": payload.get("next_cursor"),
+        "plan_revision_id": payload.get("plan_revision_id"),
+    }
+    if not payload.get("total"):
+        result["hint"] = (
+            "No block has these words in its text. The spoken form can differ, for example in "
+            'numbers: try text_field="spoken", or fewer words.'
+            if arguments.text_field == "text"
+            else "No block has these words in its spoken form. Try the text, or fewer words."
+        )
+    return result
 
 
 _SUMMARY_LINEAGE_LIMIT = 500
@@ -743,11 +783,7 @@ def update_generation_segment(
         result=safe_result,
         warnings=warnings,
         next_actions=[
-            NextAction(
-                tool="pandrator_list_generation_segments",
-                arguments={"session_id": arguments.session_id},
-                reason="Review updated segments and their current revisions.",
-            ),
+            *after_an_edit(arguments.session_id, [safe_result]),
             *fork_actions,
         ],
     )
@@ -808,11 +844,7 @@ def update_generation_segments(
         result=result,
         warnings=warnings,
         next_actions=[
-            NextAction(
-                tool="pandrator_list_generation_segments",
-                arguments={"session_id": arguments.session_id, "view": "compact"},
-                reason="Review updated rows and their current revisions.",
-            ),
+            *after_an_edit(arguments.session_id, result["items"]),
             *fork_actions,
         ],
     )

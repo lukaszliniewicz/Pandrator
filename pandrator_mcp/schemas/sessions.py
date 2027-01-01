@@ -33,6 +33,7 @@ _SETTING_SECTIONS = Literal[
     "audio",
     "rvc",
     "source_cleaning",
+    "source_passages",
     "output",
 ]
 

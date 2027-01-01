@@ -436,7 +436,7 @@ class ApplicationClientTests(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as directory:
             destination = Path(directory) / "final.bin"
-            partial = Path(directory) / ".final.bin.part"
+            partial = Path(directory) / ".pandrator-artifact-1.part"
             partial.write_bytes(content[:3])
             result = client.download_artifact(
                 "artifact-1",
@@ -451,7 +451,7 @@ class ApplicationClientTests(unittest.TestCase):
 
             other = Path(directory) / "other.bin"
             other.write_bytes(b"do not overwrite")
-            malicious = Path(directory) / ".blocked.bin.part"
+            malicious = Path(directory) / ".pandrator-artifact-2.part"
             malicious.symlink_to(other)
             with self.assertRaises(PandratorMcpError) as captured:
                 client.download_artifact(
@@ -462,6 +462,79 @@ class ApplicationClientTests(unittest.TestCase):
                 )
             self.assertEqual("network_policy_denied", captured.exception.code)
             self.assertEqual(b"do not overwrite", other.read_bytes())
+
+    def _downloads(self, *responses):
+        session = FakeSession(list(responses))
+        client = ApplicationClient(
+            local_registry("http://127.0.0.1:8097").bind("local"),
+            CredentialResolver(()),
+            session=session,
+            stream_session_factory=lambda: session,
+            local_bootstrap=lambda _target, _session: "csrf-value",
+        )
+
+        def download(folder: str, artifact_id: str = "artifact-1", content: bytes = b"abcdef"):
+            return client.download_artifact(
+                artifact_id,
+                Path(folder) / "final.bin",
+                expected_size=len(content),
+                expected_hash=hashlib.sha256(content).hexdigest(),
+            )
+
+        return session, download
+
+    def test_a_complete_part_gets_its_name_without_another_request(self):
+        session, download = self._downloads()
+        with tempfile.TemporaryDirectory() as folder:
+            partial = Path(folder) / ".pandrator-artifact-1.part"
+            partial.write_bytes(b"abcdef")
+            self.assertTrue(download(folder)["resumed"])
+            self.assertEqual(b"abcdef", (Path(folder) / "final.bin").read_bytes())
+            self.assertFalse(partial.exists())
+        self.assertEqual([], session.calls)
+
+    def test_a_newer_export_does_not_go_on_with_the_part_of_an_older_one(self):
+        session, download = self._downloads(FakeResponse(200, body=b"newer!"))
+        with tempfile.TemporaryDirectory() as folder:
+            older = Path(folder) / ".pandrator-artifact-1.part"
+            older.write_bytes(b"abc")
+            download(folder, "artifact-2", b"newer!")
+            self.assertEqual(b"newer!", (Path(folder) / "final.bin").read_bytes())
+            self.assertEqual(b"abc", older.read_bytes())
+        self.assertNotIn("Range", session.calls[0]["headers"])
+
+    def test_a_part_that_cannot_become_the_file_is_removed(self):
+        for answer in (FakeResponse(206, body=b"XXX"), FakeResponse(416)):
+            with self.subTest(answer.status_code), tempfile.TemporaryDirectory() as folder:
+                _session, download = self._downloads(answer, FakeResponse(200, body=b"abcdef"))
+                partial = Path(folder) / ".pandrator-artifact-1.part"
+                partial.write_bytes(b"abc")
+                with self.assertRaises(PandratorMcpError) as refused:
+                    download(folder)
+                self.assertEqual("source_changed", refused.exception.code)
+                self.assertTrue(refused.exception.retryable)
+                self.assertFalse(partial.exists())
+                self.assertFalse(download(folder)["resumed"])
+
+    def test_a_full_disk_is_named_and_abandoned_parts_go(self):
+        _session, download = self._downloads(FakeResponse(200, body=b"abcdef"))
+        with tempfile.TemporaryDirectory() as folder:
+            abandoned, recent = (Path(folder) / f".pandrator-{n}.part" for n in ("old", "new"))
+            for part in (abandoned, recent):
+                part.write_bytes(b"abc")
+            os.utime(abandoned, (1, 1))
+            with (
+                patch(
+                    "pandrator_mcp.clients.application.os.fsync",
+                    side_effect=OSError(28, "No space left on device"),
+                ),
+                self.assertRaises(PandratorMcpError) as refused,
+            ):
+                download(folder)
+            self.assertIn("No space left on device", str(refused.exception))
+            self.assertTrue(refused.exception.retryable)
+            self.assertFalse(abandoned.exists())
+            self.assertTrue(recent.exists())
 
     def test_a_download_does_not_hold_up_another_request(self):
         origin = "http://127.0.0.1:8097"
@@ -713,7 +786,7 @@ class ApplicationClientTests(unittest.TestCase):
                     "./caf\u00e9.bin",
                     "CAF\u00c9.bin",
                     "cafe\u0301.bin",
-                    ".caf\u00e9.bin.part",
+                    ".pandrator-artifact-1.part",
                 ):
                     with self.subTest(name=name):
                         # Off the test thread, so a call that waits for the
@@ -2749,6 +2822,40 @@ class RecoveryManagerGatewayTests(unittest.TestCase):
             gateway.status()
         self.assertEqual("validation_error", caught.exception.code)
         self.assertEqual(recovery_calls, recovery.calls)
+
+        # A refusal without a code of its own is an answer too; a broken server is not.
+        for status, tried in ((400, 0), (500, 1)):
+            with self.subTest(status=status):
+                primary.outcome = PandratorMcpError(
+                    "downstream_unavailable", "Refused.", details={"status": status}
+                )
+                recovery_calls = recovery.calls
+                if tried:
+                    self.assertEqual({"available": True}, gateway.status())
+                else:
+                    with self.assertRaises(PandratorMcpError):
+                        gateway.status()
+                self.assertEqual(tried, recovery.calls - recovery_calls)
+
+    def test_a_request_an_older_application_does_not_know_is_named_as_that(self):
+        origin = "http://127.0.0.1:8097"
+        for status, error in (
+            (404, {"code": "route_not_found", "message": "API route not found."}),
+            (404, {"code": "not_found", "message": "API route not found."}),
+            (405, {}),
+        ):
+            with self.subTest(status=status, **error):
+                session = FakeSession([FakeResponse(status, {"error": error})])
+                client = ApplicationClient(
+                    local_registry(origin).bind("local"),
+                    CredentialResolver(()),
+                    session=session,
+                    local_bootstrap=lambda _target, _session: "csrf-value",
+                )
+                with self.assertRaises(PandratorMcpError) as caught:
+                    client.get_session("session-1")
+                self.assertEqual("incompatible_downstream", caught.exception.code)
+                self.assertIn("Update Pandrator", str(caught.exception))
 
 
 def test_rejected_credential_message_names_expiry_and_login():

@@ -69,7 +69,13 @@
   let sizes = $state<Record<string, number>>({});
   let filesLoading = $state('');
   let filesError = $state('');
-  let reindexing = $state('');
+  let checking = $state('');
+  type CheckedFile = { artifact_id: string; name: string | null };
+  let checked = $state<{
+    project: string;
+    missing: CheckedFile[];
+    changed: CheckedFile[];
+  } | null>(null);
   let error = $state('');
   let preview = $state<ArtifactRecord | null>(null);
   let wizard = $state(false);
@@ -239,19 +245,23 @@
       error = errorMessage(caught);
     }
   }
-  async function reindex(item: SessionRecord) {
-    if (reindexing) return;
-    reindexing = item.id;
+  async function checkFiles(item: SessionRecord) {
+    if (checking) return;
+    checking = item.id;
+    checked = null;
+    error = '';
     try {
-      const result = await sessionApi.reindex(item.id);
-      error = result.reports.length
-        ? `${result.reports.length} artifact issue(s) found.`
-        : 'Reindex complete; no artifact problems found.';
+      const { reports } = await sessionApi.checkFiles(item.id);
+      checked = {
+        project: item.name,
+        missing: reports.filter((report) => report.status === 'missing'),
+        changed: reports.filter((report) => report.status !== 'missing')
+      };
       if (expanded === item.id) await loadFiles(item.id);
     } catch (caught) {
       error = errorMessage(caught);
     } finally {
-      reindexing = '';
+      checking = '';
     }
   }
   async function move(group: LibraryProject, direction: number) {
@@ -324,6 +334,23 @@
       role="status"
     >
       {error || folders.error}
+    </div>{/if}
+  {#if checked}<div
+      class="mt-5 rounded-xl border border-[var(--line)] p-3 text-sm"
+      role="status"
+    >
+      {#if checked.missing.length || checked.changed.length}
+        {@render checkedFiles(
+          checked.missing,
+          `gone from the data folder of “${checked.project}”. What Pandrator made can be made again; a source has to be imported again or taken from a backup.`
+        )}
+        {@render checkedFiles(
+          checked.changed,
+          `not as last saved in “${checked.project}”. Another program may have written to its folder.`
+        )}
+      {:else}
+        All files of “{checked.project}” are there and as they were saved.
+      {/if}
     </div>{/if}
   <div class="mt-7 grid min-w-0 gap-5 lg:grid-cols-[15rem_minmax(0,1fr)]">
     <aside class="min-w-0">
@@ -520,11 +547,11 @@
                     >
                       <button
                         class="flex w-full items-center gap-2 rounded-lg p-2 text-left text-xs"
-                        disabled={Boolean(reindexing)}
-                        onclick={() => reindex(group.source!)}
-                        ><RefreshCw size={15} />{reindexing === group.source.id
-                          ? 'Reindexing…'
-                          : 'Reindex shared files'}</button
+                        disabled={Boolean(checking)}
+                        onclick={() => checkFiles(group.source!)}
+                        ><RefreshCw size={15} />{checking === group.source.id
+                          ? 'Checking the files…'
+                          : 'Check shared files'}</button
                       >{#if group.source.trashed_at}<button
                           class="flex w-full items-center gap-2 rounded-lg p-2 text-left text-xs"
                           onclick={() => restore(group.source!)}
@@ -670,17 +697,31 @@
   </div>
 </div>
 
+{#snippet checkedFiles(files: CheckedFile[], what: string)}
+  {#if files.length}
+    <p>{files.length} {files.length === 1 ? 'file is' : 'files are'} {what}</p>
+    <ul class="muted my-2 list-disc pl-5 text-xs">
+      {#each files.slice(0, 20) as file (file.artifact_id)}<li
+          class="break-all"
+        >
+          {file.name ?? file.artifact_id}
+        </li>{/each}
+      {#if files.length > 20}<li>and {files.length - 20} more</li>{/if}
+    </ul>
+  {/if}
+{/snippet}
+
 {#snippet itemActions(item: SessionRecord, sharedOwner: boolean)}
   <button
-    onclick={() => reindex(item)}
-    disabled={Boolean(reindexing)}
-    aria-busy={reindexing === item.id}
-    title="Reindex artifacts"
-    aria-label={`Reindex files for ${item.name}`}
+    onclick={() => checkFiles(item)}
+    disabled={Boolean(checking)}
+    aria-busy={checking === item.id}
+    title="Check files"
+    aria-label={`Check the files of ${item.name}`}
     class="tool"
     ><RefreshCw
       size={16}
-      class={reindexing === item.id ? 'animate-spin' : ''}
+      class={checking === item.id ? 'animate-spin' : ''}
     /></button
   >
   {#if !sharedOwner}

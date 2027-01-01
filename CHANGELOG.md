@@ -3,6 +3,43 @@
 What changed for people who use Pandrator. Every release has its own notes, with the downloads, on
 [GitHub Releases](https://github.com/lukaszliniewicz/Pandrator/releases); this page keeps the last versions.
 
+## Unreleased
+
+### Assistants and scripts
+
+- **Several assistants work side by side.** Until now one long request of one of them, such as a transcription, held up all the others. Each single request is quicker too.
+- When Pandrator cannot be reached, an assistant is told at once that nothing was sent, instead of asking for ten seconds what became of it.
+- An assistant keeps track of a job when one answer about it gets lost, and a speech service that takes minutes to start is reported as still starting, not as a failure.
+- **Why did it fail?** An assistant that looks into a job now gets the last lines of its log instead of the first fifty, without repetitions and without a page of Python. The full log, with the traceback, is still there on request.
+- An assistant that follows a long job waits up to 45 seconds with one question, 25 until now.
+- A recording edit whose rendering failed can be rendered again when the assistant follows the suggested step; until now that step gave back the failed job for a day. The same holds for a proposal that failed, and an assistant can now extend its time on a long recording more than once.
+- **Assistants no longer see hidden files and folders** in the folders you have approved, such as the places where programs keep keys and settings. To use one, approve that folder itself.
+- **Shorter answers.** What an assistant asks for without details used to fill its memory: which voices there are and what they can do took 50,000 tokens, the list of audio.cpp models 49,000. Both answer with a summary of a few thousand at most now, and with everything about the one service or model it names. A list that was cut says so and where it goes on, which many did not, so assistants took them for everything. An export plan says what runs, with which settings and at what cost.
+- **Translating or correcting captions with an assistant costs less**: forty captions arrive as 1,000 tokens, down from 1,400, and the instructions describe the form in which they come. For cleaning a book, the assistant is told what each of its 17 ways to look into the text can be asked, and which of its questions were not understood.
+- **An assistant learns at once that you changed the text it is working on.** Until now it worked to the end, and only then was all of it refused. Giving a book another name while an assistant cleans it no longer counts as a change.
+- When the disk was full or the database busy at the end of such work, one more call writes the result. Assistants were sent in a circle until now.
+- An export that an assistant plans without naming its kind uses the one set in the project.
+- **Large files come and go completely with an assistant.** Importing a long film goes on after the answer and says how far it is; until now it gave up after 45 seconds of putting the file together, and a second attempt sent everything again. An interrupted download goes on, a newer export with the same name is no longer mixed with it, and a file that has the name already stays: the new one gets another.
+- **An assistant can be given only the tools for its work**, with `--toolsets`, or only those that change nothing, with `--read-only`. A client that reads every tool before the first word then reads two fifths less; the configuration that Pandrator writes for OpenCode does this by itself.
+- **`pandrator-mcp doctor` finds what is really wrong**: a worker that does not run, the tools that an older Pandrator cannot serve, an emergency access that does not work, and an access that ends within a week. A tool that asks an older Pandrator for something it does not know says so, instead of "not found".
+- **An assistant finds a passage by its words.** To correct one sentence it had to read the whole book, up to 400,000 tokens. It now gets just the passages with these words, also when a number is spoken differently from how it is written, and is offered to voice only what it changed.
+- An assistant that looks for a file finds the newest recording also in a large home folder.
+- **Giving an assistant access to the Manager** of a Pandrator on a server works, and the page says in words what the assistant may do. Uninstalling is not part of it.
+- What an assistant looks at in the Manager no longer fills the list of activity.
+- A recording that was paused for a correction goes on as the work of the person who began it.
+
+### Other improvements
+
+- The settings of **Transcribe** say again which model files are there and which will be fetched; the check had been refused with "Could not check model files".
+- **Speakers keep their numbers in long recordings with MOSS.** After every two minutes it began to count afresh, so that about a third of the words had the wrong speaker. **Tell speakers apart** also works better with Whisper, Parakeet and Qwen: a newer model (NVIDIA Nemotron, 107 MB, fetched once) catches more changes of speaker. It knows up to eight people; for more there is a choice of its own.
+- **Gateways and your own servers** that list models of many makers (`anthropic/claude-…`, `openai/gpt-oss-20b`) work with a connection of your own. Such names went out shortened, or in the format of that maker, and the request failed.
+- **Check files**, on the page with your projects, says which files are gone or changed. It was called "Reindex" and gave only a number.
+- `pandrator --server … workflow run` keeps a finished translation or correction like the same command on this computer. It could pay for them again. `session list --include-trashed` and `artifact list --limit` work there too.
+- Clients of the API get an explanation when they send an empty value or an unknown kind of project, not a server error, and the documented choices include "auto" where it is the default.
+- **A misspelt setting is noticed.** An assistant or a script that wrote `sentence_silence` was told it had worked, and nothing happened. The answer now names what Pandrator does not know and what was probably meant, and a value of the wrong kind or out of range is refused. Project settings and defaults are checked in the same way.
+- Searching projects through the API or an assistant finds Łódź when you write łódź.
+- Copying a stage of a project with a very long name works.
+
 ## [0.23.1](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.23.1)
 
 ### Updating
@@ -101,22 +138,6 @@ What changed for people who use Pandrator. Every release has its own notes, with
 ### Assistants and scripts
 
 - The list of tools an assistant reads is a sixth shorter.
-- **Several assistants work side by side.** Until now one long request of one of them, such as a transcription, held up all the others. Each single request is quicker too.
-- When Pandrator cannot be reached, an assistant is told at once that nothing was sent, instead of asking for ten seconds what became of it.
-- An assistant keeps track of a job when one answer about it gets lost, and a speech service that takes minutes to start is reported as still starting, not as a failure.
-- **Why did it fail?** An assistant that looks into a job now gets the last lines of its log instead of the first fifty, without repetitions and without a page of Python. The full log, with the traceback, is still there on request.
-- An assistant that follows a long job waits up to 45 seconds with one question, 25 until now.
-- A recording edit whose rendering failed can be rendered again when the assistant follows the suggested step; until now that step gave back the failed job for a day. The same holds for a proposal that failed, and an assistant can now extend its time on a long recording more than once.
-- **Assistants no longer see hidden files and folders** in the folders you have approved, such as the places where programs keep keys and settings. To use one, approve that folder itself.
-- **Shorter answers.** What an assistant asks for without details used to fill its memory: which voices there are and what they can do took 50,000 tokens, the list of audio.cpp models 49,000. Both answer with a summary of a few thousand at most now, and with everything about the one service or model it names. A list that was cut says so and where it goes on, which many did not, so assistants took them for everything. An export plan says what runs, with which settings and at what cost.
-- **Translating or correcting captions with an assistant costs less**: forty captions arrive as 1,000 tokens, down from 1,400, and the instructions describe the form in which they come. For cleaning a book, the assistant is told what each of its 17 ways to look into the text can be asked, and which of its questions were not understood.
-- **An assistant learns at once that you changed the text it is working on.** Until now it worked to the end, and only then was all of it refused. Giving a book another name while an assistant cleans it no longer counts as a change.
-- When the disk was full or the database busy at the end of such work, one more call writes the result. Assistants were sent in a circle until now.
-- An export that an assistant plans without naming its kind uses the one set in the project.
-- An assistant that looks for a file finds the newest recording also in a large home folder.
-- **Giving an assistant access to the Manager** of a Pandrator on a server works, and the page says in words what the assistant may do. Uninstalling is not part of it.
-- What an assistant looks at in the Manager no longer fills the list of activity.
-- A recording that was paused for a correction goes on as the work of the person who began it.
 - The description of the API names every parameter, and every request that needs the current revision in `If-Match`.
 
 ### For developers

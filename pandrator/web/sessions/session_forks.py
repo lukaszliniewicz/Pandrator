@@ -122,7 +122,8 @@ class SessionForkService:
         *,
         workspace_id: str,
     ) -> str:
-        base = str(requested or "").strip() or f"{source.name} — {stage.title()} fork"
+        ending = f" — {stage.title()} fork"
+        base = str(requested or "").strip() or source.name[: 255 - len(ending)] + ending
         if len(base) > 255:
             raise ValueError("A fork name cannot be longer than 255 characters.")
         active_names = {

@@ -61,8 +61,9 @@ before you repeat it.
 
 Artifact download is the narrow exception: its identity is the immutable
 artifact ID plus a sanitized filename inside one configured output root.
-Existing matching bytes are reused, conflicting bytes fail closed, partial
-bytes are resumed and verified, and publication is atomic.
+Existing matching bytes are reused, a file with other content keeps its name
+and the download gets another, partial bytes are resumed and verified, and
+publication is atomic.
 
 **Filesystem escape or local-file exfiltration.** Models can select only an
 operator-approved root name and a relative path returned by browsing. Absolute

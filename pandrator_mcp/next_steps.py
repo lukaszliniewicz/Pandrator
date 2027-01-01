@@ -14,6 +14,7 @@ a transcription still running          transcription_get, waiting
 a finished transcription               transcription_result
 a new or changed voice                 get_voice_catalog for that voice
 a prepared speech plan                 the doubtful blocks (view=review)
+edited blocks                          those blocks, and voicing just them
 a failed job                           get_work_log
 =====================================  ==================================
 """
@@ -122,6 +123,40 @@ def speech_plan_review(session_id: str, plan_revision_id: str | None) -> NextAct
         reason="Read the blocks in doubt before generating; view=review without "
         "doubtful_only shows them all.",
     )
+
+
+def after_an_edit(session_id: str, blocks: list[Any]) -> list[NextAction]:
+    """The edited blocks alone, not the whole book, and their speech if it no longer fits."""
+    edited = [block for block in blocks if isinstance(block, dict) and block.get("id")]
+    if not edited:
+        return []
+    actions = [
+        NextAction(
+            tool="pandrator_list_generation_segments",
+            arguments={"session_id": session_id, "segment_ids": [block["id"] for block in edited]},
+            reason="See the edited blocks and their recordings.",
+        )
+    ]
+    unfit = [
+        block for block in edited if block.get("status") == "stale" and not block.get("removed")
+    ]
+    if unfit:
+        ids = [block["id"] for block in unfit]
+        state = "\0".join(f"{block['id']}:{block.get('revision')}" for block in unfit)
+        actions.append(
+            NextAction(
+                tool="pandrator_regenerate_segments",
+                arguments={
+                    "session_id": session_id,
+                    "segment_ids": ids,
+                    "idempotency_key": "voice-edits:"
+                    + hashlib.sha256(state.encode()).hexdigest()[:32],
+                },
+                reason="Voice exactly these blocks again if the text has been voiced already. "
+                "This makes speech, which costs money with a paid provider.",
+            )
+        )
+    return actions
 
 
 #: For the first claim of a run that several workers share.

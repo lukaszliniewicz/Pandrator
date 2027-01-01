@@ -147,11 +147,13 @@ class FallbackManagerGateway:
                 return function(self.recovery)
             return result
         except PandratorMcpError as error:
-            if error.code not in {
-                "application_unavailable",
-                "downstream_unavailable",
-                "manager_unavailable",
-            }:
+            status = (error.details or {}).get("status")
+            unreachable = error.code in {"application_unavailable", "manager_unavailable"} or (
+                error.code == "downstream_unavailable"
+                and (not isinstance(status, int) or status >= 500)
+            )
+            if not unreachable:
+                # It answered and said no. Another way in would not change that.
                 raise
             return function(self.recovery)
 

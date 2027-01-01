@@ -92,6 +92,10 @@ const CHOICES: Record<string, SettingOption[]> = {
     option('metal', 'Apple Metal')
   ],
   stt_lid_backend: [option('whisper', 'Whisper language detection')],
+  diarization_method: [
+    option('sortformer', 'Up to eight people'),
+    option('foxnose', 'More than eight people')
+  ],
   parakeet_decoder: [option('tdt', 'TDT'), option('rnnt', 'RNNT')],
   crispasr_vad_model: [option('silero', 'Silero VAD')],
   max_lines: [option(1, '1 line'), option(2, '2 lines'), option(3, '3 lines')],
@@ -341,7 +345,8 @@ const SETTING_ORDER: Record<string, string[]> = {
     'moss_ctc_alignment_enabled',
     'moss_ctc_aligner_model',
     'moss_ctc_padding_seconds',
-    'diarization_enabled'
+    'diarization_enabled',
+    'diarization_method'
   ],
   subtitles: [
     'language_defaults',
@@ -538,7 +543,8 @@ const CAPTION_CTC_RUNTIME_KEYS = new Set([
 const STT_NON_MOSS_LOCAL_KEYS = new Set([
   'stt_chunk_overlap_seconds',
   'stt_beam_size',
-  'diarization_enabled'
+  'diarization_enabled',
+  'diarization_method'
 ]);
 const STT_VAD_DETAIL_KEYS = new Set([
   'crispasr_vad_model',
@@ -1002,6 +1008,7 @@ export function settingLabel(key: string): string {
     mix_ducking: 'Source ducking under voiceover',
     mix_attack_ms: 'Ducking attack (ms)',
     mix_release_ms: 'Ducking release (ms)',
+    diarization_method: 'How many people speak',
     moss_max_chunk_seconds: 'Maximum MOSS context (seconds)',
     moss_chunk_overlap_seconds: 'MOSS chunk overlap (seconds)',
     moss_vad_enabled: 'Use VAD before MOSS diarization',

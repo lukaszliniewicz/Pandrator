@@ -73,7 +73,8 @@ selected STT engine. Engine-specific JSON is adapted to
 | `stt_beam_size` | `1` | Search breadth. Larger beams cost more and are not automatically better for every engine. |
 | `whisper_prompt` | empty | Whisper-specific vocabulary/context hint. |
 | `parakeet_decoder` | `tdt` | Parakeet decoder selection. |
-| `diarization_enabled` | `false` | **Tell speakers apart**: numbers the speakers for Whisper, Parakeet and Qwen3 ASR, with a 24 MB model that is downloaded once. MOSS supplies native turns. |
+| `diarization_enabled` | `false` | **Tell speakers apart**: numbers the speakers for Whisper, Parakeet and Qwen3 ASR, with a 107 MB model that is downloaded once and knows up to eight people. MOSS always tells speakers apart; for a recording longer than two minutes it uses the same model, since it would begin to count afresh in each part. |
+| `diarization_method` | `sortformer` | `foxnose` (**More than eight people**) is for larger groups. It misses more changes of speaker. |
 | `moss_max_chunk_seconds` | `120` | MOSS context window when the general chunk size is automatic. |
 | `moss_chunk_overlap_seconds` | `0` | MOSS overlap is separate and off by default because native speaker turns make duplicated overlap especially harmful. |
 | `moss_vad_enabled` | `false` | Enables VAD before MOSS decoding. |

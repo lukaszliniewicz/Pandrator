@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
+from .toolsets import parse_toolsets
+
 HostKind = Literal[
     "codex",
     "claude-code",
@@ -28,6 +30,8 @@ class HostProgram:
     file: str
     format: Literal["toml", "json"]
     transports: tuple[HostTransport, ...]
+    #: It reads every tool before the first word, so it gets those for the work itself.
+    reads_every_tool: bool = False
 
 
 HOST_PROGRAMS: tuple[HostProgram, ...] = (
@@ -51,6 +55,7 @@ HOST_PROGRAMS: tuple[HostProgram, ...] = (
         file="opencode.json",
         format="json",
         transports=("stdio", "http"),
+        reads_every_tool=True,
     ),
     HostProgram(
         id="antigravity",
@@ -131,6 +136,7 @@ def _stdio_command(
     target: str,
     configuration_path: Path,
     executable: str,
+    toolsets: str,
 ) -> tuple[str, list[str]]:
     selected_executable = str(executable or "").strip()
     if not selected_executable:
@@ -145,8 +151,18 @@ def _stdio_command(
             selected_target,
             "--config",
             str(path),
+            *(("--toolsets", toolsets) if toolsets != "all" else ()),
         ],
     )
+
+
+def _toolsets(program: HostProgram, chosen: str | None) -> str:
+    """The sets to write down: those that were asked for, or what suits the program."""
+
+    if chosen is None:
+        return "work" if program.reads_every_tool else "all"
+    parse_toolsets(chosen)
+    return chosen
 
 
 def _content_type(program: HostProgram) -> str:
@@ -160,6 +176,7 @@ def render_host_config(
     configuration_path: Path,
     executable: str = "pandrator-mcp",
     server_name: str | None = None,
+    toolsets: str | None = None,
 ) -> HostConfig:
     """Render one pasteable host fragment without target credentials."""
 
@@ -171,6 +188,7 @@ def render_host_config(
         target=target,
         configuration_path=configuration_path,
         executable=executable,
+        toolsets=_toolsets(program, toolsets),
     )
 
     if host == "codex":
@@ -241,6 +259,7 @@ def render_http_host_config(
     endpoint: str,
     bearer_token: str,
     server_name: str = "pandrator",
+    toolsets: str | None = None,
 ) -> HostConfig:
     """Render an explicitly secret-bearing local HTTP host configuration."""
 
@@ -262,6 +281,11 @@ def render_http_host_config(
         or parsed.fragment
     ):
         raise ValueError("Managed MCP host configuration requires the loopback HTTP /mcp endpoint.")
+    chosen = _toolsets(program, toolsets)
+    if chosen not in {"all", "work"}:
+        raise ValueError("The managed service offers all tools, or those of 'work'.")
+    if chosen == "work":
+        selected_endpoint += "/work"
     token = str(bearer_token or "").strip()
     if len(token) < 43 or len(token) > 4096 or any(character.isspace() for character in token):
         raise ValueError("The managed MCP bearer credential is invalid.")

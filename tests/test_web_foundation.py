@@ -1728,6 +1728,10 @@ class WebApiTests(unittest.TestCase):
 
     def test_static_shell_and_health_are_available_without_authentication(self):
         self.assertEqual(self.client.get("/api/v1/health").status_code, 200)
+        # Told apart from a project that is not there: assistants say "update Pandrator" then.
+        unknown = self.client.get("/api/v1/from-a-later-version")
+        self.assertEqual(unknown.status_code, 404)
+        self.assertEqual(unknown.get_json()["error"]["code"], "route_not_found")
         response = self.client.get("/")
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"/_app/immutable/entry/", response.data)

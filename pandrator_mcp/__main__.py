@@ -9,7 +9,7 @@ import shlex
 import sys
 import uuid
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import ValidationError
 
@@ -48,6 +48,7 @@ from .targets import (
     TargetStore,
     merge_identity_pin,
 )
+from .toolsets import TOOLSETS, WORK, parse_toolsets
 
 _MODE_ALIASES = {
     "local": TargetMode.LOCAL_MANAGED,
@@ -72,13 +73,39 @@ def _add_max_wait_argument(parser: argparse.ArgumentParser) -> None:
         default=None,
         metavar="SECONDS",
         help=(
-            "Cap each server-side tool wait. Defaults to 25, or to "
+            "Cap each server-side tool wait. Defaults to 45, or to "
             "PANDRATOR_MCP_MAX_WAIT_SECONDS when that is set."
         ),
     )
 
 
-def _wait_setting(value: int | None) -> dict[str, int]:
+def _add_toolset_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--toolsets",
+        metavar="SETS",
+        help=(
+            "Offer only these sets of tools, with commas between them: all (the default), work "
+            f"({', '.join(WORK)}), or any of {', '.join(TOOLSETS)}. PANDRATOR_MCP_TOOLSETS says "
+            "the same. For clients that read every tool before the first word."
+        ),
+    )
+    parser.add_argument(
+        "--read-only",
+        action="store_true",
+        help="Offer only tools that change nothing (PANDRATOR_MCP_READ_ONLY=1).",
+    )
+
+
+def _tool_settings(args: argparse.Namespace) -> dict[str, Any]:
+    chosen: dict[str, Any] = {}
+    if args.toolsets is not None:
+        chosen["toolsets"] = parse_toolsets(args.toolsets)
+    if args.read_only:
+        chosen["read_only"] = True
+    return chosen
+
+
+def _wait_setting(value: int | None) -> dict[str, Any]:
     return {"maximum_wait_seconds": value} if value is not None else {}
 
 
@@ -270,6 +297,7 @@ def build_parser() -> argparse.ArgumentParser:
     stdio = subcommands.add_parser("stdio", help="Run the local stdio MCP server.")
     stdio.add_argument("--target", required=True)
     _add_max_wait_argument(stdio)
+    _add_toolset_arguments(stdio)
     _add_config_argument(stdio)
 
     http = subcommands.add_parser(
@@ -538,6 +566,14 @@ def build_parser() -> argparse.ArgumentParser:
         default="pandrator-mcp",
         help=("Executable name or absolute path the host should launch."),
     )
+    host_config.add_argument(
+        "--toolsets",
+        metavar="SETS",
+        help=(
+            "The sets of tools to load, as for stdio. Without this, OpenCode gets 'work', because "
+            "it reads every tool at the start, and the others get all of them."
+        ),
+    )
     _add_config_argument(host_config)
 
     managed_host_config = subcommands.add_parser(
@@ -549,6 +585,11 @@ def build_parser() -> argparse.ArgumentParser:
     managed_host_config.add_argument(
         "host",
         choices=HTTP_HOST_IDS,
+    )
+    managed_host_config.add_argument(
+        "--toolsets",
+        choices=("all", "work"),
+        help="All tools or those for the work itself. Without this, 'work' for OpenCode only.",
     )
     managed_host_config.add_argument("--workspace", type=Path, required=True)
     managed_host_config.add_argument(
@@ -625,9 +666,14 @@ def main(argv: list[str] | None = None) -> int:
                     target_name=args.target,
                     configuration_path=args.config,
                     **_wait_setting(args.max_wait_seconds),
+                    **_tool_settings(args),
                 )
             )
-            build_server(runtime).run()
+            build_server(
+                runtime,
+                toolsets=runtime.settings.toolsets,
+                read_only_tools=runtime.settings.read_only,
+            ).run()
             return 0
         if args.command == "http":
             runtime = build_managed_runtime(
@@ -662,6 +708,7 @@ def main(argv: list[str] | None = None) -> int:
                 configuration_path=args.config,
                 executable=args.executable,
                 server_name=args.server_name,
+                toolsets=args.toolsets,
             )
             print(rendered.content, end="")
             return 0
@@ -677,6 +724,7 @@ def main(argv: list[str] | None = None) -> int:
                 endpoint=args.endpoint,
                 bearer_token=token,
                 server_name=args.server_name,
+                toolsets=args.toolsets,
             )
             print(rendered.content, end="")
             return 0

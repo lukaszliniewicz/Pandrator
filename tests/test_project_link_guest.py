@@ -461,13 +461,15 @@ def test_a_guest_keeps_to_the_other_services_and_models_of_the_project(cloned):
         ("correction", model),
         ("translation", model),
         ("translation", {"backend": "deepl"}),
-        ("correction", {"web_research_provider": "tavily"}),
         ("source_cleaning", model),
         ("text", {"tts_optimization_model": model["model_name"]}),
         ("stt", {"stt_engine": "azure_mai_transcribe_2"}),
         ("stt", {"stt_engine": "whisper"}),
     ):
         refused(guest.patch(session_id, section, value), SERVICES_STAY)
+    # There is one search service, so that another is refused to everybody.
+    another = guest.patch(session_id, "correction", {"web_research_provider": "tavily"})
+    assert another.status_code == 422, another.get_json()
     # An empty name and "default" both leave the choice to the workspace.
     for section in ("correction", "translation"):
         kept = guest.patch(session_id, section, {"model_name": "default", "instructions": "Short."})

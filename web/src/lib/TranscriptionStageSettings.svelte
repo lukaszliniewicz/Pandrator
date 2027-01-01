@@ -69,6 +69,7 @@
     moss_ctc_alignment_enabled: draft.mossCtcAlignmentEnabled,
     moss_ctc_aligner_model: draft.mossCtcAlignerModel,
     diarization_enabled: draft.tellSpeakersApart,
+    diarization_method: draft.manySpeakers ? 'foxnose' : 'sortformer',
     qwen_asr_model: draft.qwenAsrModel,
     qwen_asr_chunk_mode: draft.qwenChunkMode
   });
@@ -419,6 +420,24 @@
         ></span
       ></label
     >
+    {#if draft.tellSpeakersApart}
+      <label class="ml-7 flex items-start gap-3 text-sm font-semibold"
+        ><input
+          type="checkbox"
+          bind:checked={draft.manySpeakers}
+          class="mt-0.5 size-4 accent-[var(--accent)]"
+        /><span
+          ><ParameterLabel
+            section="stt"
+            name="diarization_method"
+            label="More than eight people speak"
+          /><span class="muted mt-1 block text-xs font-normal"
+            >Uses a method without that limit, which misses more changes of
+            speaker.</span
+          ></span
+        ></label
+      >
+    {/if}
   {/if}
 
   {#if isCloudStt(draft.sttEngine)}

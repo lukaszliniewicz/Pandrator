@@ -538,7 +538,8 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
     @app.get("/<path:client_path>")
     def spa(client_path: str = ""):
         if client_path.startswith("api/"):
-            return error_response("not_found", "API route not found.", 404)
+            # Not ``not_found``: nothing is missing, this version does not know the request.
+            return error_response("route_not_found", "API route not found.", 404)
         index = static_dir / "index.html"
         if not index.is_file():
             return Response(

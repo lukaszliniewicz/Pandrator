@@ -227,6 +227,10 @@ class ApplicationGenerationMethods(ApplicationRequests):
         audio_version_side: str = "after",
         operation: str = "summary",
         doubtful_only: bool = False,
+        search: str | None = None,
+        match_case: bool = False,
+        whole_word: bool = False,
+        text_field: str = "text",
     ) -> dict[str, Any]:
         params: dict[str, Any] = {
             "cursor": max(0, int(cursor)),
@@ -234,6 +238,12 @@ class ApplicationGenerationMethods(ApplicationRequests):
         }
         if doubtful_only:
             params["doubtful_only"] = "true"
+        if search is not None:
+            params.update({"q": search, "text_field": text_field})
+            if match_case:
+                params["match_case"] = "true"
+            if whole_word:
+                params["whole_word"] = "true"
         params["audio_version_side"] = audio_version_side
         if operation != "summary":
             params["operation"] = operation

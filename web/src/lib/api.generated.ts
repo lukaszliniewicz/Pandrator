@@ -10864,11 +10864,6 @@ export interface components {
              */
             source_language?: string | null;
             /**
-             * Status
-             * @default null
-             */
-            status?: string | null;
-            /**
              * Target Language
              * @default null
              */

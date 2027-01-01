@@ -456,6 +456,8 @@
     draft.sttChunkOverlap = Number(saved.stt_chunk_overlap_seconds ?? 3);
     draft.sttHotwords = String(saved.stt_hotwords ?? '');
     draft.tellSpeakersApart = saved.diarization_enabled === true;
+    draft.manySpeakers = saved.diarization_method === 'foxnose';
+    draft.speakerMethodSaved = Boolean(saved.diarization_method);
     draft.sttTranscribeStyle =
       saved.stt_transcribe_style === 'verbatim' ? 'verbatim' : 'readability';
     draft.sttLidBackend = String(saved.stt_lid_backend ?? 'whisper');
@@ -1684,6 +1686,12 @@
         diarization_enabled:
           draft.tellSpeakersApart &&
           !isCloudEngine(draft.sttEngine, sttCatalogue),
+        // Sent only where it says something: a new key would mark the transcription as changed.
+        ...(draft.manySpeakers || draft.speakerMethodSaved
+          ? {
+              diarization_method: draft.manySpeakers ? 'foxnose' : 'sortformer'
+            }
+          : {}),
         stt_transcribe_style: draft.sttTranscribeStyle,
         stt_lid_backend: draft.sttLidBackend,
         stt_beam_size: draft.sttBeamSize,

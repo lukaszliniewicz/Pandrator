@@ -201,7 +201,8 @@ instead of substituting current settings. Returned origins make this explicit.
    representative voice sample before a long synthesis when appropriate.
 2. Execute the reviewed generation plan and wait for terminal work.
 3. Inspect `pandrator_list_generation_runs` and
-   `pandrator_list_generation_segments`. Use
+   `pandrator_list_generation_segments`; with `search` it finds a passage by
+   its words (`text_field="spoken"` for the spoken form). Use
    `pandrator_update_generation_segment` for actual text, voice, language or manual pause changes,
    `pandrator_regenerate_segments` for new takes, and `pandrator_select_take`
    for selection. Timing/block changes may require

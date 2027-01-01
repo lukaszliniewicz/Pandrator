@@ -548,42 +548,57 @@ def attach_existing_source(
     )
 
 
+def _saved_settings(
+    arguments: UpdateSessionSettingsInput | PatchSessionSettingsInput, result: dict[str, Any]
+) -> ToolOutcome:
+    override = result.get("override")
+    unlisted = result.get("unlisted") or []
+    return ToolOutcome(
+        result={
+            "schema_version": "1",
+            "session_id": arguments.session_id,
+            "section": result.get("section") or arguments.section,
+            "override": _safe_setting_value(override) if isinstance(override, dict) else {},
+            "revision": result.get("revision"),
+        },
+        warnings=[
+            WarningMessage(
+                code="setting_not_described",
+                message=f"Saved, but Pandrator describes no {arguments.section} setting "
+                + "; ".join(
+                    f"{item['name']} (did you mean {item['did_you_mean']}?)"
+                    if item.get("did_you_mean")
+                    else str(item["name"])
+                    for item in unlisted
+                )
+                + ". It may have no effect; pandrator_describe_parameters lists the settings.",
+            )
+        ]
+        if unlisted
+        else [],
+        next_actions=[
+            NextAction(
+                tool="pandrator_get_session_settings",
+                arguments={"session_id": arguments.session_id, "section": arguments.section},
+                reason="Review the effective settings and new revision before planning execution.",
+            )
+        ],
+    )
+
+
 def update_session_settings(
     runtime: McpRuntime,
     arguments: UpdateSessionSettingsInput,
 ) -> ToolOutcome:
-    result = runtime.require_application().update_session_settings(
-        arguments.session_id,
-        section=arguments.section,
-        value=arguments.value,
-        expected_revision=arguments.expected_revision,
-        idempotency_key=arguments.idempotency_key,
-    )
-    safe = {
-        "schema_version": "1",
-        "session_id": arguments.session_id,
-        "section": result.get("section") or arguments.section,
-        "override": (
-            _safe_setting_value(result.get("override"))
-            if isinstance(result.get("override"), dict)
-            else {}
+    return _saved_settings(
+        arguments,
+        runtime.require_application().update_session_settings(
+            arguments.session_id,
+            section=arguments.section,
+            value=arguments.value,
+            expected_revision=arguments.expected_revision,
+            idempotency_key=arguments.idempotency_key,
         ),
-        "revision": result.get("revision"),
-    }
-    return ToolOutcome(
-        result=safe,
-        next_actions=[
-            NextAction(
-                tool="pandrator_get_session_settings",
-                arguments={
-                    "session_id": arguments.session_id,
-                    "section": arguments.section,
-                },
-                reason=(
-                    "Review the effective settings and new revision before planning execution."
-                ),
-            )
-        ],
     )
 
 
@@ -591,38 +606,15 @@ def patch_session_settings(
     runtime: McpRuntime,
     arguments: PatchSessionSettingsInput,
 ) -> ToolOutcome:
-    result = runtime.require_application().patch_session_settings(
-        arguments.session_id,
-        section=arguments.section,
-        value=arguments.value,
-        expected_revision=arguments.expected_revision,
-        idempotency_key=arguments.idempotency_key,
-    )
-    safe = {
-        "schema_version": "1",
-        "session_id": arguments.session_id,
-        "section": result.get("section") or arguments.section,
-        "override": (
-            _safe_setting_value(result.get("override"))
-            if isinstance(result.get("override"), dict)
-            else {}
+    return _saved_settings(
+        arguments,
+        runtime.require_application().patch_session_settings(
+            arguments.session_id,
+            section=arguments.section,
+            value=arguments.value,
+            expected_revision=arguments.expected_revision,
+            idempotency_key=arguments.idempotency_key,
         ),
-        "revision": result.get("revision"),
-    }
-    return ToolOutcome(
-        result=safe,
-        next_actions=[
-            NextAction(
-                tool="pandrator_get_session_settings",
-                arguments={
-                    "session_id": arguments.session_id,
-                    "section": arguments.section,
-                },
-                reason=(
-                    "Review the effective settings and new revision before planning execution."
-                ),
-            )
-        ],
     )
 
 
@@ -1500,7 +1492,7 @@ def import_subtitles(
                 "validation_error",
                 "Either 'srt_content' or 'filename' must be provided.",
             )
-        target = runtime.profile
+        target = runtime.current_profile()
         allowed_roots: list[Path] = []
         if target:
             if target.workspace:

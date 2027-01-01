@@ -91,8 +91,15 @@ optimization can send text to an LLM provider. A useful plan therefore states
 which provider receives which data before execution. Generated takes and final
 exports are different artifacts; generation does not imply final assembly.
 
+To correct a passage that somebody names by its words, find it with
+`pandrator_list_generation_segments` and `search`, not by reading the book. The
+answer has the block's whole text, ID and revision. Numbers and abbreviations are
+often written out in the spoken form: `text_field="spoken"` searches in that.
+Change it with `pandrator_update_generation_segments`, then follow the next action,
+which voices just the changed blocks.
+
 For deterministic speech-block review, use `pandrator_list_generation_segments`
-to inspect provenance, alignment groups, and the active plan revision. Apply
+to inspect provenance, alignment groups, and the active plan revision.
 The list is short by default: 25 blocks, each with its chosen take
 (`effective_take`). Give `segment_ids` with `view="full"` or `fields=["takes"]`
 to see every take of a block, and `view="full"` for voices and provenance. Apply

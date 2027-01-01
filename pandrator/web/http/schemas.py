@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, get_args
 
 from pydantic import (
     BaseModel,
@@ -58,9 +58,23 @@ class ErrorBody(StrictModel):
     request_id: str
 
 
+def _not_null(*names: str):
+    """Leave a field out to keep its value; null is for those that may be empty."""
+
+    def refuse(value: object) -> object:
+        if value is None:
+            raise ValueError("This cannot be null. Leave it out to keep its value.")
+        return value
+
+    return field_validator(*names, mode="before")(refuse)
+
+
+WorkflowKind = Literal["audiobook", "subtitles", "voiceover", "media_edit"]
+
+
 class SessionCreate(StrictModel):
     name: str = Field(min_length=1, max_length=255)
-    workflow_kind: Literal["audiobook", "subtitles", "voiceover", "media_edit"] = "audiobook"
+    workflow_kind: WorkflowKind = "audiobook"
     interface_mode: Literal["simple", "advanced"] = "simple"
     source_language: str = Field(default="auto", min_length=2, max_length=40)
     target_language: str | None = Field(default=None, min_length=2, max_length=40)
@@ -92,7 +106,7 @@ class SessionCreate(StrictModel):
 
 class SessionUpdate(StrictModel):
     name: str | None = Field(default=None, min_length=1, max_length=255)
-    workflow_kind: Literal["audiobook", "subtitles", "voiceover", "media_edit"] | None = None
+    workflow_kind: WorkflowKind | None = None
     interface_mode: Literal["simple", "advanced"] | None = Field(
         default=None,
         json_schema_extra={"anyOf": [{"type": "string", "enum": ["simple", "advanced"]}]},
@@ -101,15 +115,16 @@ class SessionUpdate(StrictModel):
     target_language: str | None = Field(default=None, min_length=2, max_length=40)
     workflow_preset: str | None = None
     included_stages: list[str] | None = None
-    status: str | None = None
     multilingual_setup: MultilingualSetup | None = None
 
-    @field_validator("interface_mode", mode="before")
-    @classmethod
-    def reject_null_interface_mode(_cls, value: object) -> object:
-        if value is None:
-            raise ValueError("Interface mode cannot be null.")
-        return value
+    _keep_or_change = _not_null(
+        "name",
+        "workflow_kind",
+        "interface_mode",
+        "source_language",
+        "workflow_preset",
+        "included_stages",
+    )
 
 
 class SessionForkRequest(StrictModel):
@@ -212,6 +227,8 @@ class ProviderUpdate(StrictModel):
     delete_previous_credential: bool = False
     options: dict[str, Any] | None = None
 
+    _keep_or_change = _not_null("provider_key", "label", "enabled", "options")
+
 
 class CredentialUpdate(StrictModel):
     api_key: str | None = Field(default=None, max_length=65536)
@@ -272,7 +289,7 @@ def _validate_unique_modalities(value: list[str]) -> list[str]:
 
 
 class ModelCreate(StrictModel):
-    model_id: str
+    model_id: str = Field(min_length=1, max_length=255, pattern=r"\S")
     is_active: bool = False
     is_default: bool = False
     default_temperature: float | None = None
@@ -301,7 +318,7 @@ class ModelCreate(StrictModel):
 
 
 class ModelUpdate(StrictModel):
-    model_id: str | None = None
+    model_id: str | None = Field(default=None, min_length=1, max_length=255, pattern=r"\S")
     is_active: bool | None = None
     is_default: bool | None = None
     default_temperature: float | None = None
@@ -318,6 +335,16 @@ class ModelUpdate(StrictModel):
         default=None, min_length=1, max_length=5
     )
     options: dict[str, Any] | None = None
+
+    _keep_or_change = _not_null(
+        "model_id",
+        "is_active",
+        "is_default",
+        "context_window_tokens",
+        "input_modalities",
+        "output_modalities",
+        "options",
+    )
 
     _normalize_input_modalities = field_validator("input_modalities", mode="before")(
         _normalize_modalities
@@ -596,6 +623,14 @@ class SessionSettingsUpdate(StrictModel):
 
 class OutcomePlanUpdate(StrictModel):
     value: dict[str, Any]
+
+    @field_validator("value")
+    @classmethod
+    def names_a_kind_of_project(cls, value: dict[str, Any]) -> dict[str, Any]:
+        # It becomes the kind of the project.
+        if value.get("workflow_kind") not in (None, "", *get_args(WorkflowKind)):
+            raise ValueError(f"workflow_kind must be one of {', '.join(get_args(WorkflowKind))}.")
+        return value
 
 
 class SourceAttachRequest(StrictModel):

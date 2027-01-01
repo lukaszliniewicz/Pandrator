@@ -196,7 +196,8 @@ _DESCRIPTIONS: dict[str, dict[str, str]] = {
         "caption_alignment_batch_seconds": "Sets the maximum local-context window for each independently evaluated caption cue; the runtime clamps it to 5 through 60 seconds and also enforces the reference-token budget.",
         "caption_alignment_min_confidence": "Sets the minimum timing-quality score required for a CTC cue, with a safety floor of 0.5; this is a temporal/VAD quality measure, not a model probability.",
         "caption_alignment_fallback_coverage": "Triggers the optional ASR fallback when eligible CTC token coverage is below this fraction; the runtime clamps it to 0 through 1.",
-        "diarization_enabled": "Requests speaker diarization with the foxnose method from local Whisper, Parakeet and Qwen3 ASR. Its 24 MB speaker embedder is downloaded on first use, speakers are numbered in the order they first speak, and lines without a clear speaker have no label. MOSS already supplies native speaker turns; the Azure Speech MAI-Transcribe adapter does not support diarization.",
+        "diarization_enabled": "Tells the speakers apart in local Whisper, Parakeet and Qwen3 ASR transcriptions and numbers them in the order they first speak. The model (NVIDIA Nemotron 3 Diarization, 107 MB) is downloaded on first use and knows up to eight people. Lines without a clear speaker have no label. MOSS always tells speakers apart, and uses the same model for recordings longer than two minutes; the Azure Speech MAI-Transcribe adapter does not support it.",
+        "diarization_method": "How the speakers are told apart: sortformer (default) is more accurate and quicker, for up to eight people; foxnose is for larger groups and misses more changes of speaker. MOSS always uses sortformer.",
     },
     "subtitles": {
         "language_defaults": "Uses the actual subtitle track language: Japanese 16 full-width units/line and 7/second, Chinese 16 and 9, Korean 16 and 12, other languages 60 and 20. Disable for custom line/reading limits. CJK half-width graphemes count as 0.5; speech engine caps are independent.",
@@ -473,6 +474,7 @@ _METADATA: dict[str, dict[str, dict[str, object]]] = {
     "stt": {
         "stt_engine": {
             "choices": [
+                "auto",
                 "whisper",
                 "parakeet",
                 "moss",
@@ -627,6 +629,10 @@ _METADATA: dict[str, dict[str, dict[str, object]]] = {
         },
         "diarization_enabled": {
             "applicability": "Local non-MOSS CrispASR only; MOSS has native turns and Azure cloud STT does not support diarization."
+        },
+        "diarization_method": {
+            "choices": ["sortformer", "foxnose"],
+            "applicability": "Local Whisper, Parakeet and Qwen3 ASR with diarization_enabled.",
         },
     },
     "subtitles": {
@@ -1039,7 +1045,7 @@ _METADATA: dict[str, dict[str, dict[str, object]]] = {
         **{key: {"minimum": low, "maximum": high} for key, (low, high) in BOOK_LIMITS.items()},
         "audio_mode": {"choices": ["mixed", "preserve", "dubbing_only"]},
         "subtitle_mode": {"choices": ["none", "soft", "burned"]},
-        "subtitle_selection": {"choices": ["source", "translation", "dual"]},
+        "subtitle_selection": {"choices": ["auto", "source", "translation", "dual"]},
         "subtitle_text_source": {"choices": ["current", "generation_run", "selected_artifact"]},
         "subtitle_format": {"choices": ["srt", "vtt"]},
         "burn_video_quality": {"minimum": 0, "maximum": 51},

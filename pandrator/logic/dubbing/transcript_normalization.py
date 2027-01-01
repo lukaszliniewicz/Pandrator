@@ -408,8 +408,8 @@ def _parse_crispasr(payload: dict[str, Any]) -> NormalizedTranscript:
         )
     )
     diarization = (
-        "foxnose"
-        if header.get("diarization_method") == "foxnose"
+        str(header["diarization_method"])
+        if header.get("diarization_method") in {"foxnose", "sortformer"}
         else "native"
         if backend == "moss-diarize"
         else "external-or-channel"

@@ -181,7 +181,8 @@ def register_upload_routes(app: DomainBlueprints, context: RouteContext) -> None
                         )
                         if replay_record.attach_to_session is not payload.attach_to_session:
                             raise ValueError("The upload attachment mode changed.")
-                        response = jsonify(result)
+                        # Not the first answer: what has arrived since need not be sent again.
+                        response = jsonify(chunk_uploads.status_payload(replay_record))
                         response.status_code = status_code
                         response.headers["Idempotency-Replayed"] = "true"
                         return response

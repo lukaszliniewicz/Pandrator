@@ -593,6 +593,23 @@ class McpArchitectureTests(unittest.TestCase):
             all(action.enabled for action in ACTION_CATALOG.list() if not action.mutating)
         )
 
+    def test_every_operation_the_tools_name_is_in_the_api(self):
+        # The doctor tells from these which tools an older application cannot serve.
+        document = json.loads((Path(__file__).parents[1] / "openapi.json").read_text("utf-8"))
+        offered = {
+            operation["operationId"]: method.upper()
+            for methods in document["paths"].values()
+            for method, operation in methods.items()
+            if isinstance(operation, dict) and "operationId" in operation
+        }
+        named = {
+            action.downstream_operation_id: action.method
+            for action in ACTION_CATALOG.list()
+            if action.downstream_operation_id
+        }
+        self.assertGreater(len(named), 150)
+        self.assertEqual(named, {name: offered.get(name) for name in named})
+
     def test_translation_project_export_catalog_matches_authenticated_routes(self):
         manifest = ACTION_CATALOG.get("pandrator_get_translation_project_export_manifest")
         self.assertEqual(RiskClass.READ, manifest.risk)

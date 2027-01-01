@@ -223,7 +223,6 @@ class SessionService:
             "target_language",
             "workflow_preset",
             "included_stages_json",
-            "status",
         }
         if "interface_mode" in changes and changes["interface_mode"] not in (
             "simple",
@@ -235,8 +234,6 @@ class SessionService:
             raise RevisionConflict(f"Expected revision {revision}, found {record.revision}.")
         if record.status == "purging":
             raise ValueError("Project deletion has already started.")
-        if changes.get("status") == "purging":
-            raise ValueError("Purging is a reserved project state.")
         current_setup = read_setup(session, record.id)
         setup_changed = "multilingual_setup" in changes
         workflow_change_requested = "workflow_kind" in changes or "included_stages_json" in changes

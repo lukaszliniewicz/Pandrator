@@ -529,6 +529,7 @@ _STT_RUNTIME_SETTING_KEYS = frozenset(
         "qwen_aligner_model_path",
         "audio_cpp_backend",
         "stt_diarization_enabled",
+        "diarization_method",
         "diarize",
         "stt_model",
         "stt_request_timeout_seconds",
@@ -819,6 +820,9 @@ def validate_stt_settings(value: dict[str, Any]) -> None:
         VOCAL_ISOLATION_CHOICES,
     )
 
+    method = value.get("diarization_method")
+    if method is not None and method not in {"sortformer", "foxnose"}:
+        raise ValueError("diarization_method must be one of sortformer, foxnose.")
     model = value.get("qwen_asr_model")
     if model is not None and model not in QWEN3_ASR_MODELS:
         raise ValueError(f"qwen_asr_model must be one of {', '.join(QWEN3_ASR_MODELS)}.")

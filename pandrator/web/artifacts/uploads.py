@@ -498,6 +498,10 @@ class ChunkUploadService:
 
     @staticmethod
     def status_payload(record: UploadSessionRecord) -> dict:
+        # SQLite gives the time back without its zone, and a browser would read it as local.
+        expires_at = record.expires_at
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=UTC)
         return {
             "id": record.id,
             "session_id": record.session_id,
@@ -509,7 +513,7 @@ class ChunkUploadService:
             "received": sorted(int(index) for index in (record.received_json or {})),
             "state": record.state,
             "result": dict(record.result_json or {}) or None,
-            "expires_at": record.expires_at.isoformat(),
+            "expires_at": expires_at.isoformat(),
         }
 
     @staticmethod

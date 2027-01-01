@@ -40,11 +40,16 @@ def create_argument_validation_extension(
     tool_schema: Callable[[str], Mapping[str, Any] | None],
     check_arguments: Callable[[str, dict[str, Any]], PandratorMcpError | None],
     tool_failure: Callable[[PandratorMcpError, str], Exception],
+    not_offered: Callable[[str], PandratorMcpError | None],
 ) -> Extension:
     """Borrow current registration schemas and the adapter's safe failure projection."""
     from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
     from mcp.server.extension import Extension
     from mcp.types import CallToolRequestParams, CallToolResult, TextContent
+
+    def refused(error: PandratorMcpError, prefix: str = "") -> CallToolResult:
+        text = prefix + str(tool_failure(error, str(uuid.uuid4())))
+        return CallToolResult(content=[TextContent(type="text", text=text)], is_error=True)
 
     class StrictToolArguments(Extension):
         identifier = "io.pandrator/strict-tool-arguments"
@@ -56,6 +61,8 @@ def create_argument_validation_extension(
             call_next: CallNext,
         ) -> HandlerResult:
             schema = tool_schema(params.name)
+            if schema is None and (missing := not_offered(params.name)) is not None:
+                return refused(missing)
             if schema is not None:
                 accepted = sorted(schema["properties"])
                 arguments = params.arguments or {}
@@ -78,15 +85,7 @@ def create_argument_validation_extension(
                 if error is not None:
                     # An interceptor is outside the SDK's ToolError catch. Return
                     # the same native failure channel without invoking the handler.
-                    return CallToolResult(
-                        content=[
-                            TextContent(
-                                type="text",
-                                text=prefix + str(tool_failure(error, str(uuid.uuid4()))),
-                            )
-                        ],
-                        is_error=True,
-                    )
+                    return refused(error, prefix)
             return await call_next(ctx)
 
     return StrictToolArguments()
