@@ -15,6 +15,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from ..briefly import gigabytes, known, languages, sentence
+from ..clients.application import partial_download
 from ..context import McpRuntime
 from ..errors import NextAction, PandratorMcpError
 from ..network_policy import TargetMode
@@ -322,6 +323,48 @@ def import_local_source(
     runtime: McpRuntime,
     arguments: ImportLocalSourceInput,
 ) -> ToolOutcome:
+    """Send a local file to Pandrator; a large one goes on while the call answers."""
+
+    # The same arguments mean the same import, whoever asks how far it is.
+    key = "import:" + arguments.model_dump_json(exclude={"wait_seconds"})
+    progress: dict[str, Any] = {}
+    result = _transfers.wait(
+        key,
+        (key,),
+        lambda: _send_local_source(runtime, arguments, progress),
+        effective_wait_seconds(runtime, arguments.wait_seconds),
+        progress=progress,
+    )
+    if result is None:
+        return ToolOutcome(
+            result={
+                "schema_version": "1",
+                "relative_path": arguments.relative_path,
+                **_transfers.progress_of(key),
+            },
+            next_actions=[
+                NextAction(
+                    tool="pandrator_import_local_source",
+                    arguments=arguments.model_dump(mode="json", exclude_none=True),
+                    reason="The file is still on its way. The same call waits for it again.",
+                )
+            ],
+        )
+    return ToolOutcome(
+        result={"schema_version": "1", "state": "completed", **result},
+        next_actions=[
+            NextAction(
+                tool="pandrator_get_workflow",
+                arguments={"session_id": arguments.session_id},
+                reason="Inspect the attached source and the workflow prerequisites.",
+            )
+        ],
+    )
+
+
+def _send_local_source(
+    runtime: McpRuntime, arguments: ImportLocalSourceInput, progress: dict[str, Any]
+) -> dict[str, Any]:
     application = None
     workspace_arguments = {}
     if arguments.workspace_id is not None:
@@ -334,101 +377,102 @@ def import_local_source(
     source_name = parts[-1]
     descriptor = _open_contained_file(root, parts)
     try:
-        with os.fdopen(descriptor, "rb", closefd=True) as handle:
-            before = os.fstat(handle.fileno())
-            if not stat.S_ISREG(before.st_mode) or before.st_size <= 0:
-                raise PandratorMcpError(
-                    "source_invalid",
-                    "The selected local source must be a non-empty regular file.",
-                )
-            digest = hashlib.sha256()
-            while chunk := handle.read(1024 * 1024):
-                digest.update(chunk)
-            content_hash = digest.hexdigest()
-            if application is None:
-                application = runtime.require_application()
-            current_sources = (
-                application.list_sources(workspace_id=arguments.workspace_id)
-                if arguments.workspace_id is not None
-                else application.list_sources()
-            ).get("items")
-            existing = next(
-                (
-                    item
-                    for item in (current_sources or [])
-                    if isinstance(item, dict)
-                    and item.get("state") == "current"
-                    and item.get("content_hash") == content_hash
-                    and int(item.get("size_bytes") or -1) == before.st_size
-                ),
-                None,
+        handle = os.fdopen(descriptor, "rb")
+    except Exception:
+        # From here on the file object closes it, and nobody else.
+        os.close(descriptor)
+        raise
+    with handle:
+        before = os.fstat(handle.fileno())
+        if not stat.S_ISREG(before.st_mode) or before.st_size <= 0:
+            raise PandratorMcpError(
+                "source_invalid",
+                "The selected local source must be a non-empty regular file.",
             )
-            reused = existing is not None
-            if existing is not None:
-                source_asset_id = str(existing["id"])
-                artifact_id = str(existing.get("artifact_id") or "")
-            else:
-                upload = application.initialize_upload(
-                    filename=source_name,
-                    size_bytes=before.st_size,
-                    mime_type=mimetypes.guess_type(source_name)[0],
-                    sha256=content_hash,
-                    idempotency_key=_derived_upload_key(arguments, content_hash),
-                    **workspace_arguments,
-                )
-                result = upload.get("result") if upload.get("state") == "completed" else None
-                if not isinstance(result, dict):
-                    upload_id = str(upload.get("id") or "")
-                    chunk_size = int(upload.get("chunk_size") or 0)
-                    if not upload_id or chunk_size <= 0:
-                        raise PandratorMcpError(
-                            "downstream_unavailable",
-                            "Pandrator returned an invalid resumable-upload state.",
-                        )
-                    received = {int(value) for value in upload.get("received") or []}
-                    handle.seek(0)
-                    for index in range(int(upload.get("chunk_count") or 0)):
-                        body = handle.read(chunk_size)
-                        if index in received:
-                            continue
-                        application.upload_chunk(
-                            upload_id,
-                            index,
-                            body,
-                            sha256=hashlib.sha256(body).hexdigest(),
-                        )
-                    after = os.fstat(handle.fileno())
-                    if (
-                        before.st_dev,
-                        before.st_ino,
-                        before.st_size,
-                        before.st_mtime_ns,
-                    ) != (
-                        after.st_dev,
-                        after.st_ino,
-                        after.st_size,
-                        after.st_mtime_ns,
-                    ):
-                        raise PandratorMcpError(
-                            "source_changed",
-                            "The local source changed while it was being uploaded.",
-                        )
-                    result = application.complete_upload(upload_id)
-                source_asset_id = str(result.get("source_asset_id") or "")
-                artifact_id = str(result.get("artifact_id") or "")
-                if not source_asset_id:
+        progress.update(state="reading", bytes_sent=0, total_bytes=before.st_size)
+        digest = hashlib.sha256()
+        while chunk := handle.read(1024 * 1024):
+            digest.update(chunk)
+        content_hash = digest.hexdigest()
+        if application is None:
+            application = runtime.require_application()
+        current_sources = (
+            application.list_sources(workspace_id=arguments.workspace_id)
+            if arguments.workspace_id is not None
+            else application.list_sources()
+        ).get("items")
+        existing = next(
+            (
+                item
+                for item in (current_sources or [])
+                if isinstance(item, dict)
+                and item.get("state") == "current"
+                and item.get("content_hash") == content_hash
+                and int(item.get("size_bytes") or -1) == before.st_size
+            ),
+            None,
+        )
+        reused = existing is not None
+        if existing is not None:
+            source_asset_id = str(existing["id"])
+            artifact_id = str(existing.get("artifact_id") or "")
+        else:
+            upload = application.initialize_upload(
+                filename=source_name,
+                size_bytes=before.st_size,
+                mime_type=mimetypes.guess_type(source_name)[0],
+                sha256=content_hash,
+                idempotency_key=_derived_upload_key(arguments, content_hash),
+                **workspace_arguments,
+            )
+            result = upload.get("result") if upload.get("state") == "completed" else None
+            if not isinstance(result, dict):
+                upload_id = str(upload.get("id") or "")
+                chunk_size = int(upload.get("chunk_size") or 0)
+                if not upload_id or chunk_size <= 0:
                     raise PandratorMcpError(
                         "downstream_unavailable",
-                        "The completed upload did not create a source asset.",
+                        "Pandrator returned an invalid resumable-upload state.",
                     )
-    except Exception:
-        # os.fdopen owns the descriptor after construction; before that point
-        # this guard is the only possible close path.
-        try:
-            os.close(descriptor)
-        except OSError:
-            pass
-        raise
+                received = {int(value) for value in upload.get("received") or []}
+                handle.seek(0)
+                for index in range(int(upload.get("chunk_count") or 0)):
+                    body = handle.read(chunk_size)
+                    progress.update(state="uploading", bytes_sent=index * chunk_size)
+                    if index in received:
+                        continue
+                    application.upload_chunk(
+                        upload_id,
+                        index,
+                        body,
+                        sha256=hashlib.sha256(body).hexdigest(),
+                    )
+                after = os.fstat(handle.fileno())
+                if (
+                    before.st_dev,
+                    before.st_ino,
+                    before.st_size,
+                    before.st_mtime_ns,
+                ) != (
+                    after.st_dev,
+                    after.st_ino,
+                    after.st_size,
+                    after.st_mtime_ns,
+                ):
+                    raise PandratorMcpError(
+                        "source_changed",
+                        "The local source changed while it was being uploaded.",
+                    )
+                # Pandrator puts the parts together and checks them.
+                progress.update(state="assembling", bytes_sent=before.st_size)
+                result = application.complete_upload(upload_id, size_bytes=before.st_size)
+            source_asset_id = str(result.get("source_asset_id") or "")
+            artifact_id = str(result.get("artifact_id") or "")
+            if not source_asset_id:
+                raise PandratorMcpError(
+                    "downstream_unavailable",
+                    "The completed upload did not create a source asset.",
+                )
     attachment = runtime.require_application().attach_existing_source(
         arguments.session_id,
         source_asset_id=source_asset_id,
@@ -436,27 +480,17 @@ def import_local_source(
         expected_session_revision=arguments.expected_session_revision,
         idempotency_key=arguments.idempotency_key,
     )
-    return ToolOutcome(
-        result={
-            "schema_version": "1",
-            "root_name": root_name,
-            **workspace_arguments,
-            "relative_path": PurePosixPath(*parts).as_posix(),
-            "artifact_id": artifact_id,
-            "source_asset_id": source_asset_id,
-            "content_hash": content_hash,
-            "size_bytes": before.st_size,
-            "reused_existing_source": reused,
-            "attachment": attachment,
-        },
-        next_actions=[
-            NextAction(
-                tool="pandrator_get_workflow",
-                arguments={"session_id": arguments.session_id},
-                reason="Inspect the attached source and the workflow prerequisites.",
-            )
-        ],
-    )
+    return {
+        "root_name": root_name,
+        **workspace_arguments,
+        "relative_path": PurePosixPath(*parts).as_posix(),
+        "artifact_id": artifact_id,
+        "source_asset_id": source_asset_id,
+        "content_hash": content_hash,
+        "size_bytes": before.st_size,
+        "reused_existing_source": reused,
+        "attachment": attachment,
+    }
 
 
 def create_text_source(
@@ -1626,15 +1660,29 @@ def download_artifact(
             "The local output filename escapes the configured output root.",
         ) from error
     expected_hash = str(artifact.get("content_hash")) if artifact.get("content_hash") else None
+
+    def fetch() -> dict[str, Any]:
+        def to(path: Path) -> dict[str, Any]:
+            return application.download_artifact(
+                arguments.artifact_id,
+                path,
+                expected_size=expected_size,
+                expected_hash=expected_hash,
+            )
+
+        try:
+            return to(destination)
+        except PandratorMcpError as error:
+            if error.code != "revision_conflict" or not destination.is_file():
+                raise
+            # Another file has this name. The answer gives the path that was used.
+            mark = f" ({arguments.artifact_id[:8]})"
+            return to(destination.with_name(f"{destination.stem}{mark}{destination.suffix}"))
+
     result = _transfers.wait(
         destination,
         (arguments.artifact_id, expected_size, expected_hash),
-        lambda: application.download_artifact(
-            arguments.artifact_id,
-            destination,
-            expected_size=expected_size,
-            expected_hash=expected_hash,
-        ),
+        fetch,
         effective_wait_seconds(runtime, arguments.wait_seconds),
     )
     answer: dict[str, Any] = {
@@ -1647,7 +1695,7 @@ def download_artifact(
         **answer,
         "state": "downloading",
         "path": str(destination),
-        "bytes_written": _bytes_written(destination),
+        "bytes_written": _bytes_written(destination, arguments.artifact_id),
         "total_bytes": expected_size,
         "next_step": (
             "The download goes on. Call pandrator_download_artifact again with the "
@@ -1659,8 +1707,8 @@ def download_artifact(
 _transfers = Transfers()
 
 
-def _bytes_written(destination: Path) -> int:
-    for path in (destination.with_name(f".{destination.name}.part"), destination):
+def _bytes_written(destination: Path, artifact_id: str) -> int:
+    for path in (partial_download(destination, artifact_id), destination):
         try:
             return path.stat().st_size
         except FileNotFoundError:

@@ -15,6 +15,7 @@ from pydantic import Field, TypeAdapter, ValidationError, WithJsonSchema
 
 from . import __version__
 from .argument_validation import create_argument_validation_extension
+from .catalog import ACTION_CATALOG, ActionSpec
 from .context import McpRuntime
 from .errors import FailureCode, NextAction, PandratorMcpError, ToolFailure
 from .native_enums import NativeNullableEnum
@@ -157,6 +158,7 @@ from .tools.workflow_inputs import (
     get_workflow_inputs,
     select_workflow_input,
 )
+from .toolsets import offered, set_of, sets_not_loaded
 from .waits import WAIT_DESCRIPTION
 
 _CUE_PATCHES_SCHEMA = Annotated[
@@ -343,8 +345,13 @@ def _resource_call_with_input_factory(
     return _resource_call(lambda: function(runtime, _input_from_factory(factory)))
 
 
-def build_server(runtime: McpRuntime):
-    """Construct a July 2026 MCP server without importing the SDK eagerly."""
+def build_server(
+    runtime: McpRuntime, *, toolsets: tuple[str, ...] = (), read_only_tools: bool = False
+):
+    """Construct a July 2026 MCP server without importing the SDK eagerly.
+
+    ``toolsets`` names the sets to offer, all of them if it is empty (``toolsets.py``).
+    """
 
     try:
         from mcp.server import MCPServer
@@ -370,12 +377,32 @@ def build_server(runtime: McpRuntime):
             return None
         return None
 
+    def is_offered(action: ActionSpec) -> bool:
+        return offered(action.name, toolsets) and not (read_only_tools and action.mutating)
+
+    def not_offered(name: str) -> PandratorMcpError | None:
+        """Why a tool that Pandrator has is not among those of this connection."""
+        action = ACTION_CATALOG.find(name)
+        if action is None or is_offered(action):
+            return None
+        if read_only_tools and action.mutating:
+            why = "This connection may only read. Without --read-only the tool can be used."
+        else:
+            loaded = ",".join((*toolsets, set_of(name) or ""))
+            why = (
+                f"This tool belongs to the set {set_of(name)!r}, which this connection does not "
+                f"load. The person can start pandrator-mcp with --toolsets {loaded}, or without "
+                "that option for all tools."
+            )
+        return PandratorMcpError("tool_not_loaded", why)
+
+    others = sets_not_loaded(toolsets)
     server = MCPServer(
         "Pandrator",
         version=__version__,
         extensions=[
             create_argument_validation_extension(
-                registered_tool_schema, check_tool_arguments, _tool_failure
+                registered_tool_schema, check_tool_arguments, _tool_failure, not_offered
             )
         ],
         instructions=(
@@ -392,6 +419,13 @@ def build_server(runtime: McpRuntime):
             "configured target and approved folders. In a shared workspace use the person's "
             "own identity; never share an Owner credential. More: pandrator_explain_system, "
             "topics audiobooks, subtitles, dubbing-voiceover, collaboration."
+            + (
+                "\n\nThis connection loads only part of the tools. Not loaded: "
+                + " ".join(f"{name}: {about}" for name, about in others.items())
+                if others
+                else ""
+            )
+            + ("\n\nThis connection may only read." if read_only_tools else "")
         ),
     )
     read_only = ToolAnnotations(read_only_hint=True, open_world_hint=False)
@@ -1152,8 +1186,9 @@ def build_server(runtime: McpRuntime):
                 description="Source library workspace, matching the target project. Omit for a personal project.",
             ),
         ] = None,
+        wait_seconds: Annotated[int, Field(ge=0, le=50)] = 45,
     ) -> dict[str, Any]:
-        """Import a book file, document, audio or video from an approved local folder to the personal or selected team library and attach it once."""
+        """Import a book file, document, audio or video from an approved local folder to the personal or selected team library and attach it once. A large file goes on after the answer; the same call reports how far it is."""
 
         return _call_with_input_factory(
             import_local_source,
@@ -1166,6 +1201,7 @@ def build_server(runtime: McpRuntime):
                 role=role,
                 expected_session_revision=expected_session_revision,
                 idempotency_key=idempotency_key,
+                wait_seconds=wait_seconds,
             ),
         )
 
@@ -2148,5 +2184,8 @@ def build_server(runtime: McpRuntime):
     # can discard extra keys; nested schemas keep their own existing policies.
     for registered_tool in server._tool_manager.list_tools():
         registered_tool.parameters["additionalProperties"] = False
+        action = ACTION_CATALOG.get(registered_tool.name)
+        if not is_offered(action):
+            server.remove_tool(action.name)
 
     return server

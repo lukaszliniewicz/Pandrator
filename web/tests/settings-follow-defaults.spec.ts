@@ -102,6 +102,20 @@ test('a stage stores only what was changed in its settings', async ({
   expect((await settings('stt')).override).toEqual({
     diarization_enabled: true
   });
+  const again = await openStage(page, 'Transcribe');
+  await again
+    .getByRole('checkbox', { name: /^More than eight people speak/ })
+    .check();
+  await expect(again.getByText(/^\s*Checking the selected model/)).toHaveCount(
+    0
+  );
+  await expect(again.getByText(/Could not check model files/)).toHaveCount(0);
+  await again.getByRole('button', { name: 'Save settings' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect((await settings('stt')).override).toEqual({
+    diarization_enabled: true,
+    diarization_method: 'foxnose'
+  });
 });
 
 test('changed settings are not lost by a press beside the window', async ({

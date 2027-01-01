@@ -136,6 +136,7 @@ FailureCode = Literal[
     "rate_limited",
     "downstream_unavailable",
     "incompatible_downstream",
+    "tool_not_loaded",
     "internal_error",
 ]
 

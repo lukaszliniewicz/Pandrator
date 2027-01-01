@@ -175,15 +175,14 @@ def build_managed_runtime(
         profiles,
         local_discovery=discover_local_application,
     )
+    chosen: dict[str, Any] = {}
+    if maximum_wait_seconds is not None:
+        chosen["maximum_wait_seconds"] = maximum_wait_seconds
     return build_runtime(
         McpSettings(
             target_name=MANAGED_TARGET_NAME,
             configuration_path=selected_configuration,
-            **(
-                {"maximum_wait_seconds": maximum_wait_seconds}
-                if maximum_wait_seconds is not None
-                else {}
-            ),
+            **chosen,
         ),
         registry=registry,
         credentials=credentials,

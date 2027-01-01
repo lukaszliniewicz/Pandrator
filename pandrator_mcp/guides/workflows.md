@@ -36,7 +36,8 @@ inspect-first sequence:
 2. Inspect existing sessions before creating another with the same purpose.
 3. For a sidecar-host file, browse an approved named root and import only the
    returned relative path. Import automatically resumes byte transfer and
-   attaches the immutable source with the inspected session revision.
+   attaches the immutable source with the inspected session revision. While
+   `state` is not `completed`, repeat the same call to wait for it.
 4. Inspect the session, workflow snapshot, source, and selected artifact
    revisions.
 5. Use a passive dispatcher when the MCP host model should perform correction,

@@ -7,6 +7,8 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .toolsets import parse_toolsets
+
 DEFAULT_MAXIMUM_WAIT_SECONDS = 45
 
 
@@ -50,6 +52,16 @@ class McpSettings(BaseModel):
         default_factory=default_maximum_wait_seconds,
         ge=1,
         le=3_600,
+    )
+    #: The sets of tools to offer; none means all of them (``toolsets.py``).
+    toolsets: tuple[str, ...] = Field(
+        default_factory=lambda: parse_toolsets(os.environ.get("PANDRATOR_MCP_TOOLSETS"))
+    )
+    read_only: bool = Field(
+        default_factory=lambda: (
+            str(os.environ.get("PANDRATOR_MCP_READ_ONLY") or "").strip().lower()
+            in {"1", "true", "yes", "on"}
+        )
     )
     maximum_response_bytes: int = Field(
         default=8 * 1024 * 1024,

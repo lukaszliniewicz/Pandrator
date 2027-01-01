@@ -39,6 +39,10 @@ class ListGenerationSegmentsInput(ToolInput):
     radius: int = Field(default=2, ge=0, le=25)
     audio_version_side: Literal["before", "after"] = "after"
     operation: Literal["summary", "full"] = "summary"
+    search: str | None = Field(default=None, min_length=1, max_length=1000, pattern=r"\S")
+    match_case: bool = False
+    whole_word: bool = False
+    text_field: Literal["text", "spoken"] = "text"
 
     @model_validator(mode="after")
     def validate_projection(self):
@@ -48,6 +52,10 @@ class ListGenerationSegmentsInput(ToolInput):
             self.limit = min(self.limit, 100)
         if self.view != "review" and self.doubtful_only:
             raise ValueError("doubtful_only needs view=review.")
+        if self.search is None and (
+            self.match_case or self.whole_word or self.text_field != "text"
+        ):
+            raise ValueError("match_case, whole_word and text_field belong to search.")
         if self.view == "review" and self.fields is not None:
             raise ValueError("The review view has its own fields; leave out fields.")
         if self.fields is not None and len(set(self.fields)) != len(self.fields):

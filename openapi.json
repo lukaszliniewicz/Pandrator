@@ -7596,6 +7596,9 @@
             "title": "Max Output Tokens"
           },
           "model_id": {
+            "maxLength": 255,
+            "minLength": 1,
+            "pattern": "\\S",
             "title": "Model Id",
             "type": "string"
           },
@@ -7768,6 +7771,9 @@
           "model_id": {
             "anyOf": [
               {
+                "maxLength": 255,
+                "minLength": 1,
+                "pattern": "\\S",
                 "type": "string"
               },
               {
@@ -12644,18 +12650,6 @@
             ],
             "default": null,
             "title": "Source Language"
-          },
-          "status": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Status"
           },
           "target_language": {
             "anyOf": [

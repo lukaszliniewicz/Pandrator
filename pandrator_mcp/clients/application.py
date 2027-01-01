@@ -10,6 +10,7 @@ import threading
 import time
 import unicodedata
 from collections.abc import Callable
+from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
@@ -301,6 +302,18 @@ def _raise_for_response(
         return
     downstream_code, message, raw_details = envelope(payload)
     details = safe_details(raw_details)
+    if (
+        status_code == 405
+        or downstream_code == "route_not_found"
+        # Before 0.23.2 a missing route had the code of a missing project.
+        or (status_code == 404 and message == "API route not found.")
+    ):
+        raise PandratorMcpError(
+            "incompatible_downstream",
+            "This Pandrator does not know what the tool asks of it, so its version is older than "
+            "that of these tools. Update Pandrator with the Manager. Nothing was changed.",
+            details={"status": status_code},
+        )
     if downstream_code in _PASSTHROUGH_ERROR_CODES:
         raise PandratorMcpError(
             cast(FailureCode, downstream_code),
@@ -356,6 +369,22 @@ def _raise_for_response(
         details={**details, **retry_details},
         retryable=retry_policy != "inspect_state",
     )
+
+
+def partial_download(destination: Path, artifact_id: str) -> Path:
+    """Where a file arrives. Named after the artifact, so that another one never goes on with it."""
+
+    kept = "".join(c if c.isalnum() or c == "-" else "_" for c in artifact_id)
+    return destination.with_name(f".pandrator-{kept}.part")
+
+
+def remove_abandoned_downloads(folder: Path) -> None:
+    """What was begun a week ago and never finished: nobody sees it, and it can be large."""
+
+    for partial in folder.glob(".pandrator-*.part"):
+        with suppress(OSError):
+            if time.time() - partial.lstat().st_mtime > 7 * 24 * 3600:
+                partial.unlink()
 
 
 class ApplicationClient(
@@ -1030,7 +1059,7 @@ class ApplicationClient(
         destination.parent.mkdir(parents=True, exist_ok=True)
         # The stream no longer runs under the session lock, so two callers
         # could otherwise write the same files. A download claims its
-        # destination and its partial file together, in one Unicode form and
+        # destination and the partial file of its artifact together, in one Unicode form and
         # case-folded, because macOS volumes by default treat Final.bin and
         # final.bin, or café in composed and decomposed form, as one file; on
         # other volumes this only refuses, while the first download runs,
@@ -1038,7 +1067,7 @@ class ApplicationClient(
         parent = destination.parent.resolve()
         keys = {
             unicodedata.normalize("NFC", os.path.normcase(str(parent / name))).casefold()
-            for name in (destination.name, f".{destination.name}.part")
+            for name in (destination.name, partial_download(destination, artifact_id).name)
         }
         with self._download_paths_guard:
             if keys & self._download_paths:
@@ -1087,7 +1116,7 @@ class ApplicationClient(
         expected_hash: str | None,
         _allow_retry: bool = True,
     ) -> dict[str, Any]:
-        partial = destination.with_name(f".{destination.name}.part")
+        partial = partial_download(destination, artifact_id)
         if destination.is_symlink() or partial.is_symlink():
             raise PandratorMcpError(
                 "network_policy_denied",
@@ -1106,7 +1135,7 @@ class ApplicationClient(
                 }
             raise PandratorMcpError(
                 "revision_conflict",
-                "The local output path already contains different content.",
+                f"{destination.name} is already there with different content. Pass another filename.",
             )
         if destination.exists() and not destination.is_file():
             raise PandratorMcpError(
@@ -1122,6 +1151,17 @@ class ApplicationClient(
         if offset > expected_size:
             partial.unlink(missing_ok=True)
             offset = 0
+        if offset == expected_size:
+            # Everything arrived before; only the name was not given any more.
+            return self._finish_download(
+                partial,
+                destination,
+                offset,
+                expected_size=expected_size,
+                expected_hash=expected_hash,
+            )
+        if not offset:
+            remove_abandoned_downloads(destination.parent)
         target, sign_in = self._connect()
         headers = {**self._headers(target, sign_in), "Accept": "application/octet-stream"}
         if offset:
@@ -1162,6 +1202,15 @@ class ApplicationClient(
                         "not_found",
                         "The requested artifact was not found.",
                     )
+                if status == 416:
+                    # What is here is longer than the file Pandrator has.
+                    partial.unlink(missing_ok=True)
+                    raise PandratorMcpError(
+                        "source_changed",
+                        "The part that was already downloaded does not belong to this file and "
+                        "was removed. Call again to download the whole file.",
+                        retryable=True,
+                    )
                 raise PandratorMcpError(
                     "downstream_unavailable",
                     "Pandrator could not stream the requested artifact.",
@@ -1200,6 +1249,14 @@ class ApplicationClient(
                 "The artifact download was interrupted and can be resumed.",
                 retryable=True,
             ) from error
+        except OSError as error:
+            raise PandratorMcpError(
+                "source_unavailable",
+                f"The file could not be written to the local output folder: "
+                f"{error.strerror or type(error).__name__}. What has arrived is kept; "
+                "call again to go on once that is put right.",
+                retryable=True,
+            ) from error
         if local_retry:
             assert sign_in is not None
             self._forget_local_sign_in(target.application.origin, sign_in)
@@ -1210,17 +1267,38 @@ class ApplicationClient(
                 expected_hash=expected_hash,
                 _allow_retry=False,
             )
+        return self._finish_download(
+            partial, destination, offset, expected_size=expected_size, expected_hash=expected_hash
+        )
+
+    def _finish_download(
+        self,
+        partial: Path,
+        destination: Path,
+        offset: int,
+        *,
+        expected_size: int,
+        expected_hash: str | None,
+    ) -> dict[str, Any]:
+        """Check what arrived and give it its name. What is wrong is not kept."""
+
         size = partial.stat().st_size
+        if size < expected_size:
+            raise PandratorMcpError(
+                "application_unavailable",
+                "The download ended early. Call again to go on with it.",
+                details={"expected_size": expected_size, "actual_size": size},
+                retryable=True,
+            )
         digest = self._sha256_path(partial)
         if size != expected_size or (expected_hash and digest != expected_hash):
+            partial.unlink(missing_ok=True)
             raise PandratorMcpError(
                 "source_changed",
-                "The downloaded artifact did not match its immutable metadata.",
-                details={
-                    "expected_size": expected_size,
-                    "actual_size": size,
-                },
-                retryable=size < expected_size,
+                "What was downloaded is not the file that Pandrator described, so it was "
+                "removed. Call again to download it anew.",
+                details={"expected_size": expected_size, "actual_size": size},
+                retryable=True,
             )
         self._publish_download(partial, destination)
         return {

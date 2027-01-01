@@ -62,6 +62,9 @@ class ActionCatalog:
     def get(self, name: str) -> ActionSpec:
         return self._actions[name]
 
+    def find(self, name: str) -> ActionSpec | None:
+        return self._actions.get(name)
+
     def list(self) -> tuple[ActionSpec, ...]:
         return tuple(self._actions[name] for name in sorted(self._actions))
 
@@ -1659,7 +1662,7 @@ ACTION_CATALOG = ActionCatalog(
             "RepairGenerationTimingInput",
             RiskClass.RUN,
             "app.run",
-            "repairExistingGenerationTiming",
+            "repairGenerationTiming",
             "POST",
             "/api/v1/generation-runs/{runId}/repair-timing",
             True,

@@ -51,6 +51,8 @@ _ALLOWED_FIELDS = frozenset(
         "moss_ctc_aligner_model",
         "qwen_asr_model",
         "qwen_asr_chunk_mode",
+        "diarization_enabled",
+        "diarization_method",
     }
 )
 _ENGINE_ALIASES = {
@@ -140,11 +142,16 @@ def _validate_overrides(supplied: object, stored: dict[str, Any]) -> dict[str, A
                 selected = normalized_quant
             overrides[canonical] = selected
 
-    for field in ("crispasr_vad_enabled", "moss_vad_enabled", "moss_ctc_alignment_enabled"):
+    for field in (
+        "crispasr_vad_enabled",
+        "moss_vad_enabled",
+        "moss_ctc_alignment_enabled",
+        "diarization_enabled",
+    ):
         if field in overrides and type(overrides[field]) is not bool:
             raise ReadinessRequestError(f"{field} must be a boolean.")
 
-    for field in ("stt_language", "stt_lid_backend"):
+    for field in ("stt_language", "stt_lid_backend", "diarization_method"):
         if field in overrides and (
             not isinstance(overrides[field], str) or len(overrides[field]) > 80
         ):

@@ -2,17 +2,22 @@
 
 from __future__ import annotations
 
+import contextlib
 import hmac
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
 from . import __version__
 from .context import McpRuntime
 from .server import build_server
+from .toolsets import WORK
 
 MCP_HTTP_HOST = "127.0.0.1"
 MCP_HTTP_PORT = 8099
 MCP_HTTP_PATH = "/mcp"
+#: The same service with the tools for the work itself, for clients that read all of them.
+MCP_HTTP_WORK_PATH = "/mcp/work"
 MCP_HEALTH_PATH = "/health"
 MCP_PROTOCOL_VERSION = "2026-07-28"
 MAXIMUM_MCP_REQUEST_BYTES = 16 * 1024 * 1024
@@ -85,7 +90,10 @@ def build_http_app(
             "pandrator-mcp requires the pinned mcp==2.4.1 runtime dependency."
         ) from error
 
-    server = build_server(runtime)
+    server = build_server(
+        runtime, toolsets=runtime.settings.toolsets, read_only_tools=runtime.settings.read_only
+    )
+    work_server = build_server(runtime, toolsets=WORK, read_only_tools=runtime.settings.read_only)
 
     @server.custom_route(
         MCP_HEALTH_PATH,
@@ -110,18 +118,29 @@ def build_http_app(
         "http://localhost:*",
         "http://[::1]:*",
     ]
-    app = server.streamable_http_app(
-        streamable_http_path=MCP_HTTP_PATH,
-        json_response=True,
-        stateless_http=True,
-        max_request_body_size=MAXIMUM_MCP_REQUEST_BYTES,
-        transport_security=TransportSecuritySettings(
-            enable_dns_rebinding_protection=True,
-            allowed_hosts=allowed_hosts,
-            allowed_origins=allowed_origins,
-        ),
-        host=host,
+    app, work_app = (
+        each.streamable_http_app(
+            streamable_http_path=path,
+            json_response=True,
+            stateless_http=True,
+            max_request_body_size=MAXIMUM_MCP_REQUEST_BYTES,
+            transport_security=TransportSecuritySettings(
+                enable_dns_rebinding_protection=True,
+                allowed_hosts=allowed_hosts,
+                allowed_origins=allowed_origins,
+            ),
+            host=host,
+        )
+        for each, path in ((server, MCP_HTTP_PATH), (work_server, MCP_HTTP_WORK_PATH))
     )
+    app.router.routes.extend(work_app.router.routes)
+
+    @contextlib.asynccontextmanager
+    async def both(_app: Any) -> AsyncIterator[None]:
+        async with server.session_manager.run(), work_server.session_manager.run():
+            yield
+
+    app.router.lifespan_context = both
     return BearerAuthenticationMiddleware(app, token=token)
 
 

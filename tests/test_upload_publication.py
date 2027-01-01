@@ -402,6 +402,20 @@ def test_chunk_initialization_replay_reuses_directory_and_rows(workspace):
     assert replay.headers["Idempotency-Replayed"] == "true"
     assert snapshot(workspace) == before
 
+    # Started again after an interruption, it says what is there already, and at the end the result.
+    upload_id = initial.get_json()["id"]
+    part = client.put(
+        f"/api/v1/uploads/{upload_id}/chunks/0", data=b"sixteen letters!", headers=workspace[1]
+    )
+    assert part.status_code == 200, part.get_json()
+    again = client.post("/api/v1/uploads/init", json=payload, headers=headers).get_json()
+    assert (again["state"], again["received"]) == ("open", [0])
+    completed = client.post(f"/api/v1/uploads/{upload_id}/complete", json={}, headers=workspace[1])
+    assert completed.status_code == 201, completed.get_json()
+    ended = client.post("/api/v1/uploads/init", json=payload, headers=headers).get_json()
+    assert ended["state"] == "completed"
+    assert ended["result"]["artifact_id"] == completed.get_json()["artifact_id"]
+
 
 def _chunked_upload(workspace, filename, payload):
     client, headers, session_id, _, _ = workspace

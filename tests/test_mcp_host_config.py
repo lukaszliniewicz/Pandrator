@@ -77,8 +77,9 @@ class HostConfigurationTests(unittest.TestCase):
             )
             opencode_server = opencode["mcp"]["pandrator-production"]
             self.assertEqual("local", opencode_server["type"])
+            # OpenCode reads every tool at the start, so it gets those for the work itself.
             self.assertEqual(
-                expected_command,
+                [*expected_command, "--toolsets", "work"],
                 opencode_server["command"],
             )
             self.assertNotIn("enabled", opencode_server)

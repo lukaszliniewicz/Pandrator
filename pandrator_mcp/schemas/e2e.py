@@ -73,6 +73,12 @@ class ImportLocalSourceInput(ToolInput):
     idempotency_key: IdempotencyKey = Field(
         description="Stable retry identity for this exact import and attachment."
     )
+    wait_seconds: int = Field(
+        default=45,
+        ge=0,
+        le=50,
+        description="How long to wait for a large file before answering with its progress.",
+    )
 
 
 class CreateTextSourceInput(ToolInput):

@@ -104,8 +104,8 @@ class _Application:
         self.uploaded += body
         return {"index": index}
 
-    def complete_upload(self, upload_id):
-        self.calls.append(("complete_upload", {"upload_id": upload_id}))
+    def complete_upload(self, upload_id, *, size_bytes=0):
+        self.calls.append(("complete_upload", {"upload_id": upload_id, "size_bytes": size_bytes}))
         return {
             "artifact_id": "artifact-1",
             "source_asset_id": "source-1",

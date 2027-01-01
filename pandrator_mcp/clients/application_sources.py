@@ -189,11 +189,15 @@ class ApplicationSourceMethods(ApplicationRequests):
             extra_headers={"X-Chunk-SHA256": sha256},
         )
 
-    def complete_upload(self, upload_id: str) -> dict[str, Any]:
+    def complete_upload(self, upload_id: str, *, size_bytes: int = 0) -> dict[str, Any]:
+        """Have the parts put together, which reads and writes the whole file once more."""
+
         return self._request_json(
             f"/api/v1/uploads/{quote(upload_id, safe='')}/complete",
             method="POST",
             body={},
+            # A slow disk manages about 10 MB of both in a second.
+            request_timeout_seconds=min(3_600.0, 60.0 + size_bytes / 10_000_000),
         )
 
     def initialize_transcription(

@@ -127,9 +127,18 @@ def register_generation_plan_tools(
         radius: Annotated[int, Field(ge=0, le=25)] = 2,
         audio_version_side: Literal["before", "after"] = "after",
         operation: Literal["summary", "full"] = "summary",
+        search: Annotated[str | None, Field(min_length=1, max_length=1000)] = None,
+        match_case: bool = False,
+        whole_word: bool = False,
+        text_field: Literal["text", "spoken"] = "text",
         response_mode: Literal["standard", "structured"] = "standard",
     ) -> dict[str, Any]:
         """List generation segments: text, state and the chosen take (effective_take).
+
+        To find a passage, give some of its words as search: only the blocks that
+        contain them come back, with their text, ID and revision. The spoken form
+        can differ from the text, for example in numbers; text_field="spoken"
+        searches in that.
 
         The default view is short. To see every take of a block, for example
         before pandrator_select_take, give segment_ids with view="full" or
@@ -166,6 +175,10 @@ def register_generation_plan_tools(
                     "radius": radius,
                     "audio_version_side": audio_version_side,
                     "operation": operation,
+                    "search": search,
+                    "match_case": match_case,
+                    "whole_word": whole_word,
+                    "text_field": text_field,
                 },
             ),
             response_mode,

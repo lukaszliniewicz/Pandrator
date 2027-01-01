@@ -24,6 +24,8 @@ export class StageSettingsDraft {
   sttChunkOverlap = $state(3);
   sttHotwords = $state('');
   tellSpeakersApart = $state(false);
+  manySpeakers = $state(false);
+  speakerMethodSaved = $state(false);
   sttTranscribeStyle = $state('readability');
   sttLidBackend = $state('whisper');
   sttBeamSize = $state(1);

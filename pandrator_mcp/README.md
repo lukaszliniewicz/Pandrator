@@ -411,17 +411,36 @@ references.
 
 ### Process settings
 
-Two runtime settings tune this process; neither appears in a model-visible tool
+Four runtime settings tune this process; none appears in a model-visible tool
 argument.
 
 | Setting | CLI flag | Environment | Default | Effect |
 | --- | --- | --- | --- | --- |
 | `request_timeout_seconds` | none | none | 15 s | One application request before the client reports an unknown outcome. |
 | `maximum_wait_seconds` | `--max-wait-seconds` | `PANDRATOR_MCP_MAX_WAIT_SECONDS` | 45 s | Ceiling for any server-side tool wait; a longer requested wait is clamped and reported. |
+| `toolsets` | `--toolsets` | `PANDRATOR_MCP_TOOLSETS` | all | The sets of tools to offer, see below. |
+| `read_only` | `--read-only` | `PANDRATOR_MCP_READ_ONLY=1` | off | Only tools that change nothing. |
 
 Set the ceiling below your host's own MCP request timeout. `--max-wait-seconds` applies to
 `pandrator-mcp stdio` and `pandrator-mcp http`; the environment variable applies to
 every entry point, including the Manager-owned HTTP service.
+
+### Only the tools you need
+
+All tools together are about 70,000 tokens of definitions. Claude Code, Codex and
+Copilot search them and load what they need. A client that reads every definition
+before the first word can be given less:
+
+- `--toolsets work` offers what a person does with a book, a film or subtitles: the
+  sets `core`, `passive`, `subtitles` and `speech`, two fifths less to read.
+- `--toolsets voices,sounds` offers those sets and `core`. The others are
+  `recordings`, `languages` and `administration`.
+- The Manager-owned HTTP service offers the same `work` tools at `/mcp/work`, with the
+  token of `/mcp`.
+
+`host-config` and `managed-host-config` write this for OpenCode by themselves;
+`--toolsets all` there gives it everything. If an assistant asks for a tool that is
+not loaded, the answer names its set.
 
 ### Approved local files and outputs
 
@@ -465,7 +484,9 @@ following symlinks.
 identical managed source when possible, otherwise uploads it in resumable
 chunks, and then attaches it with the inspected session revision. Upload state
 and completion results are replayable, so an interrupted model turn can safely
-continue.
+continue. A large file goes on after the answer, which then has the `state`
+`reading`, `uploading` or `assembling` and the bytes sent so far: repeat the same
+call until it is `completed`.
 
 `pandrator_import_source_url` is the alternative when the media is already
 published somewhere public, such as a video page. It needs an Administrator,
@@ -844,9 +865,11 @@ pandrator-mcp doctor --target production
 pandrator-mcp print-config
 ```
 
-`doctor` checks profile validation, DNS/network policy, TLS, API
-compatibility, authentication, pinned identity, Manager and recovery state,
-and capabilities. It never prints a token or credential reference.
+`doctor` checks profile validation, DNS/network policy, TLS, authentication,
+pinned identity, the Manager and whether the worker runs. It names the tools
+that an older application cannot serve, tries the emergency access when one is
+set up, and says a week ahead when an access ends. It never prints a token or
+credential reference.
 
 Server-side revocation and local removal are distinct:
 

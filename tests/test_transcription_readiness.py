@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,6 +20,8 @@ from pandrator.web.api import create_app
 from pandrator.web.artifacts.artifacts import ArtifactService
 from pandrator.web.db.models import new_id
 from pandrator.web.openapi import build_openapi_document
+from pandrator.web.settings.settings_policy import validate_stt_settings
+from pandrator.web.transcription import transcription_readiness_routes
 from pandrator.web.transcription.transcription_readiness_routes import (
     ReadinessRequestError,
     _validate_overrides,
@@ -857,7 +860,7 @@ def test_route_withholds_the_download_from_a_token_without_admin_scope(readiness
 
 
 @pytest.mark.parametrize("engine", ["whisper", "parakeet", "qwen3"])
-def test_diarization_announces_the_foxnose_embedder_download(tmp_path, monkeypatch, engine):
+def test_diarization_announces_the_download_of_its_model(tmp_path, monkeypatch, engine):
     monkeypatch.setenv("CRISPASR_CACHE_DIR", str(tmp_path))
     settings = _settings(stt_engine=engine, diarization_enabled=True)
     if engine != "qwen3":
@@ -872,14 +875,28 @@ def test_diarization_announces_the_foxnose_embedder_download(tmp_path, monkeypat
 
     result = diagnose_transcription_readiness(settings)
 
-    embedder = _asset(result, "diarization", "foxnose_embedder")
+    embedder = _asset(result, "diarization", "nemotron_diarization")
     assert embedder["status"] == "will_download"
     assert transcription_readiness_warnings(result) == [
         "The speaker recognition model is not cached; it will be downloaded "
         "when transcription starts."
     ]
 
-    _write(tmp_path / crispasr.FOXNOSE_EMBEDDER_ARTIFACT.filename)
+    _write(tmp_path / crispasr.NEMOTRON_DIARIZATION_ARTIFACT.filename)
     cached = diagnose_transcription_readiness(settings)
-    assert _asset(cached, "diarization", "foxnose_embedder")["status"] == "cached"
+    assert _asset(cached, "diarization", "nemotron_diarization")["status"] == "cached"
     assert transcription_readiness_warnings(cached) == []
+
+
+def test_the_check_takes_every_field_that_the_settings_page_sends(readiness_web):
+    page = Path("web/src/lib/TranscriptionStageSettings.svelte").read_text(encoding="utf-8")
+    sent = page.split("const readinessSettings = $derived({", 1)[1].split("});", 1)[0]
+    fields = set(re.findall(r"^\s+(\w+):", sent, re.MULTILINE))
+    assert {"stt_engine", "diarization_enabled", "diarization_method"} <= fields
+    assert fields <= transcription_readiness_routes._ALLOWED_FIELDS
+
+
+def test_the_method_for_a_larger_group_can_be_saved():
+    validate_stt_settings({"diarization_enabled": True, "diarization_method": "foxnose"})
+    with pytest.raises(ValueError, match="sortformer, foxnose"):
+        validate_stt_settings({"diarization_method": "pyannote"})

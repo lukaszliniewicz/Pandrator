@@ -1096,6 +1096,7 @@ def register_provider_routes(app: DomainBlueprints, context: RouteContext) -> No
                 "api_key_env": credential.environment_variable,
                 "api_key": credential.value,
                 "models": existing_ids,
+                "is_custom": bool((provider.options_json or {}).get("is_custom")),
                 "network_reach": reach,
             }
         )

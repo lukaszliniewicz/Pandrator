@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
+from contextlib import nullcontext
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
@@ -60,6 +61,7 @@ from .project_choices import (
     require_same_choices,
 )
 from .project_settings_policy import validate_project_speech_preferences
+from .setting_values import check_setting_values, unlisted_settings
 from .settings_policy import (
     BUILTIN_DEFAULTS,
     CHAPTER_PAUSE_MARKER,
@@ -1403,24 +1405,19 @@ class WorkspaceSettingsService:
         db_session: Session | None = None,
     ) -> dict[str, Any]:
         section = self._validate_section(section)
-        if db_session is not None:
-            self.update_in_session(
-                db_session,
-                session_id,
-                section,
-                expected_revision,
-                value,
-            )
-            return self.get_in_session(db_session, session_id, section)
-        with self.database.immediate_session() as session:
-            self.update_in_session(
-                session,
-                session_id,
-                section,
-                expected_revision,
-                value,
-            )
-            return self.get_in_session(session, session_id, section)
+        with (
+            nullcontext(db_session) if db_session else self.database.immediate_session() as session
+        ):
+            self.update_in_session(session, session_id, section, expected_revision, value)
+            return self._saved(session, session_id, section, value)
+
+    def _saved(
+        self, session: Session, session_id: str, section: str, value: dict[str, Any]
+    ) -> dict[str, Any]:
+        saved = self.get_in_session(session, session_id, section)
+        if unlisted := unlisted_settings(section, value):
+            saved["unlisted"] = unlisted
+        return saved
 
     def tts_update_candidate_in_session(
         self,
@@ -1527,24 +1524,11 @@ class WorkspaceSettingsService:
         """Merge top-level fields into one stored session override."""
 
         section = self._validate_section(section)
-        if db_session is not None:
-            self.patch_in_session(
-                db_session,
-                session_id,
-                section,
-                expected_revision,
-                value,
-            )
-            return self.get_in_session(db_session, session_id, section)
-        with self.database.immediate_session() as session:
-            self.patch_in_session(
-                session,
-                session_id,
-                section,
-                expected_revision,
-                value,
-            )
-            return self.get_in_session(session, session_id, section)
+        with (
+            nullcontext(db_session) if db_session else self.database.immediate_session() as session
+        ):
+            self.patch_in_session(session, session_id, section, expected_revision, value)
+            return self._saved(session, session_id, section, value)
 
     def patch_in_session(
         self,
@@ -1715,6 +1699,8 @@ class WorkspaceSettingsService:
                 normalize_source_passage_settings(candidate)
             except TypeError as error:
                 raise ValueError(str(error)) from error
+        # After the checks above, which say more about their settings.
+        check_setting_values(section, value, stored)
         if section == "output" and session_record.workflow_kind != "audiobook":
             for key in (
                 "title",

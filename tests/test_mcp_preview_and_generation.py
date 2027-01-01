@@ -724,7 +724,7 @@ class PreviewAndGenerationTests(unittest.TestCase):
             self.assertEqual(
                 ["speech_plan_revision_forked"], [item.code for item in outcome.warnings]
             )
-            self.assertIn("missing_only", outcome.warnings[0].message)
+            self.assertIn("pandrator_regenerate_segments", outcome.warnings[0].message)
             self.assertEqual("pandrator_list_generation_runs", outcome.next_actions[-1].tool)
 
     def test_edit_that_replaces_a_segment_in_the_same_plan_says_so(self):
@@ -1553,13 +1553,15 @@ class PreviewAndGenerationTests(unittest.TestCase):
             inside = root / "inside.srt"
             inside.write_text(srt, encoding="utf-8")
             (root / "link.srt").symlink_to(outside)
+            profile = SimpleNamespace(
+                workspace=str(root),
+                local_output_root=None,
+                local_source_roots=[],
+            )
             runtime = SimpleNamespace(
                 require_application=lambda: self.application,
-                profile=SimpleNamespace(
-                    workspace=str(root),
-                    local_output_root=None,
-                    local_source_roots=[],
-                ),
+                profile=profile,
+                current_profile=lambda: profile,
             )
 
             def import_named(filename, key):

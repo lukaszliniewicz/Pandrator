@@ -188,18 +188,18 @@ _VAD_MODEL_LABELS = {
 
 
 def _diarization_asset(settings: dict[str, Any], engine: str) -> dict[str, str] | None:
-    """Report the foxnose speaker embedder that CrispASR fetches on first use."""
+    """Report the model that tells speakers apart, which CrispASR fetches on first use."""
 
-    if engine == crispasr.STT_ENGINE_MOSS:
+    method = crispasr.diarization_method(settings)
+    # MOSS needs it for recordings longer than one of its pieces; the length is not known here.
+    if not method or engine == crispasr.STT_ENGINE_MOSS:
         return None
-    if not bool(settings.get("diarization_enabled") or settings.get("diarize")):
-        return None
-    asset = _crisp_cached_asset(
-        settings,
-        "diarization",
-        "foxnose_embedder",
-        crispasr.FOXNOSE_EMBEDDER_ARTIFACT,
+    asset_id, artifact = (
+        ("foxnose_embedder", crispasr.FOXNOSE_EMBEDDER_ARTIFACT)
+        if method == crispasr.FOXNOSE_DIARIZATION
+        else ("nemotron_diarization", crispasr.NEMOTRON_DIARIZATION_ARTIFACT)
     )
+    asset = _crisp_cached_asset(settings, "diarization", asset_id, artifact)
     if asset["status"] == "missing":
         return {**asset, "status": "will_download"}
     return asset
