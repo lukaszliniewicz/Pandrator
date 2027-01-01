@@ -128,9 +128,10 @@ starts.
 Where the desktop uses systemd, a Manager that the tray icon starts runs in a
 scope of its own, `pandrator-manager-….scope`. Stopping or restarting the icon's
 service then leaves Pandrator and its work alone. **Quit tray** in the icon's menu
-still ends all of it where the desktop runs the icon as a service, and so does
-logging out. If systemd opens no scope, which the log of the icon says, the icon's
-service and the Manager end together.
+does what it always did: with a systemd older than 250, as in Ubuntu 22.04, it
+ends all of it, and with a later one all of it goes on. Logging out ends all of
+it. If systemd opens no scope, the log of the icon says so, and the icon's service
+and the Manager end together.
 
 ## Headless Linux
 

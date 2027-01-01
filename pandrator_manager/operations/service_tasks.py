@@ -8,7 +8,7 @@ import logging
 import sqlite3
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -1110,6 +1110,25 @@ class ServiceTasks(ComponentSourceTasks):
                 if previous_spec is not None:
                     execution.supervisor.register(previous_spec)
 
+    def start_application_again(
+        self, execution: OperationTaskContext, service_ids: Collection[str]
+    ) -> None:
+        """Start what ran before an undoing was finished, in the version that counts now."""
+
+        supervisor = execution.supervisor
+        if supervisor is None:
+            return
+        with supervisor.service_transition_guard():
+            if not any(
+                service.id in PANDRATOR_CORE_SERVICES and service.process is not None
+                for service in supervisor.snapshot()
+            ):
+                for specification in self._application_runtime_specs(execution, {}):
+                    supervisor.replace_spec(specification)
+            for service_id in PANDRATOR_SERVICE_START_ORDER:
+                if service_id in service_ids and supervisor.spec(service_id) is not None:
+                    supervisor.start(service_id, stoppable=False)
+
     def _restore_application_after_rollback(self, execution: OperationTaskContext) -> None:
         records = {
             record.task.id: record
@@ -1356,6 +1375,10 @@ class ServiceTasks(ComponentSourceTasks):
             for service_id in PANDRATOR_SERVICE_START_ORDER:
                 if service_id in result["services"]:
                     execution.supervisor.start(service_id, stoppable=False)
+            # One that could not be stopped has not been started anew, and waits still.
+            ApplicationWork(
+                execution.supervisor, saved_secret(execution.context.layout.credential)
+            ).go_on()
             return
         if (result.get("was_running") or result.get("desired_running")) and result.get(
             "service_id"

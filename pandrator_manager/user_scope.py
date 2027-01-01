@@ -94,13 +94,13 @@ def start_in_own_scope(
     starter = _user_unit()
     program = shutil.which("systemd-run")
     name = _scope_name(layout)
-    if (
-        starter is None
-        or program is None
-        or starter.startswith(name)
+    if starter is None or program is None or starter.startswith(name):
+        return None
+    if any("$" in argument for argument in command):
         # Some versions put a variable in the place of a name with a dollar sign.
-        or any("$" in argument for argument in command)
-    ):
+        _LOGGER.warning(
+            "The folder's name has a dollar sign, so the Manager starts without a scope."
+        )
         return None
     known = _properties(_systemctl("show", starter, "--property=PartOf,Slice"))
     if not known:

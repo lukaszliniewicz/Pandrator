@@ -43,8 +43,11 @@ function dismiss(key, operationId) {
   }
 }
 
-export function dismissFailedOperation() {
+export async function dismissFailedOperation() {
   dismiss(FAILURE_KEY, failedOperation?.id || "");
+  renderOperationFailure();
+  // An earlier one may still have to be finished.
+  await updateFailureContext();
   renderOperationFailure();
 }
 
@@ -452,6 +455,7 @@ export async function updateFailureContext() {
   const latest = snapshot.operations[0];
   const needsReading =
     latest &&
+    dismissedOperation(FAILURE_KEY) !== latest.id &&
     (["failed", "recovery_required"].includes(latest.state) ||
       (latest.state === "cancelled" && latest.recovery?.failure?.retry) ||
       wentOnWithout(latest) ||

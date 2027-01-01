@@ -734,9 +734,11 @@ class ManagerStore:
         """Every operation that was asked for later than this one."""
 
         with self.transaction() as connection:
+            # By the order in which they were written: a clock can be set back.
             rows = connection.execute(
-                "SELECT record_json FROM operations WHERE created_at>? AND operation_id<>?",
-                (_timestamp(record.created_at), record.id),
+                "SELECT record_json FROM operations WHERE rowid>"
+                "(SELECT rowid FROM operations WHERE operation_id=?)",
+                (record.id,),
             ).fetchall()
         return [OperationRecord.model_validate_json(row["record_json"]) for row in rows]
 

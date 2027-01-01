@@ -1219,6 +1219,11 @@ class ServiceRecoveryTests(unittest.TestCase):
         # Once the same program was changed again, going back would undo that.
         repaired = self._submit(OperationKind.REPAIR)
         self.assertEqual(self._ended(self.application, repaired.id), OperationState.SUCCEEDED)
+        # That counts as later also when the clock was set back in between.
+        with self.application.store.transaction(write=True) as connection:
+            connection.execute(
+                "UPDATE operations SET created_at=0 WHERE operation_id=?", (repaired.id,)
+            )
         # It may be changed after the first look, and by the oldest of a great many.
         with mock.patch.object(application_module, "can_undo", side_effect=[True, False]):
             self.assertEqual(409, self._ask(operation, "finish-undo").status_code)

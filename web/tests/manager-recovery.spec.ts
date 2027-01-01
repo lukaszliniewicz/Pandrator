@@ -472,13 +472,13 @@ test('what could not be undone is listed and can be finished', async ({
       ]
     } as Record<string, unknown>
   };
-  // Something else has worked since, which takes away no way out.
+  // Something else did not work since, which takes away no way out.
   const later = {
     id: 'op-later',
     kind: 'install',
-    state: 'succeeded',
+    state: 'failed',
     progress: 1,
-    error_message: null,
+    error_message: 'There is no room on the disk.',
     created_at: '2027-01-01T12:30:00Z',
     recovery: {}
   };
@@ -499,6 +499,8 @@ test('what could not be undone is listed and can be finished', async ({
   });
   await page.goto('/recovery');
   const failure = page.locator('#operation-failure');
+  await expect(failure).toContainText('There is no room on the disk.');
+  await page.locator('#dismiss-failure').click();
   await expect(failure).toContainText('XTTS did not start.');
   await expect(failure.getByRole('listitem')).toHaveText([
     'XTTS could not go back to the version before. Another program is using a file.'
