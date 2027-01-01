@@ -139,6 +139,23 @@ class _PageTakes:
         return None, None
 
 
+# The fields that are worked out from the recordings. An answer without them reads none.
+_TAKE_FIELDS = (
+    "takes",
+    "effective_take",
+    "history_take_id",
+    "active_take_id",
+    "take_count",
+    "take_history_loaded",
+    "has_usable_take",
+    "audio_reuse_reason",
+    "has_reusable_take",
+)
+# What a search asks for to show where its words are. A page of only these is
+# small, so it may hold more matches than a page of whole rows.
+_MATCH_FIELDS = frozenset({"id", "ordinal", "revision", "text", "optimized_text", "search_matches"})
+SEARCH_PAGE_LIMIT = 2000
+
 # Marks of a doubtful boundary, set when the text was divided into passages.
 _RISK_FLAG_COUNT = func.coalesce(
     func.json_array_length(
@@ -217,8 +234,11 @@ class GenerationSegmentReader:
             raise ValueError("Block ordinals cannot be negative.")
         if q is not None and len(q) > 4000:
             raise ValueError("Search query must be at most 4000 characters.")
-        limit = max(1, min(int(limit), REVIEW_PAGE_LIMIT if view == "review" else 250))
         asked = set(fields or ())
+        most = REVIEW_PAGE_LIMIT if view == "review" else 250
+        if q and fields is not None and asked <= _MATCH_FIELDS:
+            most = SEARCH_PAGE_LIMIT
+        limit = max(1, min(int(limit), most))
 
         def wants(*names: str, views: tuple[str, ...] = ("full",)) -> bool:
             """Whether the answer carries one of these fields; the others are not worked out."""
@@ -379,7 +399,11 @@ class GenerationSegmentReader:
                     if is_audiobook
                     else {}
                 )
-            takes = _page_takes(session, rows, pinned, every_take=take_history == "full")
+            takes = (
+                _page_takes(session, rows, pinned, every_take=take_history == "full")
+                if fields is None or not asked.isdisjoint(_TAKE_FIELDS)
+                else _PageTakes(pinned=pinned)
+            )
 
             from ..cast.project_segment_speech import SegmentSpeechReferenceIndex
             from ..plans.generation_audio_identity import reuse_identity_basis

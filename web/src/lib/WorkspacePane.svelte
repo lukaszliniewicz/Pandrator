@@ -115,6 +115,10 @@
     background: var(--paper-strong);
     height: 100%;
   }
+  /* Takes the focus when it opens, so that Tab goes on inside; it is no control. */
+  .workspace-inspector:focus {
+    outline: none;
+  }
   .workspace-inspector.left {
     order: -1;
     border-left: 0;

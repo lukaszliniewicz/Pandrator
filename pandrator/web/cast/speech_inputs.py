@@ -297,8 +297,11 @@ def _source(
                 "voice_id": sample.voice_id,
                 "workspace_id": sample.workspace_id,
                 "artifact_id": sample.artifact_id,
-                "transcript": sample.transcript,
-                "transcript_language": sample.transcript_language,
+                # Text that nobody reviewed is never spoken with, so it changes nothing.
+                "transcript": sample.transcript if sample.transcript_reviewed else None,
+                "transcript_language": sample.transcript_language
+                if sample.transcript_reviewed
+                else None,
                 "transcript_reviewed": sample.transcript_reviewed,
                 "created_at": sample.created_at.isoformat(),
             },

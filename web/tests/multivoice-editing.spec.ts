@@ -651,3 +651,39 @@ test('audiobook voice mode is an atomic choice and exposes model-aware narration
     })
   ).toBeDisabled();
 });
+
+test('a searched voice stays listed, and typing after a choice replaces it', async ({
+  page
+}) => {
+  await setup(page);
+  const editor = await selectPhrase(page, 0, 21);
+  await editor
+    .getByRole('combobox', { name: 'Speaker', exact: true })
+    .fill('Scrooge');
+  await editor.getByRole('option', { name: 'Scrooge', exact: true }).click();
+  await editor
+    .getByText('Override voice for these words (optional)', { exact: true })
+    .click();
+  const field = editor.getByRole('combobox', {
+    name: 'Voice override',
+    exact: true
+  });
+  // The catalogue also searches descriptions and accents, not only names.
+  await field.fill('warm');
+  const option = editor.getByRole('option', {
+    name: 'Fresh British voice',
+    exact: true
+  });
+  await expect(option).toBeVisible();
+  await expect(
+    editor.getByRole('option', { name: 'Keep current voice assignments' })
+  ).toBeVisible();
+  await option.click();
+  await expect(field).toHaveValue('Fresh British voice');
+  await field.pressSequentially('Br');
+  await expect(field).toHaveValue('Br');
+  await field.press('Escape');
+  await expect(field).toHaveAttribute('aria-expanded', 'false');
+  await field.click();
+  await expect(field).toHaveAttribute('aria-expanded', 'true');
+});

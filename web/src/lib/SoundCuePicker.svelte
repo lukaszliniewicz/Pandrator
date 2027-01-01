@@ -1,7 +1,7 @@
 <script lang="ts">
   import { apiTimestamp } from './run-metrics';
   import { X, Search } from '@lucide/svelte';
-  import { onMount, onDestroy, untrack } from 'svelte';
+  import { onMount, onDestroy, tick, untrack } from 'svelte';
   import { modalFocus } from './modal-focus';
   import { ApiError, ApiMutationAttempt } from './api';
   import { errorMessage } from './errors';
@@ -160,6 +160,15 @@
       if (alive && request === serial) loading = false;
     }
   }
+  let searchField: HTMLInputElement;
+  /** The sounds that were found before one of them was chosen. */
+  async function backToSounds() {
+    detail = null;
+    // Opened with a sound: nothing has been listed yet.
+    if (!items.length) void search();
+    await tick();
+    searchField.focus();
+  }
   async function save() {
     if (!selected || busy) return;
     busy = true;
@@ -265,6 +274,7 @@
       }}
     >
       <input
+        bind:this={searchField}
         class="input min-w-0 flex-1"
         aria-label="Search saved sounds"
         maxlength="200"
@@ -281,7 +291,15 @@
         Loading sounds…
       </p>{/if}
     {#if detail}<div class="my-3 space-y-2">
-        <strong class="text-sm">{detail.name}</strong>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <strong class="text-sm">{detail.name}</strong>
+          <button
+            type="button"
+            class="btn btn-sm btn-secondary"
+            disabled={busy || loading}
+            onclick={() => void backToSounds()}>Back to sounds</button
+          >
+        </div>
         <select
           class="input w-full"
           aria-label="Sound variant"

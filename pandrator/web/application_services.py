@@ -372,6 +372,7 @@ class ApplicationServices:
                 "Cannot retire application resources while maintenance is still active."
             )
         try:
+            self.tts_catalogue.close()
             self.tts_providers.close()
         finally:
             try:

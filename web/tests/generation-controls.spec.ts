@@ -621,3 +621,150 @@ test('leaving a section can save character, direction and generation-default dra
   ).json();
   expect(settings.effective.generation_prompt).toBe('Read with warmth.');
 });
+
+test('a new recording of a voice is taken up for one speaker, who learns what it changes', async ({
+  page
+}) => {
+  const { sid } = await setup(page);
+  const slot = (id: string) => `cast:${JSON.stringify(['characters', id])}`;
+  const speakers = ['Scrooge', 'Marley'].map((display_name) => ({
+    id: display_name.toLowerCase(),
+    display_name,
+    aliases: [],
+    voice_category: 'unspecified',
+    notes: '',
+    locked: false,
+    status: 'accepted',
+    origin: 'manual'
+  }));
+  const voice = { voice_id: 'voice-1', voice: 'Old friend' };
+  const state = { revision: 3, newer: speakers.map(({ id }) => slot(id)) };
+  const writes: Record<string, unknown>[] = [];
+  const controls = () => ({
+    revision: state.revision,
+    characters: speakers,
+    cast: {
+      narrator: null,
+      categories: {},
+      characters: { scrooge: voice, marley: voice },
+      source_speakers: {}
+    },
+    retained_cast: Object.fromEntries(
+      speakers.map(({ id }) => [slot(id), { model: 'cloning-model' }])
+    ),
+    newer_recordings: state.newer
+  });
+  await page.route(
+    `**/api/v1/sessions/${sid}/generation-controls{,?*}`,
+    (route) => {
+      if (route.request().method() === 'PUT') {
+        const body = route.request().postDataJSON();
+        writes.push(body);
+        state.revision += 1;
+        state.newer = state.newer.filter(
+          (item) => !body.refresh_voices.includes(item)
+        );
+      }
+      return route.fulfill({ json: controls() });
+    }
+  );
+  const setupPath = `/api/v1/sessions/${sid}/voice-setup`;
+  const voices = await (await page.request.get(setupPath)).json();
+  await page.route(`**${setupPath}`, (route) =>
+    route.fulfill({
+      json: {
+        ...voices,
+        mode: 'multi_voice',
+        tts: { ...voices.tts, service: 'audio_cpp', model: 'cloning-model' }
+      }
+    })
+  );
+  await page.route('**/generation-recast/preview', (route) =>
+    route.fulfill({
+      json: {
+        speech_plan_revision_id: 'plan',
+        controls_revision: state.revision,
+        selection_hash: 'selection',
+        settings_summary: { service: 'audio_cpp', model: 'cloning-model' },
+        selectors: speakers.map(({ id, display_name }, index) => ({
+          key: `character:${id}`,
+          label: display_name,
+          affected_count: 7 + index,
+          changed_count: 0,
+          missing_count: 2,
+          unverified_count: 0,
+          overridden_count: 0
+        })),
+        selected_keys: [],
+        generate_count: 0,
+        keep_count: 0,
+        missing_count: 0,
+        shared_segment_count: 0,
+        blocked_reason: null
+      }
+    })
+  );
+  await page.reload();
+  const panel = page.getByRole('region', { name: 'Voices', exact: true });
+  const card = (name: string) =>
+    panel.locator('article').filter({
+      has: page.getByRole('heading', { name, exact: true })
+    });
+  const offer = { name: 'Use the new recording of this voice', exact: true };
+  await expect(card('Marley').getByRole('button', offer)).toBeVisible();
+
+  // What is being typed stays, and is not saved along with the recording.
+  await card('Marley')
+    .getByLabel('Speaker name', { exact: true })
+    .fill('Jacob Marley');
+  await card('Scrooge').getByRole('button', offer).click();
+  const question = page.getByRole('alertdialog', {
+    name: 'Use the new recording of this voice?'
+  });
+  await expect(question).toContainText(
+    '5 recorded passages will be marked as changed.'
+  );
+  await question.getByRole('button', { name: 'Cancel' }).click();
+  expect(writes).toEqual([]);
+
+  await card('Scrooge').getByRole('button', offer).click();
+  await question
+    .getByRole('button', { name: 'Use the new recording', exact: true })
+    .click();
+  await expect(question).toBeHidden();
+  await expect(
+    card('Scrooge').getByText('The project now uses the new recording.')
+  ).toBeFocused();
+  await expect(card('Scrooge').getByRole('button', offer)).toHaveCount(0);
+  await expect(card('Jacob Marley').getByRole('button', offer)).toBeVisible();
+  expect(writes).toEqual([
+    { expected_revision: 3, refresh_voices: [slot('scrooge')] }
+  ]);
+  await expect(
+    panel.getByText('Unsaved character or cast changes')
+  ).toBeVisible();
+});
+
+test('a typed voice for a new source label keeps the label until it is done', async ({
+  page
+}) => {
+  await setup(page);
+  const panel = await openAudiobookCast(page);
+  await panel.getByText('Source speaker assignments', { exact: true }).click();
+  const label = panel.getByLabel('Source speaker label', { exact: true });
+  await label.fill('SPEAKER_07');
+  await panel
+    .getByText('Manual voice settings', { exact: true })
+    .last()
+    .click();
+  const voice = panel.getByLabel('Provider voice ID', { exact: true }).last();
+  await voice.pressSequentially('Charon');
+  await expect(label).toHaveValue('SPEAKER_07');
+  await expect(voice).toBeFocused();
+  await expect(voice).toHaveValue('Charon');
+  await voice.press('Tab');
+  await expect(
+    panel.getByText('Source speaker SPEAKER_07', { exact: true })
+  ).toBeVisible();
+  await expect(label).toHaveValue('');
+});

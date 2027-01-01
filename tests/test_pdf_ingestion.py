@@ -2700,6 +2700,22 @@ class SourceWithoutTextTests(unittest.TestCase):
         with self._with_ocr():
             self.assertIn("OCR narration begins here.", self._clean(source)[0])
 
+    def test_running_heads_and_page_numbers_are_listed_apart(self):
+        path = self.paths.uploads / "heads.pdf"
+        document = fitz.open()
+        for number in range(1, 9):
+            page = document.new_page(width=420, height=595)
+            page.insert_text((150, 30), "THE LAST BOAT", fontsize=8)
+            for row in range(8):
+                page.insert_text(
+                    (50, 90 + row * 15), f"On day {number}{row} the boat was late.", fontsize=11
+                )
+            page.insert_text((205, 575), str(number), fontsize=9)
+        document.save(path)
+        document.close()
+        _text, report = self._clean(self._register(path))
+        self.assertEqual(report["left_out_counts"], {"running_head": 8, "page_number": 8})
+
     def test_a_switched_off_recognition_is_named(self):
         with self.assertRaisesRegex(ValueError, "switched off"):
             self._clean(self._scan(), pdf_ocr_mode="off")

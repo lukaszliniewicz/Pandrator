@@ -71,6 +71,8 @@
   let credentialBackends = $state<CredentialBackendProfile[]>([]);
   let adding = $state(false);
   let editing = $state<TtsService | null>(null);
+  // The settings were opened to give a service of the Manager another address.
+  let elsewhere = $state(false);
   let removing = $state<TtsService | null>(null);
   let resetting = $state<TtsService | null>(null);
   const testing = new SvelteSet<string>();
@@ -89,22 +91,37 @@
       .includes(String(payload.default_service ?? '').toLowerCase());
   const needsKey = (service: TtsService) =>
     speechServiceState(service).kind === 'key';
-  // A local service is under Local until somebody sets up an address for it.
+  const byManager = (service: TtsService) =>
+    service.connection_mode === 'managed_local';
+  const installed = (service: TtsService) =>
+    byManager(service) &&
+    ['present', 'degraded'].includes(service.manager_component_state ?? '');
+  // A local service is here once it is installed or has an address of its own.
   const shown = $derived(
     payload.services.filter(
-      (service) => service.kind !== 'local' || Boolean(savedRecord(service))
+      (service) =>
+        service.kind !== 'local' ||
+        Boolean(savedRecord(service)) ||
+        installed(service)
     )
   );
   const groups = $derived([
     {
       id: 'ready',
       label: 'Your services',
-      items: shown.filter((service) => !needsKey(service))
+      items: shown.filter(
+        (service) => !byManager(service) && !needsKey(service)
+      )
     },
     {
       id: 'key',
       label: 'Need your key',
-      items: shown.filter(needsKey)
+      items: shown.filter((service) => !byManager(service) && needsKey(service))
+    },
+    {
+      id: 'manager',
+      label: 'Run by the Manager',
+      items: shown.filter(byManager)
     }
   ]);
 
@@ -217,7 +234,7 @@
       await persist(saveRecord(records, profileRecord(records, profile)));
       resetting = null;
       const service = recordById(payload.services, profile.id);
-      if (service && needsKey(service)) editing = service;
+      if (service && needsKey(service)) openSettings(service);
       else void test(profile.id, true);
     });
 
@@ -240,10 +257,18 @@
       await load();
     });
 
-  const useMode = (service: TtsService, mode: 'external' | 'managed_local') =>
+  function openSettings(service: TtsService, otherAddress = false) {
+    elsewhere = otherAddress;
+    editing = service;
+  }
+
+  const useManagers = (service: TtsService) =>
     page.run('mode', async () => {
       await persist(
-        saveRecord(records, connectionModeRecord(records, service, mode))
+        saveRecord(
+          records,
+          connectionModeRecord(records, service, 'managed_local')
+        )
       );
       void test(service.id);
     });
@@ -304,12 +329,13 @@
               {#each group.items as service (service.id)}
                 <SpeechServiceCard
                   {service}
-                  saved={Boolean(savedRecord(service))}
+                  removable={Boolean(savedRecord(service)) &&
+                    !installed(service)}
                   isDefault={isDefault(service)}
                   testing={testing.has(service.id)}
                   working={page.busy()}
                   canTest={Boolean(payload.can_refresh)}
-                  onsettings={() => (editing = service)}
+                  onsettings={() => openSettings(service)}
                   ondefault={() => makeDefault(service)}
                   ontest={() => test(service.id)}
                   onremove={() => {
@@ -317,7 +343,8 @@
                     removing = service;
                   }}
                   onruntime={(action) => runLocalCopy(service, action)}
-                  onmode={(mode) => useMode(service, mode)}
+                  onelsewhere={() => openSettings(service, true)}
+                  onmanager={() => useManagers(service)}
                 />
               {/each}
             </div>
@@ -371,6 +398,7 @@
     <SpeechServiceSettings
       {service}
       saved={savedRecord(service)}
+      {elsewhere}
       backends={credentialBackends}
       builtinDefaults={payload.builtin_defaults ?? {}}
       {reread}

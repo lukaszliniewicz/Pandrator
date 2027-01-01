@@ -1322,9 +1322,7 @@ test('speech-block boundaries expose evidence and cursor edits are reversible', 
 
   await expect(rows).toHaveCount(2);
   await expect.poll(() => topologyRequests.at(1)?.action).toBe('merge');
-  await page
-    .getByRole('button', { name: 'Undo the latest speech-block edit' })
-    .click();
+  await page.getByRole('button', { name: 'Undo merge', exact: true }).click();
   await expect(rows).toHaveCount(3);
   await expect.poll(() => topologyRequests.at(2)?.action).toBe('restore');
 });

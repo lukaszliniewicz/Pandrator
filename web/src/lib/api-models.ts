@@ -1329,7 +1329,7 @@ export type TtsService = {
   [key: string]: unknown;
 };
 
-export type TtsPreviewRecord = {
+type TtsPreviewRecord = {
   artifact_id: string;
   service_id: string;
   model: string;

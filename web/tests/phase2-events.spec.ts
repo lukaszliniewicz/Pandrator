@@ -633,7 +633,7 @@ for (const when of [
     });
     await signIn(page);
     await page.goto('/activity');
-    const toggle = page.getByRole('button', { name: /voice\.publish/ });
+    const toggle = page.getByRole('button', { name: /^Voice upload/ });
     const receipt = page.getByRole('region', {
       name: 'Provider operation receipt'
     });
@@ -660,7 +660,7 @@ for (const when of [
         changed_entities: ['jobs']
       })
     );
-    await expect(toggle).toContainText('succeeded');
+    await expect(toggle).toHaveAccessibleDescription(/^Finished/);
     if (when === 'loading') releaseDetails();
     if (when === 'collapsed') {
       // A collapsed job stays lazy: its details load again on reopening.

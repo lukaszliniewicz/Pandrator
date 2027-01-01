@@ -339,8 +339,10 @@
     <div>
       <h3 class="mt-1 text-xl font-semibold">Narration text</h3>
       <p class="muted mt-1 text-xs">
-        Reviewing {selectedRunLabel ?? 'the active takes'}. Display text is
-        shown by default; speech text is never used for subtitle or read-along
+        Reviewing {selectedRunLabel ?? 'the active takes'}.
+        {textMode === 'speech'
+          ? 'Speech text is shown, as the voice is given it.'
+          : 'Display text is shown.'} Speech text is never used for subtitle or read-along
         copy.
       </p>
     </div>

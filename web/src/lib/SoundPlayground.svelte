@@ -34,13 +34,15 @@
   } from './sound-api';
   let {
     onsaved,
-    saveItemId,
+    onopen,
     workspaceId
   }: {
     onsaved: (itemId: string) => void;
-    saveItemId?: string;
+    onopen: (itemId: string) => void;
     workspaceId?: string;
   } = $props();
+  // The saved clip that the next take becomes a variant of.
+  let saveItemId = $state<string | undefined>();
   let saveItem = $state<SoundItem | null>(null);
   let catalogue = $state<SoundCatalogue | null>(null);
   let prompt = $state('');
@@ -110,18 +112,34 @@
       !selectedModel.backends.includes(backend) ||
       !catalogue?.runtime.available
   );
-  const pendingBatch = $derived(
-    batch.filter((item) =>
-      ['queued', 'running', 'pending', 'retrying', 'cancel_requested'].includes(
-        item.status
-      )
-    )
-  );
+  const pendingBatch = $derived(batch.filter(soundPending));
+  /** What is still being made, with its job: of the last batch and in the list. */
+  const pendingTakes = $derived.by(() => {
+    const takes = new Map<string, string | null>(
+      pendingBatch.map((item) => [item.candidate_id, item.job_id])
+    );
+    for (const item of candidateRows)
+      if (soundPending(item)) takes.set(item.id, item.job_id);
+      else takes.delete(item.id);
+    return takes;
+  });
   const readyBatch = $derived(
     batch.filter((item) => item.status === 'ready').length
   );
   const generationActive = $derived(
     Boolean(pendingBatch.length) || soundPending(candidate)
+  );
+  const progress = $derived(
+    [
+      batch.length > 1 ? `${readyBatch} of ${batch.length} ready` : '',
+      pendingTakes.size
+        ? `${pendingTakes.size} generating or queued`
+        : readyBatch < batch.length
+          ? `${batch.length - readyBatch} cancelled, discarded or failed`
+          : ''
+    ]
+      .filter(Boolean)
+      .join(' · ')
   );
 
   function updateBatch(items: SoundCandidate[]) {
@@ -131,6 +149,11 @@
         ? { ...take, status: item.status, item_id: item.item_id }
         : take;
     });
+    // A page of older takes is not read again as a whole.
+    recent = recent.map((row) => ({
+      ...row,
+      ...items.find((item) => item.id === row.id)
+    }));
     const selected = items.find((item) => item.id === candidate?.id);
     if (selected && candidate) {
       // Compact list rows update status and audio without dropping the expanded
@@ -328,16 +351,11 @@
     }
   }
   async function poll() {
-    if (polling || busy || !generationActive) return;
+    if (polling || busy || !pendingTakes.size) return;
     polling = true;
-    const id = candidate?.id;
     const request = requestGeneration;
     const pageRequest = recentRequest;
-    const pendingIds = pendingBatch.length
-      ? pendingBatch.map((item) => item.candidate_id)
-      : id
-        ? [id]
-        : [];
+    const pendingIds = [...pendingTakes.keys()];
     try {
       const result = await soundCandidates(undefined, workspaceId);
       if (!alive || busy) return;
@@ -443,11 +461,38 @@
       await loadRecent();
       await tick();
       activeTake?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      if (alive) onsaved(item.id);
+      if (!alive) return;
+      leaveVariant();
+      notice = `“${item.name}” is in the library.`;
+      onsaved(item.id);
     } catch (caught) {
       error = errorMessage(caught);
     } finally {
       busy = false;
+    }
+  }
+  function leaveVariant() {
+    saveItemId = undefined;
+    saveItem = null;
+  }
+  /** Start with the settings of a saved clip, and save the next take with it. */
+  export async function addVariant(id: string) {
+    saveItemId = id;
+    saveItem = null;
+    try {
+      const [item] = await Promise.all([
+        soundDetail(id, undefined, workspaceId),
+        started
+      ]);
+      if (!alive || saveItemId !== id) return;
+      saveItem = item;
+      error = '';
+      notice = '';
+      if (item.preferred_variant) restoreRequest(item.preferred_variant);
+    } catch (caught) {
+      if (!alive || saveItemId !== id) return;
+      leaveVariant();
+      error = errorMessage(caught);
     }
   }
   async function upload(file?: File) {
@@ -536,17 +581,14 @@
     }
     if (alive) await poll();
   }
+  /** The models are known, or an error says why they are not. */
+  let started: Promise<void> | undefined;
   onMount(() => {
     alive = true;
-    void Promise.all([
-      soundCatalogue(),
-      loadRecent(),
-      saveItemId ? soundDetail(saveItemId, undefined, workspaceId) : null
-    ])
-      .then(([result, , item]) => {
+    started = Promise.all([soundCatalogue(), loadRecent()])
+      .then(([result]) => {
         if (!alive) return;
         catalogue = result;
-        saveItem = item;
         threads = result.defaults.threads;
         duration = result.defaults.duration_seconds;
         modelId = result.defaults.model_id;
@@ -563,7 +605,6 @@
           )
         )
           selectKind(kind);
-        if (item?.preferred_variant) restoreRequest(item.preferred_variant);
         if (recent[0]) expand(recent[0].id);
       })
       .catch((caught) => {
@@ -619,9 +660,17 @@
         <h2 class="text-lg font-semibold">
           Create {kind === 'music' ? 'music' : 'a sound'}
         </h2>
-        {#if saveItem}<p class="mt-2 text-sm">
-            New variant for <strong>{saveItem.name}</strong>.
-          </p>{/if}
+        {#if saveItem}<div class="mt-2 flex flex-wrap items-center gap-3">
+            <p class="text-sm">
+              New variant for <strong>{saveItem.name}</strong>.
+            </p>
+            <button
+              type="button"
+              class="btn btn-sm btn-secondary"
+              disabled={busy}
+              onclick={leaveVariant}>Save as a new clip instead</button
+            >
+          </div>{/if}
         <p class="muted mb-5 mt-1 text-sm">
           {kind === 'music'
             ? 'Describe the mood, instruments and style. Save a track for an intro, transition or background layer.'
@@ -963,24 +1012,18 @@
           >Refresh</button
         >
       </header>
-      {#if batch.length > 1}
+      {#if batch.length > 1 || pendingTakes.size > batch.length}
         <div
           class="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--line)] p-3"
         >
-          <p role="status" class="text-sm">
-            {readyBatch} of {batch.length} ready{#if pendingBatch.length}
-              · {pendingBatch.length} generating or queued{:else if readyBatch < batch.length}
-              · {batch.length - readyBatch} cancelled, discarded or failed{/if}
-          </p>
-          {#if pendingBatch.some((item) => canCancel(item.job_id))}
+          <p role="status" class="text-sm">{progress}</p>
+          {#if [...pendingTakes.values()].some(canCancel)}
             <button
               class="btn btn-secondary"
               disabled={busy}
               onclick={() =>
                 cancelJobs(
-                  pendingBatch.flatMap((item) =>
-                    item.job_id ? [item.job_id] : []
-                  )
+                  [...pendingTakes.values()].flatMap((job) => job ?? [])
                 )}>Cancel remaining</button
             >
           {/if}
@@ -1035,7 +1078,7 @@
                 onregenerate={() => void regenerate(item.id)}
                 onsave={() => void prepareSave(item.id)}
                 ondiscard={() => void discard([item.id])}
-                onopen={() => item.item_id && onsaved(item.item_id)}
+                onopen={() => item.item_id && onopen(item.item_id)}
               >
                 {#if candidate?.id === item.id}
                   <div bind:this={activeTake} class="space-y-4">

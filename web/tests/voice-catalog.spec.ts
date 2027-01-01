@@ -228,3 +228,108 @@ test('further voices stay open when a voice is added elsewhere', async ({
   await expect(voice(`${name} added`)).toBeVisible();
   await expect(voice(`${name} older`)).toBeVisible();
 });
+
+test('a voice of a service is used by default for its language until somebody stops it', async ({
+  page
+}) => {
+  const { headers } = await seed(page);
+  const services = async () =>
+    (await (await page.request.get('/api/v1/services/tts')).json()) as {
+      value: { provider_configs?: { id: string }[] };
+      revision: number;
+    };
+  const put = async (url: string, value: unknown, revision: number) => {
+    const response = await page.request.put(url, {
+      headers: { ...headers, 'If-Match': `"${revision}"` },
+      data: { value }
+    });
+    expect(response.ok(), await response.text()).toBeTruthy();
+  };
+  const id = `house_voices_${crypto.randomUUID().slice(0, 8)}`;
+  const before = await services();
+  await put(
+    '/api/v1/settings/services.tts',
+    {
+      ...before.value,
+      provider_configs: [
+        ...(before.value.provider_configs ?? []),
+        {
+          id,
+          name: 'House voices',
+          kind: 'custom',
+          adapter: 'openai_compatible',
+          api_base: 'http://speech.invalid:9000',
+          connection_mode: 'external',
+          models: ['plain'],
+          default_model: 'plain',
+          voices: ['Bernd', 'Anna'],
+          default_voice: 'Bernd',
+          voice_metadata: {
+            Anna: { language: 'de' },
+            Bernd: { language: 'de' }
+          }
+        }
+      ]
+    },
+    before.revision
+  );
+  const spoken = async (language: string) => {
+    const created = await page.request.post('/api/v1/sessions', {
+      headers,
+      data: {
+        name: `Default voice ${crypto.randomUUID()}`,
+        workflow_kind: 'audiobook'
+      }
+    });
+    const session = await created.json();
+    const url = `/api/v1/sessions/${session.id}/settings/tts`;
+    const { revision } = await (await page.request.get(url)).json();
+    await put(url, { service: id, language }, revision);
+    const resolved = await page.request.post(
+      `/api/v1/sessions/${session.id}/settings/resolve`,
+      { headers, data: { sections: ['tts'] } }
+    );
+    return (await resolved.json()).value.tts.voice;
+  };
+  try {
+    // The link of the service's card opens its own voices, not mine.
+    await page.goto(`/voices?view=prebuilt&service=${id}`);
+    await expect(
+      page.getByRole('button', { name: 'Voices of House voices', exact: true })
+    ).toHaveAttribute('aria-pressed', 'true');
+    await page.getByRole('button', { name: 'Anna', exact: true }).click();
+    const choice = page.getByRole('button', {
+      name: 'Use by default for German',
+      exact: true
+    });
+    await choice.click();
+    const stop = page.getByRole('button', {
+      name: 'Stop using by default',
+      exact: true
+    });
+    await expect(stop).toBeFocused();
+    await expect(
+      page.getByText('Default for German', { exact: true })
+    ).toBeVisible();
+    expect(await spoken('de')).toBe('Anna');
+    expect(await spoken('en')).toBe('Bernd');
+
+    await page.reload();
+    await page.getByRole('button', { name: 'Anna', exact: true }).click();
+    await stop.click();
+    await expect(choice).toBeVisible();
+    expect(await spoken('de')).toBe('Bernd');
+  } finally {
+    const now = await services();
+    await put(
+      '/api/v1/settings/services.tts',
+      {
+        ...now.value,
+        provider_configs: (now.value.provider_configs ?? []).filter(
+          (record) => record.id !== id
+        )
+      },
+      now.revision
+    );
+  }
+});

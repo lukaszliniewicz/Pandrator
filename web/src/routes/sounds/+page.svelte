@@ -30,7 +30,18 @@
   });
   let tab = $state<'playground' | 'library'>('playground');
   let selectedId = $state<string | null>(null);
-  let saveItemId = $state<string | undefined>();
+  let openedFromTake = $state(false);
+  let playground = $state<SoundPlayground>();
+  function saved(id: string) {
+    selectedId = id;
+    // The sound was wanted for a project: the way back to it is here.
+    if (returnTarget) openSaved(id);
+  }
+  function openSaved(id: string) {
+    selectedId = id;
+    openedFromTake = true;
+    tab = 'library';
+  }
 </script>
 
 <header class="mb-6 flex flex-wrap items-end justify-between gap-4">
@@ -55,7 +66,10 @@
       class="btn"
       class:btn-primary={tab === 'library'}
       aria-pressed={tab === 'library'}
-      onclick={() => (tab = 'library')}><LibraryBig size={16} /> Library</button
+      onclick={() => {
+        openedFromTake = false;
+        tab = 'library';
+      }}><LibraryBig size={16} /> Library</button
     >
   </div>
 </header>
@@ -69,23 +83,23 @@
       Choose the exact variant and placement when you return.
     </p>
   </div>{/if}
-{#if tab === 'playground'}
-  {#key saveItemId}<SoundPlayground
-      {saveItemId}
-      {workspaceId}
-      onsaved={(id) => {
-        selectedId = id;
-        saveItemId = undefined;
-        tab = 'library';
-      }}
-    />{/key}
-{:else}
+<!-- Kept while the library is shown: what is written here is saved nowhere else. -->
+<div hidden={tab !== 'playground'}>
+  <SoundPlayground
+    bind:this={playground}
+    {workspaceId}
+    onsaved={saved}
+    onopen={openSaved}
+  />
+</div>
+{#if tab === 'library'}
   <SoundLibrary
     {workspaceId}
     bind:selectedId
+    focusSelected={openedFromTake}
     onvariant={(id) => {
-      saveItemId = id;
       tab = 'playground';
+      void playground?.addVariant(id);
     }}
   />
 {/if}

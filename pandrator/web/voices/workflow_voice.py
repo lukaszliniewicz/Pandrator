@@ -47,6 +47,7 @@ from ..providers.voice_provider_settings import check_voice_provider_settings
 from .voice_library import (
     audio_cpp_reference_too_long,
     audio_cpp_reference_too_long_message,
+    is_bundled_voice,
     mark_provider_registrations_stale,
     remove_managed_files,
     remove_uploaded_recording,
@@ -221,6 +222,18 @@ def transcribe_voice(
                 current_sample = session.get(VoiceSample, sample_id)
                 if current_sample is None or current_sample.artifact_id != sample_artifact.id:
                     raise ValueError("The selected voice sample changed during transcription.")
+                owner = session.get(Voice, current_sample.voice_id)
+                # Kept for review, so that it is there when nobody waited for it.
+                # Text that somebody wrote or reviewed meanwhile stays.
+                if (
+                    transcript.strip()
+                    and not current_sample.transcript_reviewed
+                    and not str(current_sample.transcript or "").strip()
+                    and owner is not None
+                    and not is_bundled_voice(owner)
+                ):
+                    current_sample.transcript = transcript.strip()
+                    current_sample.transcript_language = output_language
             artifact = context.artifacts.register_in_session(
                 session,
                 output_path,

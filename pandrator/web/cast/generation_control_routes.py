@@ -12,7 +12,10 @@ from ..http.request_errors import error_message, not_found_response
 from ..settings.settings_policy import RevisionConflict
 from .generation_control_schemas import CastSettings, GenerationControlsUpdateRequest
 from .generation_controls import get_generation_controls, iter_cast_voice_bindings
-from .project_cast_settings import write_project_cast_settings
+from .project_cast_settings import (
+    cast_slots_with_newer_recordings,
+    write_project_cast_settings,
+)
 from .project_speech_references import speech_reference_selector_hash
 
 
@@ -77,6 +80,9 @@ def register_generation_control_routes(app, context):
             include_retained = request.args.get("include_retained", "false")
             if include_retained not in {"true", "false"}:
                 raise ValueError("include_retained must be true or false.")
+            include_newer = request.args.get("include_newer", "false")
+            if include_newer not in {"true", "false"}:
+                raise ValueError("include_newer must be true or false.")
             with services.database.session() as session:
                 require_generation_resource_access(
                     session, "session", session_id, ProjectAction.READ
@@ -84,6 +90,10 @@ def register_generation_control_routes(app, context):
                 value = get_generation_controls(session, session_id)
                 if include_retained == "true":
                     value["retained_cast"] = _retained_cast_projection(session, session_id, value)
+                if include_newer == "true":
+                    value["newer_recordings"] = cast_slots_with_newer_recordings(
+                        session, services.paths, services.workspace_settings, session_id
+                    )
                 return jsonify(value)
         except (KeyError, ValueError) as error:
             return failure(error)

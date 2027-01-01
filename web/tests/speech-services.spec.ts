@@ -1,4 +1,10 @@
-import { expect, test, type Page, type Route } from '@playwright/test';
+import {
+  expect,
+  test,
+  type Locator,
+  type Page,
+  type Route
+} from '@playwright/test';
 
 async function signIn(page: Page) {
   await page.goto('/');
@@ -64,6 +70,7 @@ async function services(page: Page, saved: Service[], builtIn: Service[] = []) {
     writes: [] as Service[][],
     revisions: [] as string[],
     refuseNext: null as null | ReturnType<typeof refuse>,
+    default: 'audio_cpp',
     test: (async (route, service) =>
       route.fulfill({
         json: { service: answered(service), revision: 1 }
@@ -89,7 +96,7 @@ async function services(page: Page, saved: Service[], builtIn: Service[] = []) {
         revision: state.revision,
         default_value: {},
         default_revision: 0,
-        default_service: 'audio_cpp',
+        default_service: state.default,
         builtin_defaults: {},
         can_manage: true,
         can_refresh: true
@@ -109,6 +116,11 @@ async function services(page: Page, saved: Service[], builtIn: Service[] = []) {
     state.saved = value.provider_configs;
     state.revision += 1;
     return route.fulfill({ json: { value, revision: state.revision } });
+  });
+  await page.route(/\/api\/v1\/settings\/defaults\.tts/, (route) => {
+    const { value } = route.request().postDataJSON();
+    state.default = value.service;
+    return route.fulfill({ json: { value, revision: 1 } });
   });
   await page.route(/\/api\/v1\/services\/tts\/[^/]+\/refresh/, (route) => {
     const id = decodeURIComponent(
@@ -523,4 +535,85 @@ test('from a team project the services of that team are opened, not your own', a
   });
   await expect(dialog.getByText('for Radio team.')).toBeVisible();
   expect(asked).toEqual(['?workspace_id=team']);
+});
+
+test('a service run by the Manager can be the default, have another address and come back', async ({
+  page
+}) => {
+  const installed = {
+    kind: 'local',
+    connection_mode: 'managed_local',
+    models: ['small'],
+    default_model: 'small',
+    manager_available: true,
+    manager_component_state: 'present',
+    manager_supported_actions: ['install', 'remove'],
+    manager_service: { process: { pid: 1 }, health: { state: 'healthy' } }
+  };
+  const state = await services(
+    page,
+    [HOME],
+    [
+      {
+        ...installed,
+        id: 'xtts',
+        name: 'XTTS',
+        api_base: 'http://manager.test:8020',
+        manager_component_id: 'xtts',
+        managed_service_id: 'xtts'
+      },
+      {
+        ...installed,
+        id: 'fishs2',
+        name: 'FishS2',
+        api_base: 'http://manager.test:8021',
+        manager_component_id: 'fishs2',
+        manager_component_state: 'absent',
+        manager_service: null
+      }
+    ]
+  );
+  const group = (name: string) => page.getByRole('region', { name });
+  const byManager = group('Run by the Manager');
+  const card = (where: Locator) => where.getByRole('article', { name: 'XTTS' });
+  await expect(card(byManager)).toContainText('http://manager.test:8020');
+  // What is not installed is offered under Local only.
+  await expect(page.getByRole('article', { name: 'FishS2' })).toHaveCount(0);
+
+  await card(byManager).getByRole('button', { name: 'Make default' }).click();
+  await expect(card(byManager)).toContainText('Default');
+  expect(state.default).toBe('xtts');
+
+  await card(byManager)
+    .getByRole('button', { name: 'Use another address…' })
+    .click();
+  const dialog = page.getByRole('dialog', { name: 'XTTS' });
+  await expect(dialog.getByLabel('Address', { exact: true })).toHaveValue('');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog.getByRole('alert')).toHaveText(
+    'Enter the address of the service.'
+  );
+  await dialog
+    .getByLabel('Address', { exact: true })
+    .fill('http://workshop.test:8020');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog).toBeHidden();
+  const own = card(group('Your services'));
+  await expect(own).toContainText('http://workshop.test:8020');
+  await expect(byManager).toHaveCount(0);
+  const saved = () => state.saved.find((record) => record.id === 'xtts');
+  expect(saved()).toMatchObject({
+    connection_mode: 'external',
+    api_base: 'http://workshop.test:8020'
+  });
+
+  await own.getByRole('button', { name: "Use the Manager's again" }).click();
+  await expect(card(byManager)).toBeVisible();
+  expect(saved()).toMatchObject({
+    connection_mode: 'managed_local',
+    managed_service_id: 'xtts'
+  });
+  await expect(
+    card(byManager).getByRole('button', { name: 'Use another address…' })
+  ).toBeVisible();
 });

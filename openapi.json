@@ -514,7 +514,7 @@
             "type": "string"
           },
           "application_version": {
-            "default": "0.23.2",
+            "default": "0.23.3",
             "title": "Application Version",
             "type": "string"
           },
@@ -5040,6 +5040,14 @@
             "minimum": 0,
             "title": "Expected Revision",
             "type": "integer"
+          },
+          "refresh_voices": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 2505,
+            "title": "Refresh Voices",
+            "type": "array"
           },
           "unlock_ids": {
             "items": {
@@ -33043,6 +33051,16 @@
             "description": "Include safe retained cast-slot model hints for the project UI; no input IDs, paths or library records.",
             "in": "query",
             "name": "include_retained",
+            "required": false,
+            "schema": {
+              "default": false,
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Name the cast slots (newer_recordings) whose voice has another recording in the library than the one kept with the project. Empty without access to the library.",
+            "in": "query",
+            "name": "include_newer",
             "required": false,
             "schema": {
               "default": false,

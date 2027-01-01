@@ -6324,7 +6324,7 @@ export interface components {
             api_version?: string;
             /**
              * Application Version
-             * @default 0.23.2
+             * @default 0.23.3
              */
             application_version?: string;
             /** Canonical Origin */
@@ -8088,6 +8088,8 @@ export interface components {
             characters?: components["schemas"]["CharacterEntry"][] | null;
             /** Expected Revision */
             expected_revision: number;
+            /** Refresh Voices */
+            refresh_voices?: string[];
             /** Unlock Ids */
             unlock_ids?: string[];
         };
@@ -22147,6 +22149,8 @@ export interface operations {
             query?: {
                 /** @description Include safe retained cast-slot model hints for the project UI; no input IDs, paths or library records. */
                 include_retained?: boolean;
+                /** @description Name the cast slots (newer_recordings) whose voice has another recording in the library than the one kept with the project. Empty without access to the library. */
+                include_newer?: boolean;
             };
             header?: never;
             path: {

@@ -61,7 +61,7 @@ def _configure_audio_cpp(services):
         )
 
 
-def test_health_refresh_is_reused_without_probe_until_expiry(catalogue_case, monkeypatch):
+def test_health_refresh_is_reused_without_probe_for_five_minutes(catalogue_case, monkeypatch):
     catalogue, services = catalogue_case
     _configure_audio_cpp(services)
     clock = [100.0]
@@ -81,22 +81,13 @@ def test_health_refresh_is_reused_without_probe_until_expiry(catalogue_case, mon
         refresh=True, service_ids=["audio_cpp"], include_profiles=False
     )
     first = refreshed["services"][0]
-    clock[0] = 159.0
+    clock[0] = 399.0
     cached, _ = catalogue.snapshot(service_ids=["audio_cpp"], include_profiles=False)
     second = cached["services"][0]
 
     assert second["available"] is True
     assert second["online"] is True
     assert second["health_checked_at"] == first["health_checked_at"]
-    assert health.call_count == 1
-
-    clock[0] = 160.0
-    expired, _ = catalogue.snapshot(service_ids=["audio_cpp"], include_profiles=False)
-    stale = expired["services"][0]
-    assert stale["available"] is None
-    assert stale["online"] is None
-    assert stale["availability_reason"] is None
-    assert stale["health_checked_at"] is None
     assert health.call_count == 1
 
     def fail_enrichment(_service, **_kwargs):

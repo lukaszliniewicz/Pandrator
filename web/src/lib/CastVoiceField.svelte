@@ -271,7 +271,7 @@
             list={listId}
             value={value?.voice ?? ''}
             placeholder="Use the inherited voice"
-            oninput={(event) => update('voice', event.currentTarget.value)}
+            onchange={(event) => update('voice', event.currentTarget.value)}
           /></label
         >
         <datalist id={listId}
@@ -299,7 +299,7 @@
             maxlength="4000"
             {disabled}
             value={value?.voice_description ?? ''}
-            oninput={(event) =>
+            onchange={(event) =>
               update('voice_description', event.currentTarget.value)}
           ></textarea><span class="muted mt-1 block text-xs"
             >A description guides the model; it does not guarantee the same

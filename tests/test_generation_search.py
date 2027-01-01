@@ -5,7 +5,7 @@ from __future__ import annotations
 import tempfile
 import unittest
 
-from sqlalchemy import select
+from sqlalchemy import event, select
 
 from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
@@ -264,6 +264,46 @@ class GenerationSearchTests(unittest.TestCase):
             fields="id,ordinal,revision,text,optimized_text,search_matches",
         ).get_json()
         self.assertEqual([{"start": 3, "end": 9}], payload["items"][0]["search_matches"])
+
+    def statements_of(self, **query):
+        seen: list[str] = []
+
+        def record(_connection, _cursor, statement, *_rest):
+            seen.append(statement)
+
+        event.listen(self.database.engine, "before_cursor_execute", record)
+        try:
+            response = self.list_segments(**query)
+        finally:
+            event.remove(self.database.engine, "before_cursor_execute", record)
+        self.assertEqual(200, response.status_code)
+        return seen, response.get_json()
+
+    def test_a_search_for_places_does_not_read_the_recordings(self):
+        self.create_plan([{"text": "marker"}, {"text": "marker too"}])
+
+        statements, payload = self.statements_of(
+            q="marker", fields="id,ordinal,revision,text,search_matches"
+        )
+        self.assertEqual(2, len(payload["items"]))
+        self.assertEqual([], [s for s in statements if "FROM audio_takes" in s])
+
+        # Asked for, they are read as before.
+        statements, _ = self.statements_of(q="marker", fields="id,take_count")
+        self.assertTrue([s for s in statements if "FROM audio_takes" in s])
+
+    def test_a_search_for_places_may_ask_for_more_rows_at_once(self):
+        self.create_plan([{"text": f"Row {index}: marker"} for index in range(600)])
+
+        places = self.list_segments(
+            q="marker", limit=2000, fields="id,ordinal,revision,text,search_matches"
+        ).get_json()
+        self.assertEqual(600, len(places["items"]))
+        self.assertIsNone(places["next_cursor"])
+
+        # Whole rows keep the smaller page.
+        whole = self.list_segments(q="marker", limit=2000).get_json()
+        self.assertEqual(250, len(whole["items"]))
 
 
 if __name__ == "__main__":

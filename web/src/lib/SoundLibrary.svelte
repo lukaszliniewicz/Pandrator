@@ -1,19 +1,43 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { errorMessage } from './errors';
   import SoundDetails from './SoundDetails.svelte';
   import { soundList, type SoundItem } from './sound-api';
   let {
     selectedId = $bindable<string | null>(null),
+    focusSelected = false,
     onvariant,
     workspaceId
   }: {
     selectedId?: string | null;
+    /** The clip that is open at the start was asked for. */
+    focusSelected?: boolean;
     onvariant?: (itemId: string) => void;
     workspaceId?: string;
   } = $props();
   let query = $state('');
   let archived = $state(false);
+  // What the list shown was asked for; the fields may say something else by now.
+  let listed = $state({ query: '', archived: false });
+  let chosen = $state(untrack(() => focusSelected));
+  let list: HTMLUListElement;
+  async function closeDetails() {
+    const id = selectedId;
+    selectedId = null;
+    await tick();
+    list
+      .querySelector<HTMLButtonElement>(
+        `[data-sound="${CSS.escape(id ?? '')}"]`
+      )
+      ?.focus();
+  }
+  const nothingListed = $derived(
+    listed.query
+      ? `No ${listed.archived ? 'archived' : 'saved'} sound matches “${listed.query}”.`
+      : listed.archived
+        ? 'Nothing is archived.'
+        : 'No sounds here yet. Generate or import one in the playground, then save it.'
+  );
   let items = $state<SoundItem[]>([]);
   let cursor = $state<string | null>(null);
   let busy = $state(false);
@@ -22,11 +46,18 @@
   let requestId = 0;
   async function load(next?: string) {
     const request = ++requestId;
+    const wanted = { query: query.trim(), archived };
     busy = true;
     error = '';
     try {
-      const result = await soundList(query, next, archived, workspaceId);
+      const result = await soundList(
+        wanted.query,
+        next,
+        wanted.archived,
+        workspaceId
+      );
       if (alive && request === requestId) {
+        listed = wanted;
         items = result.items;
         cursor = result.next_cursor;
       }
@@ -86,13 +117,17 @@
     {#if busy}<p role="status" class="muted mb-3 text-sm">
         Loading sounds…
       </p>{/if}
-    <ul class="space-y-2">
+    <ul class="space-y-2" bind:this={list}>
       {#each items as item (item.id)}
         <li>
           <button
             class="sound-row"
+            data-sound={item.id}
             aria-pressed={selectedId === item.id}
-            onclick={() => (selectedId = item.id)}
+            onclick={() => {
+              chosen = true;
+              selectedId = item.id;
+            }}
             ><span class="min-w-0"
               ><span class="block font-medium">{item.name}</span><span
                 class="muted text-sm"
@@ -109,8 +144,7 @@
       {/each}
     </ul>
     {#if !busy && !error && !items.length}<p class="muted my-5 text-sm">
-        No sounds here yet. Generate or import one in the playground, then save
-        it.
+        {nothingListed}
       </p>{/if}
     <div class="mt-4 flex gap-2">
       <button class="btn btn-secondary" disabled={busy} onclick={() => load()}
@@ -125,7 +159,8 @@
   {#if selectedId}{#key selectedId}<SoundDetails
         itemId={selectedId}
         {workspaceId}
-        onclose={() => (selectedId = null)}
+        focused={chosen}
+        onclose={() => void closeDetails()}
         onchange={() => load()}
         {onvariant}
       />{/key}{/if}

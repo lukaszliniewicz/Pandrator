@@ -18,6 +18,7 @@
   let {
     service,
     saved,
+    elsewhere = false,
     backends,
     builtinDefaults,
     reread,
@@ -27,6 +28,8 @@
     service: TtsService;
     /** What has been saved for it, if anything. */
     saved: Partial<TtsService> | undefined;
+    /** Opened to use it at another address than the Manager's. */
+    elsewhere?: boolean;
     backends: CredentialBackendProfile[];
     builtinDefaults: Record<string, unknown>;
     /** Loads the services again after somebody else has changed them. */
@@ -135,13 +138,16 @@
     )
   ];
 
-  let mode = $state(opened.connection_mode ?? 'external');
+  const opensElsewhere = untrack(() => elsewhere);
+  let mode = $state(
+    opensElsewhere ? 'external' : (opened.connection_mode ?? 'external')
+  );
   const addressBefore = String(
     before?.api_base ??
       (opened.connection_mode === 'managed_local' ? '' : opened.api_base) ??
       ''
   );
-  let address = $state(addressBefore);
+  let address = $state(opensElsewhere ? '' : addressBefore);
   let vertexProject = $state(String(opened.vertex_project ?? ''));
   let vertexLocation = $state(String(opened.vertex_location ?? ''));
   let backend = $state<CredentialBackend>(existingBackend);
@@ -235,7 +241,16 @@
     };
   }
 
-  const save = () => actions.run('save', () => onsave(changes()));
+  const save = () =>
+    actions.run('save', async () => {
+      if (
+        mode === 'external' &&
+        opened.connection_mode === 'managed_local' &&
+        !address.trim()
+      )
+        throw new Error('Enter the address of the service.');
+      await onsave(changes());
+    });
 </script>
 
 <dialog

@@ -1,6 +1,5 @@
 <script lang="ts">
   import { projectLinkUrl } from './project-link-context';
-  import OwnerChoice from './OwnerChoice.svelte';
   import GenerationRunHistory from './GenerationRunHistory.svelte';
   import GenerationAudioVersionHistory from './GenerationAudioVersionHistory.svelte';
   import GenerationAlternateDialog, {
@@ -102,6 +101,7 @@
     notifySessionFlowChange,
     subscribeSpeechPlanEditor
   } from './session-flow';
+  import RvcConversionDialog from './RvcConversionDialog.svelte';
   import SearchReplaceBar from './SearchReplaceBar.svelte';
   import { showMatch } from './search-highlight';
   import type { TextReplacement, TextSearchMatch } from './search-replace';
@@ -708,6 +708,8 @@
   let rvcF0 = $state('rmvpe');
   let rvcIndexRate = $state(0.3);
   let showRvc = $state(false);
+  let rvcListRead = $state(false);
+  let rvcListError = $state('');
   let ttsServicesOpen = $state(false);
   let comparisonItem = $state<GenerationSegment | null>(null);
   let comparisonText = $state('');
@@ -1120,6 +1122,8 @@
   }
   function openRvc() {
     showRvc = true;
+    error = '';
+    if (rvcListError) void loadRvc();
     showMarked();
   }
   async function withMarked(use: (ids: string[]) => unknown) {
@@ -1171,11 +1175,24 @@
       !payload.plan_revision_id
   );
   const boundaryRiskCount = $derived(payload.boundary_flag_count ?? 0);
+  // What "undo" takes back: one split or one merge is named and done at once,
+  // anything else is more than that, or cannot be told, and is asked about.
+  const topologyUndoOf = $derived.by(() => {
+    const operation = payload.operation_json ?? {};
+    let action = operation.action;
+    if (action === 'batch') {
+      const operations = operation.operations;
+      action =
+        Array.isArray(operations) && operations.length === 1
+          ? (operations[0] as { action?: unknown }).action
+          : undefined;
+    }
+    return action === 'split' || action === 'merge' ? action : null;
+  });
   const topologyUndoLabel = $derived(
-    payload.operation_json?.action === 'restore'
-      ? 'Redo the reverted speech-block edit'
-      : 'Undo the latest speech-block edit'
+    topologyUndoOf ? `Undo ${topologyUndoOf}` : 'Undo change of the plan'
   );
+  let undoAsked = $state(false);
   const comparisonDecisionRows = $derived.by(() => {
     const decisions = new Map(
       (comparisonPlan?.decisions ?? [])
@@ -1772,6 +1789,7 @@
   }
 
   function undoSpeechBlockRevision() {
+    undoAsked = false;
     if (!payload.parent_revision_id) return;
     return reviseSpeechBlocks({
       action: 'restore',
@@ -1881,6 +1899,7 @@
   ): Promise<boolean> {
     if (inspectorPending) return false;
     if (inspectorDirty) {
+      showRvc = false;
       inspector?.requestClose(() => {
         closeInspector();
         void start(
@@ -2071,12 +2090,15 @@
   }
 
   async function loadRvc() {
+    rvcListError = '';
     try {
       const result = await generationApi.rvcModels();
       rvcModels = result.items ?? [];
       rvcModel ||= rvcModels[0] ?? '';
-    } catch {
+      rvcListRead = true;
+    } catch (caught) {
       rvcModels = [];
+      rvcListError = errorMessage(caught);
     }
   }
 
@@ -2455,7 +2477,7 @@
     }
     searchLoading = true;
     const query = new URLSearchParams(searchParams);
-    query.set('limit', '250');
+    query.set('limit', '2000');
     query.set(
       'fields',
       'id,ordinal,revision,text,optimized_text,search_matches'
@@ -2798,6 +2820,22 @@
     activateReadingSegment(event, item);
   }
 
+  function dialogOpen() {
+    return Boolean(
+      alternateDraft ||
+      ttsServicesOpen ||
+      comparisonItem ||
+      passagePreview ||
+      Array.from(
+        document.querySelectorAll('[role="dialog"], dialog[open]')
+      ).some(
+        (dialog) =>
+          dialog.getClientRects().length > 0 &&
+          getComputedStyle(dialog).visibility !== 'hidden'
+      )
+    );
+  }
+
   function onGlobalDrawerKeydown(event: KeyboardEvent) {
     if (event.defaultPrevented || event.isComposing) return;
     // Search is reachable from an editor too, but never steal shortcuts from
@@ -2808,20 +2846,7 @@
       !event.shiftKey &&
       event.key.toLowerCase() === 'k'
     ) {
-      if (
-        alternateDraft ||
-        ttsServicesOpen ||
-        comparisonItem ||
-        passagePreview ||
-        Array.from(
-          document.querySelectorAll('[role="dialog"], dialog[open]')
-        ).some(
-          (dialog) =>
-            dialog.getClientRects().length > 0 &&
-            getComputedStyle(dialog).visibility !== 'hidden'
-        )
-      )
-        return;
+      if (dialogOpen()) return;
       event.preventDefault();
       displayMenuOpen = false;
       settingsMenuOpen = false;
@@ -2848,13 +2873,22 @@
       planMenuOpen = false;
       return;
     }
+    // The shortcuts below act on the selected row: only where the person is on
+    // the page itself or in the list, and never behind a dialog.
+    if (
+      target &&
+      target !== document.body &&
+      !segmentScrollRoot?.contains(target)
+    )
+      return;
+    if (dialogOpen()) return;
     const index = payload.items.findIndex((item) => item.id === selectedRow);
     // Native buttons and links (including their descendants, e.g. icons)
     // keep their own Enter/Space activation: the row shortcuts below must
     // not steal the keypress or cancel the native click. This matters for
     // the deferred row preview, whose focus moves to the mounted player's
     // transport button.
-    const onNativeControl = Boolean(target?.closest('button, a'));
+    const onNativeControl = Boolean(target?.closest('button, a, summary'));
     if (event.key === 'ArrowDown') {
       const nextIndex = Math.min(
         payload.items.length - 1,
@@ -3096,6 +3130,9 @@
       untrack(closeInspector);
       speechSelection = null;
     }
+  });
+  $effect(() => {
+    if (!simpleMode && viewMode !== 'segments') previewSegmentId = '';
   });
   let lastPreviewScope = '';
   $effect(() => {
@@ -3665,7 +3702,10 @@
         {#if payload.parent_revision_id && !selectedRunId}
           <button
             type="button"
-            onclick={undoSpeechBlockRevision}
+            onclick={() => {
+              if (topologyUndoOf) void undoSpeechBlockRevision();
+              else undoAsked = true;
+            }}
             disabled={topologyDisabled}
             class="action icon-action"
             title={topologyUndoLabel}
@@ -3979,6 +4019,8 @@
       >
         <SearchReplaceBar
           readOnly={simpleMode}
+          initialQuery={untrack(() => searchQuery)}
+          initialOptions={untrack(() => searchOptions)}
           texts={editableTexts}
           onreplace={applySearchReplacements}
           onnavigate={navigateSearchMatch}
@@ -4550,100 +4592,37 @@
       }
     ]}
   />{/if}
+{#if undoAsked}
+  <ChoiceDialog
+    title="Undo change of the plan?"
+    description="The speech plan goes back to how it was before the last change. The present plan stays in the plan history."
+    oncancel={() => (undoAsked = false)}
+    choices={[
+      {
+        label: 'Undo change',
+        primary: true,
+        onselect: () => void undoSpeechBlockRevision()
+      }
+    ]}
+  />
+{/if}
 {#if showRvc}
-  <div
-    class="fixed inset-0 z-[80] grid place-items-center bg-black/40 p-5"
-    role="presentation"
-    onclick={(event) => {
-      if (event.currentTarget === event.target) showRvc = false;
-    }}
-  >
-    <div
-      class="surface max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-3xl p-6"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="rvc-conversion-title"
-    >
-      <header class="flex items-start justify-between gap-4">
-        <div>
-          <h2 id="rvc-conversion-title" class="mt-1 text-xl font-semibold">
-            RVC conversion
-          </h2>
-          <p class="muted mt-1 text-sm">
-            Convert existing takes without changing their spoken text.
-          </p>
-        </div>
-        <button class="action" onclick={() => (showRvc = false)}>Close</button>
-      </header>
-      <div class="mt-5 grid gap-4 sm:grid-cols-2">
-        <OwnerChoice
-          ><label class="text-sm font-semibold"
-            >Model
-            <select bind:value={rvcModel} class="input mt-1 w-full"
-              ><option value="">Choose a model</option
-              >{#each rvcModels as item}<option value={item}>{item}</option
-                >{/each}</select
-            >
-          </label></OwnerChoice
-        >
-        <label class="text-sm font-semibold"
-          >Pitch
-          <input
-            type="number"
-            min="-24"
-            max="24"
-            bind:value={rvcPitch}
-            class="input mt-1 w-full"
-          /></label
-        >
-        <label class="text-sm font-semibold"
-          >Pitch detector
-          <select bind:value={rvcF0} class="input mt-1 w-full"
-            ><option value="rmvpe">RMVPE</option><option value="harvest"
-              >Harvest</option
-            ><option value="crepe">CREPE</option><option value="pm">PM</option
-            ></select
-          >
-        </label>
-        <label class="text-sm font-semibold"
-          >Index rate
-          <input
-            type="number"
-            min="0"
-            max="1"
-            step="0.05"
-            bind:value={rvcIndexRate}
-            class="input mt-1 w-full"
-          /></label
-        >
-      </div>
-      {#if !rvcModels.length}
-        <p class="mt-4 text-sm text-[var(--danger)]">
-          No RVC models are available. Add one in RVC management first.
-        </p>
-      {/if}
-      <footer class="mt-6 flex flex-wrap items-center justify-between gap-3">
-        <a href="/rvc" class="action">Manage models</a>
-        <div class="flex flex-wrap justify-end gap-2">
-          <button
-            onclick={() => start('rvc', selectedSegmentIds)}
-            disabled={!selectedSegmentIds.length || !rvcModel}
-            class="action">Selected ({selectedSegmentIds.length})</button
-          >
-          <button
-            onclick={() => void withMarked((ids) => start('rvc', ids))}
-            disabled={!markedIds.length || !rvcModel}
-            class="action">Marked ({markedIds.length})</button
-          >
-          <button
-            onclick={() => start('rvc', [])}
-            disabled={!rvcModel}
-            class="action primary">Convert all</button
-          >
-        </div>
-      </footer>
-    </div>
-  </div>
+  <RvcConversionDialog
+    models={rvcModels}
+    listError={rvcListError}
+    listRead={rvcListRead}
+    bind:model={rvcModel}
+    bind:pitch={rvcPitch}
+    bind:detector={rvcF0}
+    bind:indexRate={rvcIndexRate}
+    selected={selectedSegmentIds.length}
+    marked={markedIds.length}
+    {error}
+    onselected={() => start('rvc', selectedSegmentIds)}
+    onmarked={() => withMarked((ids) => start('rvc', ids))}
+    onall={() => start('rvc', [])}
+    onclose={() => (showRvc = false)}
+  />
 {/if}
 {#if alternateDraft}
   <GenerationAlternateDialog

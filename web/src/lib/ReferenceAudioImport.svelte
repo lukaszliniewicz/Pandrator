@@ -187,8 +187,10 @@
           onchange={() => (preview = false)}
         >
           <option value="">Import an audio file</option>
-          {#each samples.filter((sample) => sample.available !== false) as sample, i}
-            <option value={sample.artifact_id}>Existing sample {i + 1}</option>
+          {#each samples as sample, i}
+            {#if sample.available !== false}<option value={sample.artifact_id}
+                >Existing sample {i + 1}</option
+              >{/if}
           {/each}
         </select>
       </label>

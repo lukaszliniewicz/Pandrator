@@ -127,6 +127,9 @@ class GenerationControlsUpdateRequest(StrictModel):
     characters: list[CharacterEntry] | None = Field(default=None, max_length=2000)
     cast: CastSettings | None = None
     unlock_ids: list[str] = Field(default_factory=list, max_length=2000)
+    # Places in the cast, as ``newer_recordings`` names them, whose voice is taken
+    # from the library again in place of the recording kept with the project.
+    refresh_voices: list[str] = Field(default_factory=list, max_length=2505)
 
     @field_validator("unlock_ids", mode="before")
     @classmethod
