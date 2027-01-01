@@ -6,7 +6,9 @@ import pandrator.logic.source_cleaning.epub_adapter as epub_adapter
 import pandrator.logic.source_cleaning.pdf_adapter as pdf_adapter
 import pandrator.logic.source_cleaning.pdf_text_adapter as pdf_text_adapter
 
+from .left_out import CHAPTER_MARK
 from .models import SourceDocument
+from .source_names import name_without_upload_id
 
 
 def build_cleaned_epub_source_document(
@@ -25,13 +27,10 @@ def build_cleaned_epub_source_document(
     document = pdf_text_adapter.build_source_document_from_text(
         extracted_text or "",
         source_path=source_path,
-        filename=os.path.basename(source_path),
+        filename=name_without_upload_id(os.path.basename(source_path)),
     )
     document.source_type = "epub_cleaned_text"
-    for block in document.blocks:
-        if block.text.startswith("[[Chapter]]"):
-            block.text = block.text.removeprefix("[[Chapter]]").strip()
-            block.role_candidates.append("deterministic_chapter")
+    read_embedded_chapter_marks(document)
 
     try:
         structured = epub_adapter.build_source_document(source_path)
@@ -57,6 +56,14 @@ def build_cleaned_epub_source_document(
         # markup and relationships without reintroducing removed source content.
         document.attributes["epub_source_inspection_document"] = structured.to_dict()
     return document
+
+
+def read_embedded_chapter_marks(document: SourceDocument) -> None:
+    """Keep a chapter mark of the text as the role of its block, so that it can be taken back."""
+    for block in document.blocks:
+        if block.text.startswith(CHAPTER_MARK):
+            block.text = block.text.removeprefix(CHAPTER_MARK).strip()
+            block.role_candidates.append("deterministic_chapter")
 
 
 def propose_embedded_chapter_operations(

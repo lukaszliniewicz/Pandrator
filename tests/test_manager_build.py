@@ -23,6 +23,7 @@ from cryptography.hazmat.primitives.serialization import (
     PublicFormat,
 )
 
+from pandrator_manager.components.text_recognition import component_files
 from pandrator_manager.releases.trust import TrustStore
 from scripts.build_manager_appimage import (
     qualify_linux_build_host,
@@ -172,6 +173,23 @@ class ManagerBootstrapBuildTests(unittest.TestCase):
             )
             self.assertIn(f'"{filename}"', package_configuration)
             self.assertTrue((repository / "pandrator_manager" / filename).is_file())
+
+    def test_text_recognition_is_included_in_the_wheel_and_frozen_bootstrap(self) -> None:
+        repository = Path(__file__).resolve().parents[1]
+        specification = (repository / "pandrator_manager_bootstrap.spec").read_text(
+            encoding="utf-8"
+        )
+        package_configuration = (repository / "pandrator_manager" / "pyproject.toml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn(
+            '(str(manager_package / "text_recognition"), "pandrator_manager/text_recognition")',
+            specification,
+        )
+        folder = repository / "pandrator_manager" / "text_recognition"
+        for name in component_files():
+            self.assertTrue((folder / name).is_file())
+            self.assertIn(f'"text_recognition/{name}"', package_configuration)
 
     def test_release_bundle_uses_public_platform_names(self) -> None:
         self.assertEqual(

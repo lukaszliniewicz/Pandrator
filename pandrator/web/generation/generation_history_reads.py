@@ -215,6 +215,9 @@ def _regroup_receipt_outcome(
             reason=reported if isinstance(reported, str) and reported else skip_reason,
             completed=completed,
         )
+    if regroup_status == "already_attempted" and completed is False:
+        # A resumed run does not take a stopped regroup up again.
+        return _RegroupReceiptOutcome("partial", reason="stopped_earlier", completed=False)
     if regroup_status not in {"completed", "no_eligible_groups"}:
         # Replays (already_attempted) and unknown legacy values never claimed
         # to inspect anything; keep the established completed projection

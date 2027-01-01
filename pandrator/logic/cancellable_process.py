@@ -34,6 +34,8 @@ def _stop_process(process: subprocess.Popen[bytes] | subprocess.Popen[str]) -> N
                 stderr=subprocess.DEVNULL,
                 check=False,
                 timeout=10.0,
+                # Without it a console window opens where Pandrator has none.
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             process.wait(timeout=10.0)
             return

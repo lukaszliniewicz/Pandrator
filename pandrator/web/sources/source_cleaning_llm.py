@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
-from typing import Any
+from contextvars import copy_context
+from typing import Any, TypeVar
 
 from pandrator.runtime import DataPaths
 
@@ -15,6 +17,41 @@ from ..providers.llm_effects import _sanitized_usage as _sanitized_usage
 from ..providers.provider_settings import build_llm_settings
 
 _CONNECTION_CHANGED = "The source-cleaning model connection is no longer available."
+_STOP_POLL_SECONDS = 0.2
+_Answer = TypeVar("_Answer")
+
+
+def _until_stopped(ask: Callable[[], _Answer], cancel_event: Any | None) -> _Answer:
+    """Wait for a model's answer, but not after a person has pressed Stop.
+
+    A model may think for minutes, and a request that was sent cannot be called
+    back. It goes on by itself then: its reply is counted when it comes, and no
+    other request follows.
+    """
+    if cancel_event is None:
+        return ask()
+    answers: list[_Answer] = []
+    errors: list[BaseException] = []
+    done = threading.Event()
+
+    def run() -> None:
+        try:
+            answers.append(ask())
+        except BaseException as error:  # noqa: BLE001 - raised again where the answer is awaited
+            errors.append(error)
+        finally:
+            done.set()
+
+    context = copy_context()
+    threading.Thread(
+        target=context.run, args=(run,), name="source-cleaning-request", daemon=True
+    ).start()
+    while not done.wait(_STOP_POLL_SECONDS):
+        if cancel_event.is_set():
+            raise InterruptedError("The language model request was cancelled.")
+    if errors:
+        raise errors[0]
+    return answers[0]
 
 
 def build_source_cleaning_completion(
@@ -94,13 +131,16 @@ def build_source_cleaning_completion(
                 bind_usage_ownership(unit, event)
                 unit.add(event)
 
-        return llm_handler.chat_completion_with_metadata(
-            messages=messages,
-            model_name=frozen_model,
-            llm_settings=settings,
-            cancel_event=cancel_event,
-            before_request=before_request,
-            response_callback=record_response,
+        return _until_stopped(
+            lambda: llm_handler.chat_completion_with_metadata(
+                messages=messages,
+                model_name=frozen_model,
+                llm_settings=settings,
+                cancel_event=cancel_event,
+                before_request=before_request,
+                response_callback=record_response,
+            ),
+            cancel_event,
         )
 
     return complete

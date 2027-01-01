@@ -301,6 +301,14 @@ def test_only_an_administrator_keeps_the_list(owner, alice):
     assert "Give host and port" in wrong.get_json()["error"]["message"]
 
 
+def test_an_address_that_cannot_be_read_is_not_saved(owner):
+    for address in ("http://[::1/v1", "http://localhost:port/v1", "http:///v1"):
+        body = {"provider_key": "openai", "label": address, "base_url": address}
+        response = owner.send("POST", "/providers", body)
+        assert response.status_code == 422, address
+        assert "cannot be read" in response.get_json()["error"]["message"]
+
+
 def test_a_language_model_in_the_own_network_is_refused_when_saved(alice, internal):
     for place in (internal.place, "192.168.1.4:11434", "[::ffff:127.0.0.1]:80"):
         body = {"provider_key": "openai", "label": place, "base_url": f"http://{place}/v1"}

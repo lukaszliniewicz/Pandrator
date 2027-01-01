@@ -328,7 +328,7 @@
             "title": "Occurrence"
           },
           "quote": {
-            "maxLength": 2000,
+            "maxLength": 8000,
             "minLength": 1,
             "title": "Quote",
             "type": "string"
@@ -35371,6 +35371,15 @@
             "schema": {
               "maxLength": 80,
               "type": "string"
+            }
+          },
+          {
+            "description": "false leaves replaced plans out of the list; superseded_count still says how many there are.",
+            "in": "query",
+            "name": "include_superseded",
+            "schema": {
+              "default": true,
+              "type": "boolean"
             }
           },
           {

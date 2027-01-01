@@ -1901,7 +1901,7 @@ def _audio_cpp_model_metadata(model: str, endpoint: dict) -> dict[str, object]:
 
 def _provider_for_tts_service(raw_service: str | None) -> str:
     normalized = str(raw_service or "").strip().lower()
-    if normalized in {"audio.cpp", "audio_cpp", "audio-cpp", "audiocpp"}:
+    if _normalize_service_id(normalized) == AUDIO_CPP_ADAPTER:
         return AUDIO_CPP_ADAPTER
     if normalized == OPENAI_SERVICE.lower():
         return OPENAI_PROVIDER
@@ -1973,9 +1973,13 @@ def _service_audio_endpoint(tts_settings, provider: str, _cache=None) -> dict[st
     }
 
 
-def _parse_openai_audio_endpoints(tts_settings: dict) -> dict[str, dict[str, object]]:
+def _parse_openai_audio_endpoints(
+    tts_settings: dict, *, selected_provider_id: str | None = None
+) -> dict[str, dict[str, object]]:
     endpoints: dict[str, dict[str, object]] = {}
-    provider_configs = get_provider_configs(tts_settings)
+    provider_configs = get_provider_configs(
+        tts_settings, _selected_provider_id=selected_provider_id
+    )
     for provider_record in provider_configs:
         provider_id = str(provider_record.get("id", "")).strip()
         if not provider_id:
@@ -2047,17 +2051,33 @@ def resolve_openai_audio_endpoint(
     tts_settings: dict,
     _cache=None,
 ) -> tuple[dict[str, object] | None, str]:
-    """Resolves the selected custom audio endpoint from settings."""
-    endpoints = _parse_openai_audio_endpoints(tts_settings)
+    """The audio endpoint that the selected service speaks to, or none.
 
-    service_provider = _provider_for_tts_service(tts_settings.get("service"))
+    A service that does not use this dispatch (local engines, Vertex AI and the
+    rest) has no endpoint and reads no saved connection. A built-in service uses
+    its own endpoint. Any other uses the connection chosen by
+    ``openai_audio_endpoint``, read on its own, or with none chosen the first one
+    by name.
+    """
+    service = tts_settings.get("service")
+    service_provider = _provider_for_tts_service(service)
     if service_provider:
         return _service_audio_endpoint(tts_settings, service_provider, _cache), ""
-
-    if not endpoints:
-        return None, "No custom audio endpoints are configured."
+    # A name that is not one of our own stays with the connections: older settings
+    # name none, or the connection itself.
+    if get_first_class_service_name(service):
+        return None, ""
 
     selected_name = str(tts_settings.get("openai_audio_endpoint", "") or "").strip()
+    if selected_name:
+        chosen = _parse_openai_audio_endpoints(tts_settings, selected_provider_id=selected_name)
+        if selected_name in chosen:
+            return chosen[selected_name], ""
+
+    # Nothing chosen, or the chosen connection is unusable: the messages need all of them.
+    endpoints = _parse_openai_audio_endpoints(tts_settings)
+    if not endpoints:
+        return None, "No custom audio endpoints are configured."
     if selected_name:
         endpoint = endpoints.get(selected_name)
         if endpoint is None:

@@ -35,6 +35,7 @@ ALLOWED_METADATA_KEYS = {
 }
 
 _DELETION_REFUSED = "deletion would remove"
+_MARKS_REFUSED = "a selector may mark at most half of a text"
 
 
 def apply_cleaning_operations(
@@ -312,6 +313,17 @@ def apply_cleaning_operations(
                         }
                     )
                     continue
+                count, blocks = len(selector_targets), len(document.blocks)
+                if index > trusted_operations and blocks > 20 and count * 2 > blocks:
+                    skipped.append(
+                        {
+                            "index": index,
+                            "operation": operation,
+                            "reason": f"{count} of the {blocks} blocks would become chapters; "
+                            f"{_MARKS_REFUSED}",
+                        }
+                    )
+                    continue
                 for target_block in selector_targets:
                     chapter_marks[target_block.block_id] = target_block.text.strip()
                 applied.append(
@@ -502,6 +514,9 @@ def apply_cleaning_operations(
         deleted_block_ids=sorted(deleted_block_ids),
         report=report,
         left_out=left_out_entries,
+        chapter_block_ids=[
+            block_id for block_id in chapter_marks if block_id not in deleted_block_ids
+        ],
     )
 
     return result
@@ -725,13 +740,40 @@ def _word_count(block: SourceBlock, replacements: dict[str, str]) -> int:
     return len(replacements.get(block.block_id, block.text).split())
 
 
-def oversized_deletions(result: CleaningResult) -> list[dict[str, Any]]:
-    """The skipped operations that would have taken too much of the text."""
+def oversized_operations(result: CleaningResult) -> list[dict[str, Any]]:
+    """The skipped operations that would have deleted or marked too much of the text."""
     return [
         skipped
         for skipped in result.skipped_operations
         if str(skipped.get("reason") or "").startswith(_DELETION_REFUSED)
+        or str(skipped.get("reason") or "").endswith(_MARKS_REFUSED)
     ]
+
+
+def standing_chapter_marks(
+    document: SourceDocument, operations: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """The chapter marks among these operations whose heading is still in the document.
+
+    A heading may be gone since: an earlier pass took it for a title page, say. Its
+    mark has nothing to do any more, and a deletion has been carried out already.
+    """
+    standing = []
+    for operation in operations:
+        op = str(operation.get("op") or "").strip()
+        if op == "mark_chapters_by_selector":
+            selector = operation.get("selector")
+            stands = isinstance(selector, dict) and bool(
+                blocks_matching_selector(document.blocks, selector)
+            )
+        else:
+            stands = (
+                op in {"mark_chapter", "unmark_chapter"}
+                and _resolve_operation_block(document, operation) is not None
+            )
+        if stands:
+            standing.append(operation)
+    return standing
 
 
 def _deletion_refusal(

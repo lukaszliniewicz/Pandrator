@@ -86,13 +86,18 @@ NUMBER_WORDS = (
     r"первый|первая|второй|вторая|третий|третья|четвертый|пятый"
 )
 
+# Words over a table of contents.
+CONTENTS_LABELS = (
+    r"contenido|contents|table\s+of\s+contents|spis\s+tre[sś]ci|inhaltsverzeichnis|"
+    r"inhoudsopgave|inhoud|sommaire|table\s+des\s+mati[eè]res|indice|[ií]ndice|"
+    r"sommario|oglavlenie|содержание|оглавление|tartalom|विषय-सूची"
+)
+
 STANDALONE_LABELS = (
     r"prologue|epilogue|prolog|epilog|preface|foreword|introduction|afterword|"
     r"acknowledg(?:e)?ments?|danksagung|podzi[eę]kowania|remerciements|"
-    r"agradecimientos|contenido|ringraziamenti|k[oö]sz[oö]netnyilv[aá]n[ií]t[aá]s|благодарности|"
-    r"contents|table\s+of\s+contents|spis\s+tre[sś]ci|inhaltsverzeichnis|"
-    r"inhoudsopgave|inhoud|sommaire|table\s+des\s+mati[eè]res|indice|[ií]ndice|"
-    r"sommario|oglavlenie|содержание|оглавление|tartalom|विषय-सूची|"
+    r"agradecimientos|ringraziamenti|k[oö]sz[oö]netnyilv[aá]n[ií]t[aá]s|благодарности|"
+    rf"{CONTENTS_LABELS}|"
     r"wst[eę]p|przedmowa|pos[lł]owie|pr[eé]face|avant-propos|postface|"
     r"vorwort|einleitung|nachwort|inleiding|nawoord|dankwoord|"
     r"pr[oó]logo|ep[ií]logo|introducci[oó]n|introduzione|prefacio|pref[aá]cio|"
@@ -136,7 +141,7 @@ _INITIALS_RE = re.compile(r"^[CDLM]\.\s+")
 # Chinese and Japanese chapter and section forms.
 _CJK_DIGITS = "一二三四五六七八九十百千兩两零〇"
 _CJK_COUNTERS = "章節节回话話卷巻部篇幕册冊"
-_CJK_CHAPTER_RE = re.compile(rf"^第\s*[{_CJK_DIGITS}\d]{{1,6}}\s*[{_CJK_COUNTERS}]")
+CJK_CHAPTER_RE = re.compile(rf"^第\s*[{_CJK_DIGITS}\d]{{1,6}}\s*[{_CJK_COUNTERS}]")
 _CJK_SECTION_RE = re.compile(rf"^[{_CJK_DIGITS}]{{1,6}}\s*[、.．]")
 # Headings that are a word of their own, without a number.
 _CJK_STANDALONE = (
@@ -183,7 +188,7 @@ def _is_cjk_heading(text: str, *, chapter_only: bool = False) -> bool:
     """Recognise compact CJK chapter lines, not prose that opens with one."""
     if not text or len(text) > 40 or re.search(r"[。！？!?]", text):
         return False
-    if _CJK_CHAPTER_RE.match(text):
+    if CJK_CHAPTER_RE.match(text):
         return True
     if chapter_only:
         return False

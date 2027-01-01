@@ -644,6 +644,13 @@ _NOTE_MARKER_RE = re.compile(
 _PAGE_TARGET_RE = re.compile(r"^(?:pages?|pag|pg|p|seite|strona|str|s)[-_.]?\d+$", re.IGNORECASE)
 
 
+# Word names a note _ftn1 or _edn1, its number in the text _ftnref1, and any other
+# passage that the text refers to _Ref51234567.
+_WORD_NOTE_RE = re.compile(r"_?(?:ftn|edn)\d+", re.IGNORECASE)
+_WORD_REFERENCE_RE = re.compile(r"_ref\d{5,}", re.IGNORECASE)
+# "n1" may be a note, a figure or a chapter.
+_SHORT_NOTE_RE = re.compile(r"n\d{1,4}", re.IGNORECASE)
+
 # Names of files that hold notes: footnotes.xhtml, fn.html, przypisy.html.
 NOTES_FILE_PATTERN = r"note|fn|przypis|anm|jegy|prim|сноск"
 
@@ -727,6 +734,11 @@ def is_footnote_ref(anchor: dict, lang: str = "en") -> bool:
             and re.findall(r"\d+", str(anchor.get("content") or "")) != re.findall(r"\d+", frag)
         )
 
+    if _WORD_REFERENCE_RE.fullmatch(frag):
+        return False
+    if _WORD_NOTE_RE.fullmatch(frag):
+        return True
+
     en_pattern = LANGUAGE_REGISTRY["en"]["footnote_anchors"]
     if lang != "en" and lang in LANGUAGE_REGISTRY:
         lang_pattern = LANGUAGE_REGISTRY[lang]["footnote_anchors"]
@@ -757,6 +769,33 @@ def is_footnote_ref(anchor: dict, lang: str = "en") -> bool:
     return False
 
 
+def _may_lead_to_short_note(anchor: dict) -> bool:
+    """Whether a link like "#n1" has the looks of a note's number."""
+    fragment = str(anchor.get("href") or "").partition("#")[2]
+    return bool(
+        _SHORT_NOTE_RE.fullmatch(fragment) and is_note_marker(str(anchor.get("content") or ""))
+    )
+
+
+def _is_short_note(block: dict, anchor: dict, note_text: str, target: list[dict]) -> bool:
+    """Whether what "#n1" leads to is a note and no figure, step or chapter.
+
+    A note repeats its number, and its number in the text is raised, in brackets
+    or the place to which the note leads back.
+    """
+    marker = str(anchor.get("content") or "").strip()
+    if strip_note_label(note_text, marker) == note_text:
+        return False
+    if anchor.get("raised") or marker[:1] in _MARKER_OPENING:
+        return True
+    places = {str(block.get("id") or ""), *map(str, block.get("nested_ids") or [])} - {""}
+    return any(
+        unquote(str(part.get("href") or "").partition("#")[2]) in places
+        for other in target
+        for part in other.get("parts", [])
+    )
+
+
 def clean_footnote_text(text: str, marker: str = "") -> str:
     """
     Cleans leading markers (e.g. [1], 1., *, etc.) from footnote text for natural TTS flow.
@@ -781,6 +820,11 @@ def strip_note_label(note_text: str, marker: str) -> str:
     bracketed = rf"[(\[（［〔]\s*{re.escape(label)}\s*[)\]）］〕][.:]?"
     plain = rf"|{re.escape(label)}(?:[.):]|(?=\s))" if any(char.isdigit() for char in label) else ""
     stripped = re.sub(rf"^(?:{bracketed}{plain})\s*", "", note_text)
+    if stripped == note_text and label.isdecimal() and note_text.startswith(label):
+        # A raised number may stand close to its text, "1See ..."; "1st" and "3 men" are words.
+        rest = note_text[len(label) :]
+        if rest[:1].isupper() or rest[:1] in tuple("“„«\"'(["):
+            return rest
     return stripped or note_text
 
 
@@ -1164,7 +1208,10 @@ def classify_footnote_improved(text: str, lang: str) -> dict:
 
 def is_backlink_fragment(frag: str) -> bool:
     frag = frag.lower()
-    if any(k in frag for k in ["backlink", "back", "fnanchor", "refanchor", "fnref"]):
+    if any(
+        k in frag
+        for k in ["backlink", "back", "fnanchor", "refanchor", "fnref", "ftnref", "ednref"]
+    ):
         return True
     if frag.endswith("-ref") or frag.endswith("_ref") or frag.endswith("ref"):
         if re.search(r"\w+-ref\d*$", frag) or re.search(r"\w+_ref\d*$", frag):
@@ -1467,7 +1514,9 @@ def reposition_footnotes_in_document(
         # Filter anchors to reject backlinks and cross-references (xref)
         anchors = []
         for p in parts:
-            if p["type"] == "anchor" and is_footnote_ref(p, detected_lang):
+            if p["type"] == "anchor" and (
+                is_footnote_ref(p, detected_lang) or _may_lead_to_short_note(p)
+            ):
                 if _is_cross_reference(p):
                     continue
                 href_val = p.get("href", "")
@@ -1562,6 +1611,12 @@ def reposition_footnotes_in_document(
                 continue
             marker = str(anchor.get("content") or "").strip()
             note_text = str(target_block["text"])
+            if not is_footnote_ref(anchor, detected_lang) and (
+                not _is_short_note(block, anchor, note_text, note_blocks)
+                # It was read with the file before this one.
+                or target_block["block_index"] in lines_by_href.get(target_doc_key_resolved, {})
+            ):
+                continue
             headings = []
             for note_block in note_blocks:
                 heading = str(note_block.get("text") or "").strip()
@@ -1716,7 +1771,7 @@ def _looks_like_dedicated_note_document(parsed_doc: dict | None) -> bool:
 
     evidence = 0
     note_id_re = re.compile(
-        r"(?:^|[-_:.])(?:fn|footnote|endnote|note|noteref|przypis|nts)[-_:.]?\d*\b",
+        r"(?:^|[-_:.])(?:fn|ftn|edn|footnote|endnote|note|noteref|przypis|nts)[-_:.]?\d*\b",
         re.IGNORECASE,
     )
     for block in parsed_doc.get("blocks", []):

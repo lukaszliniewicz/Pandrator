@@ -1,10 +1,13 @@
+import io
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from threading import Event, Thread
 from unittest.mock import patch
 
+import pymupdf
 from sqlalchemy import select, update
 
 from pandrator.logic import source_cleaning
@@ -42,6 +45,7 @@ from tests.left_out_assertions import (
     assert_each_goes_back_to_its_own_place,
     assert_words_accounted_for,
 )
+from tests.recognition_test_support import calls, has_ended, install_recognition
 from tests.test_source_cleaning_keeps_text import write_book
 from tests.web_test_support import prepare_web_test_data_root
 
@@ -360,6 +364,52 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
                 ),
             )
 
+    def test_cancelling_ends_the_reading_of_a_scan(self):
+        workspace = Path(self.temporary.name) / "computer"
+        slot = install_recognition(workspace, "read", "wait")
+        session = self.extension["sessions"].create(
+            "Scan", workflow_kind="audiobook", source_language="en"
+        )
+        path = self.extension["paths"].sessions / session.storage_key / "scan.pdf"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with pymupdf.open() as pdf:
+            picture = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 60, 80), False)
+            for _index in range(3):
+                page = pdf.new_page()
+                page.insert_image(page.rect, pixmap=picture)
+            pdf.save(path)
+        source = self.extension["artifacts"].register(
+            path, kind="source", role="upload", session_id=session.id
+        )
+        asset = self.extension["source_library"].ensure_for_artifact(
+            source.id, display_name="scan.pdf", kind="pdf"
+        )
+        self.extension["source_library"].attach(session.id, asset.id)
+        created = self._create(session.id, source.id)
+        cancelled = Event()
+
+        def cancel():
+            for _attempt in range(3000):
+                if (slot / "waiting").exists() or cancelled.wait(0.01):
+                    break
+            cancelled.set()
+
+        watcher = Thread(target=cancel)
+        watcher.start()
+        with patch.dict(os.environ, {"PANDRATOR_WORKSPACE": str(workspace)}):
+            result = self.extension["source_cleaning_dispatch"].prepare_run(
+                created["run_id"], lambda _fraction, _message: None, cancelled
+            )
+        cancelled.set()
+        watcher.join()
+
+        self.assertEqual("cancelled", result["status"])
+        self.assertEqual(2, len(calls(slot)))
+        self.assertTrue(has_ended(calls(slot)[1][0]))
+        with self.extension["database"].session() as database:
+            run = database.get(SourceCleaningDispatchRun, created["run_id"])
+            self.assertEqual(("cancelled", "preparation_cancelled"), (run.status, run.error_code))
+
     def test_epub_dispatch_prepares_without_provider_and_materializes_clean_text(self):
         session_id, source_id = self._source()
         created = self._create(session_id, source_id)
@@ -629,6 +679,64 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
                 )
             )
             self.assertFalse(batches)
+
+    def test_a_book_without_text_is_refused_as_in_the_native_run(self):
+        pdf = pymupdf.open()
+        picture = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 60, 80))
+        picture.clear_with(200)
+        page = pdf.new_page()
+        page.insert_image(page.rect, pixmap=picture)
+        scan = pdf.tobytes()
+        pdf.close()
+        response = self.client.post(
+            "/api/v1/sessions",
+            json={"name": "Scan", "workflow_kind": "audiobook", "source_language": "en"},
+            headers=self._headers(),
+        )
+        session_id = response.get_json()["id"]
+        upload = self.client.post(
+            "/api/v1/uploads",
+            data={"session_id": session_id, "file": (io.BytesIO(scan), "scan.pdf")},
+            headers=self._headers(),
+        )
+        self.assertEqual(201, upload.status_code, upload.get_json())
+        source_id = upload.get_json()["artifact_id"]
+        settings = {"pdf_ocr_mode": "off"}
+        with self.assertRaises(ValueError) as native:
+            self.extension["workflow_handlers"].clean_source(
+                {"session_id": session_id, "source_artifact_id": source_id, "settings": settings},
+                lambda *_args: None,
+                Event(),
+            )
+
+        created = self.client.post(
+            f"/api/v1/sessions/{session_id}/source-cleaning-dispatch-runs",
+            json={"source_artifact_id": source_id, **settings},
+            headers=self._headers("scan-without-text"),
+        )
+        self.assertEqual(202, created.status_code, created.get_json())
+        run_id = created.get_json()["run_id"]
+        with self.assertRaises(DispatchError) as raised:
+            self.extension["source_cleaning_dispatch"].prepare_run(
+                run_id, lambda _fraction, _message: None, Event()
+            )
+
+        self.assertIn("text recognition (OCR) is switched off", str(native.exception))
+        self.assertTrue(str(native.exception).startswith("scan.pdf has no text of its own"))
+        self.assertEqual(str(native.exception), str(raised.exception))
+        with self.extension["database"].session() as db_session:
+            run = db_session.get(SourceCleaningDispatchRun, run_id)
+            assert run is not None
+            self.assertEqual("failed", run.status)
+            self.assertEqual(str(native.exception), run.error_message)
+            self.assertIsNone(run.index_artifact_id)
+            self.assertFalse(
+                db_session.scalars(
+                    select(SourceCleaningDispatchBatch).where(
+                        SourceCleaningDispatchBatch.dispatch_run_id == run.id
+                    )
+                ).all()
+            )
 
     def test_leased_inspection_search_promotes_returned_blocks(self):
         session_id, source_id = self._source()

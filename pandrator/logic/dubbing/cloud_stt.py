@@ -74,6 +74,10 @@ class CloudSTTConfigurationError(CloudSTTError):
     """Raised when a cloud provider cannot be configured safely."""
 
 
+class CloudSTTFileError(CloudSTTConfigurationError):
+    """Raised when a file of the recording cannot be used; its message names the path."""
+
+
 class CloudSTTRequestError(CloudSTTError):
     """Raised when the remote service rejects or cannot receive a request."""
 
@@ -152,7 +156,7 @@ def _wav_info(audio_path: str | os.PathLike[str]) -> _WavInfo:
                 compname=source.getcompname(),
             )
     except (OSError, wave.Error) as error:
-        raise CloudSTTConfigurationError(
+        raise CloudSTTFileError(
             f"Cloud STT requires a readable PCM WAV file: {audio_path}"
         ) from error
     if info.channels <= 0 or info.sample_width <= 0 or info.sample_rate <= 0:
@@ -315,7 +319,7 @@ def _rms_windows(
                 )
                 cursor = actual_end
     except (OSError, wave.Error) as error:
-        raise CloudSTTConfigurationError(
+        raise CloudSTTFileError(
             f"Could not stream PCM WAV for boundary analysis: {audio_path}"
         ) from error
 
@@ -1032,11 +1036,11 @@ def _write_wav_chunk(
                 target.writeframesraw(data)
                 remaining -= actual
     except (OSError, wave.Error) as error:
-        raise CloudSTTConfigurationError(
+        raise CloudSTTFileError(
             f"Could not write temporary cloud STT WAV chunk: {destination}"
         ) from error
     if remaining:
-        raise CloudSTTConfigurationError(f"Source WAV ended while writing chunk {chunk.index}.")
+        raise CloudSTTFileError(f"Source WAV ended while writing chunk {chunk.index}.")
 
 
 def _retry_after_seconds(headers: Any) -> float | None:
@@ -1309,14 +1313,14 @@ def transcribe(
     if before_io is not None:
         before_io()
     if not audio.is_file():
-        raise CloudSTTConfigurationError(f"Normalized audio file does not exist: {audio}")
+        raise CloudSTTFileError(f"Normalized audio file does not exist: {audio}")
     session_path = Path(session_dir)
     if before_io is not None:
         before_io()
     try:
         session_path.mkdir(parents=True, exist_ok=True)
     except OSError as error:
-        raise CloudSTTConfigurationError(
+        raise CloudSTTFileError(
             f"Cloud STT session directory is not writable: {session_path}"
         ) from error
     if before_io is not None:

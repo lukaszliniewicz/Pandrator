@@ -725,6 +725,45 @@ def test_sound_reads_do_not_hash_or_probe_managed_audio(case, monkeypatch):
     assert client.get(f"/api/v1/sounds/{item_id}", headers=headers).status_code == 200
 
 
+def test_name_search_folds_letters_outside_ascii_and_keeps_wildcards_literal(case):
+    names = (
+        "Дождь",
+        "Über",
+        "Łoskot",
+        "Straße",
+        "Müller",
+        "50% click",
+        "500 click",
+        "a_b tone",
+        "axb tone",
+    )
+    for index, name in enumerate(names):
+        imported = _raw_import(case, _wav(), f"{name}.wav", f"sound-fold-import-{index}")
+        assert imported.status_code == 201, imported.get_json()
+        saved = case["client"].post(
+            "/api/v1/sounds/save",
+            json={"candidate_id": imported.get_json()["id"], "name": name},
+            headers=case["headers"]("full", f"sound-fold-save-{index}"),
+        )
+        assert saved.status_code in (200, 201), saved.get_json()
+
+    def found(query):
+        response = case["client"].get(
+            "/api/v1/sounds", query_string={"query": query}, headers=case["headers"]("read")
+        )
+        assert response.status_code == 200, response.get_json()
+        return {item["name"] for item in response.get_json()["items"]} & set(names)
+
+    assert found("дождь") == {"Дождь"}
+    assert found("ДОЖДЬ") == {"Дождь"}
+    assert found("über") == {"Über"}
+    assert found("łos") == {"Łoskot"}
+    assert found("50%") == {"50% click"}
+    assert found("a_b") == {"a_b tone"}
+    assert found("strasse") == {"Straße"}
+    assert found("Mu\u0308ller") == {"Müller"}
+
+
 def test_audio_import_accepts_long_non_latin_names_and_bounds_the_request_size(case):
     services = case["services"]
     long_name = "あ" * 100 + ".wav"

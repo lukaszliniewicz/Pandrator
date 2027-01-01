@@ -1,5 +1,6 @@
 import base64
 import binascii
+import hashlib
 import inspect
 import io
 import json
@@ -9,6 +10,7 @@ import os
 import re
 import time
 import wave
+from collections import OrderedDict
 from collections.abc import Callable, Iterator, Mapping
 from collections.abc import Set as AbstractSet
 from contextlib import ExitStack, contextmanager
@@ -2899,13 +2901,26 @@ def _request_openai_compatible_audio(
     )
 
 
+# The credentials of each service-account key, kept so that a passage does not
+# fetch a new token. The cache is keyed by a hash of the key text, and the text
+# itself is never kept; the credentials object is, because a refresh needs it.
+# A key whose renewal is refused is dropped from here at once.
+_VERTEX_CREDENTIALS_LIMIT = 8
+_vertex_credentials: OrderedDict[tuple[str, tuple[str, ...]], Any] = OrderedDict()
+_vertex_credentials_lock = RLock()
+
+
 def _vertex_access_token(
     service: dict[str, object],
     *,
     before_io: Callable[[], None] | None = None,
     allow_host_adc: bool = True,
 ) -> tuple[str, str]:
-    """Create a short-lived Vertex token from the shared service-account JSON or ADC."""
+    """Create a short-lived Vertex token from the shared service-account JSON or ADC.
+
+    A service-account key's credentials are kept for the next passage and renewed
+    when their token has run out. Application default credentials are not kept.
+    """
 
     credential_json = str(service.get("api_key") or "").strip()
     if not allow_host_adc and not credential_json:
@@ -2930,6 +2945,7 @@ def _vertex_access_token(
         guarded_request = guarded_transport
 
     scopes = ["https://www.googleapis.com/auth/cloud-platform"]
+    cache_key: tuple[str, tuple[str, ...]] | None = None
     try:
         if credential_json:
             try:
@@ -2938,10 +2954,22 @@ def _vertex_access_token(
                 raise ValueError(
                     "Vertex credentials must be valid service-account JSON."
                 ) from error
-            credentials = service_account.Credentials.from_service_account_info(
-                credential_info,
-                scopes=scopes,
+            cache_key = (
+                hashlib.sha256(credential_json.encode("utf-8")).hexdigest(),
+                tuple(scopes),
             )
+            with _vertex_credentials_lock:
+                credentials = _vertex_credentials.get(cache_key)
+                if credentials is None:
+                    credentials = service_account.Credentials.from_service_account_info(
+                        credential_info,
+                        scopes=scopes,
+                    )
+                    _vertex_credentials[cache_key] = credentials
+                    while len(_vertex_credentials) > _VERTEX_CREDENTIALS_LIMIT:
+                        _vertex_credentials.popitem(last=False)
+                else:
+                    _vertex_credentials.move_to_end(cache_key)
             project_id = str(credential_info.get("project_id") or "").strip()
         else:
             if before_io is not None:
@@ -2957,14 +2985,22 @@ def _vertex_access_token(
         project_id = configured_project or project_id
         if not project_id:
             raise ValueError("Vertex AI TTS requires a Google Cloud project ID.")
+        if before_io is not None:
+            before_io()
         if not credentials.valid or not credentials.token:
-            if before_io is not None:
-                before_io()
-            credentials.refresh(guarded_request if before_io is not None else GoogleAuthRequest())
+            with _vertex_credentials_lock:
+                # Another passage may have renewed the token while this one waited.
+                if not credentials.valid or not credentials.token:
+                    credentials.refresh(
+                        guarded_request if before_io is not None else GoogleAuthRequest()
+                    )
         token = str(credentials.token or "").strip()
     except TransportError:
         raise  # A failed token refresh over the network is retryable, not a bad key.
     except GoogleAuthError as error:
+        if cache_key is not None:
+            with _vertex_credentials_lock:
+                _vertex_credentials.pop(cache_key, None)
         raise TtsConfigurationError(
             "Google Vertex AI credentials are not configured or were refused."
         ) from error

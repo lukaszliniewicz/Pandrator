@@ -21,7 +21,7 @@ Every call returns new dictionaries, which the caller owns, and no row or table
 is handed out. ``IN`` lists are chunked, as ``plan_blocks`` chunks them.
 """
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -925,32 +925,48 @@ class RecordCounts:
     locked: int
 
 
-def record_counts(session: Session, plan: m.PerformancePlan) -> RecordCounts:
-    """Count the plan's records in one select.
+def plan_counts(session: Session, plan_ids: Collection[str]) -> dict[str, tuple[int, RecordCounts]]:
+    """Each plan's :func:`unit_count` and its :class:`RecordCounts`, in one select.
 
-    Over every entry the plan lists, as :func:`annotations` reads them: the
-    ones holding a record, the ones whose record steers, and the ones whose
-    record is locked. The ``decision`` and ``locked`` columns are the record's
-    own values, so no record is decoded in Python to count them.
+    The records are counted over every entry a plan lists, as
+    :func:`annotations` reads them: the ones holding a record, the ones whose
+    record steers, and the ones whose record is locked. The ``decision`` and
+    ``locked`` columns are the record's own values, so none is decoded.
     """
 
+    listings = m.generation_revision_blocks_table
     plans = m.performance_plan_entries_table
     entries = m.performance_entries_table
     held = entries.c.annotation_json.is_not(None)
-    records, steered, locked = session.execute(
+    listed_unit = and_(entries.c.unit_json.is_not(None), listings.c.block_id.is_not(None))
+    result = {plan_id: (0, RecordCounts(0, 0, 0)) for plan_id in plan_ids}
+    for row in session.execute(
         select(
+            plans.c.plan_id,
+            func.sum(case((listed_unit, 1), else_=0)),
             func.sum(case((held, 1), else_=0)),
             func.sum(case((and_(held, entries.c.decision == "steer"), 1), else_=0)),
             func.sum(case((and_(held, entries.c.locked.is_(True)), 1), else_=0)),
         )
-        .select_from(plans.join(entries, entries.c.id == plans.c.entry_id))
-        .where(plans.c.plan_id == plan.id)
-    ).one()
-    return RecordCounts(
-        records=int(records or 0),
-        steered=int(steered or 0),
-        locked=int(locked or 0),
-    )
+        .select_from(
+            plans.join(entries, entries.c.id == plans.c.entry_id)
+            .join(m.PerformancePlan.__table__, m.PerformancePlan.__table__.c.id == plans.c.plan_id)
+            .outerjoin(
+                listings,
+                and_(
+                    listings.c.revision_id == m.PerformancePlan.__table__.c.plan_revision_id,
+                    listings.c.block_id == plans.c.block_id,
+                ),
+            )
+        )
+        .where(plans.c.plan_id.in_(plan_ids))
+        .group_by(plans.c.plan_id)
+    ):
+        result[row[0]] = (
+            int(row[1] or 0),
+            RecordCounts(int(row[2] or 0), int(row[3] or 0), int(row[4] or 0)),
+        )
+    return result
 
 
 def annotations(

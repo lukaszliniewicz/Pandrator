@@ -26,7 +26,12 @@ from datetime import timedelta
 # with final-unit optimisation is here so that preparing other languages does
 # not wait for a voice run; a long book's preparation delays exports in the
 # same way. It claims the card when its language model runs on this machine.
-# PANDRATOR_DELIVERY_LANE=0 turns the lane off.
+# A waveform and a short audio preview are read from one finished audio file and
+# written as new files, a few seconds each, while a person waits on a sound or a
+# segment. Like the other non-beside kinds they keep their session key, so they
+# still wait for their own project's unfinished work, but they must not queue
+# behind another project's voice run. video.preview stays out: it can take many
+# minutes. PANDRATOR_DELIVERY_LANE=0 turns the lane off.
 DELIVERY_LANE_JOB_KINDS = frozenset(
     {
         "export.create",
@@ -38,6 +43,8 @@ DELIVERY_LANE_JOB_KINDS = frozenset(
         "subtitle.evidence",
         "generation.repair-preview",
         "speech.prepare",
+        "audio.waveform",
+        "audio.preview",
     }
 )
 

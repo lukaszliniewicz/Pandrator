@@ -107,7 +107,7 @@ class PDFIngestionTests(unittest.TestCase):
             )
             self.assertTrue(
                 any(
-                    "retained native extraction" in warning and "paddleocr" in warning
+                    "left as they are: 1." in warning and "Install Text recognition" in warning
                     for warning in document.warnings
                 )
             )
@@ -2604,7 +2604,9 @@ class SourceWithoutTextTests(unittest.TestCase):
         with (
             self._without_ocr(),
             self.assertRaisesRegex(
-                ValueError, r"text recognition \(OCR\) is not installed\. Install PaddleOCR"
+                ValueError,
+                r"text recognition \(OCR\) is not installed\. Install Text recognition in the Manager, "
+                "under Local components",
             ),
         ):
             self._clean(source)
@@ -2674,6 +2676,10 @@ class SourceWithoutTextTests(unittest.TestCase):
         self.assertEqual(len(report["warnings"]), 1)
         self.assertIn("not installed", report["warnings"][0])
         self.assertIn("1, 2, 3", report["warnings"][0])
+        self.assertIn(
+            "Install Text recognition in the Manager, under Local components.",
+            report["warnings"][0],
+        )
 
     def test_a_printed_book_with_blank_and_short_pages_asks_for_no_ocr(self):
         path = self.paths.uploads / "book.pdf"

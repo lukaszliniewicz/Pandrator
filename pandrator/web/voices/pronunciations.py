@@ -18,6 +18,7 @@ from pandrator.logic.dubbing.text_units import pronunciation_pattern
 
 from ..db.database import Database
 from ..db.models import PronunciationEntry, SessionRecord, utcnow
+from ..db.text_search import name_contains
 from ..ownership.pronunciation_identity import (
     pronunciation_creation_ownership,
     pronunciation_ownership,
@@ -386,12 +387,12 @@ class PronunciationLibrary:
                 .where(PronunciationEntry.workspace_id == selected.workspace_id)
             )
             if query.strip():
-                pattern = f"%{query.strip()}%"
                 statement = statement.where(
-                    or_(
-                        PronunciationEntry.source_form.ilike(pattern),
-                        PronunciationEntry.phonetic.ilike(pattern),
-                        PronunciationEntry.notes.ilike(pattern),
+                    name_contains(
+                        query.strip(),
+                        PronunciationEntry.source_form,
+                        PronunciationEntry.phonetic,
+                        PronunciationEntry.notes,
                     )
                 )
             if language.strip():

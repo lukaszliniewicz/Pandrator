@@ -308,7 +308,15 @@ def register_provider_routes(app: DomainBlueprints, context: RouteContext) -> No
                 provider_in_namespace(db_session, provider_id, namespace) if provider_id else None
             )
             unchanged = saved is not None and saved.base_url == base_url
-        if reach is None or unchanged or not str(base_url or "").strip():
+        if unchanged or not str(base_url or "").strip():
+            return None
+        if _address_key(base_url) is None:
+            return error_response(
+                "validation_error",
+                "This address cannot be read. Write it like http://localhost:8000/v1.",
+                422,
+            )
+        if reach is None:
             return None
         try:
             reach.require_url(str(base_url).strip())

@@ -27,6 +27,8 @@ from ._version import __version__
 from .components.audiocpp import AUDIO_CPP_VERSION, tools_missing
 from .components.crispasr import CRISPASR_VERSION
 from .components.slots import active_component_path
+from .components.text_recognition import COMPONENT_ID as TEXT_RECOGNITION
+from .components.text_recognition import component_revision
 from .context import ManagerContext
 from .models import ComponentState
 from .tls import dulwich_config_with_ca
@@ -118,6 +120,8 @@ def _component_newer(context: ManagerContext, item: dict[str, Any]) -> bool | No
             return str(receipt["version"]) != CRISPASR_VERSION
         except (OSError, ValueError, KeyError, TypeError):
             return False
+    if definition["id"] == TEXT_RECOGNITION:
+        return bool(revision) and revision != component_revision()
     pinned = str(definition.get("source_revision") or "")
     if not pinned and definition.get("repo_url"):
         return None

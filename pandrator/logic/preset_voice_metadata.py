@@ -652,6 +652,7 @@ def decorate_preset_voices(service: dict[str, Any], *, include_defaults: bool = 
             for language, voice in _preferred(family).items()
             if voice.lower() in available
         }
+        # A family not listed here compares with its own preferred English voice.
         standard = {
             "voxtral_tts": "casual_male",
             "qwen3_tts": "Aiden",
@@ -668,7 +669,7 @@ def decorate_preset_voices(service: dict[str, Any], *, include_defaults: bool = 
             "kitten_tts": "en.eleanor",
             "pocket_tts": "eleni",
             "reverb": "en_female_narrator",
-        }.get(family, "")
+        }.get(family) or _preferred(family).get("en", "")
         selected = str((service.get("default_voices") or {}).get(model) or "")
         if not selected and model == service.get("default_model"):
             selected = str(service.get("default_voice") or "")

@@ -83,6 +83,10 @@ pandrator_manager = "."
 
 [tool.setuptools.package-data]
 "pandrator_manager" = [
+  "text_recognition/models.json",
+  "text_recognition/pixi.lock",
+  "text_recognition/pixi.toml",
+  "text_recognition/worker.py",
   "audio_cpp_inventory.json",
   "audio_cpp_model_metadata.json",
   "model_measurements.json",

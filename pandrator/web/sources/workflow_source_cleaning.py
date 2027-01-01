@@ -15,8 +15,8 @@ from ..access.source_preparation_policy import require_source_cleaning_access
 from ..accounts.execution_actor import current_execution_actor
 from ..credentials.credentials import redact_inline_secrets
 from ..db.job_execution import current_job_lease
-from ..db.models import AgentRun, AgentStep, Artifact, UsageEvent, new_id, utcnow
-from ..ownership.usage_identity import bind_usage_ownership
+from ..db.models import AgentRun, AgentStep, Artifact, new_id, utcnow
+from .source_cleaning_llm import build_source_cleaning_completion
 
 if TYPE_CHECKING:
     from .workflow_source_context import Progress, SourceWorkflowContext
@@ -78,7 +78,7 @@ def _load_source(
         return row.id, path
 
 
-def _why_empty(filename: str, baseline_text: str, document: Any | None) -> str:
+def why_empty(filename: str, baseline_text: str, document: Any | None) -> str:
     """Say why cleaning left nothing to narrate, and what the person can do."""
     if baseline_text.strip():
         return (
@@ -100,13 +100,15 @@ def _why_empty(filename: str, baseline_text: str, document: Any | None) -> str:
         if isinstance(page.get("ocr"), dict) and page["ocr"].get("error")
     ]
     if any(error.startswith(("ModuleNotFoundError", "ImportError")) for error in errors):
+        from pandrator.logic.source_cleaning.ocr_worker import INSTALL_HINT
+
         return (
-            f"{opening}, and text recognition (OCR) is not installed. Install PaddleOCR for "
-            "Pandrator and clean the source again, or use a PDF with text in it."
+            f"{opening}, and text recognition (OCR) is not installed. {INSTALL_HINT} "
+            "Then clean the source again, or use a PDF with text in it."
         )
     if errors:
         return (
-            f"{opening}, and text recognition (OCR) failed: {errors[0]}. "
+            f"{opening}, and text recognition (OCR) failed: {errors[0].rstrip('.')}. "
             "Clean the source again to try once more."
         )
     pages = ingestion.get("pages", [])
@@ -170,54 +172,6 @@ def _pipeline_summary(pipeline: Any) -> dict[str, Any]:
     }
 
 
-def _record_spent_cleaning_usage(
-    context: SourceWorkflowContext,
-    *,
-    session_id: str,
-    job_id: str | None,
-    model_name: str,
-    result: Any | None,
-) -> None:
-    """Store usage already spent when a non-callback cleaning run fails."""
-    if result is None:
-        return
-    raw_usage = getattr(result, "usage", None)
-    usage = raw_usage if isinstance(raw_usage, dict) else {}
-    detail = (
-        usage.get("prompt_tokens_details")
-        or usage.get("input_tokens_details")
-        or usage.get("token_details")
-        or {}
-    )
-    detail = detail if isinstance(detail, dict) else {}
-    model = str(getattr(result, "model", "") or model_name)
-    provider_key = model.split("/", 1)[0] if "/" in model else model
-    raw_cost = getattr(result, "cost", None)
-    cost_source = ",".join(
-        dict.fromkeys(
-            source for source in str(getattr(result, "cost_source", "") or "").split(",") if source
-        )
-    )
-    with context.database.immediate_session() as session:
-        event = UsageEvent(
-            session_id=session_id,
-            job_id=job_id,
-            stage="source_cleaning",
-            provider_key=provider_key,
-            model_id=model,
-            input_tokens=int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0),
-            cached_input_tokens=int(
-                usage.get("cached_prompt_tokens") or detail.get("cached_tokens") or 0
-            ),
-            output_tokens=int(usage.get("completion_tokens") or usage.get("output_tokens") or 0),
-            cost_usd=float(raw_cost) if raw_cost is not None else None,
-            cost_source=cost_source or None,
-            raw_usage_json=usage,
-        )
-        bind_usage_ownership(session, event)
-        session.add(event)
-
-
 def clean_source(
     context: SourceWorkflowContext,
     payload: dict[str, Any],
@@ -271,6 +225,9 @@ def clean_source(
     from pandrator.logic import file_handler, source_cleaning
     from pandrator.logic.source_cleaning.models import SourceDocument
     from pandrator.logic.source_cleaning.pdf_cache import has_ocr_errors
+    from pandrator.logic.source_cleaning.source_names import name_without_upload_id
+
+    source_name = name_without_upload_id(source_path.name)
 
     original_progress = progress
 
@@ -317,6 +274,7 @@ def clean_source(
         ocr_dpi=int(settings.get("pdf_ocr_dpi") or 200),
     )
     from pandrator.logic.source_cleaning.left_out import (
+        CHAPTER_MARK,
         LEFT_OUT_REASONS,
         LeftOut,
         before_blocks,
@@ -373,6 +331,9 @@ def clean_source(
                     )
                 )
             cleaned_text = cleaned_text[: end_match.start()].strip()
+        from pandrator.logic.source_cleaning import plain_text_chapters
+
+        cleaned_text, _titles = plain_text_chapters.mark_plain_text_chapters(cleaned_text)
         left_out_entries = finalize_left_out(left_out_entries, cleaned_text, name_places=False)
     elif extension == ".epub":
         prove()
@@ -438,8 +399,10 @@ def clean_source(
         from pandrator.logic.text_reading import read_text_file
 
         text_read = read_text_file(extracted)
-        cleaned_text = text_read.text
-        baseline_text = cleaned_text
+        baseline_text = text_read.text
+        from pandrator.logic.source_cleaning import plain_text_chapters
+
+        cleaned_text, _titles = plain_text_chapters.mark_plain_text_chapters(baseline_text)
     else:
         raise ValueError(f"Unsupported document type: {extension or 'unknown'}")
     prove()
@@ -501,8 +464,11 @@ def clean_source(
             document = build_source_document_from_text(
                 cleaned_text,
                 source_path=str(source_path),
-                filename=source_path.name,
+                filename=source_name,
             )
+            source_cleaning.read_embedded_chapter_marks(document)
+            deterministic_operations = source_cleaning.propose_embedded_chapter_operations(document)
+        document.filename = source_name
         if extension != ".pdf":
             # A PDF is cleaned again from its first block, with the rules' own operations.
             document.left_out = before_blocks(left_out_entries, cleaned_text, document.blocks)
@@ -534,20 +500,16 @@ def clean_source(
             phase_budgets=phase_budgets,
         )
         prove()
-        completion_kwargs: dict[str, Any] = {}
-        if present_actor:
-            from .source_cleaning_llm import build_source_cleaning_completion
-
-            completion_kwargs["completion_func"] = build_source_cleaning_completion(
-                context.database,
-                context.paths,
-                session_id,
-                model_name,
-                int(settings.get("request_timeout_seconds") or 600),
-                prove,
-                job_id=job_id,
-                cancel_event=cancel_event,
-            )
+        complete = build_source_cleaning_completion(
+            context.database,
+            context.paths,
+            session_id,
+            model_name,
+            int(settings.get("request_timeout_seconds") or 600),
+            prove,
+            job_id=job_id if present_actor else str(payload.get("_job_id") or "") or None,
+            cancel_event=cancel_event,
+        )
         prove()
         try:
             pipeline = source_cleaning.run_cleaning_pipeline(
@@ -565,49 +527,14 @@ def clean_source(
                 ),
                 progress_callback=phase_progress,
                 stop_event=stop_event,
-                **completion_kwargs,
+                completion_func=complete,
             )
-        except Exception as error:
-            from pandrator.logic.llm_handler import LLMRequestError
-            from pandrator.logic.source_cleaning.agent import SourceCleaningModelError
-
-            if not present_actor and isinstance(
-                error, (SourceCleaningModelError, LLMRequestError, InterruptedError)
-            ):
-                _record_spent_cleaning_usage(
-                    context,
-                    session_id=session_id,
-                    job_id=str(payload.get("_job_id") or "") or None,
-                    model_name=model_name,
-                    result=getattr(error, "result", None),
-                )
+        except InterruptedError:
+            prove()
+            if cancel_event.is_set():
+                return {}
             raise
         prove()
-        if not present_actor:
-            usage = pipeline.llm_usage
-            models = list(usage.get("models") or [])
-            details_raw = usage.get("token_details")
-            details = details_raw if isinstance(details_raw, dict) else {}
-            with context.database.immediate_session() as session:
-                event = UsageEvent(
-                    session_id=session_id,
-                    job_id=str(payload.get("_job_id") or "") or None,
-                    stage="source_cleaning",
-                    provider_key=(
-                        models[0].split("/", 1)[0] if models else model_name.split("/", 1)[0]
-                    ),
-                    model_id=(models[0] if models else model_name),
-                    input_tokens=int(usage.get("prompt_tokens") or 0),
-                    cached_input_tokens=int(details.get("cached_tokens") or 0),
-                    output_tokens=int(usage.get("completion_tokens") or 0),
-                    cost_usd=float(usage["cost_usd"])
-                    if usage.get("cost_usd") is not None
-                    else None,
-                    cost_source=",".join(usage.get("cost_sources") or []) or None,
-                    raw_usage_json=usage,
-                )
-                bind_usage_ownership(session, event)
-                session.add(event)
         if cancel_event.is_set():
             return {}
         progress(0.9, "Source-cleaning analysis complete")
@@ -642,7 +569,7 @@ def clean_source(
         )
         extraction = "agentic"
     if not cleaned_text.strip():
-        raise ValueError(_why_empty(source_path.name, baseline_text, pdf_document))
+        raise ValueError(why_empty(source_name, baseline_text, pdf_document))
     prove()
     from .source_left_out import apply_kept_choices, get_choices
 
@@ -652,17 +579,25 @@ def clean_source(
         )
     left_out_counts = counts_by_reason(left_out_entries)
     left_out_share = word_share_left_out(source_words, left_out_entries)
+    if extension in {".txt", ".docx", ".mobi"}:
+        titles = [
+            paragraph.removeprefix(CHAPTER_MARK).strip()
+            for paragraph in cleaned_text.splitlines()
+            if paragraph.startswith(CHAPTER_MARK)
+        ]
+        if titles:
+            report["chapters"] = titles
     report["left_out_counts"] = left_out_counts
     report["left_out_word_share"] = left_out_share
     if left_out_share > 0.15:
         report.setdefault("warnings", []).append(
-            f"About {round(left_out_share * 100)}% of the words of {source_path.name} "
+            f"About {round(left_out_share * 100)}% of the words of {source_name} "
             "were left out of the narration; you can put passages back from the left-out list."
         )
     validation_errors = list(report.get("validation", {}).get("errors") or [])
     if validation_errors:
         raise ValueError(
-            f"The cleaned text of {source_path.name} did not pass the check: "
+            f"The cleaned text of {source_name} did not pass the check: "
             f"{' '.join(validation_errors)} Clean the source again."
         )
     progress(0.93, "Saving source-cleaning artifacts")

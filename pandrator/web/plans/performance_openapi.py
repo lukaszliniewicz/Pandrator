@@ -138,12 +138,20 @@ def performance_paths() -> dict:
                 ]
             )
             if not suffix:
-                parameters.append(
-                    {
-                        "name": "plan_revision_id",
-                        "in": "query",
-                        "schema": {"type": "string", "maxLength": 80},
-                    }
+                parameters.extend(
+                    [
+                        {
+                            "name": "plan_revision_id",
+                            "in": "query",
+                            "schema": {"type": "string", "maxLength": 80},
+                        },
+                        {
+                            "name": "include_superseded",
+                            "in": "query",
+                            "schema": {"type": "boolean", "default": True},
+                            "description": "false leaves replaced plans out of the list; superseded_count still says how many there are.",
+                        },
+                    ]
                 )
             else:
                 parameters.extend(

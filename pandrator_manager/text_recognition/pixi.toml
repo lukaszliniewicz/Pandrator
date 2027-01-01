@@ -1,0 +1,17 @@
+# The Python of "Text recognition", apart from Pandrator's own. The Manager installs
+# exactly what stands in pixi.lock. After a change here: `pixi lock` in this folder.
+[workspace]
+name = "pandrator-text-recognition"
+channels = ["conda-forge"]
+platforms = ["win-64", "linux-64"]
+requires-pixi = ">=0.83.0"
+
+[dependencies]
+python = "3.12.*"
+
+[pypi-dependencies]
+# Its wheel holds the models for the Latin alphabet, Chinese and Japanese.
+rapidocr = "==3.10.1"
+onnxruntime = "==1.32.0"
+# Puts Arabic into reading order.
+python-bidi = "==0.7.0"

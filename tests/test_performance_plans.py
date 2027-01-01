@@ -3,11 +3,13 @@
 import json
 import threading
 import uuid
+from contextlib import contextmanager
 from datetime import timedelta
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import event, select
 
 from pandrator.logic.speech_markup import parse_speech_markup
 from pandrator.logic.speech_performance import compile_performance, content_hash
@@ -25,6 +27,7 @@ from pandrator.web.plans.generation_performance_snapshot import (
 )
 from pandrator.web.plans.speech_plan_preview import preview_speech_segment
 from pandrator.web.plans.speech_plan_workspace import freeze_speech_snapshot
+from pandrator.web.settings.settings_policy import RevisionConflict
 from pandrator_mcp.schemas.performance import CreatePerformancePlanInput
 
 
@@ -365,6 +368,56 @@ def test_preview_effective_pause_applies_the_chapter_pauses_and_regular_pause(ca
 
     # Before a chapter heading, on the heading, and on an ordinary block.
     assert [effective(0), effective(1), effective(2)] == [3000, 1750, 700]
+
+
+def test_a_direction_over_2200_characters_reaches_the_preview_request(case):
+    services = case["services"]
+    headers = case["headers"]
+    text = "Stay " + "steady " * 400 + "now."
+    created_session = case["client"].post(
+        "/api/v1/sessions",
+        json={"name": "Long direction", "workflow_kind": "audiobook"},
+        headers={**headers, "Idempotency-Key": str(uuid.uuid4())},
+    )
+    assert created_session.status_code == 201, created_session.get_json()
+    session_id = created_session.get_json()["id"]
+    plan = services["generation"].create_plan(
+        session_id, source_revision_id=None, settings={}, segments=[{"text": text, "speaker": "A"}]
+    )
+    revision = plan["active_revision_id"]
+    with services["database"].session() as session:
+        segment_id = session.scalars(
+            select(m.GenerationSegment.id).where(m.GenerationSegment.plan_revision_id == revision)
+        ).one()
+    base = f"/api/v1/sessions/{session_id}/performance-plans"
+    created = case["client"].post(
+        base,
+        json={"expected_plan_revision_id": revision, "annotation_format": "pssml"},
+        headers={**headers, "Idempotency-Key": str(uuid.uuid4())},
+    )
+    assert created.status_code == 201, created.get_json()
+    # One direction on the whole block: its anchor quotes all of the text.
+    direction = {
+        "decision": "steer",
+        "spans": [{"anchor": {"quote": text}, "delivery": {"emotion": "calm"}}],
+    }
+    preview = case["client"].post(
+        f"{base}/{created.get_json()['id']}/preview",
+        json={
+            "segment_id": segment_id,
+            "service": "audio_cpp",
+            "model": "fish_audio_s2_pro_q8_0",
+            "annotation": direction,
+        },
+        headers={**headers, "Idempotency-Key": str(uuid.uuid4())},
+    )
+    assert preview.status_code == 200, preview.get_json()
+    compiled = preview.get_json()
+    assert compiled["transcript"] == text
+    # The direction reaches the compiled request, or the report says why it does not.
+    assert "calm" in compiled["input"] or any(
+        "calm" in item["message"] for item in compiled["report"]
+    )
 
 
 def _playlist_pauses(book):
@@ -3087,3 +3140,207 @@ def test_an_edit_without_an_adopted_plan_writes_no_plan(case):
     _text_edit(case, blocks[1], "Yet this reverse would be temporary.")
     with case["services"]["database"].session() as session:
         assert list(session.scalars(select(m.PerformancePlan))) == []
+
+
+@contextmanager
+def _model(side_effect):
+    """The stand-in language model a job of analysis talks to."""
+    with (
+        patch(
+            "pandrator.web.providers.provider_settings.build_llm_settings",
+            return_value=(SimpleNamespace(provider_configs=[]), "local/test"),
+        ),
+        patch(
+            "pandrator.logic.llm_handler.chat_completion_with_metadata",
+            side_effect=side_effect,
+        ) as completion,
+    ):
+        yield completion
+
+
+def _analyse(case, plan):
+    return plans.run_analysis(
+        case["services"]["workflow_handlers"],
+        {"session_id": case["session_id"], "performance_plan_id": plan["id"]},
+        lambda *args: None,
+        threading.Event(),
+    )
+
+
+def _claim(case, plan):
+    response = case["post"]("/" + plan["id"] + "/claim", {"lease_seconds": 3600})
+    assert response.status_code == 200, response.get_json()
+    return response.get_json()
+
+
+@contextmanager
+def database_batch(case, batch_id):
+    with case["services"]["database"].session() as session:
+        yield session.get(m.PerformanceBatch, batch_id)
+
+
+def _listing(case, query=""):
+    """The list of plans, with the statements it took."""
+    engine = case["services"]["database"].engine
+    statements = []
+
+    def seen(_connection, _cursor, statement, *_args):
+        statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", seen)
+    try:
+        response = case["client"].get(case["base"] + "?view=summary" + query)
+    finally:
+        event.remove(engine, "before_cursor_execute", seen)
+    assert response.status_code == 200, response.get_json()
+    return response.get_json(), statements
+
+
+def test_a_list_of_plans_reads_the_revision_and_the_batches_once_for_all_of_them(case):
+    for _ in range(2):
+        adopt(case, create(case))
+    _, few = _listing(case)
+    for _ in range(8):
+        adopt(case, create(case))
+    with patch.object(plans, "plan_signature", wraps=plans.plan_signature) as signature:
+        listing, many = _listing(case)
+    assert len(listing["items"]) == 10
+    assert signature.call_count == 1
+    assert len(many) == len(few)
+    assert not [text for text in many if "performance_batches.annotations_json" in text]
+    newest = listing["items"][0]
+    assert newest["status"] == "adopted" and newest["stale"] is False
+    assert newest["total"] == 3 and newest["batches"][0]["unit_count"] == 3
+
+
+def test_replaced_plans_are_listed_unless_the_request_leaves_them_out(case):
+    for _ in range(3):
+        adopt(case, create(case))
+    whole, _ = _listing(case)
+    assert [item["status"] for item in whole["items"]].count("superseded") == 2
+    assert whole["superseded_count"] == 2
+    current, _ = _listing(case, "&include_superseded=false")
+    assert [item["status"] for item in current["items"]] == ["adopted"]
+    assert current["superseded_count"] == 2
+    refused = case["client"].get(case["base"] + "?include_superseded=maybe")
+    assert refused.status_code == 422, refused.get_json()
+
+
+def test_a_claim_reads_its_blocks_and_their_neighbours_not_the_whole_book(case):
+    plan = create(case, mode="passive", batch_size=1)
+    with patch.object(performance_entries, "units", wraps=performance_entries.units) as units:
+        claimed = _claim(case, plan)
+    assert units.call_args_list
+    assert all(len(call.args) > 2 and call.args[2] for call in units.call_args_list)
+    context = claimed["batch"]["items"][0]["context"]
+    assert "Yet this defeat" in json.dumps(context)
+
+
+def test_a_job_that_was_killed_leaves_a_batch_the_next_job_takes_back(case):
+    plan = create(case, mode="passive", batch_size=1)
+    database = case["services"]["database"]
+    open_session = database.immediate_session
+    dead = []
+
+    def killed(**_kwargs):
+        dead.append(True)
+        raise KeyboardInterrupt
+
+    def gone():
+        # Nothing a dead process would have done reaches the database.
+        if dead:
+            raise KeyboardInterrupt
+        return open_session()
+
+    with _model(killed), patch.object(database, "immediate_session", side_effect=gone):
+        with pytest.raises(KeyboardInterrupt):
+            _analyse(case, plan)
+    assert get(case, plan)["batches"][0]["status"] == "leased"
+    with _model(_llm_response):
+        assert _analyse(case, plan)["status"] == "ready_for_review"
+    assert get(case, plan)["analysed_count"] == 3
+
+
+def test_a_new_job_leaves_the_batch_an_assistant_holds(case):
+    plan = create(case, mode="passive", batch_size=1)
+    held = _claim(case, plan)
+    with _model(_llm_response):
+        with pytest.raises(ValueError, match="Other workers hold"):
+            _analyse(case, plan)
+    with database_batch(case, held["batch_id"]) as batch:
+        assert batch.status == "leased" and batch.lease_token == held["lease_token"]
+
+
+def test_an_edit_while_the_model_works_is_not_paid_for_twice(case):
+    plan = create(case, mode="passive", batch_size=1)
+
+    def edited(**kwargs):
+        with case["services"]["database"].session() as session:
+            revision = plan_blocks.block_by_id(session, case["segment_ids"][2]).revision
+        case["services"]["generation"].update_segment(
+            case["segment_ids"][2], revision, {"text": "The words are other ones now."}
+        )
+        return _llm_response(**kwargs)
+
+    with _model(edited) as completion:
+        with pytest.raises(RevisionConflict):
+            _analyse(case, plan)
+    assert completion.call_count == 1
+    with case["services"]["database"].session() as session:
+        assert {batch.status for batch in session.scalars(select(m.PerformanceBatch))} == {
+            "pending"
+        }
+
+
+@pytest.mark.parametrize("reply", ["not JSON at all", '{"items": []}'])
+def test_the_second_attempt_tells_the_model_what_was_wrong(case, reply):
+    from pandrator.logic.llm_handler import ChatCompletionResult
+
+    plan = create(case, mode="passive", batch_size=3)
+    asked = []
+
+    def first_wrong(**kwargs):
+        asked.append(kwargs["messages"])
+        if len(asked) == 1:
+            return ChatCompletionResult(content=reply, model="local/test", usage={})
+        return _llm_response(messages=kwargs["messages"][:2])
+
+    with _model(first_wrong):
+        assert _analyse(case, plan)["status"] == "ready_for_review"
+    assert [message["role"] for message in asked[1]] == ["system", "user", "assistant", "user"]
+    assert asked[1][2]["content"] == reply
+    assert "not accepted" in asked[1][3]["content"]
+
+
+@pytest.mark.parametrize(
+    ("service", "model", "voice", "released"),
+    [("kokoro", "kokoro", "af_heart", True), ("gemini", "gemini-2.5-flash-tts", "Kore", False)],
+)
+def test_a_run_of_a_speech_model_on_this_computer_lets_the_sentence_model_go(
+    case, service, model, voice, released
+):
+    from pydub import AudioSegment
+
+    from pandrator.web.providers.tts_providers import TtsCapabilities
+
+    handlers = case["services"]["workflow_handlers"]
+    started = case["services"]["generation"].start(
+        case["session_id"],
+        speech_plan_revision_id=case["revision_id"],
+        run_override={"tts": {"service": service, "model": model, "voice": voice}},
+    )
+    with (
+        patch.object(
+            handlers.tts_providers,
+            "synthesize",
+            side_effect=lambda *_args, **_options: AudioSegment.silent(duration=20),
+        ),
+        patch.object(
+            handlers.tts_providers, "synthesis_capabilities", return_value=TtsCapabilities()
+        ),
+        patch("pandrator.logic.sentence_segmenter.release_model") as release,
+    ):
+        handlers.run_generation(
+            {"generation_run_id": started["id"]}, lambda *args: None, threading.Event()
+        )
+    assert release.called is released

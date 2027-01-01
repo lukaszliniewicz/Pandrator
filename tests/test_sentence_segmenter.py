@@ -1,4 +1,6 @@
 import tempfile
+import threading
+import time
 import unittest
 from importlib import metadata
 from pathlib import Path
@@ -277,6 +279,73 @@ class SentenceSegmenterCacheTests(unittest.TestCase):
                 with patch.dict(sentence_segmenter._SPLIT_OPTIONS, {option: value}):
                     self._split_through("One paragraph. Two sentences.", self._cache(path))
                 self.assertEqual(2, self.segmenter.split.call_count)
+
+
+class SentenceSegmenterReleaseTests(unittest.TestCase):
+    def setUp(self):
+        for name, value in (("_SEGMENTER", None), ("_SEGMENTER_FAILED_AT", None)):
+            patched = patch.object(sentence_segmenter, name, value)
+            patched.start()
+            self.addCleanup(patched.stop)
+        created = patch.object(sentence_segmenter, "_create_segmenter", side_effect=self._create)
+        self.create = created.start()
+        self.addCleanup(created.stop)
+        self.addCleanup(sentence_segmenter.cancel_idle_release)
+
+    def _create(self):
+        model = MagicMock()
+        model.split.side_effect = lambda paragraph, **_options: [paragraph]
+        return model
+
+    def test_a_released_model_is_loaded_again_and_cuts_the_same(self):
+        before = sentence_segmenter.split_text("One. Two.")
+        self.assertTrue(sentence_segmenter.release_model())
+        self.assertIsNone(sentence_segmenter._SEGMENTER)
+        self.assertFalse(sentence_segmenter.release_model())
+        self.assertEqual(sentence_segmenter.split_text("One. Two."), before)
+        self.assertEqual(self.create.call_count, 2)
+
+    def test_the_model_goes_after_a_time_without_use(self):
+        with patch.object(sentence_segmenter, "_IDLE_RELEASE_S", 0.05):
+            sentence_segmenter.split_text("One. Two.")
+            timer = sentence_segmenter._IDLE_TIMER
+            self.assertTrue(timer.daemon)
+            for _ in range(600):
+                if sentence_segmenter._SEGMENTER is None:
+                    break
+                time.sleep(0.05)
+        self.assertIsNone(sentence_segmenter._SEGMENTER)
+
+    def test_a_model_used_meanwhile_stays(self):
+        sentence_segmenter.split_text("One. Two.")
+        sentence_segmenter._release_if_idle()
+        self.assertIsNotNone(sentence_segmenter._SEGMENTER)
+        self.assertIsNotNone(sentence_segmenter._IDLE_TIMER)
+
+    def test_a_text_being_split_keeps_the_model_unless_one_waits(self):
+        seen = []
+        holding, done = threading.Event(), threading.Event()
+
+        def slow(paragraph, **_options):
+            holding.set()
+            done.wait(30)
+            seen.append(paragraph)
+            return [paragraph]
+
+        model = MagicMock()
+        model.split.side_effect = slow
+        with patch.object(sentence_segmenter, "_create_segmenter", return_value=model):
+            splitting = threading.Thread(target=sentence_segmenter.split_text, args=("One.",))
+            splitting.start()
+            self.assertTrue(holding.wait(30))
+            self.assertFalse(sentence_segmenter.release_model(wait=False))
+            releasing = threading.Thread(target=sentence_segmenter.release_model)
+            releasing.start()
+            done.set()
+            splitting.join(30)
+            releasing.join(30)
+        self.assertEqual(seen, ["One."])
+        self.assertIsNone(sentence_segmenter._SEGMENTER)
 
 
 if __name__ == "__main__":

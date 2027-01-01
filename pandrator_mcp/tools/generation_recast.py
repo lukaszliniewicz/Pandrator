@@ -93,6 +93,7 @@ def preview_recast(runtime: McpRuntime, arguments: PreviewRecastInput) -> ToolOu
         "generate_count",
         "keep_count",
         "missing_count",
+        "kept_with_other_words",
         "shared_segment_count",
         "blocked_reason",
     )

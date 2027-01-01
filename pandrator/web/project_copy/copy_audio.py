@@ -26,6 +26,7 @@ from ..cast.speech_input_contracts import AUDIO_LIMIT, JSON_LIMIT, SHA256, Speec
 from ..db import models as m
 from ..plans.generation_audio_identity import IDENTITY_KEY
 from ..plans.pronunciation_marks import MARK_KEY as PRONUNCIATION_MARK_KEY
+from ..plans.pronunciation_marks import respell
 from ..voices.pronunciations import CONTEXT_KEY as PRONUNCIATION_CONTEXT_KEY
 from .copy_speech import SpeechInputGraph, _owned_artifact
 
@@ -233,13 +234,35 @@ def _timing(value: Any) -> None:
             raise _invalid()
 
 
+def _speaks(value: dict[str, Any], text: str) -> bool:
+    """Whether the recording speaks the passage's words.
+
+    One made with the reviewed dictionary speaks them respelled: its mark names
+    the replacements, and they must give exactly what it spoke.
+    """
+    spoken = value.get("synthesized_text")
+    if spoken == text:
+        return True
+    mark = value.get(PRONUNCIATION_MARK_KEY)
+    return bool(
+        type(spoken) is str
+        and value.get("source_text") == text
+        and type(mark) is list
+        and all(
+            type(pair) is list and len(pair) == 2 and all(type(item) is str for item in pair)
+            for pair in mark
+        )
+        and "".join(respell([text], mark)) == spoken
+    )
+
+
 def audio_metadata(value: Any, text: str) -> dict[str, Any]:
     finite_json(value)
     if (
         type(value) is not dict
         or set(value) - _METADATA_FIELDS - _OPERATIONAL
         or value.get("kind") != "tts"
-        or value.get("synthesized_text") != text
+        or not _speaks(value, text)
         or type(value.get("source_text")) is not str
     ):
         raise _invalid()

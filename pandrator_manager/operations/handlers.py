@@ -22,16 +22,17 @@ from ..processes import CommandRunner
 from ..sizes import _arrived_size
 from .activation_tasks import ComponentActivationTasks
 from .contracts import OperationTaskContext, UnsupportedTask
+from .recognition_tasks import TextRecognitionTasks
 from .release_tasks import ReleaseTasks
 from .service_tasks import ServiceTasks
-from .staging_tasks import ComponentStagingTasks, _going_on_progress
+from .staging_tasks import _going_on_progress
 from .task_files import _sha256_file
 from .tidy import remove, set_aside
 from .uninstall_tasks import UninstallTasks
 
 
 class FilesystemTaskHandler(
-    ReleaseTasks, UninstallTasks, ComponentStagingTasks, ComponentActivationTasks, ServiceTasks
+    ReleaseTasks, UninstallTasks, TextRecognitionTasks, ComponentActivationTasks, ServiceTasks
 ):
     """Executes only manager-generated task kinds; no raw API command exists."""
 
@@ -40,6 +41,7 @@ class FilesystemTaskHandler(
             "stage_component",
             "stage_crispasr",
             "stage_audio_cpp",
+            "stage_text_recognition",
             "verify_component",
             "activate_component",
             "validate_service",

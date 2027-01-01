@@ -401,6 +401,11 @@ again later. Every other change is undone as a whole when a part of it fails.
   precision is the default.
 - Qwen3 TTS defaults to the 1.7B model. Automatic hardware selection sends
   unsupported or older AMD hardware to the CPU path.
+- Text recognition reads scanned PDFs on the processor of Linux x86-64 and
+  Windows x86-64. Its packages are pinned in
+  `pandrator_manager/text_recognition/pixi.lock` and its models in `models.json`
+  beside it, both with SHA-256. Installing fetches all of them, so reading a book
+  needs no network.
 - XTTS inference is available, but XTTS fine-tuning is not currently offered
   by the Manager.
 

@@ -1,7 +1,10 @@
 """Lazy wtpsplit-lite sentence segmentation for preprocessing."""
 
+import ctypes
+import gc
 import logging
 import re
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -50,6 +53,11 @@ _SEGMENTER = None
 _SEGMENTER_FAILED_AT: float | None = None
 _RETRY_AFTER_S = 60.0
 _SEGMENTER_LOCK = threading.RLock()
+# The model holds about 1 GB, which a local speech model needs while it speaks,
+# so it is let go after this long without use and loaded again when asked for.
+_IDLE_RELEASE_S = 600.0
+_SEGMENTER_USED_AT = 0.0
+_IDLE_TIMER: threading.Timer | None = None
 
 # Load ONNX Runtime before SciPy-family native libraries
 # to avoid a Windows DLL collision.
@@ -76,11 +84,73 @@ def _create_segmenter():
     )
 
 
+def _trim_memory() -> None:
+    """Hand freed memory back to the system, where the C library can (glibc)."""
+    if not sys.platform.startswith("linux"):
+        return
+    try:
+        ctypes.CDLL(None).malloc_trim(0)
+    except (OSError, AttributeError):
+        pass
+
+
+def cancel_idle_release() -> None:
+    global _IDLE_TIMER
+
+    with _SEGMENTER_LOCK:
+        if _IDLE_TIMER is not None:
+            _IDLE_TIMER.cancel()
+            _IDLE_TIMER = None
+
+
+def _arm_idle_release(delay: float) -> None:
+    global _IDLE_TIMER
+
+    cancel_idle_release()
+    _IDLE_TIMER = threading.Timer(delay, _release_if_idle)
+    _IDLE_TIMER.daemon = True
+    _IDLE_TIMER.start()
+
+
+def _release_if_idle() -> None:
+    with _SEGMENTER_LOCK:
+        if _SEGMENTER is None:
+            return
+        remaining = _IDLE_RELEASE_S - (time.monotonic() - _SEGMENTER_USED_AT)
+        if remaining > 0:
+            _arm_idle_release(remaining)
+            return
+        release_model()
+
+
+def release_model(*, wait: bool = True) -> bool:
+    """Let the loaded model go; the next text loads it again.
+
+    With ``wait=False`` a model that is splitting a text just now stays. Returns
+    whether a model was let go.
+    """
+    global _SEGMENTER
+
+    if not _SEGMENTER_LOCK.acquire(blocking=wait):
+        return False
+    try:
+        cancel_idle_release()
+        if _SEGMENTER is None:
+            return False
+        _SEGMENTER = None
+        gc.collect()
+        _trim_memory()
+        return True
+    finally:
+        _SEGMENTER_LOCK.release()
+
+
 def _get_segmenter():
-    global _SEGMENTER, _SEGMENTER_FAILED_AT
+    global _SEGMENTER, _SEGMENTER_FAILED_AT, _SEGMENTER_USED_AT
 
     with _SEGMENTER_LOCK:
         if _SEGMENTER is not None:
+            _SEGMENTER_USED_AT = time.monotonic()
             return _SEGMENTER
         if (
             _SEGMENTER_FAILED_AT is not None
@@ -105,7 +175,15 @@ def _get_segmenter():
             return None
 
         _SEGMENTER_FAILED_AT = None
+        _SEGMENTER_USED_AT = time.monotonic()
+        _arm_idle_release(_IDLE_RELEASE_S)
         return _SEGMENTER
+
+
+def _used() -> None:
+    global _SEGMENTER_USED_AT
+
+    _SEGMENTER_USED_AT = time.monotonic()
 
 
 class _SegmenterUnavailable(RuntimeError):
@@ -171,6 +249,7 @@ def split_text(text: str) -> list[str] | None:
                     continue
                 raise_if_stopped()
                 segments.extend(segment.strip() for segment in split(paragraph) if segment.strip())
+            _used()
     except PreparationStopped:
         raise
     except _SegmenterUnavailable:
@@ -220,6 +299,7 @@ def predict_boundaries(
                 block_size=256,
                 weighting="hat",
             )
+            _used()
         if isinstance(raw_probabilities, tuple):
             raw_probabilities = raw_probabilities[0]
         # Scalar text with default probability mode yields a floating array.

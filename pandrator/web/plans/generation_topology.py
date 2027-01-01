@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 from copy import deepcopy
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Sequence, cast
+from typing import TYPE_CHECKING, Any, Callable, Sequence, cast
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -48,6 +48,10 @@ if TYPE_CHECKING:
 # edit reads them once and hands the same values to the markup projection and
 # to the carry.
 SourceParts = tuple[str, tuple[str, dict[str, str]]]
+
+
+class TopologyMergeRefused(ValueError):
+    """Two blocks the editor does not join, such as those of two speakers."""
 
 
 def _propagate_segment_speech_references(
@@ -112,7 +116,7 @@ def _propagate_segment_speech_references(
             for source_id in dict.fromkeys(source_ids)
         }
         if len(identities) > 1:
-            raise ValueError(
+            raise TopologyMergeRefused(
                 "These segments use different saved voice selections. Keep their boundary or choose one voice before merging."
             )
 
@@ -977,11 +981,11 @@ class GenerationTopologyService:
             or right.node_kind in plan_blocks.HEADING_NODE_KINDS
         ):
             heading = left if left.node_kind in plan_blocks.HEADING_NODE_KINDS else right
-            raise ValueError(
+            raise TopologyMergeRefused(
                 f"{plan_blocks.HEADING_MERGE_REASON} Heading at block {heading.ordinal + 1}."
             )
         if left.speaker and right.speaker and left.speaker != right.speaker:
-            raise ValueError("Segments with different speakers cannot be merged.")
+            raise TopologyMergeRefused("Segments with different speakers cannot be merged.")
         # Keep the same section boundaries used by unspoken TTS context.
         # Merging labelled text across sections would make a later split
         # inherit an incorrect section identifier.
@@ -992,10 +996,10 @@ class GenerationTopologyService:
             (right.speech_block_provenance_json or {}).get("section_id") or ""
         ).strip()
         if left_section != right_section:
-            raise ValueError("Segments from different sections cannot be merged.")
+            raise TopologyMergeRefused("Segments from different sections cannot be merged.")
         for field_name in ("voice_id", "voice", "language"):
             if getattr(left, field_name) != getattr(right, field_name):
-                raise ValueError(f"Merge delivery override mismatch: {field_name}.")
+                raise TopologyMergeRefused(f"Merge delivery override mismatch: {field_name}.")
         left_speech = left.optimized_text or left.text
         right_speech = right.optimized_text or right.text
         # Japanese and Chinese blocks join without a space.
@@ -1010,7 +1014,7 @@ class GenerationTopologyService:
             except (TypeError, ValueError) as error:
                 raise ValueError("speech_block_max_chars must be an integer.") from error
             if len(merged_speech) > max_chars:
-                raise ValueError("Merged speech text exceeds speech_block_max_chars.")
+                raise TopologyMergeRefused("Merged speech text exceeds speech_block_max_chars.")
         left_source_references = self._provenance_source_refs(
             dict(left.speech_block_provenance_json or {})
         ) or list(left.source_segment_ids_json or [])
@@ -1457,6 +1461,121 @@ class GenerationTopologyService:
     ) -> TopologyBatch:
         """An unsaved working copy of ``current`` for a batch of edits."""
         return TopologyBatch(self, session, session_id, plan, current)
+
+    def stage_merge(
+        self,
+        session: Session,
+        session_id: str,
+        expected_revision_id: str,
+        member_ids: Sequence[str],
+        *,
+        event: Callable[[int, list[Any]], dict[str, Any]],
+        operation: dict[str, Any],
+    ) -> tuple[str, str, dict[str, list[str]]]:
+        """Write, without activating, one revision that joins adjacent blocks into one.
+
+        The blocks are joined two at a time exactly as the editor joins them.
+        ``event`` gives the formation event that records the join of the block
+        at a position with those before it, and ``operation`` says what the
+        revision is. Returns the revision, the joined block and the lineage.
+        Raises ``TopologyMergeRefused`` where the editor would not join them.
+        """
+
+        require_generation_content_write(session, "session", session_id)
+        plan = session.scalar(select(GenerationPlan).where(GenerationPlan.session_id == session_id))
+        if plan is None or str(plan.active_revision_id) != expected_revision_id:
+            raise RevisionConflict("The generation plan changed in another client.")
+        current = session.get(GenerationPlanRevision, expected_revision_id)
+        if current is None:
+            raise KeyError(expected_revision_id)
+        batch = self.topology_batch(session, session_id, plan, current)
+        by_id = {row.id: row for row in batch.rows}
+        members = [by_id[member_id] for member_id in member_ids]
+        parent_plan_ids = [
+            plan_id
+            for member in members
+            for plan_id in self._speech_plan_ids(member.speech_plan_json)
+        ]
+        joined = members[0]
+        for position, member in enumerate(members[1:], start=1):
+            references = list(
+                dict.fromkeys(
+                    [
+                        *self._provenance_source_refs(joined.speech_block_provenance_json or {}),
+                        *self._provenance_source_refs(member.speech_block_provenance_json or {}),
+                    ]
+                )
+            )
+            (merged_id,) = batch.merge(joined, member)[joined.id]
+            joined = next(row for row in batch.rows if row.id == merged_id)
+            provenance = dict(joined.speech_block_provenance_json or {})
+            # The editor's event says a person joined them.
+            provenance["formation_events"] = [
+                *provenance["formation_events"][:-1],
+                event(position, references),
+            ]
+            joined.speech_block_provenance_json = provenance
+        # Name the blocks that were joined, not the steps in between.
+        parents = {
+            "parent_segment_ids": list(member_ids),
+            "parent_revision_ids": [current.id] * len(members),
+        }
+        joined.speech_block_provenance_json = {
+            **dict(joined.speech_block_provenance_json or {}),
+            "manual_topology": {
+                "operation": "merge",
+                **parents,
+                "parent_speech_plan_ids": parent_plan_ids,
+            },
+        }
+        joined.speech_plan_json = {**dict(joined.speech_plan_json or {}), **parents}
+
+        operation_json = {"action": "merge", "expected_revision_id": current.id, **operation}
+        written = self._write_revision(
+            session,
+            session_id,
+            plan,
+            current,
+            current,
+            operation_json,
+            [
+                NewBlock(self._segment_copy_values(row), block_id=row.id)
+                if row.id in batch.created
+                else KeptBlock(row)
+                for row in batch.rows
+            ],
+            recompute_alignment=True,
+            # A staged revision is rendered by its own run before anyone accepts
+            # it, so it does not share blocks with the active plan.
+            share_kept=False,
+        )
+        saved = {
+            row.id: segment.id for row, segment in zip(batch.rows, written.segments, strict=True)
+        }
+        lineage: dict[str, list[str]] = {original: [] for original in batch.original_ids}
+        for row_id, saved_id in saved.items():
+            for original in batch.origins[row_id]:
+                lineage[original].append(saved_id)
+        self._finish_revision(
+            session,
+            session_id,
+            plan,
+            current,
+            written.revision,
+            operation_json,
+            written.values,
+            take_copy_pairs=[
+                (row.id, saved[row.id])
+                for row in batch.rows
+                if row.id not in batch.created and row.status != "running"
+            ],
+            lineage=lineage,
+            boundary_mapping=None,
+            activate=False,
+            plan_source_id=current.id,
+            source_parts=batch.source_parts,
+        )
+        return written.revision.id, saved[joined.id], lineage
 
     def revise_topology(
         self,

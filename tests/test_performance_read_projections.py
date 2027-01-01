@@ -280,7 +280,7 @@ def test_unit_parse_work_is_page_bounded_and_queries_are_page_constant(read_case
 
 def test_read_projection_reads_only_the_pages_records(read_case, monkeypatch):
     plan = create_plan(read_case, annotation_format="xml")
-    original_batches = plans._batches
+    original_batches = plans.batch_summaries
     batch_loads = 0
 
     def counted_batches(*args, **kwargs):
@@ -295,7 +295,7 @@ def test_read_projection_reads_only_the_pages_records(read_case, monkeypatch):
         reads.append(None if block_ids is None else list(block_ids))
         return original_annotations(session, row, block_ids)
 
-    monkeypatch.setattr(plans, "_batches", counted_batches)
+    monkeypatch.setattr(plans, "batch_summaries", counted_batches)
     monkeypatch.setattr(performance_entries, "annotations", counted_annotations)
     response = get_plan(read_case, plan["id"], "?view=annotations")
 

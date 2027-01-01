@@ -27,7 +27,7 @@ from __future__ import annotations
 import logging
 from copy import deepcopy
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -56,17 +56,20 @@ from ..db.models import (
     Segment,
 )
 from ..generation.generation_run_selection import resolve_generation_run_take_ids
-from ..generation.generation_service import GenerationService
 from ..generation.generation_start_preparation import snapshot_guard
+from ..jobs.job_lease_fence import job_lease_held
 from ..plans.generation_audio_identity import plan_audio_identities
+from ..plans.generation_topology import GenerationTopologyService, TopologyMergeRefused
 from ..plans.speech_plan_context import plan_signature
 from ..plans.speech_plan_workspace import freeze_speech_snapshot
-from ..settings.settings_policy import RevisionConflict, stable_hash
+from ..settings.settings_policy import stable_hash
 from ..sounds.sound_project_revisions import activate_speech_revision
 from .voiceover_repair import (
+    MAX_UNANSWERED_IN_A_ROW,
     RepairCancellation,
     _record_repair_outcome,
     _selection_state,
+    voice_passage,
 )
 
 logger = logging.getLogger(__name__)
@@ -280,17 +283,6 @@ def _load_source_cuts(
         return output_cut_positions_ms(ranges), True
 
 
-def _join_with_offsets(values: list[str]) -> tuple[str, list[int]]:
-    """Join passage texts as speech is joined, with each one's start offset."""
-    merged = ""
-    offsets: list[int] = []
-    for value in values:
-        merged += fragment_separator(merged, value)
-        offsets.append(len(merged))
-        merged += value
-    return merged, offsets
-
-
 def _stage_group_revision(
     session: Session,
     session_id: str,
@@ -301,39 +293,19 @@ def _stage_group_revision(
     run_id: str,
     batch_snapshot: dict[str, Any],
     max_chars: int,
+    topology: GenerationTopologyService,
 ) -> tuple[str, str, dict[str, list[str]]]:
     """Stage one inactive revision merging a whole candidate group at once.
 
-    This mirrors the pairwise ``merge`` topology semantics (combined text,
-    provenance folding, take preservation for untouched segments) but folds
-    up to eight passages in a single revision, so every group needs exactly
-    one generation. The revision stays inactive until regenerated audio and
-    forward-timing validation both succeed.
+    The blocks are joined as the editor joins them, so pauses, markup, saved
+    voices and directions follow. The revision stays inactive until
+    regenerated audio and forward-timing validation both succeed.
     """
 
     from .repair_batches import GUARD_KEY
 
     if len(members) < 2:
         raise ValueError("A regroup group needs at least two passages.")
-    plan = session.scalar(select(GenerationPlan).where(GenerationPlan.session_id == session_id))
-    if plan is None or str(plan.active_revision_id) != current_revision_id:
-        raise RevisionConflict("The generation plan changed in another client.")
-    current = session.get(GenerationPlanRevision, current_revision_id)
-    if current is None:
-        raise KeyError(current_revision_id)
-    current_segments = list(
-        session.scalars(
-            select(GenerationSegment)
-            .where(GenerationSegment.plan_revision_id == current.id)
-            .order_by(GenerationSegment.ordinal)
-        ).all()
-    )
-    member_ids = [member.id for member in members]
-    by_id = {segment.id: segment for segment in current_segments}
-    resolved = [by_id.get(member_id) for member_id in member_ids]
-    if any(item is None or item.removed for item in resolved):
-        raise ValueError("The regroup candidates changed during staging.")
-    members = [item for item in resolved if item is not None]
     ordinals = [int(member.ordinal) for member in members]
     if ordinals != list(range(ordinals[0], ordinals[0] + len(members))):
         raise ValueError("Regroup candidates must stay adjacent.")
@@ -343,30 +315,22 @@ def _stage_group_revision(
     }
     if len(turn_ids) > 1:
         raise ValueError("Regroup candidates cannot cross a preserved utterance turn boundary.")
-    turn_id = next(iter(turn_ids), "")
-
-    texts = [(member.text or "").strip() for member in members]
-    speeches = [((member.optimized_text or member.text) or "").strip() for member in members]
-    if any(not text for text in texts) or any(not text for text in speeches):
-        raise ValueError("Regroup candidates must have usable text.")
-    # Japanese and Chinese passages join without a space.
-    merged_text, text_offsets = _join_with_offsets(texts)
-    merged_speech, speech_offsets = _join_with_offsets(speeches)
+    merged_speech = ""
+    merged_text = ""
+    for member in members:
+        text = (member.text or "").strip()
+        speech = (member.optimized_text or member.text or "").strip()
+        if not text or not speech:
+            raise ValueError("Regroup candidates must have usable text.")
+        merged_text += fragment_separator(merged_text, text) + text
+        merged_speech += fragment_separator(merged_speech, speech) + speech
     if len(merged_text) > max_chars or len(merged_speech) > max_chars:
-        raise ValueError("Merged speech text exceeds speech_block_max_chars.")
+        raise TopologyMergeRefused("Merged speech text exceeds speech_block_max_chars.")
 
-    provenance = dict(members[0].speech_block_provenance_json or {})
-    for position, member in enumerate(members[1:], start=1):
-        member_provenance = dict(member.speech_block_provenance_json or {})
-        references = list(
-            dict.fromkeys(
-                [
-                    *GenerationService._provenance_source_refs(provenance),
-                    *GenerationService._provenance_source_refs(member_provenance),
-                ]
-            )
-        )
-        event = {
+    member_ids = [member.id for member in members]
+
+    def event(position: int, references: list[Any]) -> dict[str, Any]:
+        return {
             "action": "automatic_merge",
             "reason_code": "passage_regroup_merge",
             "summary": "Adjacent voiceover passages regenerated as one group.",
@@ -376,168 +340,32 @@ def _stage_group_revision(
                 "member_count": len(members),
                 "speech_length": len(merged_speech),
                 "max_chars": max_chars,
-                "left_segment_id": members[position - 1].id,
-                "right_segment_id": member.id,
+                "left_segment_id": member_ids[position - 1],
+                "right_segment_id": member_ids[position],
             },
             "source_references": references,
         }
-        provenance = GenerationService._merge_provenance(
-            provenance,
-            member_provenance,
-            display_offset=text_offsets[position],
-            speech_offset=speech_offsets[position],
-            event=event,
-        )
-    if turn_id:
-        provenance["turn_id"] = turn_id
-    provenance["manual_topology"] = {
-        "operation": "merge",
-        "parent_segment_ids": list(member_ids),
-        "parent_revision_ids": [current.id] * len(members),
-        "parent_speech_plan_ids": [
-            *[
-                plan_id
-                for member in members
-                for plan_id in GenerationService._speech_plan_ids(member.speech_plan_json)
-            ]
-        ],
-    }
 
-    merged_values = GenerationService._segment_copy_values(members[0])
-    merged_values.update(
-        {
-            "text": merged_text,
-            "optimized_text": (
-                merged_speech if any(member.optimized_text for member in members) else None
-            ),
-            "source_segment_ids_json": list(
-                dict.fromkeys(
-                    [ref for member in members for ref in (member.source_segment_ids_json or [])]
-                )
-            ),
-            "speech_block_provenance_json": provenance,
-            "speech_plan_json": {
-                "version": 1,
-                "status": "manual_topology",
-                "parent_segment_ids": list(member_ids),
-                "parent_revision_ids": [current.id] * len(members),
-                "removed_boundary_before": deepcopy(
-                    (members[-1].speech_block_provenance_json or {}).get("boundary_before")
-                ),
-            },
-            "speaker": members[0].speaker,
-            "marked": any(member.marked for member in members),
-            "status": "stale",
-            "optimization_status": "stale",
-            "optimization_source_hash": None,
-            "optimization_reviewed": False,
-            "optimization_model": None,
-            "silence_after_ms": members[-1].silence_after_ms,
-            "paragraph_break_after": members[-1].paragraph_break_after,
-        }
-    )
-
-    member_set = set(member_ids)
-    values_sequence: list[dict[str, Any]] = []
-    for segment in current_segments:
-        if segment.id in member_set:
-            if segment.id == member_ids[0]:
-                values_sequence.append(merged_values)
-            continue
-        values_sequence.append(GenerationService._segment_copy_values(segment))
-    GenerationService._recompute_alignment_group_values(values_sequence)
-
-    operation_json: dict[str, Any] = {
-        "action": "merge",
-        "expected_revision_id": current_revision_id,
-        "reason": REGROUP_REASON,
-        GUARD_KEY: deepcopy(batch_snapshot),
-        "source_block_ordinal": group_index,
-        "source_generation_run_id": run_id,
-        "repair_status": "pending",
-        # Per-member traceability: every original passage ID maps to the one
-        # merged segment, so a trio (or pair) stays fully inspectable and
-        # revertible through the immutable history.
-        "mapping": [
-            {"source_segment_id": member_id, "new_segments": ["merged"]} for member_id in member_ids
-        ],
-    }
-    revision_number = (
-        int(
-            session.scalar(
-                select(func.max(GenerationPlanRevision.revision_number)).where(
-                    GenerationPlanRevision.plan_id == plan.id
-                )
-            )
-            or 0
-        )
-        + 1
-    )
-    revision = GenerationPlanRevision(
-        plan_id=plan.id,
-        parent_revision_id=current.id,
-        source_revision_id=current.source_revision_id,
-        revision_number=revision_number,
-        settings_json=deepcopy(current.settings_json or {}),
-        operation_json=deepcopy(operation_json),
-        content_hash=stable_hash(
-            {
-                "parent_revision_id": current.id,
-                "operation": operation_json,
-                "segments": values_sequence,
-            }
-        ),
-    )
-    session.add(revision)
-    session.flush()
-    rows: list[tuple[dict[str, Any], str | None]] = []
-    for ordinal, values in enumerate(values_sequence):
-        persisted = deepcopy(values)
-        persisted["ordinal"] = ordinal
-        if persisted.get("status") == "running":
-            persisted["status"] = "ready"
-        rows.append((persisted, None))
-    new_segments = plan_blocks.add_blocks(session, revision.id, rows)
-    session.flush()
-    GenerationService._recompute_alignment_groups(new_segments)
-    session.flush()
-
-    first_position = next(
-        index for index, segment in enumerate(current_segments) if segment.id == member_ids[0]
-    )
-    merged_segment = new_segments[first_position]
-    lineage: dict[str, list[str]] = {}
-    take_pairs: list[tuple[str, str]] = []
-    cursor = 0
-    for new_segment in new_segments:
-        if new_segment.id == merged_segment.id:
-            for member_id in member_ids:
-                lineage[member_id] = [merged_segment.id]
-            cursor += len(member_ids)
-        else:
-            source = current_segments[cursor]
-            lineage[source.id] = [new_segment.id]
-            take_pairs.append((source.id, new_segment.id))
-            cursor += 1
-    GenerationService._clone_available_takes_batch(session, take_pairs)
-
-    operation_json["lineage"] = lineage
-    # Every block of this revision is a new row, so each names the block it was
-    # made from (a merge member and a carried block alike).
-    plan_blocks.add_parents(
+    return topology.stage_merge(
         session,
-        [(child, source) for source, children in lineage.items() for child in children],
+        session_id,
+        current_revision_id,
+        member_ids,
+        event=event,
+        operation={
+            "reason": REGROUP_REASON,
+            GUARD_KEY: deepcopy(batch_snapshot),
+            "source_block_ordinal": group_index,
+            "source_generation_run_id": run_id,
+            "repair_status": "pending",
+            # Every original passage ID maps to the one merged segment, so a
+            # trio (or pair) stays inspectable and revertible.
+            "mapping": [
+                {"source_segment_id": member_id, "new_segments": ["merged"]}
+                for member_id in member_ids
+            ],
+        },
     )
-    revision.operation_json = deepcopy(operation_json)
-    revision.content_hash = stable_hash(
-        {
-            "parent_revision_id": current.id,
-            "operation": operation_json,
-            "segments": values_sequence,
-        }
-    )
-    session.flush()
-    return revision.id, merged_segment.id, lineage
 
 
 def repair_regroup_blocks(
@@ -562,24 +390,6 @@ def repair_regroup_blocks(
         source_revision_id = source_run.plan_revision_id
         session_id = source_run.session_id
         source_job_id = source_run.job_id
-        active = session.scalar(
-            select(GenerationPlan).where(GenerationPlan.session_id == session_id)
-        )
-        if active is None or active.active_revision_id != source_revision_id:
-            # Safety guard (kept): never rebase/retarget an old snapshot onto
-            # newer edits and never overwrite the active edit copy. A 0-attempt
-            # skip is distinct from "no eligible groups": report it explicitly
-            # so progress/result messaging can say the pass was skipped.
-            return {
-                "regrouped_groups": 0,
-                "regroup_attempted_groups": 0,
-                "regroup_status": "skipped_active_plan_changed",
-                "regroup_reason": "active_plan_changed",
-                "source_plan_revision_id": source_revision_id,
-                "active_plan_revision_id": (
-                    active.active_revision_id if active is not None else None
-                ),
-            }
         already_attempted = session.scalar(
             select(GenerationRun.id)
             .where(
@@ -601,6 +411,26 @@ def repair_regroup_blocks(
                 "regrouped_groups": 0,
                 "regroup_attempted_groups": 0,
                 "regroup_status": "already_attempted",
+                "regroup_reason": "stopped_earlier",
+                "regroup_completed": False,
+            }
+        active = session.scalar(
+            select(GenerationPlan).where(GenerationPlan.session_id == session_id)
+        )
+        if active is None or active.active_revision_id != source_revision_id:
+            # Safety guard (kept): never rebase/retarget an old snapshot onto
+            # newer edits and never overwrite the active edit copy. A 0-attempt
+            # skip is distinct from "no eligible groups": report it explicitly
+            # so progress/result messaging can say the pass was skipped.
+            return {
+                "regrouped_groups": 0,
+                "regroup_attempted_groups": 0,
+                "regroup_status": "skipped_active_plan_changed",
+                "regroup_reason": "active_plan_changed",
+                "source_plan_revision_id": source_revision_id,
+                "active_plan_revision_id": (
+                    active.active_revision_id if active is not None else None
+                ),
             }
         batch_snapshot = capture_repair_base(session, source_revision_id)
 
@@ -672,6 +502,7 @@ def repair_regroup_blocks(
         }
 
     stop = RepairCancellation(handler, run_id, cancel_event)
+    topology = GenerationTopologyService(handler.database, handler.jobs)
     current_ids = {passage.key: passage.key for passage in first_pass.passages}
     take_ids = dict(first_pass.take_ids)
     current_run_id = run_id
@@ -683,9 +514,11 @@ def repair_regroup_blocks(
     # unexpected failure breaks out early and must not look like a completed
     # check to history, even though the source generation itself succeeds.
     completed = False
+    unanswered = 0
+    message: str | None = None
 
     for index, group in enumerate(selection.groups):
-        if stop.is_set():
+        if stop.is_set(fresh=True):
             break
         progress(
             index / len(selection.groups),
@@ -719,6 +552,7 @@ def repair_regroup_blocks(
                     run_id=run_id,
                     batch_snapshot=batch_snapshot,
                     max_chars=max_chars,
+                    topology=topology,
                 )
             # The staged revision is committed; if anything below fails it stays
             # in history unapplied, like a regroup whose audio does not fit.
@@ -740,7 +574,7 @@ def repair_regroup_blocks(
                 child_snapshot["generation_audio_identities"] = plan_audio_identities(
                     session, staged_revision_id, child_snapshot
                 )
-            if stop.is_set():
+            if stop.is_set(fresh=True):
                 repair_status, repair_reason = "stopped", "generation_stopped"
                 break
             with handler.database.immediate_session() as session:
@@ -808,15 +642,18 @@ def repair_regroup_blocks(
                 index / len(selection.groups),
                 f"Regenerating voiceover group {index + 1} of {len(selection.groups)}",
             )
-            generated = handler.run_generation(
-                {
-                    "generation_run_id": staged_run_id,
-                    "segment_ids": [],
-                    "operation": "resume",
-                },
-                lambda _value, _detail=None: None,
-                stop,
-            )
+            generated, failure = voice_passage(handler, cast(str, staged_run_id), stop)
+            if failure is not None:
+                repair_status, repair_reason = "not_applied", "generation_failed"
+                rejected += 1
+                unanswered += 1
+                if unanswered >= MAX_UNANSWERED_IN_A_ROW:
+                    message = (
+                        "The speech service did not answer, so regrouping stopped. What was "
+                        "regrouped so far is kept."
+                    )
+                    break
+                continue
             if generated.get("status") != "completed" or stop.is_set():
                 if stop.is_set() or generated.get("status") in {
                     "paused",
@@ -860,15 +697,17 @@ def repair_regroup_blocks(
                 plan = session.scalar(
                     select(GenerationPlan).where(GenerationPlan.session_id == session_id)
                 )
+                lease_lost = not job_lease_held(session)
                 if (
-                    stop.is_set()
+                    stop.is_set(fresh=True)
+                    or lease_lost
                     or plan.active_revision_id != current_revision_id
                     or plan_signature(session, current_revision_id) != source_signature
                     or _selection_state(session, current_revision_id)[1] != source_take_signature
                 ):
                     repair_status, repair_reason = (
                         ("stopped", "generation_stopped")
-                        if stop.is_set()
+                        if stop.is_set(fresh=True) or lease_lost
                         else ("not_applied", "selection_changed")
                     )
                     break
@@ -879,6 +718,7 @@ def repair_regroup_blocks(
                 _record_repair_outcome(session, staged_revision_id, "applied")
                 record_accepted_repair(session, staged_revision_id)
             repair_status, repair_reason = "applied", None
+            unanswered = 0
             current_ids = {
                 original: lineage[current][0]
                 for original, current in current_ids.items()
@@ -889,6 +729,11 @@ def repair_regroup_blocks(
             current_revision_id = staged_revision_id
             current_run_id = staged_run_id
             regrouped += 1
+        except TopologyMergeRefused:
+            # Nothing was written: the editor would not join these passages.
+            logger.info("Voiceover regroup skipped a group.", exc_info=True)
+            rejected += 1
+            continue
         except Exception:
             if stop.is_set():
                 repair_status, repair_reason = "stopped", "generation_stopped"
@@ -921,4 +766,5 @@ def repair_regroup_blocks(
         "regrouped_generation_run_id": current_run_id,
         "regrouped_plan_revision_id": current_revision_id,
         "regroup_rejected": rejected,
+        **({"regroup_message": message} if message else {}),
     }

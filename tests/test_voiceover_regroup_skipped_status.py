@@ -28,7 +28,8 @@ class ActivePlanChangedSkipTests(unittest.TestCase):
 
         session = MagicMock()
         session.get.return_value = source_run
-        session.scalar.return_value = active_plan
+        # Nobody has regrouped this run yet, and the plan has moved on.
+        session.scalar.side_effect = [None, active_plan]
 
         @contextmanager
         def _session():

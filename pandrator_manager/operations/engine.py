@@ -48,6 +48,7 @@ _STALL_WATCHED_KINDS = frozenset(
         "stage_component",
         "stage_crispasr",
         "stage_audio_cpp",
+        "stage_text_recognition",
         "download_release",
         "ensure_runtime_tool",
         "download_sentence_model",

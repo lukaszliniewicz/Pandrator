@@ -694,7 +694,7 @@ def test_counts_and_a_page_read_the_entries_columns(case):
     plan_id, ids, unlisted = entries_case(case)
     with case["services"]["database"].session() as session:
         plan = session.get(m.PerformancePlan, plan_id)
-        counts = performance_entries.record_counts(session, plan)
+        counts = performance_entries.plan_counts(session, [plan.id])[plan.id][1]
         whole = performance_entries.units(session, plan)
         total, page = performance_entries.unit_page(session, plan, offset=0, limit=100)
 

@@ -11,7 +11,7 @@ from copy import deepcopy
 from functools import partial
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from pandrator.logic.speech_markup import parse_speech_markup
 
@@ -52,6 +52,8 @@ from ..plans.generation_audio_identity import (
     source_cast_reference_hashes,
 )
 from ..plans.generation_performance_snapshot import performance_runtime_settings
+from ..plans.pronunciation_marks import MARK_KEY as PRONUNCIATION_MARK_KEY
+from ..plans.speech_plan_audio_reuse import take_words_match
 from ..plans.speech_plan_workspace import freeze_speech_snapshot
 from ..settings.settings_policy import RevisionConflict, stable_hash
 from .generation_selection import _resolve_takes, collect_row_state
@@ -584,6 +586,39 @@ def _retained_fallback_resolution(base, binding):
     }
 
 
+def _kept_with_other_words(session, segments: list[Any], artifact_ids: dict[str, str]) -> int:
+    """How many of these blocks' recordings were made from other words than they have now.
+
+    ``generation_summary`` counts the same in SQL. An old recording that kept no
+    record of its words counts only where an edit marked its block as changed.
+    """
+
+    held = [segment for segment in segments if segment.id in artifact_ids]
+    if not held:
+        return 0
+    field = m.Artifact.metadata_json
+    wanted: tuple[str, ...] = ("synthesized_text", "source_text", "llm_model")
+    metadata: dict[str, dict[str, Any]] = {}
+    ids = sorted({artifact_ids[segment.id] for segment in held})
+    for offset in range(0, len(ids), 500):
+        for row in session.execute(
+            select(
+                m.Artifact.id,
+                *(func.json_extract(field, f"$.{name}") for name in wanted),
+                func.json_type(field, f"$.{PRONUNCIATION_MARK_KEY}"),
+            ).where(m.Artifact.id.in_(ids[offset : offset + 500]))
+        ):
+            values: dict[str, Any] = dict(zip(wanted, row[1:-1], strict=True))
+            # Only whether there is a mark counts here, not what it names.
+            values[PRONUNCIATION_MARK_KEY] = [] if row[-1] == "array" else None
+            metadata[row[0]] = values
+    count = 0
+    for segment in held:
+        same = take_words_match(metadata.get(artifact_ids[segment.id]), segment)
+        count += int(same is False or (same is None and segment.status == "stale"))
+    return count
+
+
 def prepare_recast(
     database,
     settings_service,
@@ -1088,6 +1123,7 @@ def prepare_recast(
         blocked = blocked or (
             "No recordings need the selected voice changes." if not targets else None
         )
+        target_ids = set(targets)
         preview = {
             "speech_plan_revision_id": revision_id,
             "controls_revision": controls["revision"],
@@ -1119,6 +1155,11 @@ def prepare_recast(
             "selected_keys": sorted(selected),
             "generate_count": len(targets),
             "keep_count": len(segments) - len(targets),
+            "kept_with_other_words": _kept_with_other_words(
+                session,
+                [segment for segment in segments if segment.id not in target_ids],
+                {key: value["artifact_id"] for key, value in recorded.items()},
+            ),
             "missing_count": missing_count,
             "shared_segment_count": shared,
             "blocked_reason": blocked,

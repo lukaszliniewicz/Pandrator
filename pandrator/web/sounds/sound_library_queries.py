@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session, aliased
 from ..access.contracts import ProjectAction, WorkspaceNotFound
 from ..access.sound_library_policy import require_sound_library_workspace
 from ..db.models import Artifact, Job, SoundItem, SoundVariant
+from ..db.text_search import name_contains
 from ..ownership.sound_identity import sound_variant_workspace
 
 MAX_PAGE_SIZE = 100
@@ -388,17 +389,15 @@ def _validate_query(query: str, tag: str | None, archived: bool) -> tuple[str, s
 
 
 def _name_or_tag_match(query: str):
-    escaped = query.lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    pattern = f"%{escaped}%"
     tag_values = func.json_each(SoundItem.tags_json).table_valued("value").alias("sound_tag_search")
     tag_match = (
         select(1)
         .select_from(tag_values)
-        .where(func.lower(tag_values.c.value).like(pattern, escape="\\"))
+        .where(name_contains(query, tag_values.c.value))
         .correlate(SoundItem)
         .exists()
     )
-    return or_(func.lower(SoundItem.name).like(pattern, escape="\\"), tag_match)
+    return or_(name_contains(query, SoundItem.name), tag_match)
 
 
 def _exact_tag_match(tag: str):

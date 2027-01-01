@@ -411,6 +411,22 @@ def _sphinx(number: int, text: str) -> str:
     )
 
 
+def _word_marker(kind: str, number: int, file: str = "") -> str:
+    """The number in the text, as Word writes it into a page."""
+    return (
+        f'<a href="{file}#_{kind}{number}" name="_{kind}ref{number}" title="">'
+        f'<span class="MsoFootnoteReference"><span>[{number}]</span></span></a>'
+    )
+
+
+def _word_note(kind: str, number: int, text: str, file: str = "") -> str:
+    return (
+        f'<div id="{kind}{number}"><p class="MsoFootnoteText">'
+        f'<a href="{file}#_{kind}ref{number}" name="_{kind}{number}" title="">'
+        f'<span class="MsoFootnoteReference">[{number}]</span></a> {text}</p></div>'
+    )
+
+
 NOTE_BOOKS = {
     "asides in the same file": [
         (
@@ -442,6 +458,38 @@ NOTE_BOOKS = {
             'brackets" href="#id11" id="id1" role="doc-noteref">1</a> Nobody expected it to hold.'
             '<a class="footnote-reference brackets" href="#id12" id="id2">2</a></p>'
             f"<p>He drank H<sub>2</sub>O.</p>{_sphinx(1, NOTE)}{_sphinx(2, SOURCE)}",
+        )
+    ],
+    "footnotes saved by Word": [
+        (
+            "c.xhtml",
+            "<h1>Chapter 1</h1>"
+            f'<p class="MsoNormal">The treaty was signed in the spring.{_word_marker("ftn", 1)} '
+            f"Nobody expected it to hold.{_word_marker('ftn', 2)}</p><p>He drank H<sub>2</sub>O.</p>"
+            '<div><br clear="all"/><hr align="left" size="1" width="33%"/>'
+            f"{_word_note('ftn', 1, NOTE)}{_word_note('ftn', 2, SOURCE)}</div>",
+        )
+    ],
+    "endnotes saved by Word, in the next file": [
+        (
+            "part0001.xhtml",
+            "<h1>Chapter 1</h1><p>The treaty was signed in the spring."
+            f"{_word_marker('edn', 1, 'part0002.xhtml')} Nobody expected it to hold."
+            f"{_word_marker('edn', 2, 'part0002.xhtml')}</p><p>He drank H<sub>2</sub>O.</p>",
+        ),
+        (
+            "part0002.xhtml",
+            _word_note("edn", 1, NOTE, "part0001.xhtml")
+            + _word_note("edn", 2, SOURCE, "part0001.xhtml"),
+        ),
+    ],
+    "the id on the number of the note": [
+        (
+            "c.xhtml",
+            '<h1>Chapter 1</h1><p>The treaty was signed in the spring.<sup id="r1"><a href="#n1">1</a>'
+            '</sup> Nobody expected it to hold.<sup id="r2"><a href="#n2">2</a></sup></p>'
+            "<p>He drank H<sub>2</sub>O.</p>"
+            f'<p><sup id="n1">1</sup>{NOTE}</p><p><sup id="n2"><a href="#r2">2</a></sup> {SOURCE}</p>',
         )
     ],
 }
@@ -546,6 +594,35 @@ def test_notes_follow_their_sentence_without_the_number(cleaner, book, settings,
                 "Am Fluss",
                 "Siehe 2.",
                 "Hier steht ein gewöhnlicher Absatz.",
+            ],
+        ),
+        (
+            # Numbers of figures, chapters and steps, as Word and others link them.
+            "en",
+            [
+                (
+                    "a.xhtml",
+                    '<h1>Chapter 1</h1><p>The lake is drawn in figure <a href="#n3">3</a>, its depth in '
+                    '<a href="#n4">4</a>, and the way there in <a href="#_Ref51234567">5</a>.</p>'
+                    '<p>He had said so before, see chapter <a href="b.xhtml#n2">2</a>, or only '
+                    '<a href="b.xhtml#n2">2</a>.</p>'
+                    '<p id="n3">Figure 3. The lake in winter.</p><p id="n4">The depth was measured '
+                    'twice.</p><p><a name="_Ref51234567"></a>5. Walk down to the water and turn left.</p>',
+                ),
+                (
+                    "b.xhtml",
+                    '<h1><a id="n2"></a>Chapter 2</h1><p>The second chapter begins here.</p>',
+                ),
+            ],
+            [
+                "[[Chapter]]Chapter 1",
+                "The lake is drawn in figure 3, its depth in 4, and the way there in 5.",
+                "He had said so before, see chapter 2, or only 2.",
+                "Figure 3. The lake in winter.",
+                "The depth was measured twice.",
+                "5. Walk down to the water and turn left.",
+                "[[Chapter]]Chapter 2",
+                "The second chapter begins here.",
             ],
         ),
     ],

@@ -171,8 +171,9 @@ to your host.
 
 - Import TXT, PDF, EPUB, DOCX, MOBI, or pasted text. DOCX and MOBI conversion
   needs optional Calibre from calibre-ebook.com.
-- Prepare documents with extraction, OCR, chapter detection, text cleanup,
-  and optional AI assistance.
+- Prepare documents with extraction, chapter detection, text cleanup, and
+  optional AI assistance. Scanned PDFs are read on your own computer with
+  **Text recognition**, which you add in the Manager.
 - Adjust pronunciation and speech text, generate in segments, compare takes,
   and regenerate selected passages.
 - Assign character voices and delivery directions. After changing the cast,

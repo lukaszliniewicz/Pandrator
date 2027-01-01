@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import and_, exists, or_, select
+from sqlalchemy import and_, exists, select
 from sqlalchemy.orm import Session, aliased
 
 from ..access.contracts import AccessContext
@@ -19,6 +19,7 @@ from ..access.workspace_policy import (
     workspace_payload,
 )
 from ..db.model_base import as_utc, utcnow
+from ..db.text_search import name_contains
 from .auth_models import UserCredential
 from .models import User, Workspace, WorkspaceMembership
 from .workspace_models import WorkspaceInvitation
@@ -157,8 +158,7 @@ class WorkspaceQueries:
         require_workspace_access(session, context, workspace_id, action=WorkspaceAction.MANAGE_READ)
         if type(query) is not str or not 2 <= len(query.strip()) <= 64:
             return []
-        escaped = query.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        pattern = f"%{escaped}%"
+        term = query.strip()
         with session.no_autoflush:
             rows = (
                 session.execute(
@@ -166,10 +166,7 @@ class WorkspaceQueries:
                     .join(UserCredential, UserCredential.user_id == User.id)
                     .where(
                         User.is_active.is_(True),
-                        or_(
-                            User.display_name.ilike(pattern, escape="\\"),
-                            UserCredential.login_name.ilike(pattern, escape="\\"),
-                        ),
+                        name_contains(term, User.display_name, UserCredential.login_name),
                         ~exists(
                             select(WorkspaceMembership.user_id).where(
                                 and_(
