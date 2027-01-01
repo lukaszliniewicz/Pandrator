@@ -610,7 +610,9 @@ class ManagerUninstallAutostartTests(unittest.TestCase):
         report = application.doctor()
         check = next(item for item in report.checks if item.id == "integration.autostart")
         self.assertEqual("warning", check.status)
-        self.assertTrue(check.repairable)
+        # The switch on the same page mends this, no repair of a part.
+        self.assertFalse(check.repairable)
+        self.assertIn("off and on again", check.message)
 
         # A systemd unit that is there but not enabled starts nothing either.
         unit = autostart.AutostartStatus(supported=True, installed=True, path="unit", enabled=False)
