@@ -14,6 +14,8 @@ from pandrator_manager.api import create_api
 from pandrator_manager.application import create_application
 from pandrator_manager.doctor import ManagerDoctor
 from pandrator_manager.models import (
+    ComponentInspection,
+    ComponentState,
     DesiredComponentState,
     HealthResult,
     HealthState,
@@ -57,6 +59,18 @@ class ManagerDoctorTests(unittest.TestCase):
             revision,
         )
         self.assertEqual(self.application.store.event_bounds(), events)
+
+    def test_what_can_only_be_removed_is_not_to_be_installed_again(self):
+        definition = self.application.registry.definition("xtts_finetuning")
+        self.assertEqual(("remove",), definition.supported_actions)
+        present = ComponentInspection(component_id="xtts_finetuning", state=ComponentState.PRESENT)
+        driver = self.application.registry.driver("xtts_finetuning")
+        with patch.object(type(driver), "inspect", return_value=present):
+            report = self.application.doctor()
+        said = self.check(report, "component.xtts_finetuning")
+        self.assertEqual("warning", said.status)
+        self.assertFalse(said.repairable)
+        self.assertIn("keep it if you still use it", said.message)
 
     def test_invalid_release_pointer_and_unsafe_ownership_are_errors(self):
         slot = self.layout.manager_versions / "1.0.0"

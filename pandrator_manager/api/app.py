@@ -1293,7 +1293,7 @@ def create_api(
         if request.method == "GET":
             return jsonify(
                 items=[
-                    operation.model_dump(mode="json")
+                    application.operation_for_reading(operation)
                     for operation in application.store.list_operations()
                 ]
             )
@@ -1573,6 +1573,8 @@ def create_api(
         }
         # One unknown name refuses the whole request, so it must end nothing.
         if set(selected) <= known:
+            if not selected or PANDRATOR_MCP_SERVICE in selected:
+                application_runtime.leave_mcp_stopped()
             supervisor.request_stop(selected)
 
     @api.post("/v1/runtime/stop")

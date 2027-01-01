@@ -433,6 +433,38 @@ def test_the_tray_in_its_place_renews_the_launcher(layout):
     entry.assert_called_once()
 
 
+def test_the_renewal_waits_until_the_tray_before_has_gone(layout):
+    _install(layout, "1.0.0", b"old launcher")
+    program = layout.workspace / "manager"
+    program.write_bytes(b"new launcher")
+    frozen, *versions = _packaged("1.0.1")
+    with (
+        frozen,
+        versions[0],
+        versions[1],
+        mock.patch.object(launcher_runtime.sys, "executable", str(program)),
+        mock.patch.object(
+            launcher_runtime, "_launcher_is_running", side_effect=[True, True, False]
+        ),
+        mock.patch.object(restart.time, "sleep") as waited,
+        mock.patch("pandrator_manager.desktop_entry.install_desktop_entry"),
+    ):
+        restart.finish_launcher_renewal(layout)
+    assert stable_launcher_path(layout).read_bytes() == b"new launcher"
+    assert waited.call_count == 2
+
+
+def test_a_tray_that_leaves_starts_nothing_any_more(layout):
+    application = tray.TrayApplication(_Client(layout, "999.0.0"))  # type: ignore[arg-type]
+    done = mock.Mock()
+    with mock.patch.object(application, "notify") as said:
+        application.successor = (("tray",), "999.0.0")
+        application._in_background("Pandrator could not be opened", done)
+    done.assert_not_called()
+    assert "Try again in a few seconds" in said.call_args.args[1]
+    assert not application._busy
+
+
 # --- The helpers and the setup ----------------------------------------------
 
 

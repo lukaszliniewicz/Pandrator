@@ -176,6 +176,22 @@ class ApplicationRuntimeTests(unittest.TestCase):
             {PANDRATOR_API_SERVICE, PANDRATOR_WORKER_SERVICE},
         )
 
+    def test_an_assistant_server_stopped_meanwhile_does_not_start_after_all(self):
+        supervisor = self._running_supervisor()
+        supervisor.specs[PANDRATOR_MCP_SERVICE] = supervisor.specs[
+            PANDRATOR_API_SERVICE
+        ].model_copy(update={"service_id": PANDRATOR_MCP_SERVICE})
+        runtime = self._runtime(supervisor)
+        for stopped in (True, False):
+            with runtime.exclusive:
+                runtime._start_mcp_afterwards()
+                if stopped:
+                    runtime.leave_mcp_stopped()
+            for thread in threading.enumerate():
+                if thread.name == "pandrator-manager-mcp-start":
+                    thread.join(30)
+            self.assertIs(PANDRATOR_MCP_SERVICE not in supervisor.running, stopped)
+
     def test_opening_does_not_wait_for_the_assistant_server(self):
         release = threading.Event()
         self.addCleanup(release.set)

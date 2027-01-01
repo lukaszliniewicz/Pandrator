@@ -11,7 +11,7 @@ import socket
 import subprocess
 import threading
 import time
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -700,6 +700,25 @@ class ProcessSupervisor:
                 names.add(service_id)
                 names.add(component_id)
             return names
+
+    def runs_or_comes_back(self, service_ids: Collection[str]) -> bool:
+        """Whether one of these is running, or has ended and starts again by itself."""
+
+        # A restart goes from one record to the next while it holds the lock. One that
+        # takes longer than this wait has reached the second: what is starting.
+        live = self._lock.acquire(timeout=READ_WAIT_SECONDS)
+        try:
+            return (
+                any(service_id in self._pending for service_id in service_ids)
+                or not self.starting_names().isdisjoint(service_ids)
+                or any(
+                    service.id in service_ids and service.process is not None
+                    for service in self.store.list_services()
+                )
+            )
+        finally:
+            if live:
+                self._lock.release()
 
     @contextmanager
     def _within_reach_of_stop(

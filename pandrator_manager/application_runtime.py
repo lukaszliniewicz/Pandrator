@@ -104,6 +104,7 @@ class ApplicationRuntime:
         self.environment = environment
         self.shutdown_event = shutdown_event if shutdown_event is not None else threading.Event()
         self.work = ApplicationWork(supervisor, client_secret)
+        self._mcp_asked: object | None = None
 
     @contextmanager
     def lifecycle(self, action: str):
@@ -473,10 +474,12 @@ class ApplicationRuntime:
     def _start_mcp_afterwards(self) -> None:
         """Start the optional MCP server without keeping a person from Pandrator."""
 
+        asked = self._mcp_asked = object()
+
         def run() -> None:
             # Held like any other change, so a stop that came first is seen.
             with self.exclusive:
-                if self.shutdown_event.is_set():
+                if self.shutdown_event.is_set() or self._mcp_asked is not asked:
                     return
                 try:
                     with self.lifecycle("start"):
@@ -486,6 +489,11 @@ class ApplicationRuntime:
                     logging.warning("Pandrator MCP was not started.", exc_info=True)
 
         threading.Thread(target=run, name="pandrator-manager-mcp-start", daemon=True).start()
+
+    def leave_mcp_stopped(self) -> None:
+        """Somebody stops the MCP server: it does not start behind their back."""
+
+        self._mcp_asked = None
 
     def _browser_url(self, current: dict) -> str:
         endpoint = str(current.get("endpoint") or "").rstrip("/")

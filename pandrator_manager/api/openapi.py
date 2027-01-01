@@ -195,6 +195,9 @@ def build_openapi(*, session_cookie: str) -> dict:
             "429": {"description": "Automation client request rate exceeded"},
         },
     }
+    undoing = paths["/v1/operations/{operation_id}/finish-undo"]["post"]["responses"]
+    undoing["202"] = {"description": "The rest is being undone"}
+    del undoing["200"]
     paths["/v1/autostart"]["put"] = {
         "operationId": "updateStartAtLogin",
         "security": [

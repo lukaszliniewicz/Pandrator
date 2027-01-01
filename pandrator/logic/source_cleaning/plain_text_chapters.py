@@ -41,10 +41,16 @@ _FEW_WORDS = 8
 # local newspaper, her story soon reached every house in the town." Not so
 # "Published by the author, with illustrations by John Smith and Mary Jones."
 _RIGHTS_RE = re.compile(r"(?:^|[.,;]\s*)all rights reserved\W*$|^isbn\b", re.IGNORECASE)
+_CREDIT_GOES_ON = (
+    r"(?:and|by|for|from|of|or|with)\b|under\s+(?:licen[cs]e|(?:the\s+)?imprint)\b"
+    r"|in\s+(?:the\s+)?(?:spring|summer|autumn|fall|winter|month|year)\b"
+    r"|(?:at|in|on)\s+(?:[A-Z\d]|(?:arrangement|association|behalf|collaboration|"
+    r"conjunction|co-?operation|partnership)\b)"
+)
 _TOLD_RE = re.compile(
     r"(?i:copyright)\s+(?!(?:by|for|held|in|is|notice|of|page|the)\b)[^\W\d_A-Z]"
     r"|(?i:published by)(?:\s+[a-z][\w'’-]*){2,8},"
-    r"\s+(?!(?:and|at|by|for|from|in|of|on|or|under|with)\b)[a-z][\w'’-]*(?:\s+\S+){5}"
+    rf"\s+(?!{_CREDIT_GOES_ON})[a-z][\w'’-]*(?:\s+\S+){{5}}"
 )
 # What a book may open with before its first numbered chapter.
 _OPENING_RE = re.compile(

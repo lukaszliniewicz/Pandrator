@@ -866,8 +866,8 @@
     );
     try {
       await managerApi.runtime('start', [serviceId]);
-      notice = 'It is starting.';
       await load();
+      await runDoctor();
     } catch (caught) {
       report(caught);
     }

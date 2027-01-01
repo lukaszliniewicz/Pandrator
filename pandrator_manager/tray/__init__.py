@@ -98,12 +98,26 @@ def _configure_tray_logging(layout: WorkspaceLayout) -> None:
         root.setLevel(logging.INFO)
 
 
+def _windows_session() -> int | None:
+    import ctypes
+
+    session = ctypes.c_ulong()
+    try:
+        kernel32 = ctypes.windll.kernel32
+        found = kernel32.ProcessIdToSessionId(os.getpid(), ctypes.byref(session))
+    except (AttributeError, OSError):
+        return None
+    return session.value if found else None
+
+
 def desktop_session_available() -> bool:
-    """Whether this computer has a graphical session the tray can use."""
+    """Whether this process has a graphical session the tray can use."""
 
     if sys.platform.startswith("linux"):
         return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
-    return True
+    # Windows keeps session 0 for what runs in the background, a remote shell
+    # for example. An icon that starts there is seen by nobody.
+    return sys.platform != "win32" or _windows_session() != 0
 
 
 def tray_available() -> tuple[bool, str]:
@@ -294,7 +308,10 @@ class TrayApplication:
         if self._newer_manager.due(version, idle=idle) and version is not None:
             command = newer_tray_command(layout, version)
             if command is not None:
-                self.successor = (command, version)
+                with self._busy_guard:
+                    # Something may have been chosen from the menu meanwhile.
+                    if not self._busy:
+                        self.successor = (command, version)
 
     def _engine_group_label(self, _item=None) -> str:
         snapshot = self._engine_snapshot
@@ -511,9 +528,15 @@ class TrayApplication:
         """Keep the menu answering while actions run, one at a time per service."""
 
         with self._busy_guard:
+            leaving = self.successor is not None
             if service in self._busy:
                 return
-            self._busy.add(service)
+            if not leaving:
+                self._busy.add(service)
+        if leaving:
+            # It would be cut off in the middle.
+            self.notify(failure, "This icon is just being renewed. Try again in a few seconds.")
+            return
 
         def run() -> None:
             try:

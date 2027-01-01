@@ -513,14 +513,15 @@ test('a stopped service found by the check has a button that starts it', async (
   page
 }) => {
   await installManagerFixture(page);
+  const asked: unknown[] = [];
   await page.route('**/v1/doctor', (route) =>
     fulfillJson(route, {
-      healthy: false,
-      summary: { error: 1, warning: 1 },
+      healthy: asked.length > 0,
+      summary: { error: asked.length ? 0 : 1, warning: 1 },
       checks: [
         {
           id: 'service.pandrator.worker',
-          status: 'error',
+          status: asked.length ? 'pass' : 'error',
           message: 'Managed service pandrator.worker stopped. Start it again.',
           repairable: true,
           repair_target: 'service:pandrator.worker'
@@ -535,7 +536,6 @@ test('a stopped service found by the check has a button that starts it', async (
       ]
     })
   );
-  const asked: unknown[] = [];
   await page.route('**/v1/runtime/start', (route) => {
     asked.push(route.request().postDataJSON());
     return fulfillJson(route, { items: [] });
@@ -551,6 +551,9 @@ test('a stopped service found by the check has a button that starts it', async (
   await found.getByRole('button', { name: 'Start' }).click();
   await expect.poll(() => asked.length).toBe(1);
   expect(JSON.stringify(asked[0])).toContain('pandrator.worker');
+  // What was mended is not on the list any more.
+  await expect(found).toContainText('Nothing is broken.');
+  await expect(found.getByRole('button')).toHaveCount(0);
 });
 
 test('a service that stopped says why, and shows its log', async ({ page }) => {

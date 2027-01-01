@@ -21,6 +21,7 @@ from .._version import __version__
 from ..context import WorkspaceLayout
 from ..environments.temporary import claim_process_temporary, discard_process_temporary
 from ..launcher_runtime import (
+    launcher_renewal_needed,
     recorded_launcher_version,
     refresh_stable_launcher,
     version_is_newer,
@@ -34,6 +35,8 @@ _LOGGER = logging.getLogger(__name__)
 RESTARTED_FOR = "PANDRATOR_TRAY_RESTARTED_FOR"
 # The Manager brings its tray along within a few seconds after its own start.
 PATIENCE_SECONDS = 90.0
+# The tray before this one ends within moments; its launcher is renewed then.
+_LEAVING_SECONDS = 60.0
 
 
 class NewerManagerWatch:
@@ -115,9 +118,12 @@ def start_again(
 def finish_launcher_renewal(layout: WorkspaceLayout) -> None:
     """Renew the launcher that the tray before this one had kept in use."""
 
-    renewed = refresh_stable_launcher(layout)
-    if renewed is None:
-        return
+    until = time.monotonic() + _LEAVING_SECONDS
+    while (renewed := refresh_stable_launcher(layout)) is None:
+        # On Windows the tray before may still be on its way out.
+        if not launcher_renewal_needed(layout) or time.monotonic() >= until:
+            return
+        time.sleep(1)
     try:
         from ..desktop_entry import install_desktop_entry
 

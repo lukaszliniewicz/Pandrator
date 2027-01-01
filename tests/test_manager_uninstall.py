@@ -75,6 +75,9 @@ class _UninstallSupervisor(ProcessSupervisor):
         self.store.save_service(self.services["fixture.service"])
         self.started: list[str] = []
 
+    def runs_or_comes_back(self, service_ids) -> bool:
+        return False
+
     def snapshot(self, *, wait_seconds: float = -1) -> list[ManagedService]:
         return [service.model_copy(deep=True) for service in self.services.values()]
 
@@ -196,10 +199,25 @@ class ManagerUninstallTests(unittest.TestCase):
     def test_a_program_started_by_hand_from_the_installation_stops_the_removal(self):
         program = self.layout.root / "app" / "versions" / "one" / "waits"
         program.parent.mkdir(parents=True)
-        shutil.copy(shutil.which("sleep"), program)
-        by_hand = subprocess.Popen([str(program), "60"])
-        self.addCleanup(by_hand.wait)
-        self.addCleanup(by_hand.kill)
+        # Not a copy of "sleep": some systems keep all such commands in one program.
+        shutil.copy(shutil.which("sh"), program)
+        # A Python environment often has only a link to the program.
+        python = self.layout.root / "envs" / "one" / "bin" / "python"
+        python.parent.mkdir(parents=True)
+        python.symlink_to(sys.executable)
+        by_hand = [
+            subprocess.Popen(command, stdin=subprocess.PIPE)
+            for command in (
+                [str(program), "-c", "read line"],
+                [str(python), "-c", "input()"],
+            )
+        ]
+
+        def close() -> None:
+            for process in by_hand:
+                process.communicate()
+
+        self.addCleanup(close)
         plan = self._plan()
         operation, _created = self.application.submit_operation(
             plan_id=plan.id,
@@ -218,12 +236,12 @@ class ManagerUninstallTests(unittest.TestCase):
 
         ended = self.application.store.get_operation(operation.id)
         self.assertNotEqual(ended.state, OperationState.HANDOFF_PENDING)
-        self.assertIn(f"waits (process {by_hand.pid})", str(ended.error_message))
+        self.assertIn(f"waits (process {by_hand[0].pid})", str(ended.error_message))
+        self.assertIn(f"(process {by_hand[1].pid})", str(ended.error_message))
         self.assertTrue(self.supervisor.services["fixture.service"].desired_running)
         self.assertTrue(program.is_file())
 
-        by_hand.kill()
-        by_hand.wait()
+        close()
         self._pending_operation(self._plan())
 
     def test_the_helper_does_not_work_in_a_folder_it_moves_away(self):

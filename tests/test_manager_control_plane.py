@@ -22,7 +22,7 @@ from urllib.parse import parse_qs, urlsplit
 import psutil
 import requests
 
-from pandrator_manager import __version__
+from pandrator_manager import __version__, tray
 from pandrator_manager.api import create_api
 from pandrator_manager.api.app import _scoped_recovery_cookie_name
 from pandrator_manager.application import create_application
@@ -914,6 +914,9 @@ class ApiContractTests(unittest.TestCase):
         document = self.client.get("/v1/openapi.json", headers=self.auth).get_json()
         operation = document["paths"]["/v1/automation/assistant-command"]["get"]
         self.assertIn({"managerAutomationBearer": ["manager.read"]}, operation["security"])
+        undoing = document["paths"]["/v1/operations/{operation_id}/finish-undo"]["post"]
+        self.assertIn("202", undoing["responses"])
+        self.assertNotIn("200", undoing["responses"])
 
     def test_the_component_list_is_sent_again_only_when_it_has_changed(self):
         first = self.client.get("/v1/components", headers=self.auth)
@@ -2271,6 +2274,13 @@ class DaemonClientIntegrationTests(unittest.TestCase):
 
 
 class OptionalDesktopIntegrationTests(unittest.TestCase):
+    def test_an_icon_needs_a_session_that_somebody_sees(self):
+        with mock.patch.object(tray.sys, "platform", "win32"):
+            for session, seen in ((0, False), (1, True), (None, True)):
+                with mock.patch.object(tray, "_windows_session", return_value=session):
+                    self.assertIs(tray.desktop_session_available(), seen)
+        self.assertEqual(tray._windows_session() is not None, os.name == "nt")
+
     def test_headless_linux_tray_check_does_not_import_x11_backend(self):
         with (
             mock.patch("pandrator_manager.tray.sys.platform", "linux"),

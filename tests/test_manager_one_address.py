@@ -20,6 +20,7 @@ from types import SimpleNamespace
 
 import psutil
 import pytest
+from waitress.server import TcpWSGIServer
 
 from pandrator.web import api_server, cli
 from pandrator_manager.api import create_api
@@ -110,6 +111,10 @@ def _ask(host, port, method="GET", path="/v1/health", headers=None, body=None):
         connection.request(method, path, body=body, headers=headers or {})
         response = connection.getresponse()
         return response.status, response.read()
+
+
+def _ready(answer):
+    return json.loads(answer).get("ready") is True
 
 
 def _api(directory, exposure):
@@ -262,7 +267,8 @@ def test_pandrator_on_one_address_starts_opens_and_stops(tmp_path, monkeypatch, 
         with pytest.raises(RuntimeError, match=f"port {port} is in use"):
             supervisor._check_ports(spec)
         deadline = time.monotonic() + 60
-        while "ready" not in str(_ask(spec.readiness.local_host, port, path="/api/v1/health")[1]):
+        # While it prepares itself the answer has the same field.
+        while not _ready(_ask(spec.readiness.local_host, port, path="/api/v1/health")[1]):
             assert time.monotonic() < deadline
             time.sleep(0.2)
         opened = runtime._browser_url(runtime.snapshot())
@@ -307,6 +313,25 @@ def test_pandrator_closes_both_addresses(monkeypatch):
         thread.join(30)
     assert not thread.is_alive()
     assert _listening(port) == set()
+
+
+@needs_network
+def test_any_free_port_is_the_same_at_both_addresses():
+    channels = {}
+    server = api_server.create_api_server(
+        lambda _environ, _start: [], channels, host=NETWORK, port=0, loopback_too=True
+    )
+    try:
+        addresses = {
+            listener.socket.getsockname()
+            for listener in channels.values()
+            if isinstance(listener, TcpWSGIServer)
+        }
+        (port,) = {port for _host, port in addresses}
+        assert addresses == {("127.0.0.1", port), (NETWORK, port)}
+    finally:
+        api_server.close_waitress_connections(channels)
+        server.task_dispatcher.shutdown()
 
 
 @needs_network

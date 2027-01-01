@@ -391,6 +391,23 @@ class WorkGoesOnTests(unittest.TestCase):
         self.assertEqual("two", self._version())
         self.assertIsNotNone(self._process(ENGINE))
 
+    def test_a_job_that_nobody_works_on_is_not_waited_for(self) -> None:
+        # Only a worker ends a job, and none starts while an engine is being changed.
+        self._narrate()
+        self.supervisor.stop(PANDRATOR_WORKER_SERVICE)
+        self.assertIsNotNone(self._process(PANDRATOR_API_SERVICE))
+        operation = self._submit(OperationKind.UPDATE)
+        engine = self._engine()
+        # One that has crashed comes back by itself and takes the job up.
+        again = mock.Mock(due_monotonic=time.monotonic() + 3600)
+        self.supervisor._pending[PANDRATOR_WORKER_SERVICE] = again
+        engine.start()
+        engine.enqueue(operation)
+        self._waiting(operation)
+        self.supervisor._pending.clear()
+        self.assertEqual(self._ended(operation), OperationState.SUCCEEDED)
+        self.assertEqual("two", self._version())
+
     def test_cancelling_the_wait_leaves_the_engine_as_it_was(self) -> None:
         narration = self._narrate()
         operation = self._submit(OperationKind.UPDATE)
@@ -450,16 +467,24 @@ class WorkGoesOnTests(unittest.TestCase):
         from pandrator_manager.model_maintenance import operation_that_changes
 
         store = self.application.store
+        refused = threading.Event()
+
+        def may_start() -> bool:
+            if operation_that_changes(store) is None:
+                return True
+            refused.set()
+            return False
+
         restoring = threading.Thread(
             target=lambda: failures.append(
                 self.supervisor.restore_desired(
-                    lifecycle_lock=self.application.lifecycle_lock,
-                    may_start=lambda: operation_that_changes(store) is None,
+                    lifecycle_lock=self.application.lifecycle_lock, may_start=may_start
                 )
             )
         )
         restoring.start()
         self.addCleanup(restoring.join, 60)
+        self.assertTrue(refused.wait(PATIENCE))
         self.assertIsNone(self._process(PANDRATOR_API_SERVICE))
         engine.start()
         self.assertTrue(change.reached.wait(PATIENCE))
