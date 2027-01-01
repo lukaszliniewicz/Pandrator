@@ -107,6 +107,14 @@ def _forget_service_catalogue_builds() -> None:
         module.clear_service_catalogue_memo()
 
 
+@pytest.fixture(autouse=True)
+def _forget_google_credentials() -> None:
+    """Tests use the same made-up key, so no kept token may outlive its test."""
+    module = sys.modules.get("pandrator.logic.tts_handler")
+    if module is not None:
+        module.forget_vertex_credentials()
+
+
 @pytest.fixture
 def host_execution_actor() -> Iterator[None]:
     """Explicit host provenance for standalone command and workflow tests."""

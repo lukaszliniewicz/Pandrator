@@ -23,7 +23,7 @@ What changed for people who use Pandrator. Every release has its own notes, with
 ### Transcription
 
 - **A transcription on your computer shows how far it is.** It stood at one value from beginning to end, so a film of two hours looked like a program that hangs.
-- **Every word gets its speaker.** A change of speaker inside a passage was lost; now the passage is divided there. This needs audio.cpp and its model for telling speakers apart (107 MB, fetched once).
+- **Every word gets its speaker** when you let a transcription tell speakers apart. A change of speaker inside a passage was lost; now the passage is divided there. This needs audio.cpp and its model for telling speakers apart (107 MB, fetched once).
 - **Nothing is thrown away.** With MOSS, one passage that could not be timed cost the whole transcription, which may have taken an hour. It now keeps the times MOSS gave it.
 - **Captions are timed to the spoken words much sooner**, because the model is loaded once and not for every caption. A hyphen or a number such as "1,000" no longer costs a caption its times.
 - When a local engine fails, you read the line that names the cause and no longer its whole log. A quick transcription in the cloud says which setting or limit is wrong.

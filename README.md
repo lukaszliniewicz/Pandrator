@@ -46,7 +46,7 @@ Scanned books can be read on your own computer, and a transcription shows how fa
 
 - **Scanned PDFs.** Install **Text recognition** in the Manager, and Pandrator reads pages that are only pictures. Nothing leaves your computer.
 - **Chapters** are found in plain text, Word and MOBI files too, and more reliably in PDFs.
-- **Transcription on your computer** shows its progress and gives every word its speaker.
+- **Transcription on your computer** shows its progress. If you ask it to tell speakers apart, every word gets its speaker.
 - **Translations.** Bring in subtitles you already have, and let a reviewer see the original and play the video.
 - **Assistants.** Copy one line from **Settings, AI assistants** into Claude Code, Codex or another client. Your open page shows what the assistant changes.
 - **Backup and disk space.** The whole library goes into a folder you choose while you work. Every project says what it takes and what can be cleared.

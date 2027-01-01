@@ -90,7 +90,9 @@ jobs:
 
   publish-pandrator:
     name: Publish Pandrator to PyPI
-    needs: build
+    # Pandrator names the newest MCP version among its extras, so that one goes first.
+    needs: [build, publish-mcp]
+    if: ${{ !cancelled() && needs.build.result == 'success' && contains(fromJSON('["success", "skipped"]'), needs.publish-mcp.result) }}
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     environment:
