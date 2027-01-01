@@ -582,7 +582,7 @@ def _set_aside_manager_handoff(
 def _tidy_old_versions(layout: WorkspaceLayout, store: ManagerStore) -> None:
     """What the last operations could not remove yet, and what earlier Managers left."""
     try:
-        doomed = set_aside(layout, store)
+        doomed = set_aside(layout, store, starting=True)
     except Exception:
         logging.exception("Could not look for old versions")
         return

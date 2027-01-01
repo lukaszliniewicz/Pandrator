@@ -15,6 +15,8 @@ from typing import Any
 from ..context import ManagerContext
 from ..models import ComponentDefinition, ComputeVariant
 
+# A page that is open asks about this computer again and again.
+_COMPUTE_KEPT_SECONDS = 2 * 60
 _ROCM_ARCHITECTURE = re.compile(r"\bgfx[0-9a-f]+\b", re.IGNORECASE)
 _LEGACY_AMD_PATTERNS = (
     re.compile(r"\bvega\b", re.IGNORECASE),
@@ -281,6 +283,19 @@ def host_meets_glibc(floor: str | None) -> bool:
 
 
 def detect_compute(
+    context: ManagerContext,
+) -> dict[ComputeVariant, tuple[bool, str]]:
+    """Which kinds of computing this computer offers, looked up every two minutes."""
+
+    kept = context.looked_up.get("compute")
+    now = context.clock.monotonic()
+    if kept is None or now >= kept[0]:
+        kept = (now + _COMPUTE_KEPT_SECONDS, _look_for_compute(context))
+        context.looked_up["compute"] = kept
+    return dict(kept[1])
+
+
+def _look_for_compute(
     context: ManagerContext,
 ) -> dict[ComputeVariant, tuple[bool, str]]:
     system = context.system.strip().lower()

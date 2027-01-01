@@ -16,6 +16,8 @@ from pathlib import Path
 from threading import Lock
 from typing import Any
 
+from pandrator.runtime.service_logging import for_this_job
+
 from .. import llm_handler
 from .correction_splits import anchored_split_windows, validate_turn_merge
 from .llm_config import resolve_dubbing_llm_settings
@@ -1359,7 +1361,7 @@ def correct_srt_content(
         executor = ThreadPoolExecutor(max_workers=min(workers, len(blocks)))
         futures = {
             executor.submit(
-                correct_block,
+                for_this_job(correct_block),
                 block_number,
                 block,
                 "",

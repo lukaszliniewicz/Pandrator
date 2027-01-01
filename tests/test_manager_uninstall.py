@@ -192,6 +192,40 @@ class ManagerUninstallTests(unittest.TestCase):
         self.assertEqual(pending.state, OperationState.HANDOFF_PENDING)
         return operation
 
+    @unittest.skipIf(os.name == "nt", "needs a small program that can be copied")
+    def test_a_program_started_by_hand_from_the_installation_stops_the_removal(self):
+        program = self.layout.root / "app" / "versions" / "one" / "waits"
+        program.parent.mkdir(parents=True)
+        shutil.copy(shutil.which("sleep"), program)
+        by_hand = subprocess.Popen([str(program), "60"])
+        self.addCleanup(by_hand.wait)
+        self.addCleanup(by_hand.kill)
+        plan = self._plan()
+        operation, _created = self.application.submit_operation(
+            plan_id=plan.id,
+            plan_digest=plan.digest,
+            accepted_confirmations=tuple(item.key for item in plan.confirmations),
+            idempotency_key=f"uninstall-{plan.id}",
+        )
+        engine = OperationEngine(
+            self.application.context,
+            self.application.store,
+            self.application.registry,
+            supervisor=self.supervisor,
+            manager_handoff_callback=lambda _execution, _result: None,
+        )
+        engine._execute(operation.id)
+
+        ended = self.application.store.get_operation(operation.id)
+        self.assertNotEqual(ended.state, OperationState.HANDOFF_PENDING)
+        self.assertIn(str(by_hand.pid), ended.model_dump_json())
+        self.assertTrue(self.supervisor.services["fixture.service"].desired_running)
+        self.assertTrue(program.is_file())
+
+        by_hand.kill()
+        by_hand.wait()
+        self._pending_operation(self._plan())
+
     def test_the_helper_does_not_work_in_a_folder_it_moves_away(self):
         # A packaged helper is unpacked in its temporary folder. In that of the
         # Manager, inside "state", Windows refuses to move "state" away.

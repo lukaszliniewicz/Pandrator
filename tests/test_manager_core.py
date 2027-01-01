@@ -1088,6 +1088,35 @@ class StateStoreTests(unittest.TestCase):
 
 
 class RegistryAndPlanningTests(unittest.TestCase):
+    def test_this_computer_is_looked_at_again_after_two_minutes(self):
+        now = [100.0]
+        context = ManagerContext(
+            layout=WorkspaceLayout.from_value("fixture"),
+            system="Linux",
+            architecture="x86_64",
+            environment={},
+            clock=SimpleNamespace(time=lambda: now[0], monotonic=lambda: now[0]),
+        )
+        definition = builtin_registry().definition("qwen_tts")
+        with (
+            mock.patch("pandrator_manager.components.host._graphics_descriptions", return_value=()),
+            mock.patch(
+                "pandrator_manager.components.host.shutil.which", return_value=None
+            ) as which,
+            mock.patch(
+                "pandrator_manager.components.host.ctypes.util.find_library", return_value=None
+            ) as library,
+        ):
+            for _ in range(3):
+                resolve_auto_compute(context, definition)
+                resolve_auto_compute(context.with_event_sink(context.event_sink), definition)
+            self.assertEqual(1, library.call_count)
+            asked = which.call_count
+            now[0] += 121
+            resolve_auto_compute(context, definition)
+        self.assertEqual(2, library.call_count)
+        self.assertGreater(which.call_count, asked)
+
     def test_legacy_amd_adapter_disables_automatic_vulkan(self):
         definition = builtin_registry().definition("qwen_tts")
         context = ManagerContext(

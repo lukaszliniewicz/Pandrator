@@ -13,6 +13,7 @@ from typing import Any
 
 from pandrator.logic.dubbing.text_units import clean_text
 from pandrator.logic.llm_handler import ChatCompletionResult, merge_failed_worker_usage
+from pandrator.runtime.service_logging import for_this_job
 
 UnitCompletedCallback = Callable[[str, dict[str, Any]], None]
 
@@ -84,7 +85,7 @@ def _run_batch_pool(
         except StopIteration:
             return False
         if completion_func is None:
-            future = executor.submit(process, batch)
+            future = executor.submit(for_this_job(process), batch)
         else:
             future = executor.submit(copy_context().run, process, batch)
         pending[future] = batch

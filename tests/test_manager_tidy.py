@@ -16,6 +16,7 @@ import pytest
 from pandrator_manager.components.audiocpp import ASSETS
 from pandrator_manager.components.audiocpp_server_options import keep_unreadable_settings
 from pandrator_manager.context import WorkspaceLayout
+from pandrator_manager.environments import PIXI_VERSION
 from pandrator_manager.log_files import limit_log, rotate_log
 from pandrator_manager.models import OperationKind, OperationRecord, OperationState
 from pandrator_manager.operations.tidy import remove, set_aside
@@ -247,3 +248,68 @@ def test_settings_that_cannot_be_read_are_kept_beside_the_new_ones(tmp_path):
     (old / "server.json").write_text('{"threads": 12}')
     keep_unreadable_settings(old, new)
     assert list(new.iterdir()) == []
+
+
+def _programs(installation) -> dict[str, Path]:
+    end = ".exe" if os.name == "nt" else ""
+    programs = {
+        name: installation.layout.bin / f"{name}{end}"
+        for name in ("pixi", "pixi-0.85.0", f"pixi-{PIXI_VERSION}", "pixi-99.0.0")
+    }
+    for path in programs.values():
+        path.write_bytes(b"x")
+    return programs
+
+
+def _starting(installation) -> None:
+    remove(
+        installation.layout,
+        set_aside(installation.layout, installation.store, starting=True),  # type: ignore[arg-type]
+    )
+
+
+def _manifest(slot: Path, requires: str) -> None:
+    (slot / "pixi.toml").write_text(f'[workspace]\nrequires-pixi = "{requires}"\n')
+
+
+def test_old_pixi_programs_go_once_no_kept_version_asks_for_them(installation):
+    programs = _programs(installation)
+    before = installation.slot("pandrator", "0.21.2")
+    _manifest(before, "==0.83.0")
+    current = installation.slot("pandrator", "0.23.3")
+    _manifest(current, ">=0.83.0")
+    # The version before stays for a day after an update, and asks for the old one.
+    installation.activate("pandrator", current, days=0)
+
+    _starting(installation)
+    assert all(path.is_file() for path in programs.values())
+
+    installation.activate("pandrator", current)
+    installation.tidy()  # During an update, what this Manager runs may still name it.
+    assert programs["pixi"].is_file()
+    _starting(installation)
+    assert [name for name, path in programs.items() if path.is_file()] == [
+        f"pixi-{PIXI_VERSION}",
+        "pixi-99.0.0",
+    ]
+
+
+@pytest.mark.parametrize(
+    "manifest", ["not a manifest [", '[workspace]\nrequires-pixi = "==0.83.0"\n']
+)
+def test_old_pixi_programs_stay_beside_anything_that_may_need_them(installation, manifest):
+    programs = _programs(installation)
+    # The installer before the Manager left folders like this one.
+    old = installation.layout.root / "Pandrator"
+    old.mkdir()
+    (old / "pixi.toml").write_text(manifest)
+
+    _starting(installation)
+    assert all(path.is_file() for path in programs.values())
+
+
+def test_the_old_pixi_stays_until_the_new_one_is_there(installation):
+    programs = _programs(installation)
+    programs[f"pixi-{PIXI_VERSION}"].unlink()
+    _starting(installation)
+    assert programs["pixi"].is_file()

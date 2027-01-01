@@ -859,6 +859,20 @@
     }
   }
 
+  async function startDiagnostic(check: DoctorCheck) {
+    if (!appState.isAdministrator) return;
+    const serviceId = String(check.repair_target ?? '').slice(
+      'service:'.length
+    );
+    try {
+      await managerApi.runtime('start', [serviceId]);
+      notice = 'It is starting.';
+      await load();
+    } catch (caught) {
+      report(caught);
+    }
+  }
+
   function repairDiagnostic(check: DoctorCheck) {
     if (!appState.isAdministrator) return;
     const target = String(check.repair_target ?? '');
@@ -1353,7 +1367,7 @@
             <strong
               >{doctor.healthy
                 ? 'Nothing is broken'
-                : `${doctor.summary.error} ${doctor.summary.error === 1 ? 'problem' : 'problems'} to repair`}</strong
+                : `${doctor.summary.error} ${doctor.summary.error === 1 ? 'problem' : 'problems'} found`}</strong
             >
             <span class="muted text-xs"
               >{doctor.summary.pass} checks passed</span
@@ -1381,6 +1395,12 @@
                       disabled={!appState.isAdministrator}
                       onclick={() => repairDiagnostic(check)}
                       >Review repair</button
+                    >
+                  {:else if check.repairable && String(check.repair_target ?? '').startsWith('service:')}
+                    <button
+                      class="btn btn-sm btn-secondary"
+                      disabled={!appState.isAdministrator}
+                      onclick={() => startDiagnostic(check)}>Start</button
                     >
                   {/if}
                 </div>

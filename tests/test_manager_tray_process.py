@@ -138,7 +138,7 @@ class _TrayClient:
             raise requests.ConnectionError("Manager connection refused")
         return {"active_operation_id": None}
 
-    def components(self):
+    def components(self, *, summary=False):
         return []
 
     def services(self):
@@ -261,11 +261,13 @@ def test_a_bad_title_does_not_end_the_refresh_loop(tmp_path):
             self.menu_updates += 1
 
     icon = _Icon()
-    with mock.patch.object(
-        application._menu_refresh_stop,
-        "wait",
-        side_effect=[False, True],
-    ):
+
+    def wait(_seconds):
+        # After the second look the loop is told to end.
+        if icon.menu_updates:
+            application._menu_refresh_stop.set()
+
+    with mock.patch.object(application._menu_refresh_now, "wait", side_effect=wait):
         application._refresh_pystray_menu(icon)
     assert icon.menu_updates == 1
     assert icon.title == "Pandrator Manager: No optional engines installed"

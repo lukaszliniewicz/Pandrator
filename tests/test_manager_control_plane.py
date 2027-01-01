@@ -915,6 +915,44 @@ class ApiContractTests(unittest.TestCase):
         operation = document["paths"]["/v1/automation/assistant-command"]["get"]
         self.assertIn({"managerAutomationBearer": ["manager.read"]}, operation["security"])
 
+    def test_the_component_list_is_sent_again_only_when_it_has_changed(self):
+        first = self.client.get("/v1/components", headers=self.auth)
+        tag = first.headers["ETag"]
+        again = self.client.get("/v1/components", headers={**self.auth, "If-None-Match": tag})
+        self.assertEqual((304, b""), (again.status_code, again.data))
+        self.assertEqual(tag, again.headers["ETag"])
+        # Without the tag, as an older page or tray asks, everything comes.
+        self.assertEqual(200, self.client.get("/v1/components", headers=self.auth).status_code)
+
+        identifier = first.get_json()["items"][0]["definition"]["id"]
+        self.application.store.save_component(
+            self.application.inspect_component(identifier),
+            desired=DesiredComponentState(present=True),
+        )
+        changed = self.client.get("/v1/components", headers={**self.auth, "If-None-Match": tag})
+        self.assertEqual(200, changed.status_code)
+        self.assertNotEqual(tag, changed.headers["ETag"])
+
+    def test_a_menu_gets_the_components_without_their_models(self):
+        full = self.client.get("/v1/components", headers=self.auth)
+        with mock.patch("pandrator_manager.application.detect_compute") as probe:
+            short = self.client.get("/v1/components?summary=1", headers=self.auth)
+        probe.assert_not_called()
+        self.assertEqual(200, short.status_code)
+        pairs = [
+            (item["definition"]["id"], item["inspection"]["state"])
+            for item in full.get_json()["items"]
+        ]
+        self.assertEqual(
+            pairs,
+            [
+                (item["definition"]["id"], item["inspection"]["state"])
+                for item in short.get_json()["items"]
+            ],
+        )
+        self.assertNotIn(b"model_info", short.data)
+        self.assertLess(len(short.data) * 50, len(full.data))
+
     def test_authenticated_inventory_has_exact_contract_and_openapi_scope(self):
         components = [{"definition": {"id": "fixture"}}]
         with (

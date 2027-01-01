@@ -146,7 +146,8 @@ class HostPreflight:
             any(task.id == "pandrator:activate" for task in tasks)
             and (self.context.layout.data / "restore" / "ready.json").is_file()
         ):
-            # An update that fails puts back its copy of the present library.
+            # The update starts Pandrator, which would put the restore in place
+            # halfway through: let that happen by itself first.
             checks.append(
                 PreflightCheck(
                     code="library.restore_waiting",

@@ -412,6 +412,24 @@ class ManagerApplication:
             )
         return result
 
+    def summarize_components(self) -> list[dict[str, Any]]:
+        """What the tray's menu needs of each component: no models, no choices."""
+
+        stored = self.store.component_records()
+        result: list[dict[str, Any]] = []
+        for definition in self.registry.definitions():
+            desired = stored.get(definition.id, (None, None))[0]
+            result.append(
+                {
+                    "definition": definition.model_dump(
+                        mode="json",
+                        include={"id", "label", "service_key", "supported_actions"},
+                    ),
+                    "inspection": {"state": self._inspect_stored(definition.id, desired).state},
+                }
+            )
+        return result
+
     def inspect_component(self, component_id: str) -> ComponentInspection:
         """One component as it stands, without a look at the others."""
 

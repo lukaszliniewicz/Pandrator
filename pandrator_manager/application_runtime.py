@@ -91,7 +91,10 @@ class ApplicationRuntime:
         exposure: EndpointExposure | None = None,
         environment: dict[str, str] | None = None,
         shutdown_event: threading.Event | None = None,
+        exclusive: threading.Lock | None = None,
     ) -> None:
+        # The lock under which the API changes what runs.
+        self.exclusive = exclusive if exclusive is not None else threading.Lock()
         self.application = application
         self.supervisor = supervisor
         self.client_secret = client_secret
@@ -356,7 +359,7 @@ class ApplicationRuntime:
             return str(error) or "Pandrator MCP could not be started."
         return None
 
-    def start(self) -> dict:
+    def start(self, *, with_mcp: bool = True) -> dict:
         with self.lifecycle("start"):
             self.emit_application_event("application.action_requested", "start")
             try:
@@ -378,7 +381,7 @@ class ApplicationRuntime:
                     str(error) or "Pandrator could not be started.",
                     http_status=409,
                 ) from error
-            mcp_error = self.start_mcp_if_available()
+            mcp_error = self.start_mcp_if_available() if with_mcp else None
             self.emit_application_event("application.started", "start", error=mcp_error)
             if self.environment is not None:
                 self.environment.pop("PANDRATOR_OWNER_PASSWORD", None)
@@ -455,13 +458,36 @@ class ApplicationRuntime:
 
     def launch_url(self) -> str:
         current = self.snapshot()
+        started = False
         if not self._ready_to_open(current):
             with self.lifecycle("launch"):
                 current = self.snapshot()
                 if not self._ready_to_open(current):
-                    current = self.start()
+                    current = self.start(with_mcp=False)
+                    started = True
         # What runs is only opened, so this may happen beside an installation.
-        return self._browser_url(current)
+        try:
+            return self._browser_url(current)
+        finally:
+            if started:
+                self._start_mcp_afterwards()
+
+    def _start_mcp_afterwards(self) -> None:
+        """Start the optional MCP server without keeping a person from Pandrator."""
+
+        def run() -> None:
+            # Held like any other change, so a stop that came first is seen.
+            with self.exclusive:
+                if self.shutdown_event.is_set():
+                    return
+                try:
+                    with self.lifecycle("start"):
+                        if self.snapshot()["worker_running"]:
+                            self.start_mcp_if_available()
+                except Exception:
+                    logging.warning("Pandrator MCP was not started.", exc_info=True)
+
+        threading.Thread(target=run, name="pandrator-manager-mcp-start", daemon=True).start()
 
     def _browser_url(self, current: dict) -> str:
         endpoint = str(current.get("endpoint") or "").rstrip("/")

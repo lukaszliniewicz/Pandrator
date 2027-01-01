@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import html
 import logging
@@ -183,6 +184,7 @@ def create_api(
         exposure=application_exposure or EndpointExposure(port=8097),
         environment=application_environment,
         shutdown_event=api_shutdown,
+        exclusive=mutation_lock,
     )
     application.planner.running_work = application_runtime.work.items
     # Keys of requests to stop something that have no answer yet.
@@ -1009,7 +1011,23 @@ def create_api(
 
     @api.get("/v1/components")
     def components():
-        return jsonify(items=application.list_components())
+        if request.args.get("summary") == "1":
+            return jsonify(items=application.summarize_components())
+        items = application.list_components()
+        # The whole list is large and seldom changes. When it was looked at is
+        # not a change, so it is left out of the tag.
+        tag = hashlib.sha256(
+            api.json.dumps(
+                [
+                    {**item, "inspection": {**item.get("inspection", {}), "inspected_at": None}}
+                    for item in items
+                ]
+            ).encode()
+        ).hexdigest()
+        unchanged = request.if_none_match.contains_weak(tag)
+        response = make_response("", 304) if unchanged else jsonify(items=items)
+        response.set_etag(tag, weak=True)
+        return response
 
     @api.get("/v1/doctor")
     def doctor():

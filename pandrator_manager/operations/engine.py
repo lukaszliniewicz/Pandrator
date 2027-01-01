@@ -803,10 +803,12 @@ class OperationEngine:
     ) -> None:
         inspections = {}
         left_out = self._left_out(operation)
+        # A plan with nothing to do changes no setting: what is installed would
+        # no longer be what is saved.
         selected = {
             component_id: desired
             for component_id, desired in execution.plan.desired.items()
-            if component_id not in left_out
+            if component_id not in left_out and execution.plan.tasks
         }
         for component_id, desired in selected.items():
             inspection = self.registry.driver(component_id).inspect(
