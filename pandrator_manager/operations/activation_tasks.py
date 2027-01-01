@@ -12,6 +12,7 @@ from ..components.kept_downloads import keep_packages
 from ..components.runtime_bootstrap import generated_runtime_files
 from ..components.slots import component_container, component_pointer
 from ..control_files import atomic_json as _atomic_json
+from ..control_files import move_path
 from ..models import OperationKind, TaskSpec
 from .contracts import OperationTaskContext
 from .source_tasks import ComponentSourceTasks
@@ -195,7 +196,8 @@ class ComponentActivationTasks(ComponentSourceTasks):
                         os.replace(source, target)
                 shutil.rmtree(staged)
         else:
-            os.replace(staged, destination)
+            # Windows can hold a folder for a moment after its program was tried.
+            move_path(staged, destination)
         pointer_payload = {
             "component_id": definition.id,
             "version": safe_revision,

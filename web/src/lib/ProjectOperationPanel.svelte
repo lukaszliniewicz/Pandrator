@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { apiTimestamp } from './run-metrics';
   import { projectLinkUrl } from './project-link-context';
   import { remember as storeLocally, remembered } from './browser-storage';
   import { onMount } from 'svelte';
@@ -483,10 +484,13 @@
               ? `Press “${LOOK_BUTTONS[operation.action]}” once more.`
               : 'Look at the outputs once more.'}{:else}You can start it from
             here until
-            {new Date(operation.expires_at).toLocaleTimeString([], {
-              hour: '2-digit',
-              minute: '2-digit'
-            })}.{/if}
+            {new Date(apiTimestamp(operation.expires_at)).toLocaleTimeString(
+              [],
+              {
+                hour: '2-digit',
+                minute: '2-digit'
+              }
+            )}.{/if}
         </p>{/if}
       <ul class="mt-3 space-y-3">
         {#each operation.children as child (child.branch_id)}

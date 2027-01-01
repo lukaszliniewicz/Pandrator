@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { apiTimestamp } from '$lib/run-metrics';
   import { page } from '$app/state';
   import { Languages, LoaderCircle, Plus, RefreshCw } from '@lucide/svelte';
   import { onMount, untrack } from 'svelte';
@@ -480,9 +481,11 @@
       {#if project.source_status}<p class="muted mt-2 break-all text-xs">
           Pinned source {project.source_status.pinned_checkpoint.revision_id ||
             project.checkpoint_artifact_id} · {new Date(
-            project.source_status.pinned_checkpoint.revision_created_at ||
-              project.source_status.pinned_checkpoint.created_at ||
-              project.created_at
+            apiTimestamp(
+              project.source_status.pinned_checkpoint.revision_created_at ||
+                project.source_status.pinned_checkpoint.created_at ||
+                project.created_at
+            )
           ).toLocaleString()} · source {project.source_content_hash.slice(
             0,
             12

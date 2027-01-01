@@ -194,7 +194,7 @@ def optimize_generation_texts(
         other_service=pronunciation_settings is not None,
     )
     if not rewrites:
-        return _saved_and_pronounced(context, passages, settings, languages)
+        return _saved_and_pronounced(context, passages, settings, languages, cancel_event, progress)
     return _Rewriting(
         context, passages, settings, languages, cancel_event, progress, job_id=job_id
     ).run()
@@ -270,13 +270,27 @@ def _refuse_prepared_wording(
                 )
 
 
+# How many passages the walk over saved wording reads between two reports.
+_WALK_REPORT_EVERY = 100
+
+
+def reading_saved_words_message(done: int, total: int) -> str:
+    return f"Reading saved wording and reviewed pronunciations: {done} of {total} passages."
+
+
 def _saved_and_pronounced(
     context: SpeechOptimizationContext,
     passages: RunPassages,
     settings: dict[str, Any],
     languages: SpokenLanguages,
+    cancel_event,
+    progress,
 ) -> tuple[list[str], str]:
-    """No model: the forms people wrote or approved, and reviewed pronunciations."""
+    """No model: the forms people wrote or approved, and reviewed pronunciations.
+
+    A large dictionary makes the walk long, so it reports its progress and stops at Cancel.
+    A walk that stops returns the passages it has read; it writes nothing.
+    """
     from ..voices.pronunciations import ReviewedPronunciationCache, apply_reviewed_pronunciations
 
     apply_reviewed = settings.get("apply_reviewed_pronunciations", True) is not False
@@ -289,9 +303,14 @@ def _saved_and_pronounced(
     )
     output = list(passages.texts)
     model_name = ""
+    total = len(passages.texts)
     with context.database.session() as session:
         cache = ReviewedPronunciationCache(session, session_id=passages.session_id)
         for position, text in enumerate(passages.texts):
+            if cancel_event.is_set():
+                break
+            if position % _WALK_REPORT_EVERY == 0:
+                progress(position / total, reading_saved_words_message(position, total))
             segment = passages.block(session, position)
             entries: list[dict[str, Any]] = []
             if apply_reviewed:

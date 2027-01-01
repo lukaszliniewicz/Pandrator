@@ -122,7 +122,7 @@ test('the text is cleaned by the settings, and again only after a question', asy
   page
 }) => {
   await openCleaning(page);
-  await expect(page).toHaveTitle(/^Text cleaning · Cleaning .* · Pandrator$/);
+  await expect(page).toHaveTitle(/^Cleaning .* · Text cleaning · Pandrator$/);
   const started: string[] = [];
   let job = { id: 'clean-1', status: 'failed', error_message: 'No text.' };
   await page.route('**/stages/clean_source/run', (route) => {

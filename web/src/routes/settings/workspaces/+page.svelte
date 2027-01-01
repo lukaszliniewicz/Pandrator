@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { apiTimestamp } from '$lib/run-metrics';
   import { onMount } from 'svelte';
   import { appState } from '$lib/app-state.svelte';
   import { ApiMutationAttempt } from '$lib/api';
@@ -208,7 +209,7 @@
                   'manager'
                     ? 'a Manager'
                     : 'a Member'}. Expires {new Date(
-                    item.expires_at
+                    apiTimestamp(item.expires_at)
                   ).toLocaleDateString()}.
                 </p>
               </div>

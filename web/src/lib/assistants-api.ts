@@ -1,3 +1,4 @@
+import { apiTimestamp } from './run-metrics';
 import { apiJson } from './api';
 
 /** How one program is told about Pandrator: a line to run, or an entry for its file. */
@@ -32,7 +33,7 @@ const LATELY = 14 * 24 * 3_600_000;
 export const calledLately = (
   calls: AssistantConnection['calls'],
   now = Date.now()
-) => calls.some((call) => now - Date.parse(call.at) < LATELY);
+) => calls.some((call) => now - apiTimestamp(call.at) < LATELY);
 
 const NAMES: Record<string, string> = {
   'claude-code': 'Claude Code',

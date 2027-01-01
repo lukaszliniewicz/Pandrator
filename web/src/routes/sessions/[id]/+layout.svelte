@@ -793,6 +793,14 @@
         {:else}
           {#key routeSessionId}{@render children()}{/key}
         {/if}
+      {:else if contextState.status === 'failed'}
+        <div class="text-sm" role="alert">
+          <p class="text-[var(--danger)]">{contextState.error}</p>
+          <button
+            class="btn btn-secondary mt-3"
+            onclick={() => void contextState.reload()}>Try again</button
+          >
+        </div>
       {:else}
         <p class="muted text-sm" role="status">Loading language controls…</p>
       {/if}

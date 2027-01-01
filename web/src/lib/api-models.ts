@@ -726,6 +726,13 @@ export type AgentStep = {
   created_at?: string;
 };
 
+export type JobPage = ItemPage<JobRecord> & {
+  next_cursor?: string | null;
+  counts?: { running: number; queued: number };
+};
+
+export type JobLogPage = ItemPage<JobLogRecord> & { truncated?: boolean };
+
 export type JobLogRecord = {
   id: number;
   event_type: string;

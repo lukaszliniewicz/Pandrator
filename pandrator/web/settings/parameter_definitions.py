@@ -165,7 +165,7 @@ _DESCRIPTIONS: dict[str, dict[str, str]] = {
         "qwen_asr_chunk_seconds": "Sets the maximum Qwen3 ASR chunk length in seconds. Zero uses the bounded 30-second default; longer windows require a proportional decode token budget.",
         "qwen_asr_max_tokens": "Sets the Qwen3 ASR maximum decode tokens per request; the runtime requires a budget proportional to the chunk window so long chunks cannot truncate silently. Qwen3 ASR only.",
         "qwen_asr_chunk_mode": "Selects Qwen3 chunking in CrispASR. Auto follows the voice activity detection setting (enabled by default); vad always uses Silero; fixed and legacy none use bounded fixed windows without VAD.",
-        "qwen_asr_timeout_seconds": "Bounds each Qwen3 ASR native call in seconds; expiry stops the child and fails loudly instead of hanging. Qwen3 ASR only.",
+        "qwen_asr_timeout_seconds": "Stops Qwen3 ASR when one transcription takes longer than this, in seconds. It holds for the whole recording. With the default, 3600, a recording of more than 20 minutes gets three times its own length; any other value is used as it is.",
         "qwen_asr_clamp_timestamps": "Legacy compatibility value; CrispASR supplies native word timestamps, which are validated without repairing or fabricating spans.",
         "stt_compute_device": "Selects the non-CPU local accelerator index passed to CrispASR sessions; it is ignored for auto/CPU execution and for remote cloud STT.",
         "whisper_prompt": "Provides an optional initial prompt to local CrispASR Whisper decoding to bias vocabulary and style; Parakeet, MOSS, Qwen3 ASR, and Azure cloud STT do not consume it.",
@@ -193,10 +193,10 @@ _DESCRIPTIONS: dict[str, dict[str, str]] = {
         "caption_alignment_method": "Selects caption-authoritative alignment: CTC, CTC with a post-CTC ASR fallback, or legacy ASR lexical projection.",
         "caption_alignment_ctc_model": "Selects the caption forced aligner. Auto uses Qwen3 through audio.cpp for Japanese/Chinese/Korean/Cantonese and Canary CTC otherwise. Explicit Qwen3 supports 11 languages and uses a verified 1.13 GB cache. Exact transcript/audio pairs are aligned locally in bounded groups; no ASR model is needed.",
         "caption_alignment_padding_ms": "Adds a bounded temporal margin around each caption cue for CTC alignment; the runtime clamps this value to 250 through 5000 milliseconds.",
-        "caption_alignment_batch_seconds": "Sets the maximum local-context window for each independently evaluated caption cue; the runtime clamps it to 5 through 60 seconds and also enforces the reference-token budget.",
+        "caption_alignment_batch_seconds": "Limits how much sound the local aligner hears at once. Captions are first aligned together, in windows of twice this length but at most 60 seconds; a caption that gets no good times there is aligned alone, with the captions near it, within this limit. From 5 to 60 seconds.",
         "caption_alignment_min_confidence": "Sets the minimum timing-quality score required for a CTC cue, with a safety floor of 0.5; this is a temporal/VAD quality measure, not a model probability.",
         "caption_alignment_fallback_coverage": "Triggers the optional ASR fallback when eligible CTC token coverage is below this fraction; the runtime clamps it to 0 through 1.",
-        "diarization_enabled": "Tells the speakers apart in local Whisper, Parakeet and Qwen3 ASR transcriptions and numbers them in the order they first speak. The model (NVIDIA Nemotron 3 Diarization, 107 MB) is downloaded on first use and knows up to eight people. Lines without a clear speaker have no label. MOSS always tells speakers apart, and uses the same model for recordings longer than two minutes; the Azure Speech MAI-Transcribe adapter does not support it.",
+        "diarization_enabled": "Tells the speakers apart in local Whisper, Parakeet and Qwen3 ASR transcriptions and numbers them in the order they first speak. The model (NVIDIA Nemotron 3 Diarization, 107 MB) is downloaded on first use and knows up to eight people. With Local speech models (audio.cpp) installed every word gets its speaker, otherwise each passage gets one. Lines without a clear speaker have no label. MOSS always tells speakers apart, and uses the same model for recordings longer than two minutes; the Azure Speech MAI-Transcribe adapter does not support it.",
         "diarization_method": "How the speakers are told apart: sortformer (default) is more accurate and quicker, for up to eight people; foxnose is for larger groups and misses more changes of speaker. MOSS always uses sortformer.",
     },
     "subtitles": {
@@ -511,7 +511,7 @@ _METADATA: dict[str, dict[str, dict[str, object]]] = {
             "minimum": 60,
             "maximum": 14400,
             "unit": "seconds",
-            "applicability": "Qwen3 ASR native calls only.",
+            "applicability": "Qwen3 ASR only; the whole recording.",
         },
         "stt_model_quantization": {
             "applicability": "Local CrispASR engines only; available choices depend on the selected engine."

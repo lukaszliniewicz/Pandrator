@@ -300,6 +300,79 @@ def test_application_client_rejects_non_finite_and_oversized_json():
     assert client.calls == []
 
 
+def _rows(count: int) -> list[dict]:
+    return [
+        {
+            "id": f"entry-{index}",
+            "source_form": "Imaoka",
+            "phonetic": "ee-mah",
+            "status": "reviewed",
+            "scope": "global",
+            "language": "en",
+            "backend": "*",
+            "revision": 1,
+        }
+        for index in range(count)
+    ]
+
+
+class _CursorApplication:
+    """An app that pages with a cursor: the cursor is the index of the next entry."""
+
+    def __init__(self, rows):
+        self.rows = rows
+        self.calls = []
+
+    def pronunciation_request(self, action, arguments):
+        self.calls.append(arguments)
+        start = int(arguments.get("cursor") or 0)
+        end = start + arguments["limit"]
+        return {
+            "items": self.rows[start:end],
+            "next_cursor": str(end) if end < len(self.rows) else None,
+        }
+
+
+class _OlderApplication:
+    """An app from before cursors: it answers at most the limit asked for."""
+
+    def __init__(self, rows):
+        self.rows = rows
+        self.calls = []
+
+    def pronunciation_request(self, action, arguments):
+        self.calls.append(arguments)
+        return {"items": self.rows[: arguments["limit"]]}
+
+
+def test_list_follows_the_cursor_of_a_newer_app_and_asks_an_older_one_for_one_more():
+    rows = _rows(5)
+    newer = _CursorApplication(rows)
+    runtime = SimpleNamespace(require_application=lambda: newer)
+    first = list_pronunciations(runtime, ListPronunciationsInput(limit=2)).result
+    assert [item["id"] for item in first["items"]] == ["entry-0", "entry-1"]
+    assert (first["truncated"], first["next_cursor"]) == (True, "2")
+    assert newer.calls[-1]["limit"] == 2
+    second = list_pronunciations(
+        runtime, ListPronunciationsInput(limit=2, cursor=first["next_cursor"])
+    ).result
+    assert [item["id"] for item in second["items"]] == ["entry-2", "entry-3"]
+    last = list_pronunciations(runtime, ListPronunciationsInput(limit=2, cursor="4")).result
+    assert (last["items"][0]["id"], last["truncated"], last["next_cursor"]) == (
+        "entry-4",
+        False,
+        None,
+    )
+
+    older = _OlderApplication(rows)
+    runtime = SimpleNamespace(require_application=lambda: older)
+    answer = list_pronunciations(runtime, ListPronunciationsInput(limit=2)).result
+    assert (len(answer["items"]), answer["truncated"]) == (2, True)
+    assert older.calls[-1]["limit"] == 3
+    with pytest.raises(ValueError, match="cursor"):
+        list_pronunciations(runtime, ListPronunciationsInput(limit=2, cursor="2"))
+
+
 def test_tools_project_safe_results_and_report_only_static_speech_effects():
     class Application:
         def __init__(self):

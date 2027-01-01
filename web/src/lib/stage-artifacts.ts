@@ -1,3 +1,4 @@
+import { apiTimestamp } from './run-metrics';
 import type { PreviewableArtifact } from './artifact-display';
 import { modelDisplayName } from './model-display';
 import { LANGUAGE_OPTIONS } from './settings-fields';
@@ -63,7 +64,7 @@ function titleCase(value: string) {
 }
 
 export function formatArtifactDate(value: string) {
-  const date = new Date(value);
+  const date = new Date(apiTimestamp(value));
   return Number.isNaN(date.valueOf()) ? value : dateFormatter.format(date);
 }
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { apiTimestamp } from '$lib/run-metrics';
   import { errorMessage } from '$lib/errors';
   import {
     ArchiveRestore,
@@ -438,7 +439,9 @@
         {#if item.state === 'trashed' && item.purge_after}<p
             class="muted mt-3 text-xs"
           >
-            Deleted for good after {new Date(item.purge_after).toLocaleString()}
+            Deleted for good after {new Date(
+              apiTimestamp(item.purge_after)
+            ).toLocaleString()}
           </p>{/if}
         <div class="mt-4 flex gap-2">
           {#if item.artifact_id}<button

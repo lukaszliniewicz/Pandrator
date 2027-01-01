@@ -1022,6 +1022,7 @@ class MediaEditService:
                                 "oversized_cue_count",
                                 "ctc_request_count",
                                 "first_pass_batch_count",
+                                "windowed_cue_count",
                                 "outside_media_count",
                             )
                             if key in timing_metadata

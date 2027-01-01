@@ -1,3 +1,4 @@
+import { jobKindLabel } from './job-labels';
 import type { JobRecord, SessionRecord } from './api-models';
 import { languageLabel } from './language-registry';
 import { isStorageWait } from './job-status';
@@ -101,8 +102,7 @@ export function projectActivity(item: SessionRecord, jobs: JobRecord[]) {
   if (active && isStorageWait(active)) return 'Waiting for storage';
   if (active)
     return active.status === 'running'
-      ? active.progress_detail ||
-          `${active.kind.replaceAll(/[._]/g, ' ')} in progress`
+      ? active.progress_detail || `${jobKindLabel(active.kind)} in progress`
       : active.status.replaceAll('_', ' ');
   return item.status.replaceAll('_', ' ');
 }

@@ -46,7 +46,7 @@ from ..ownership.usage_identity import bind_usage_ownership
 from ..plans.speech_optimization_llm import build_speech_optimization_completion
 from ..projects.models import Project
 from ..subtitles.workflow_srt_documents import store_srt_document_in_session
-from ..voices.pronunciations import PronunciationLibrary, normalize_backend, normalize_language
+from ..voices.pronunciations import PronunciationLibrary, language_fallbacks, normalize_backend
 
 
 class SpeechOptimizationExecutionContext(Protocol):
@@ -100,7 +100,7 @@ class SpeechOptimizationExecution:
         self.model_name = ""
         self.backend = "*"
         self.languages: list[str] = []
-        self.candidates: dict[tuple[str, str], Any] = {}
+        self.candidates: dict[tuple[tuple[str, ...], str], Any] = {}
         self.known_keys: set[str] = set()
         self.next_ordinal = 0
         self.owned: list[Path] = []
@@ -263,7 +263,7 @@ class SpeechOptimizationExecution:
                     self.checkpoint(key, output)
 
     def reviewed(self, library: PronunciationLibrary, text: str, language: str, backend: str):
-        key = (normalize_language(language), normalize_backend(backend))
+        key = (language_fallbacks(language), normalize_backend(backend))
         if key not in self.candidates:
             actor = self.captured.actor
             global_authority = Workspace.state == "active"

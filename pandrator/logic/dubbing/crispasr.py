@@ -23,10 +23,21 @@ from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 import pandrator.logic.dubbing.qwen_alignment as qwen_alignment
+import pandrator.logic.dubbing.speaker_turns as speaker_turns
 from pandrator.runtime.work_folders import WorkFolder
 
 from ..cancellable_process import ProcessCancelled, run_cancellable
 from ..model_acquisition import ModelAcquisitionDenied, require_model_acquisition
+from .engine_messages import (
+    RECOGNITION_TEXT,
+    Bar,
+    Report,
+    engine_log,
+    error_reason,
+    failure_reason,
+    recognition_listener,
+    redacted,
+)
 from .languages import normalize_language_code
 from .recording_pieces import PieceRule, Span, detected_speech, plan_pieces, write_pieces
 from .stt_languages import (
@@ -35,6 +46,7 @@ from .stt_languages import (
     validate_stt_language,
 )
 from .text_units import infer_cjk_language, join_fragments
+from .word_letters import parts_of_words, spoken_words
 
 
 class _BeforeIoOptions(TypedDict, total=False):
@@ -230,18 +242,21 @@ def _run_tool(
     run_func: Callable[..., Any],
     cancel_event: threading.Event | None,
     before_io: Callable[[], None] | None = None,
+    on_stderr: Callable[[str], None] | None = None,
 ) -> Any:
     if before_io is not None:
         before_io()
     _require_native_acquisition_if_needed(command)
     if before_io is not None:
         before_io()
-    if cancel_event is not None and run_func is subprocess.run:
+    if run_func is subprocess.run and (cancel_event is not None or on_stderr is not None):
+        listening: dict[str, Any] = {} if on_stderr is None else {"on_stderr": on_stderr}
         return run_cancellable(
             command,
             cancel_event=cancel_event,
             check=True,
             capture_output=True,
+            **listening,
         )
     return run_func(command, check=True, capture_output=True)
 
@@ -683,6 +698,16 @@ def _prefetch_windows_vad_model(
     return candidate if candidate.is_file() else None
 
 
+def _moss_needs_ctc_aligner(settings: dict[str, Any], engine: str) -> bool:
+    """As far as the settings tell; the text can still ask for the aligner of Qwen."""
+    return (
+        engine == STT_ENGINE_MOSS
+        and moss_ctc_alignment_enabled(settings)
+        and not ctc_language_problem(settings, model_key="moss_ctc_aligner_model")
+        and not qwen_alignment.uses_qwen(settings, model_key="moss_ctc_aligner_model")
+    )
+
+
 def _prefetch_windows_moss_aligner(
     settings: dict[str, Any],
     *,
@@ -692,14 +717,7 @@ def _prefetch_windows_moss_aligner(
 ) -> Path | None:
     _check_cancelled(cancel_event)
     engine = normalize_engine(settings.get("stt_engine") or settings.get("stt_backend"))
-    if (
-        engine != STT_ENGINE_MOSS
-        or not moss_ctc_alignment_enabled(settings)
-        or ctc_language_problem(settings, model_key="moss_ctc_aligner_model")
-    ):
-        return None
-
-    if qwen_alignment.uses_qwen(settings, model_key="moss_ctc_aligner_model"):
+    if not _moss_needs_ctc_aligner(settings, engine):
         return None
     configured = str(_setting(settings, "moss_ctc_aligner_model", "auto")).strip() or "auto"
     if configured.lower() in {
@@ -866,6 +884,7 @@ def build_command(
     aligner_model_path: str | os.PathLike[str] | None = None,
     require_word_timestamps: bool = True,
     pieces_path: str | os.PathLike[str] | None = None,
+    diarize: bool = True,
 ) -> list[str]:
     engine = normalize_engine(settings.get("stt_engine") or settings.get("stt_backend"))
     requested_language = alias_stt_language(
@@ -999,7 +1018,7 @@ def build_command(
         decoder = str(settings.get("parakeet_decoder") or "tdt").strip().lower()
         if decoder in {"ctc", "tdt", "maes"} and decoder != "tdt":
             command.extend(("--parakeet-decoder", decoder))
-    method = _diarization_of_this_run(settings, audio_path)
+    method = _diarization_of_this_run(settings, audio_path) if diarize else ""
     if method:
         # Named by its file once it is there: nothing is fetched then, so somebody who
         # may not download models can still have the voices told apart.
@@ -1099,6 +1118,23 @@ def normalize_speakers(payload: dict[str, Any]) -> None:
             normalize(word, strip_text=False)
 
 
+def _record_diarization(
+    payload: dict[str, Any], method: str, program: str, *, reason: str = ""
+) -> None:
+    """Keep by which method and program the speakers were told apart, and why not by audio.cpp."""
+    header = payload.setdefault("crispasr", {})
+    if isinstance(header, dict) and method:
+        header["diarization_method"] = method
+    metadata = payload.setdefault("metadata", {})
+    if isinstance(metadata, dict):
+        kept = {
+            "diarization_method": method,
+            "diarization_program": program,
+            "diarization_fallback_reason": reason,
+        }
+        metadata.update({key: value for key, value in kept.items() if value})
+
+
 def normalize_speaker_srt(content: str) -> str:
     """Take inline speaker tags out of subtitle text."""
 
@@ -1130,7 +1166,10 @@ def _validate_word_timestamps(
     for index, segment in enumerate(transcription):
         if not isinstance(segment, dict):
             continue
-        segment_has_text = bool(str(segment.get("text") or "").strip())
+        alignment = segment.get("pandrator_forced_alignment")
+        # Such a passage keeps the time it has from its engine.
+        unaligned = isinstance(alignment, dict) and alignment.get("status") == "rejected"
+        segment_has_text = bool(str(segment.get("text") or "").strip()) and not unaligned
         has_transcribed_text = has_transcribed_text or segment_has_text
         words = segment.get("words")
         if words is not None and not isinstance(words, list):
@@ -1461,12 +1500,8 @@ def run_vad_export(
     except ProcessCancelled:
         raise
     except (FileNotFoundError, subprocess.CalledProcessError) as error:
-        stderr = getattr(error, "stderr", b"")
-        if isinstance(stderr, bytes):
-            stderr = stderr.decode("utf-8", errors="replace")
-        raise CrispASRError(
-            f"CrispASR VAD export failed: {str(stderr or error).strip()}"
-        ) from error
+        reason = failure_reason("CrispASR VAD export", error)
+        raise CrispASRError(f"CrispASR VAD export failed: {reason}") from error
     if before_io is not None:
         before_io()
     generated = _written_export(output_path)
@@ -1564,12 +1599,8 @@ def run_ctc_alignment(
     except ProcessCancelled:
         raise
     except (FileNotFoundError, subprocess.CalledProcessError) as error:
-        stderr = getattr(error, "stderr", b"")
-        if isinstance(stderr, bytes):
-            stderr = stderr.decode("utf-8", errors="replace")
-        raise CrispASRError(
-            f"CrispASR CTC alignment failed: {str(stderr or error).strip()}"
-        ) from error
+        reason = failure_reason("CrispASR CTC alignment", error)
+        raise CrispASRError(f"CrispASR CTC alignment failed: {reason}") from error
     produced = Path(output_path)
     if not produced.is_file():
         raise CrispASRError("CrispASR did not produce CTC alignment JSON.")
@@ -1593,8 +1624,12 @@ def _align_moss_segments(
     cancel_event: threading.Event | None = None,
     aligner_model_path: str | os.PathLike[str] | None = None,
     before_io: Callable[[], None] | None = None,
+    report: Report | None = None,
 ) -> None:
-    """Attach CTC words to each MOSS turn using a small acoustic margin."""
+    """Attach CTC words to each MOSS turn using a small acoustic margin.
+
+    A turn that cannot be aligned keeps the times of MOSS and has no words.
+    """
 
     hook_options: _BeforeIoOptions = {"before_io": before_io} if before_io is not None else {}
     if before_io is not None:
@@ -1649,11 +1684,25 @@ def _align_moss_segments(
     frame_size = params.nchannels * params.sampwidth
     if before_io is not None:
         before_io()
+    accepted = 0
+    reasons: list[str] = []
+
+    def keep_native_time(segment: dict[str, Any], reason: str) -> None:
+        segment.pop("words", None)
+        segment["pandrator_forced_alignment"] = {
+            "status": "rejected",
+            "reason": reason,
+            "timing_source": "native_turn",
+        }
+        reasons.append(reason)
+
     with WorkFolder("alignment", metadata_path.parent) as temp_dir:
         temp_root = Path(temp_dir)
         for index, segment in enumerate(segments):
             if cancel_event is not None and cancel_event.is_set():
                 raise ProcessCancelled("MOSS alignment was canceled.")
+            if report is not None:
+                report(index / len(segments), f"Aligning passage {index + 1} of {len(segments)}")
             if not isinstance(segment, dict):
                 raise CrispASRError(f"MOSS segment {index + 1} was malformed.")
             text = str(segment.get("text") or "").strip()
@@ -1675,7 +1724,8 @@ def _align_moss_segments(
                 params.nframes, int((native_end_ms / 1000.0 + padding) * params.framerate)
             )
             if end_frame <= start_frame:
-                raise CrispASRError(f"MOSS segment {index + 1} has no audio to align.")
+                keep_native_time(segment, "The passage lies outside the recording.")
+                continue
             actual_start_ms = round(start_frame * 1000.0 / params.framerate)
             actual_end_ms = round(end_frame * 1000.0 / params.framerate)
 
@@ -1709,65 +1759,90 @@ def _align_moss_segments(
                     **hook_options,
                 )
             except (FileNotFoundError, subprocess.CalledProcessError) as error:
-                stderr = getattr(error, "stderr", b"")
-                if isinstance(stderr, bytes):
-                    stderr = stderr.decode("utf-8", errors="replace")
-                raise CrispASRError(
-                    f"CTC alignment failed for MOSS segment {index + 1}: {str(stderr or error).strip()}"
-                ) from error
+                # Every passage can fail for the same reason: one whole log is enough.
+                level = logging.DEBUG if reasons else logging.WARNING
+                what = f"The alignment of MOSS passage {index + 1}"
+                keep_native_time(segment, failure_reason(what, error, level=level))
+                continue
             if before_io is not None:
                 before_io()
-            try:
-                aligned = json.loads(aligned_path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError) as error:
-                raise CrispASRError(
-                    f"CTC alignment returned no valid JSON for MOSS segment {index + 1}."
-                ) from error
-            if not isinstance(aligned, list):
-                raise CrispASRError(
-                    f"CTC alignment returned malformed words for MOSS segment {index + 1}."
-                )
-
-            speaker = str(segment.get("speaker") or "").strip()
             segment_id = str(segment.get("id") or f"moss-{index + 1}")
-            words: list[dict[str, Any]] = []
-            for word_index, raw_word in enumerate(aligned):
-                if not isinstance(raw_word, dict):
-                    raise CrispASRError(
-                        f"CTC alignment returned a malformed word for MOSS segment {index + 1}."
-                    )
-                word_text = str(raw_word.get("word") or raw_word.get("text") or "").strip()
-                try:
-                    word_start = actual_start_ms + round(float(raw_word["start"]) * 1000.0)
-                    word_end = actual_start_ms + round(float(raw_word["end"]) * 1000.0)
-                except (KeyError, TypeError, ValueError) as error:
-                    raise CrispASRError(
-                        f"CTC word {word_index + 1} for MOSS segment {index + 1} had invalid timestamps."
-                    ) from error
-                word_start = max(actual_start_ms, min(actual_end_ms - 1, word_start))
-                word_end = max(word_start + 1, min(actual_end_ms, word_end))
-                if not word_text:
-                    raise CrispASRError(
-                        f"CTC word {word_index + 1} for MOSS segment {index + 1} had no text."
-                    )
-                words.append(
-                    {
-                        "text": word_text,
-                        "offsets": {"from": word_start, "to": word_end},
-                        "speaker": speaker,
-                        "moss_segment_id": segment_id,
-                    }
-                )
-            if not words:
-                raise CrispASRError(
-                    f"CTC alignment returned no timed words for MOSS segment {index + 1}."
-                )
-            segment.setdefault("id", segment_id)
-            segment["words"] = words
+            try:
+                words = _aligned_turn_words(aligned_path, text, actual_start_ms, actual_end_ms)
+            except _TurnNotAlignedError as error:
+                keep_native_time(segment, str(error))
+                continue
+            speaker = str(segment.get("speaker") or "").strip()
+            segment["id"] = segment_id
+            segment["words"] = [
+                {**word, "speaker": speaker, "moss_segment_id": segment_id} for word in words
+            ]
+            accepted += 1
 
+    outcome: dict[str, Any] = {
+        "engine": "crispasr",
+        "model": Path(str(aligner_model_path or "auto")).name,
+        "accepted_turns": accepted,
+        "failed_turns": len(reasons),
+    }
+    if reasons:
+        outcome.update(reason=reasons[-1], timing_source="native_turn")
+        logger.warning(
+            "%d of %d MOSS passages keep the times of MOSS: %s",
+            len(reasons),
+            accepted + len(reasons),
+            reasons[-1],
+        )
+    payload["pandrator_ctc_alignment"] = outcome
     if before_io is not None:
         before_io()
     metadata_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+class _TurnNotAlignedError(Exception):
+    """The aligner has no usable times for one passage of MOSS."""
+
+
+def _aligned_turn_words(
+    path: Path, passage: str, start_ms: int, end_ms: int
+) -> list[dict[str, Any]]:
+    """The words of one passage with their times in the recording."""
+    try:
+        aligned = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise _TurnNotAlignedError("The aligner wrote no valid JSON.") from error
+    if not isinstance(aligned, list) or not aligned:
+        raise _TurnNotAlignedError("The aligner gave no words.")
+    words = []
+    for raw in aligned:
+        try:
+            text = str(raw.get("word") or raw.get("text") or "").strip()
+            start = start_ms + round(float(raw["start"]) * 1000.0)
+            end = start_ms + round(float(raw["end"]) * 1000.0)
+        except (AttributeError, KeyError, TypeError, ValueError, OverflowError) as error:
+            raise _TurnNotAlignedError("The aligner gave a word without valid times.") from error
+        if not text:
+            raise _TurnNotAlignedError("The aligner gave a word without text.")
+        start = max(start_ms, min(end_ms - 1, start))
+        end = max(start + 1, min(end_ms, end))
+        words.append({"text": text, "offsets": {"from": start, "to": end}})
+    if infer_cjk_language(passage):
+        return words
+    # The aligner cuts "clean-looking" and "1,000" in two; the passage knows them as one.
+    spoken = spoken_words(passage)
+    spans = parts_of_words(spoken, [word["text"] for word in words])
+    whole = [
+        {
+            "text": text,
+            "offsets": {
+                "from": words[span[0]]["offsets"]["from"],
+                "to": words[span[1] - 1]["offsets"]["to"],
+            },
+        }
+        for text, span in zip(spoken, spans, strict=True)
+        if span is not None
+    ]
+    return whole if len(whole) == len(spoken) else words
 
 
 def transcribe(
@@ -1784,6 +1859,7 @@ def transcribe(
     require_word_timestamps: bool = True,
     before_io: Callable[[], None] | None = None,
     progress_callback: Callable[[float, str | None], None] | None = None,
+    speaker_run_func: Callable[..., Any] | None = None,
 ) -> CrispASRTranscriptionResult:
     hook_options: _BeforeIoOptions = {"before_io": before_io} if before_io is not None else {}
     _check_cancelled(cancel_event)
@@ -1807,18 +1883,18 @@ def transcribe(
     if cancel_event is not None:
         prefetch_options["cancel_event"] = cancel_event
 
-    def downloading(start: float, end: float) -> dict[str, Any]:
-        # Each download has a part of its own: the bar never goes back, and the name
-        # of a file reported below it would not be shown.
-        report = progress_callback
-        if report is None:
-            return prefetch_options
-        return {
-            **prefetch_options,
-            "progress_callback": lambda value, detail=None: report(
-                start + (end - start) * value, detail
-            ),
-        }
+    bar = Bar(progress_callback) if progress_callback is not None else None
+
+    def downloading(end: float) -> dict[str, Any]:
+        # A download that is not needed takes nothing of the bar.
+        return (
+            prefetch_options
+            if bar is None
+            else {
+                **prefetch_options,
+                "progress_callback": bar.step(end),
+            }
+        )
 
     if before_io is not None:
         before_io()
@@ -1826,7 +1902,7 @@ def transcribe(
         prefetched_model = Path(model_path)
     elif engine != STT_ENGINE_QWEN3:
         try:
-            prefetched_model = _prefetch_windows_model(settings, **downloading(0.0, 0.8))
+            prefetched_model = _prefetch_windows_model(settings, **downloading(0.27))
         except (OSError, URLError, ValueError) as error:
             # Keep the native downloader as a fallback for proxies and managed
             # networks where Python and WinHTTP may have different access.
@@ -1834,16 +1910,41 @@ def transcribe(
     if before_io is not None:
         before_io()
     try:
-        prefetched_vad_model = _prefetch_windows_vad_model(settings, **downloading(0.8, 0.85))
+        prefetched_vad_model = _prefetch_windows_vad_model(settings, **downloading(0.28))
     except (OSError, URLError, ValueError) as error:
         logger.warning("Could not prefetch the CrispASR VAD model: %s", error)
     if before_io is not None:
         before_io()
     if engine != STT_ENGINE_QWEN3:
         try:
-            prefetched_aligner = _prefetch_windows_moss_aligner(settings, **downloading(0.85, 1.0))
+            prefetched_aligner = _prefetch_windows_moss_aligner(settings, **downloading(0.33))
         except (OSError, URLError, ValueError) as error:
             logger.warning("Could not prefetch the CrispASR CTC aligner: %s", error)
+    if (
+        prefetched_aligner is None
+        and _moss_needs_ctc_aligner(settings, engine)
+        and qwen_alignment.source_language(settings)
+    ):
+        # Ask now: a refusal after the recognition would throw its result away. Without a
+        # chosen language the text decides which aligner is needed.
+        require_model_acquisition()
+    if before_io is not None:
+        before_io()
+    turns: list[speaker_turns.Turn] | None = None
+    without_turns = ""
+    if diarization_method(settings, audio_path) == NEMOTRON_DIARIZATION:
+        try:
+            turns = speaker_turns.hear(
+                audio_path,
+                settings,
+                cancel_event=cancel_event,
+                run_func=speaker_run_func or run_func,
+                report=bar.step(0.35) if bar is not None else None,
+                **hook_options,
+            )
+        except speaker_turns.SpeakerTurnsError as error:
+            without_turns = str(error)
+            logger.info("CrispASR tells the speakers apart instead of audio.cpp: %s", error)
     if before_io is not None:
         before_io()
     rule = piece_rule(settings, engine)
@@ -1883,20 +1984,24 @@ def transcribe(
         aligner_model_path=aligner_model_path,
         require_word_timestamps=require_word_timestamps,
         pieces_path=pieces_path,
+        **({"diarize": False} if turns is not None else {}),
     )
+    align_moss_words = engine == STT_ENGINE_MOSS and moss_ctc_alignment_enabled(settings)
+    listening: dict[str, Any] = {}
+    if bar is not None:
+        bar.say(RECOGNITION_TEXT)
+        listening["on_stderr"] = recognition_listener(bar.step(0.8 if align_moss_words else 1.0))
     try:
         completed = _run_tool(
             command,
             run_func=run_func,
             cancel_event=cancel_event,
             **hook_options,
+            **listening,
         )
     except (FileNotFoundError, subprocess.CalledProcessError) as error:
-        stderr = getattr(error, "stderr", b"")
-        if isinstance(stderr, bytes):
-            stderr = stderr.decode("utf-8", errors="replace")
-        detail = str(stderr or error).strip()
-        raise CrispASRError(f"CrispASR transcription failed: {detail}") from error
+        reason = failure_reason("CrispASR transcription", error)
+        raise CrispASRError(f"CrispASR transcription failed: {reason}") from error
     finally:
         if pieces_path is not None:
             pieces_path.unlink(missing_ok=True)
@@ -1909,39 +2014,33 @@ def transcribe(
     srt_generated = Path(f"{temporary_base}.srt")
     json_generated = Path(f"{temporary_base}.json")
     if not srt_generated.is_file() or not json_generated.is_file():
-        stderr = getattr(completed, "stderr", b"")
-        if isinstance(stderr, bytes):
-            stderr = stderr.decode("utf-8", errors="replace")
-        stdout = getattr(completed, "stdout", b"")
-        if isinstance(stdout, bytes):
-            stdout = stdout.decode("utf-8", errors="replace")
-        if engine == STT_ENGINE_QWEN3 and "no speech detected" in f"{stderr}\n{stdout}".lower():
+        log = engine_log(completed)
+        spoken = f"{log}\n{engine_log(completed, 'stdout')}".lower()
+        if engine == STT_ENGINE_QWEN3 and "no speech detected" in spoken:
             raise CrispASRError("Qwen3 ASR detected no speech in this audio.")
+        reason = error_reason(log)
+        logger.error("CrispASR wrote no result. %s", redacted(log))
         raise CrispASRError(
-            "CrispASR did not produce both SRT and full JSON output. " + str(stderr or "").strip()
+            f"CrispASR did not produce both SRT and full JSON output. {reason}".strip()
         )
     # As the command says: a model that has arrived since would change the answer.
     method = command[command.index("--diarize-method") + 1] if "--diarize" in command else ""
-    if method:
+    if method or without_turns:
         if before_io is not None:
             before_io()
         payload = json.loads(json_generated.read_text(encoding="utf-8"))
         if isinstance(payload, dict):
-            normalize_speakers(payload)
-            header = payload.setdefault("crispasr", {})
-            if isinstance(header, dict):
-                header["diarization_method"] = method
-            metadata = payload.setdefault("metadata", {})
-            if isinstance(metadata, dict):
-                metadata["diarization_method"] = method
+            if method:
+                normalize_speakers(payload)
+            _record_diarization(payload, method, "crispasr" if method else "", reason=without_turns)
             json_generated.write_text(
                 json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
             )
+    if method:
         srt_generated.write_text(
             normalize_speaker_srt(srt_generated.read_text(encoding="utf-8-sig")),
             encoding="utf-8",
         )
-    align_moss_words = engine == STT_ENGINE_MOSS and moss_ctc_alignment_enabled(settings)
     qwen_moss = False
     if before_io is not None:
         before_io()
@@ -1980,10 +2079,29 @@ def transcribe(
             run_func=run_func,
             cancel_event=cancel_event,
             aligner_model_path=prefetched_aligner,
+            report=bar.step(1.0) if bar is not None else None,
             **hook_options,
         )
     if before_io is not None:
         before_io()
+    if turns is not None:
+        # After the alignment of MOSS, which gives its passages their words.
+        payload = json.loads(json_generated.read_text(encoding="utf-8"))
+        if isinstance(payload, dict):
+            divided = speaker_turns.give_speakers(payload, turns)
+            normalize_speakers(payload)
+            _record_diarization(payload, NEMOTRON_DIARIZATION, speaker_turns.PROGRAM)
+            json_generated.write_text(
+                json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+            srt_generated.write_text(
+                speaker_turns.as_srt(payload)
+                if divided
+                else normalize_speaker_srt(srt_generated.read_text(encoding="utf-8-sig")),
+                encoding="utf-8",
+            )
+        if before_io is not None:
+            before_io()
     if engine == STT_ENGINE_QWEN3:
         _validate_qwen_json(json_generated, audio_path, require_word_timestamps)
     else:

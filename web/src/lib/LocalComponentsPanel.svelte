@@ -44,6 +44,7 @@
 </script>
 
 <script lang="ts">
+  import { apiTimestamp } from './run-metrics';
   import { errorMessage } from './errors';
   import {
     CheckCircle2,
@@ -496,7 +497,7 @@
   const slowLabel = (service: Service) => {
     const since = service.health?.details?.since;
     return since
-      ? `Slow to answer since ${new Date(since).toLocaleTimeString([], { timeStyle: 'short' })}`
+      ? `Slow to answer since ${new Date(apiTimestamp(since)).toLocaleTimeString([], { timeStyle: 'short' })}`
       : 'Slow to answer';
   };
 
@@ -1070,7 +1071,7 @@
                         {#if service?.last_unrequested_restart}
                           <div class="muted mt-1 text-xs">
                             Restarted automatically on {new Date(
-                              service.last_unrequested_restart.at
+                              apiTimestamp(service.last_unrequested_restart.at)
                             ).toLocaleString([], {
                               dateStyle: 'medium',
                               timeStyle: 'short'

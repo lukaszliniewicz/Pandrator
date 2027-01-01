@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import math
-import mmap
 import os
 import re
 import shutil
@@ -16,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO, Callable, Sequence
 
+from pandrator.logic.child_output import ChildOutput
 from pandrator.logic.ffprobe_answer import read_ffprobe_json
 from pandrator.logic.job_failures import without_ffmpeg_banner
 from pandrator.logic.media_input_policy import (
@@ -94,51 +94,24 @@ def _stop_process(process: subprocess.Popen[bytes]) -> None:
 
 
 class _ProgressLog:
-    """Read a bounded window of child-written progress without seeking its handle."""
-
-    _CHUNK_BYTES = 64 * 1024
+    """The progress records that FFmpeg writes while it works."""
 
     def __init__(self, output: BinaryIO):
-        self.output = output
-        self.offset = 0
-        self.pending = b""
+        self.output = ChildOutput(output)
         self.record: dict[str, str] = {}
 
     def read_records(self, *, final: bool = False) -> list[dict[str, str]]:
         records: list[dict[str, str]] = []
-        end = os.fstat(self.output.fileno()).st_size
-        if not final:
-            end = min(end, self.offset + 4 * self._CHUNK_BYTES)
-        while self.offset < end:
-            aligned = self.offset - self.offset % mmap.ALLOCATIONGRANULARITY
-            count = min(self._CHUNK_BYTES, end - self.offset)
-            with mmap.mmap(
-                self.output.fileno(),
-                self.offset - aligned + count,
-                access=mmap.ACCESS_READ,
-                offset=aligned,
-            ) as window:
-                data = window[self.offset - aligned : self.offset - aligned + count]
-            self.offset += count
-            lines = (self.pending + data).split(b"\n")
-            self.pending = lines.pop()
-            for raw_line in lines:
-                self._consume_line(raw_line, records)
-        if final and self.pending:
-            self._consume_line(self.pending, records)
-            self.pending = b""
+        for line in self.output.lines(final=final):
+            key, separator, value = line.partition("=")
+            key = key.strip()
+            if not separator or not key:
+                continue
+            self.record[key] = value.strip()
+            if key == "progress":
+                records.append(self.record)
+                self.record = {}
         return records
-
-    def _consume_line(self, raw_line: bytes, records: list[dict[str, str]]) -> None:
-        line = raw_line.decode("utf-8", errors="replace").rstrip("\r")
-        key, separator, value = line.partition("=")
-        key = key.strip()
-        if not separator or not key:
-            return
-        self.record[key] = value.strip()
-        if key == "progress":
-            records.append(self.record)
-            self.record = {}
 
 
 def run_media_process(

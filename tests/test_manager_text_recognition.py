@@ -1,6 +1,7 @@
 """Installing "Text recognition": what is planned, fetched, tried and put in place."""
 
 import json
+import os
 import re
 import sys
 import uuid
@@ -8,6 +9,7 @@ import uuid
 import pytest
 
 from pandrator.logic.source_cleaning import ocr_worker
+from pandrator_manager import control_files
 from pandrator_manager.application import create_application
 from pandrator_manager.components import text_recognition
 from pandrator_manager.context import CancellationToken
@@ -129,6 +131,29 @@ def test_it_is_in_the_list_of_components(installation):
     presentation = json.dumps(definition)
     whole = text_recognition.PACKAGE_SIZES["linux"].installed_bytes + text_recognition.model_bytes()
     assert f"Reads scanned PDFs. Needs about {round(whole / 1e7) * 10} MB." in presentation
+
+
+def test_a_folder_that_windows_still_holds_is_put_in_place_a_moment_later(
+    installation, monkeypatch
+):
+    """Seen once in thirteen repairs: the trial's program had only just ended."""
+    replace, refusals = control_files.os.replace, []
+
+    def held_at_first(source, destination):
+        if os.path.isdir(source) and len(refusals) < 2:
+            refusals.append(source)
+            raise PermissionError(13, "Access is denied", str(source))
+        replace(source, destination)
+
+    monkeypatch.setattr(control_files.os, "replace", held_at_first)
+    monkeypatch.setattr(control_files, "held_by_another_program", lambda _error: True)
+    monkeypatch.setattr(control_files.time, "sleep", lambda _seconds: None)
+
+    installation.run(installation.execution())
+
+    assert len(refusals) == 2
+    monkeypatch.setenv("PANDRATOR_WORKSPACE", str(installation.root))
+    assert ocr_worker.component_folder() is not None
 
 
 def test_what_the_manager_installs_pandrator_finds_and_reads_with(installation, monkeypatch):

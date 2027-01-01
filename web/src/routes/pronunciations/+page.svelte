@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { apiTimestamp } from '$lib/run-metrics';
   import { errorMessage } from '$lib/errors';
   import {
     Check,
@@ -99,7 +100,7 @@
 
   function dateLabel(value: string) {
     return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(
-      new Date(value)
+      new Date(apiTimestamp(value))
     );
   }
 

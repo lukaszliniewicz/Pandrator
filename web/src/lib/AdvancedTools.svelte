@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { apiTimestamp } from './run-metrics';
   import { projectLinkUrl } from './project-link-context';
   import { errorMessage } from './errors';
   import {
@@ -55,7 +56,7 @@
     if (item.segment_ordinal != null)
       return `${project} — Segment ${item.segment_ordinal + 1}${item.speaker ? ` · ${item.speaker}` : ''}${item.segment_text ? ` — ${item.segment_text}` : ''}`;
     if (item.role === 'assembled_audio') {
-      const created = new Date(item.created_at);
+      const created = new Date(apiTimestamp(item.created_at));
       return `${project} — Assembled audio${Number.isNaN(created.getTime()) ? '' : ` · ${created.toLocaleString()}`}`;
     }
     return `${project} — ${item.role === 'export' ? 'Output' : item.role.replaceAll('_', ' ')} · ${item.display_name}`;

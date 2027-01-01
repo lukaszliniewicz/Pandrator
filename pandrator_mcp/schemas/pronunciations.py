@@ -70,6 +70,7 @@ class ListPronunciationsInput(_StrictModel):
     scope: PronunciationScope | None = None
     session_id: str | None = None
     workspace_id: str | None = Field(default=None, min_length=1, max_length=80)
+    cursor: str | None = Field(default=None, min_length=1, max_length=8192)
     limit: int = Field(default=20, ge=1, le=100)
 
 

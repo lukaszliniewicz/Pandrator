@@ -24918,6 +24918,14 @@
             }
           },
           {
+            "description": "The next_cursor of the page before; older jobs follow it.",
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "Compact keeps job status and errors; full includes job inputs and results.",
             "in": "query",
             "name": "view",
@@ -24936,7 +24944,7 @@
             "description": "Jobs"
           },
           "422": {
-            "description": "Unknown view"
+            "description": "Unknown view or cursor"
           }
         },
         "security": [
@@ -25112,6 +25120,15 @@
               "default": 1000,
               "minimum": 1,
               "type": "integer"
+            }
+          },
+          {
+            "description": "Progress lines too.",
+            "in": "query",
+            "name": "include_progress",
+            "schema": {
+              "default": false,
+              "type": "boolean"
             }
           }
         ],
@@ -28178,6 +28195,14 @@
           {
             "in": "query",
             "name": "scope",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The next_cursor of the page before, to continue the list.",
+            "in": "query",
+            "name": "cursor",
             "schema": {
               "type": "string"
             }

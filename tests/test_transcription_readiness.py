@@ -9,7 +9,13 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy import select
 
-from pandrator.logic.dubbing import crispasr, crispasr_qwen_assets, qwen_alignment
+from pandrator.logic.audio_cpp_cli import CliProbe
+from pandrator.logic.dubbing import (
+    crispasr,
+    crispasr_qwen_assets,
+    qwen_alignment,
+    speaker_turns,
+)
 from pandrator.logic.dubbing.transcription_readiness import (
     diagnose_transcription_readiness,
     transcription_readiness_warnings,
@@ -901,6 +907,33 @@ def test_who_may_not_download_hears_what_the_run_does_instead(tmp_path, monkeypa
     withheld = withhold_downloads(report, settings)
     assert withheld["ready"] and withheld["status"] == "cached"
     assert _asset(withheld, "diarization", "foxnose_embedder")["status"] == "cached"
+
+
+def test_with_audio_cpp_the_file_it_needs_is_announced(tmp_path, monkeypatch):
+    monkeypatch.setenv("CRISPASR_CACHE_DIR", str(tmp_path))
+    program = tmp_path / "audiocpp_cli"
+    _write(program)
+    monkeypatch.setattr(speaker_turns.audio_cpp_cli, "find_cli", lambda _asked: program)
+    monkeypatch.setattr(
+        speaker_turns.audio_cpp_cli, "probe", lambda _program: CliProbe("0.9.9", frozenset())
+    )
+    settings = _settings(stt_engine="parakeet", diarization_enabled=True)
+    _write(tmp_path / crispasr.MODELS["parakeet"].filenames["f16"])
+    # CrispASR has its own file of this model, which audio.cpp cannot read.
+    _write(tmp_path / crispasr.NEMOTRON_DIARIZATION_ARTIFACT.filename)
+    report = diagnose_transcription_readiness(settings)
+    assert _asset(report, "diarization", "nemotron_diarization")["status"] == "will_download"
+    # Who may not fetch the other gets what CrispASR does with its own.
+    withheld = withhold_downloads(report, settings)
+    assert withheld["ready"]
+    assert _asset(withheld, "diarization", "nemotron_diarization")["status"] == "cached"
+
+    model = speaker_turns.model_path()
+    model.parent.mkdir(parents=True)
+    with model.open("wb") as output:
+        output.truncate(speaker_turns.MODEL.size)
+    report = diagnose_transcription_readiness(settings)
+    assert _asset(report, "diarization", "nemotron_diarization")["status"] == "cached"
 
 
 def test_moss_that_cuts_at_the_pauses_announces_the_model_it_fetches(tmp_path, monkeypatch):
