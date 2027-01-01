@@ -47,6 +47,7 @@ from .launcher_runtime import (
     _recorded_version,
     refresh_stable_launcher,
 )
+from .model_maintenance import operation_that_changes
 from .models import (
     ConnectionDescriptor,
     DesiredComponentState,
@@ -59,6 +60,7 @@ from .network import (
     load_network_configuration,
 )
 from .operations import OperationEngine
+from .operations.service_tasks import journalled_launch_contracts
 from .operations.tidy import remove, set_aside
 from .processes.identity import (
     IdentityInspectionFailed,
@@ -263,12 +265,19 @@ def installed_component_runtime_specs(
     application: ManagerApplication,
     layout: WorkspaceLayout,
 ) -> tuple[ManagedProcessSpec, ...]:
-    """Build launch specs only for active, manager-qualified component slots."""
+    """Build launch specs only for active, manager-qualified component slots.
 
+    Where an operation was interrupted, its journal says how the service starts.
+    """
+
+    held = journalled_launch_contracts(layout, application.store)
     stored = application.store.component_records()
     specs: list[ManagedProcessSpec] = []
     for definition in application.registry.definitions():
         if not definition.service_key:
+            continue
+        if definition.id in held:
+            specs.extend(held[definition.id])
             continue
         if active_component_path(layout, definition.id) is None:
             continue
@@ -890,8 +899,11 @@ def run_daemon(
             application.store,
             manager_instance_id=lock.instance_id,
         )
+        # An operation that was interrupted in its changes says itself how the
+        # programs it holds start; it goes on with them, or puts the old ones back.
         supervisor.register_many(
-            pandrator_runtime_specs(
+            journalled_launch_contracts(layout, application.store).get("pandrator")
+            or pandrator_runtime_specs(
                 layout,
                 exposure=network.application,
                 preferences={
@@ -1009,6 +1021,12 @@ def run_daemon(
             protect=True,
         )
 
+        def programs_may_start() -> bool:
+            # An operation that was interrupted in its changes finishes first,
+            # and starts what has to run then. A handoff only waits for this Manager.
+            operation = operation_that_changes(application.store)
+            return operation is None or operation.state == OperationState.HANDOFF_PENDING
+
         def restore_desired_services() -> None:
             # Restoration reads durable running intent and can spawn services.
             # Each service takes the lifecycle lock of its own, so a person
@@ -1018,6 +1036,7 @@ def run_daemon(
             failures = supervisor.restore_desired(
                 cancellation=DirectStartSignal(api_shutdown),
                 lifecycle_lock=application.lifecycle_lock,
+                may_start=programs_may_start,
             )
             for service_id, message in failures.items():
                 logging.error(

@@ -43,6 +43,7 @@ def build_openapi(*, session_cookie: str) -> dict:
         ),
         "/v1/operations/{operation_id}/cancel": ("post", "cancelManagerOperation"),
         "/v1/operations/{operation_id}/retry": ("post", "retryManagerOperation"),
+        "/v1/operations/{operation_id}/finish-undo": ("post", "finishUndoingManagerOperation"),
         "/v1/computer": ("get", "getManagerComputer"),
         "/v1/updates": ("get", "getManagerUpdates"),
         "/v1/activity": ("get", "listManagerActivity"),

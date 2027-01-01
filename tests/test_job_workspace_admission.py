@@ -216,7 +216,7 @@ def test_manager_fence_runs_before_queued_event_and_rolls_back_caller_rows(job_q
     database, queue, _ids = job_queue
     calls = []
 
-    def reject_app_job(path):
+    def reject_app_job(path, *_job):
         calls.append(path)
         raise RuntimeError("manager maintenance is active")
 

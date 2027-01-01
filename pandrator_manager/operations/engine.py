@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import queue
 import sqlite3
@@ -18,10 +19,17 @@ from ..context import ManagerContext
 from ..errors import CancellationRequested, ManagerError
 from ..failures import explain
 from ..model_maintenance import (
+    FINISH_UNDO,
+    application_runs,
+    can_undo,
     ensure_application_quiescent_for_model_maintenance,
+    has_begun,
     plan_touches_audio_cpp,
+    waiting_for,
+    work_in_the_way,
 )
 from ..models import (
+    PREPARING_KINDS,
     TERMINAL_OPERATION_STATES,
     ComponentState,
     OperationRecord,
@@ -30,11 +38,14 @@ from ..models import (
     TaskSpec,
     TaskState,
 )
+from ..release_tags import is_newer
 from ..releases.authority import ReleaseAuthority
 from ..state import ManagerStore
 from ..supervisor import ProcessSupervisor
+from ..updates import installed_pandrator
 from .contracts import OperationTaskContext
 from .handlers import FilesystemTaskHandler
+from .service_tasks import service_stop_journal
 
 PRODUCT_COMPONENT = "pandrator"
 # A running task's reports are stored at most this often, or per full percent.
@@ -42,6 +53,15 @@ PROGRESS_INTERVAL_SECONDS = 2.0
 # How long a download may receive nothing before the operation says so.
 PROGRESS_STALL_SECONDS = 20.0
 PROGRESS_STALL_TEXT = "Nothing received for 20 seconds. Trying again."
+# How often an operation looks whether the work it waits for has finished.
+WORK_LOOK_SECONDS = 3.0
+# An operation whose state could not be stored is tried again after this, then after
+# twice as long each time. The disk may be full, and has room again later.
+FIRST_RETRY_SECONDS = 10.0
+LONGEST_RETRY_SECONDS = 300.0
+# Up to the version before this one, Pandrator takes no new job while an operation
+# of audio.cpp is under way, whatever that operation is doing.
+WORKS_BESIDE_DOWNLOADS_SINCE = "0.23.4"
 # Tasks that wait on a download, where silence means a quiet network.
 _STALL_WATCHED_KINDS = frozenset(
     {
@@ -54,6 +74,46 @@ _STALL_WATCHED_KINDS = frozenset(
         "download_sentence_model",
     }
 )
+
+
+# What is not as it was before, when undoing one of these tasks fails.
+_NOT_UNDONE = {
+    "activate_component": "{label} could not go back to the version before",
+    "ensure_runtime_tool": "Pixi, which installs the programs, could not go back to the version before",
+    "finalize": "Pandrator could not be started again as it was before",
+    "remove_owned_component": "The files of {label} could not be put back",
+    "start_application": "Pandrator could not go back to how it ran before",
+    "stop_service": "{label} could not be started again",
+    "validate_service": "The new version of {label} could not be stopped",
+    "verify_component": "The new version of {label} could not be removed",
+}
+
+
+class _ManagerStops(Exception):
+    """The Manager ends while an operation waits; its next start goes on with it."""
+
+
+class _Lifecycle:
+    """The lock of whatever starts or stops programs, for one operation.
+
+    The operation takes it with its first change and keeps it to the end.
+    """
+
+    def __init__(self, lock: RLockType) -> None:
+        self._lock = lock
+        self.held = False
+
+    def take(self, unless: Callable[[], None] | None = None) -> None:
+        while not self.held:
+            # Somebody may be starting a service, which can take minutes.
+            self.held = self._lock.acquire(timeout=0.5)
+            if not self.held and unless is not None:
+                unless()
+
+    def release(self) -> None:
+        if self.held:
+            self.held = False
+            self._lock.release()
 
 
 class _TaskProgress:
@@ -195,6 +255,10 @@ def _task_weights(tasks: Iterable[TaskSpec]) -> dict[str, int]:
         for task in tasks
         if task.kind in {"validate_service", "start_application"}
     }
+    # The environment of a new version is made before the present one stops.
+    prepared = {
+        task.component_id: task.id for task in tasks if task.inputs.get("prepare_environment")
+    }
     python_fetch = next(
         (
             task.id
@@ -211,15 +275,16 @@ def _task_weights(tasks: Iterable[TaskSpec]) -> dict[str, int]:
         None,
     )
     for task in tasks:
-        start = starts.get(task.component_id)
-        if task.kind == "stage_component" and start is not None:
+        target = prepared.get(task.component_id) or starts.get(task.component_id)
+        if task.kind == "stage_component" and target is not None:
             later = weights[task.id] * 9 // 10
             weights[task.id] -= later
-            target = (
-                python_fetch
-                if task.component_id == "pandrator" and python_fetch is not None
-                else start
-            )
+            if (
+                task.component_id == "pandrator"
+                and python_fetch is not None
+                and not prepared.get(task.component_id)
+            ):
+                target = python_fetch
             weights[target] += later
     return weights
 
@@ -284,12 +349,20 @@ class OperationEngine:
         self._queued_lock = threading.Lock()
         self._thread: threading.Thread | None = None
         self._stop_event = threading.Event()
+        # The pause before the next attempt at an operation, and when it is over.
+        self._retries: dict[str, tuple[float, float]] = {}
 
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
             return
         self._stop_event.clear()
-        self._recover_interrupted()
+        stored = True
+        try:
+            self._recover_interrupted()
+            self._offer_to_finish_undoing()
+        except sqlite3.Error:
+            stored = False
+            logging.exception("Could not store which operations were interrupted")
         self._thread = threading.Thread(
             target=self._worker,
             name="pandrator-manager-operations",
@@ -299,7 +372,10 @@ class OperationEngine:
         for operation in self.store.list_operations(active_only=True, limit=500):
             if operation.state == OperationState.HANDOFF_PENDING:
                 continue
-            self.enqueue(operation.id)
+            if stored:
+                self.enqueue(operation.id)
+            else:
+                self._try_later(operation.id)
 
     def shutdown(self, *, timeout: float | None = 5) -> bool:
         """Request a stop and report whether this worker has finished.
@@ -331,7 +407,10 @@ class OperationEngine:
             try:
                 operation_id = self._queue.get(timeout=0.5)
             except queue.Empty:
-                continue
+                now = time.monotonic()
+                operation_id = next(
+                    (item for item, (_pause, due) in self._retries.items() if due <= now), None
+                )
             if operation_id is None:
                 # A stop requested during _execute can leave its wakeup queued.
                 # On restart it must not terminate the new worker or discard
@@ -340,54 +419,81 @@ class OperationEngine:
             with self._queued_lock:
                 self._queued.discard(operation_id)
             try:
+                if operation_id in self._retries:
+                    self._recover(self.store.get_operation(operation_id))
                 self._execute(operation_id)
             except Exception:
-                logging.exception("Unhandled operation-engine error for %s", operation_id)
+                logging.exception("Operation %s stopped, and could not store it", operation_id)
+                self._try_later(operation_id)
+            else:
+                self._retries.pop(operation_id, None)
+
+    def _try_later(self, operation_id: str) -> None:
+        pause = self._retries.get(operation_id, (FIRST_RETRY_SECONDS / 2, 0.0))[0] * 2
+        pause = min(pause, LONGEST_RETRY_SECONDS)
+        self._retries[operation_id] = (pause, time.monotonic() + pause)
+        logging.warning("Operation %s is tried again in %d seconds", operation_id, pause)
 
     def _recover_interrupted(self) -> None:
         for operation in self.store.list_operations(active_only=True, limit=500):
-            if operation.state == OperationState.HANDOFF_PENDING:
-                continue
-            if operation.state == OperationState.ROLLING_BACK:
-                self.context.event_sink.emit(
-                    "operation.recovered",
-                    {"operation_id": operation.id},
-                    operation_id=operation.id,
-                )
-                continue
+            self._recover(operation)
+
+    def _recover(self, operation: OperationRecord) -> None:
+        """Make the journal of an operation ready for another attempt at it."""
+
+        if (
+            operation.state in TERMINAL_OPERATION_STATES
+            or operation.state == OperationState.HANDOFF_PENDING
+        ):
+            return
+        if operation.state != OperationState.ROLLING_BACK:
             for task in self.store.operation_tasks(operation.id):
-                if task.state == TaskState.RUNNING:
-                    self.store.update_operation_task(
-                        operation.id,
-                        task.task.id,
-                        state=TaskState.PENDING,
-                        attempt=task.attempt,
-                        result=task.result,
-                        error={
-                            "code": "manager_interrupted",
-                            "message": "Task will be inspected and resumed.",
-                        },
-                    )
+                if task.state != TaskState.RUNNING:
+                    continue
+                # Without its journal a stop had not got as far as the service.
+                stopped_nothing = (
+                    task.task.kind == "stop_service"
+                    and not service_stop_journal(
+                        self.context.layout, operation.id, task.task.id
+                    ).is_file()
+                )
+                self.store.update_operation_task(
+                    operation.id,
+                    task.task.id,
+                    state=TaskState.PENDING,
+                    attempt=task.attempt - stopped_nothing,
+                    result=task.result,
+                    error={
+                        "code": "manager_interrupted",
+                        "message": "Task will be inspected and resumed.",
+                    },
+                )
             operation.state = OperationState.QUEUED
             operation.current_task_id = None
             operation.detail = None
             operation.updated_at = self._now()
             self.store.update_operation(operation)
-            self.context.event_sink.emit(
-                "operation.recovered",
-                {"operation_id": operation.id},
-                operation_id=operation.id,
-            )
+        self.context.event_sink.emit(
+            "operation.recovered",
+            {"operation_id": operation.id},
+            operation_id=operation.id,
+        )
 
     def _execute(self, operation_id: str) -> None:
-        # Hold the lifecycle-wide lock for the complete operation, including
-        # task execution, rollback, and finalization.  Direct API mutations
-        # use the same lock non-blockingly and therefore fail fast while an
-        # operation is changing managed runtime state.
-        with self.lifecycle_lock:
-            self._execute_locked(operation_id)
+        # From its first change on the operation holds the lifecycle-wide lock:
+        # for that task and all after it, rollback and finalization included.
+        # Direct API mutations use the same lock non-blockingly and therefore
+        # fail fast. While the operation only downloads and unpacks, the lock is
+        # free, and services start and stop as usual.
+        lifecycle = _Lifecycle(self.lifecycle_lock)
+        try:
+            self._execute_in(lifecycle, operation_id)
+        except _ManagerStops:
+            logging.info("Operation %s waits for the next start of the Manager", operation_id)
+        finally:
+            lifecycle.release()
 
-    def _execute_locked(self, operation_id: str) -> None:
+    def _execute_in(self, lifecycle: _Lifecycle, operation_id: str) -> None:
         operation = self.store.get_operation(operation_id)
         if (
             operation.state in TERMINAL_OPERATION_STATES
@@ -419,18 +525,19 @@ class OperationEngine:
             service_spec_factory=self.service_spec_factory,
         )
         if operation.state == OperationState.ROLLING_BACK:
+            lifecycle.take()
             self._resume_rollback(execution, operation)
             return
+        if has_begun(task_records):
+            lifecycle.take()
         operation.state = OperationState.RUNNING
         operation.updated_at = self._now()
         self.store.update_operation(operation)
         self._event(operation, "operation.running", {})
+        failure: Exception | None = None
         try:
-            if plan_touches_audio_cpp(plan):
-                # This check is deliberately inside the existing rollback
-                # boundary.  A manager operation is durable before the app
-                # check, so any refusal leaves no task execution behind.
-                ensure_application_quiescent_for_model_maintenance(self.context.layout)
+            if plan_touches_audio_cpp(plan) and not any(item.attempt for item in task_records):
+                self._refuse_beside_an_older_application()
             for original_record in task_records:
                 current_records = self.store.operation_tasks(operation.id)
                 task_record = next(
@@ -445,9 +552,10 @@ class OperationEngine:
                     continue
                 if task_record.state == TaskState.SUCCEEDED:
                     continue
-                if not self._library_upgraded(execution):
-                    cancellation.raise_if_requested()
+                cancellation.raise_if_requested()
                 self._assert_dependencies(task_record, current_records, left_out)
+                if task_record.task.kind not in PREPARING_KINDS:
+                    self._begin_changes(execution, task_record, lifecycle)
                 try:
                     self._run_task(execution, task_record)
                 except CancellationRequested:
@@ -492,17 +600,19 @@ class OperationEngine:
                         completed_record.result,
                     )
                     return
-            if not self._library_upgraded(execution):
-                cancellation.raise_if_requested()
+            cancellation.raise_if_requested()
             operation.state = OperationState.SUCCEEDED
             operation.progress = 1.0
             operation.current_task_id = None
             operation.finished_at = self._now()
             operation.updated_at = operation.finished_at
             self._commit_success(execution, operation)
+        except _ManagerStops:
+            raise
         except CancellationRequested as error:
-            self._rollback(execution, operation, error, cancelled=True)
+            failure = error
         except Exception as error:
+            failure = error
             payload = self._error_payload(error)
             logging.exception(
                 "Operation %s failed in task %s [%s]",
@@ -510,7 +620,16 @@ class OperationEngine:
                 operation.current_task_id or "unknown",
                 payload["code"],
             )
-            self._rollback(execution, operation, error, cancelled=False)
+        # Not within the handlers above: what goes wrong while undoing would name
+        # this failure as its own cause.
+        if failure is not None:
+            lifecycle.take()
+            self._rollback(
+                execution,
+                operation,
+                failure,
+                cancelled=isinstance(failure, CancellationRequested),
+            )
         else:
             cleanup_warnings: list[dict] = []
             try:
@@ -558,19 +677,130 @@ class OperationEngine:
                     operation.id,
                 )
 
-    @staticmethod
-    def _library_upgraded(execution: OperationTaskContext) -> bool:
-        """Whether a finished release activation already upgraded the library.
+    def _refuse_beside_an_older_application(self) -> None:
+        """Pandrator before 0.23.4 loses what follows a job that runs already.
 
-        After that point a cancel request has nothing left to undo: the old
-        release could not open the upgraded library, so the operation finishes
-        as succeeded instead of reporting a cancellation that kept the new
-        release.
+        It refuses every new job until the operation ends, the next stage of the
+        present work included. So nothing may be running when it begins.
         """
-        return any(
-            isinstance(result, dict) and result.get("library_upgraded") is True
-            for result in execution.prior_results.values()
-        )
+
+        if not self._application_may_run():
+            return
+        installed = installed_pandrator(self.context)
+        if installed is None or is_newer(WORKS_BESIDE_DOWNLOADS_SINCE, installed):
+            ensure_application_quiescent_for_model_maintenance(self.context.layout)
+
+    def _begin_changes(
+        self,
+        execution: OperationTaskContext,
+        record: OperationTaskRecord,
+        lifecycle: _Lifecycle,
+    ) -> None:
+        """Let nobody else start or stop programs from here on.
+
+        A service is stopped once no work needs it. New work is kept out by the
+        journal: the task is stored as running, and Pandrator reads that before
+        it admits a job. So the last look comes after that; if it finds a job
+        that was faster, the task is set back and the way is open again.
+        """
+
+        operation = execution.operation
+        layout = self.context.layout
+
+        def unless() -> None:
+            if self._stop_event.is_set():
+                raise _ManagerStops()
+            execution.check_cancelled()
+
+        if (
+            record.task.kind != "stop_service"
+            # Pandrator puts its own work aside when it is asked to stop.
+            or record.task.component_id == PRODUCT_COMPONENT
+            or service_stop_journal(layout, operation.id, record.task.id).is_file()
+        ):
+            lifecycle.take(unless)
+            return
+        # The services that this plan still has to stop are stopped together.
+        finished = {
+            item.task.id
+            for item in self.store.operation_tasks(operation.id)
+            if item.state == TaskState.SUCCEEDED
+        }
+        engines = {
+            str(task.component_id)
+            for task in execution.plan.tasks
+            if task.kind == "stop_service" and task.id not in finished
+        } - {PRODUCT_COMPONENT}
+        begun = lifecycle.held
+        operation.current_task_id = record.task.id
+        while True:
+            waiting = self._work(engines, final=False)
+            if waiting is None:
+                lifecycle.take(unless)
+                self.store.update_operation_task(
+                    operation.id,
+                    record.task.id,
+                    state=TaskState.RUNNING,
+                    attempt=record.attempt + 1,
+                    started_at=self._now(),
+                )
+                waiting = self._work(engines, final=True)
+                if waiting is None:
+                    operation.detail = None
+                    return
+                self.store.update_operation_task(
+                    operation.id,
+                    record.task.id,
+                    state=TaskState.PENDING,
+                    attempt=record.attempt,
+                )
+                if not begun:
+                    lifecycle.release()
+            self._say(operation, waiting)
+            self._pause(unless)
+
+    def _work(self, engines: Collection[str], *, final: bool) -> str | None:
+        """What has to finish before these engines can be stopped, in words."""
+
+        try:
+            if not self._application_may_run():
+                return None
+            work = work_in_the_way(self.context.layout, engines, final=final)
+        except (ManagerError, sqlite3.Error) as error:
+            # Another program may hold either database for a moment.
+            refused = error.__cause__ if isinstance(error, ManagerError) else error
+            code = getattr(refused, "sqlite_errorcode", None) or 0
+            if code & 0xFF not in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}:
+                raise
+            return "Waiting until Pandrator says what it is working on"
+        return waiting_for(work) if work else None
+
+    def _application_may_run(self) -> bool:
+        """False if it does not; what its database calls running is no work then."""
+
+        # Without a supervisor nobody knows.
+        return self.supervisor is None or application_runs(self.store)
+
+    def _say(self, operation: OperationRecord, detail: str) -> None:
+        if operation.detail == detail:
+            return
+        operation.detail = detail
+        operation.updated_at = self._now()
+        try:
+            self.store.update_operation(operation)
+        except sqlite3.Error:
+            logging.warning("Could not store what %s waits for", operation.id)
+            operation.detail = None
+
+    @staticmethod
+    def _pause(unless: Callable[[], None]) -> None:
+        until = time.monotonic() + WORK_LOOK_SECONDS
+        while True:
+            unless()
+            left = until - time.monotonic()
+            if left <= 0:
+                return
+            time.sleep(min(0.25, left))
 
     @staticmethod
     def _left_out(operation: OperationRecord) -> dict[str, dict[str, Any]]:
@@ -886,7 +1116,68 @@ class OperationEngine:
             else operation.error_code == "cancelled"
         )
         cause = ManagerError(code, message, details)
+        self._stop_before_undoing(operation)
         self._rollback(execution, operation, cause, cancelled=cancelled)
+
+    @staticmethod
+    def _is_to_undo(record: OperationTaskRecord) -> bool:
+        return record.state in {
+            TaskState.SUCCEEDED,
+            TaskState.FAILED,
+            TaskState.RUNNING,
+        } or (record.state == TaskState.PENDING and record.attempt > 0)
+
+    def _stop_before_undoing(self, operation: OperationRecord) -> None:
+        """Stop what was started again after the undoing had failed.
+
+        A folder cannot be taken back while a program runs from it. The record of
+        the stop says anew what runs now, and undoing that task starts it again.
+        """
+
+        if self.supervisor is None:
+            return
+        records = self.store.operation_tasks(operation.id)
+        held = {
+            record.task.component_id
+            for record in records
+            if record.task.kind == "activate_component" and self._is_to_undo(record)
+        }
+        running = [
+            service
+            for service in self.supervisor.snapshot()
+            if service.component_id in held and service.process is not None
+        ]
+        engines = {service.component_id for service in running} - {PRODUCT_COMPONENT}
+
+        def unless() -> None:
+            if self._stop_event.is_set():
+                raise _ManagerStops()
+
+        while engines and (waiting := self._work(engines, final=False)) is not None:
+            self._say(operation, waiting)
+            self._pause(unless)
+        for record in records:
+            service = next(
+                (item for item in running if item.component_id == record.task.component_id), None
+            )
+            if (
+                service is not None
+                and record.task.kind == "stop_service"
+                and record.state == TaskState.ROLLED_BACK
+            ):
+                self.store.update_operation_task(
+                    operation.id,
+                    record.task.id,
+                    state=TaskState.SUCCEEDED,
+                    attempt=record.attempt,
+                    result={
+                        "service_id": service.id,
+                        "was_running": True,
+                        "desired_running": service.desired_running,
+                    },
+                )
+        for service in reversed(running):
+            self.supervisor.stop(service.id)
 
     def _rollback(
         self,
@@ -898,6 +1189,9 @@ class OperationEngine:
     ) -> None:
         error_payload = self._error_payload(cause)
         failure = operation.recovery.get("failure")
+        if isinstance(failure, dict) and "retry_when_undone" in failure:
+            failure = {**failure, "retry": failure["retry_when_undone"]}
+            del failure["retry_when_undone"]
         if failure is None:
             explained = explain(cause, folder=self.context.layout.root)
             if explained is not None:
@@ -907,12 +1201,11 @@ class OperationEngine:
         operation.state = OperationState.ROLLING_BACK
         operation.error_code = "cancelled" if cancelled else str(error_payload["code"])
         operation.error_message = str(error_payload["message"])
-        operation.recovery = {
-            **operation.recovery,
-            **kept,
-            "rollback_cause": error_payload,
-            "rollback_cancelled": cancelled,
-        }
+        cause_kept = {"rollback_cause": error_payload, "rollback_cancelled": cancelled}
+        operation.recovery = {**operation.recovery, **kept, **cause_kept}
+        # Trying to undo it once more starts without what hindered it before.
+        for outdated in ("actions", "rollback_errors"):
+            operation.recovery.pop(outdated, None)
         operation.updated_at = self._now()
         self.store.update_operation(operation)
         self._event(
@@ -925,11 +1218,7 @@ class OperationEngine:
             # A task can change files before its terminal result is persisted.
             # Startup requeues interrupted tasks as PENDING with their prior
             # attempt count. Cancellation before retry must still undo them.
-            if record.state not in {
-                TaskState.SUCCEEDED,
-                TaskState.FAILED,
-                TaskState.RUNNING,
-            } and not (record.state == TaskState.PENDING and record.attempt > 0):
+            if not self._is_to_undo(record):
                 continue
             try:
                 self.task_handler.rollback(
@@ -937,28 +1226,25 @@ class OperationEngine:
                     record.task,
                     record.result,
                 )
-                self.store.update_operation_task(
-                    operation.id,
-                    record.task.id,
-                    state=TaskState.ROLLED_BACK,
-                    attempt=record.attempt,
-                    result=record.result,
-                    error=record.error,
-                    started_at=record.started_at,
-                    finished_at=record.finished_at or self._now(),
-                )
             except Exception as rollback_error:
                 logging.exception(
                     "Rollback failed for operation %s task %s",
                     operation.id,
                     record.task.id,
                 )
-                rollback_errors.append(
-                    {
-                        "task_id": record.task.id,
-                        "error": self._error_payload(rollback_error),
-                    }
-                )
+                rollback_errors.append(self._not_undone(record.task, rollback_error))
+                continue
+            # If this cannot be stored, the undoing stops here and goes on later.
+            self.store.update_operation_task(
+                operation.id,
+                record.task.id,
+                state=TaskState.ROLLED_BACK,
+                attempt=record.attempt,
+                result=record.result,
+                error=record.error,
+                started_at=record.started_at,
+                finished_at=record.finished_at or self._now(),
+            )
         # Failed rollback still needs its staging journals and backup material.
         if not rollback_errors:
             try:
@@ -968,18 +1254,15 @@ class OperationEngine:
                     "Rollback finalization failed for operation %s",
                     operation.id,
                 )
-                rollback_errors.append(
-                    {
-                        "task_id": "finalize",
-                        "error": self._error_payload(cleanup_error),
-                    }
-                )
+                rollback_errors.append(self._not_undone(None, cleanup_error))
         operation.current_task_id = None
         operation.finished_at = self._now()
         operation.updated_at = operation.finished_at
         operation.recovery = {**kept, "rollback_errors": rollback_errors}
         if rollback_errors:
             operation.state = OperationState.RECOVERY_REQUIRED
+            operation.recovery.update(cause_kept)
+            self._offer_to_undo(operation)
         else:
             operation.state = OperationState.CANCELLED if cancelled else OperationState.FAILED
         self.store.update_operation(operation)
@@ -991,6 +1274,69 @@ class OperationEngine:
                 "rollback_errors": rollback_errors,
             },
         )
+
+    def _not_undone(self, task: TaskSpec | None, error: Exception) -> dict[str, Any]:
+        """What is not as it was before, and why, in plain words."""
+
+        label = str(task.component_id or "") if task is not None else ""
+        with contextlib.suppress(KeyError):
+            label = self.registry.definition(label).label
+        kind = task.kind if task is not None else "finalize"
+        said = _NOT_UNDONE.get(kind, "“{task}” could not be undone").format(
+            label=label, task=task.label if task is not None else ""
+        )
+        explained = explain(error, folder=self.context.layout.root)
+        reason = explained.explanation if explained is not None else str(error)[:500]
+        return {
+            "task_id": task.id if task is not None else "finalize",
+            "error": self._error_payload(error),
+            "explanation": f"{said}. {reason}".strip(),
+        }
+
+    @staticmethod
+    def _offer_to_undo(operation: OperationRecord) -> None:
+        """The way out is to finish the undoing. Nothing new may begin before that."""
+
+        recovery = {**operation.recovery, "actions": [FINISH_UNDO]}
+        failure = recovery.get("failure")
+        if isinstance(failure, dict):
+            recovery["failure"] = {
+                **failure,
+                "retry": False,
+                "retry_when_undone": bool(failure.get("retry")),
+            }
+        operation.recovery = recovery
+
+    def _offer_to_finish_undoing(self) -> None:
+        """Offer it for what a Manager before this one left half undone, too."""
+
+        for operation in self.store.list_operations(limit=500):
+            errors = operation.recovery.get("rollback_errors")
+            if (
+                operation.state != OperationState.RECOVERY_REQUIRED
+                or not isinstance(errors, list)
+                or not errors
+                or "actions" in operation.recovery
+                or not (self.context.layout.staging / operation.id).is_dir()
+            ):
+                continue
+            tasks = {item.task.id: item.task for item in self.store.operation_tasks(operation.id)}
+            operation.recovery = {
+                **operation.recovery,
+                "rollback_errors": [
+                    {
+                        **item,
+                        "explanation": self._not_undone(
+                            tasks.get(str(item.get("task_id"))),
+                            RuntimeError(str((item.get("error") or {}).get("message") or "")),
+                        )["explanation"],
+                    }
+                    for item in errors
+                ],
+            }
+            self._offer_to_undo(operation)
+            if can_undo(self.store, operation):
+                self.store.update_operation(operation)
 
     def _event(
         self,

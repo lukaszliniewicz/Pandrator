@@ -1032,11 +1032,13 @@ class OperationEngineTests(unittest.TestCase):
         release = threading.Event()
         self.addCleanup(release.set)
 
-        def observe_lock(_operation_id):
+        def observe_lock(lifecycle, _operation_id):
+            # It takes the lock with its first change and keeps it to the end.
+            lifecycle.take()
             entered.set()
             self.assertTrue(release.wait(timeout=120))
 
-        with mock.patch.object(engine, "_execute_locked", side_effect=observe_lock):
+        with mock.patch.object(engine, "_execute_in", side_effect=observe_lock):
             worker = threading.Thread(target=engine._execute, args=("operation",))
             worker.start()
             self.assertTrue(entered.wait(timeout=30))
@@ -1045,6 +1047,8 @@ class OperationEngineTests(unittest.TestCase):
             worker.join(timeout=30)
 
         self.assertFalse(worker.is_alive())
+        self.assertTrue(lifecycle_lock.acquire(blocking=False))
+        lifecycle_lock.release()
 
     def test_update_activation_failure_restores_previous_slot(self):
         first_engine = OperationEngine(

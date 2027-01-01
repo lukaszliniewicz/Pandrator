@@ -1055,10 +1055,12 @@
                     component.inspection.installed_version?.trim() ?? ''}
                   {@const installedRevision =
                     component.inspection.installed_revision?.trim() ?? ''}
-                  {@const busy =
+                  {@const held =
                     !appState.isAdministrator ||
                     planning === component.definition.id ||
-                    runtimeBusy === component.definition.id ||
+                    runtimeBusy === component.definition.id}
+                  {@const busy =
+                    held ||
                     Boolean(
                       operation && !MANAGER_TERMINAL_STATES.has(operation.state)
                     )}
@@ -1304,7 +1306,7 @@
                       {#if runtimeState.action === 'start'}
                         <button
                           class="btn btn-sm btn-secondary"
-                          disabled={busy}
+                          disabled={held}
                           onclick={() => runtime(component, 'start')}
                         >
                           <Play size={13} /> Start
@@ -1313,7 +1315,7 @@
                       {#if runtimeState.action === 'stop'}
                         <button
                           class="btn btn-sm btn-secondary"
-                          disabled={busy}
+                          disabled={held}
                           onclick={() => runtime(component, 'stop')}
                         >
                           <Square size={13} /> Stop

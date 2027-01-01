@@ -299,6 +299,24 @@ class DoctorReport(StrictModel):
     generated_at: datetime = Field(default_factory=utc_now)
 
 
+# These tasks leave alone what is in use. Every other kind changes something.
+# ``pandrator.web.jobs.model_maintenance`` has the same list.
+PREPARING_KINDS = frozenset(
+    {
+        "preflight_operation",
+        "ensure_runtime_tool",
+        "stage_component",
+        "stage_crispasr",
+        "stage_audio_cpp",
+        "stage_text_recognition",
+        "verify_component",
+        "verify_release",
+        "download_release",
+        "stage_release",
+    }
+)
+
+
 class TaskSpec(StrictModel):
     id: str
     kind: str

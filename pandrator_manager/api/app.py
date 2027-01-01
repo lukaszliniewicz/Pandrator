@@ -1342,6 +1342,11 @@ def create_api(
             raise ManagerError("validation_error", str(error)[:2_000], http_status=400) from error
         return jsonify(plan.model_dump(mode="json")), 201
 
+    @api.post("/v1/operations/<operation_id>/finish-undo")
+    @partial(idempotent, lock=planning_lock)
+    def finish_undoing_operation(operation_id: str):
+        return jsonify(application.finish_undo(operation_id).model_dump(mode="json")), 202
+
     @api.post("/v1/operations/<operation_id>/cancel")
     @partial(idempotent, lock=ending_lock)
     def cancel_operation(operation_id: str):

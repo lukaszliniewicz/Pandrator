@@ -416,12 +416,11 @@ def _desired(
             and listed_components_present
             and kind in {OperationKind.INSTALL, OperationKind.UPDATE, OperationKind.REPAIR}
         ):
-            # The page starts Pandrator after installing, updating or repairing it.
+            # An update leaves Pandrator as it was, running or stopped. What was
+            # installed or repaired is started, as the page does.
+            options["start_after_install"] = kind != OperationKind.UPDATE
             if getattr(args, "no_restart", False):
-                options["start_after_install"] = False
                 options["restart_if_running"] = False
-            else:
-                options["start_after_install"] = True
         desired[component_id] = DesiredComponentState(
             present=listed_components_present,
             compute=compute,
@@ -1099,15 +1098,23 @@ def _plan_or_change(client: ManagerClient, args: argparse.Namespace) -> Any:
             f"{args.idempotency_key}:operation" if args.idempotency_key else str(uuid.uuid4())
         ),
     )
-    if getattr(args, "no_restart", False) and any(
-        service.get("id") == "pandrator.api" and service.get("process")
-        for service in client.services()
-    ):
-        print(
-            "Pandrator goes on running the old version until you restart it: "
-            + _command_line(args.workspace, "runtime-restart", "pandrator"),
-            file=sys.stderr,
+    if kind == OperationKind.UPDATE and "pandrator" in plan.desired:
+        running = any(
+            service.get("id") == "pandrator.api" and service.get("process")
+            for service in client.services()
         )
+        if not running:
+            print(
+                "Pandrator is not running and stays stopped. Start it with: "
+                + _command_line(args.workspace, "runtime-start", "pandrator"),
+                file=sys.stderr,
+            )
+        elif getattr(args, "no_restart", False):
+            print(
+                "Pandrator goes on running the old version until you restart it: "
+                + _command_line(args.workspace, "runtime-restart", "pandrator"),
+                file=sys.stderr,
+            )
     return _wait_for_operation(client, operation) if args.wait else operation
 
 

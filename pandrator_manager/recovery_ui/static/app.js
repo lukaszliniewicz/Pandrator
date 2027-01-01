@@ -63,6 +63,7 @@ import {
   cancelOperation,
   dismissFailedOperation,
   dismissSpeechCheck,
+  finishUndoing,
   focusActiveOperation,
   focusOperationFailure,
   focusSpeechCheck,
@@ -1321,7 +1322,7 @@ function updateComponentCard(component) {
   nodes.runtimeControl.classList.toggle("hidden", !componentRuntime.action);
   updateButton(nodes.runtimeControl, {
     label: componentRuntime.actionLabel,
-    disabled: working || !componentRuntime.action,
+    disabled: !componentRuntime.action,
     busy: runtimeBusy.has(componentRuntime.serviceId),
     name: componentRuntime.action
       ? `${componentRuntime.actionLabel} ${definition.label}`
@@ -1627,10 +1628,7 @@ function renderMcpAccess() {
   );
   updateButton(actionButton, {
     label: control?.action === "restart" ? "Restart MCP" : "Start MCP",
-    disabled:
-      !control?.action ||
-      Boolean(runtimeState.activeOperation) ||
-      applicationBusy,
+    disabled: !control?.action || applicationBusy,
     busy: available && runtimeBusy.has(service.id),
   });
 }
@@ -1657,11 +1655,16 @@ function applicationView(current) {
       "Being changed",
       "Please wait…",
     ];
+    // The present version goes on working until the new one is there.
+    const open = current.running && current.healthy;
     return {
       label,
       state: "degraded",
-      detail: "You can see how far it is at the top of this page.",
-      primary,
+      detail: open
+        ? "You can go on working until the new version is ready. How far it is stands at the top of this page."
+        : "You can see how far it is at the top of this page.",
+      primary: open ? "Open Pandrator" : primary,
+      action: open ? "launch" : undefined,
     };
   }
   if (!current.installed)
@@ -1736,11 +1739,10 @@ function renderApplication() {
   primary.dataset.action = view.action || "";
   updateButton(primary, {
     label: view.primary,
-    // Pandrator can be opened while a model is being installed beside it.
+    // Pandrator can be started and opened while something is downloaded beside it.
     disabled:
       !view.action ||
-      (Boolean(runtimeState.activeOperation) &&
-        !(view.action === "launch" && current.running && current.healthy)),
+      (Boolean(runtimeState.activeOperation) && view.action !== "launch"),
     busy: applicationBusy,
   });
   byId("application-more").classList.toggle("hidden", !view.more);
@@ -2095,7 +2097,9 @@ function renderServices() {
     row.button.dataset.action = control?.action || "";
     updateButton(row.button, {
       label: control?.actionLabel || "",
-      disabled: Boolean(runtimeState.activeOperation),
+      // Also during an operation: while it only downloads, services start and stop
+      // as usual, and after that the Manager says why it does not.
+      disabled: false,
       busy: runtimeBusy.has(service.id),
       name: `${control?.actionLabel || ""} ${label}`,
     });
@@ -3594,6 +3598,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   }
   byId("confirm-plan").addEventListener("click", executePlan);
   onPress(byId("retry-failed"), retryFailedOperation);
+  onPress(byId("finish-undo"), finishUndoing);
   byId("model-show-all").addEventListener("click", () => {
     showAllModels();
   });
