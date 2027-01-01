@@ -467,6 +467,7 @@
     }
     savingName = true;
     nameError = '';
+    const project = routeSessionId;
     try {
       try {
         await sendName(nameDraft.trim());
@@ -479,6 +480,8 @@
             ? workspace.source.languages.load(true)
             : sourceContext.reload()
         ).catch(() => undefined);
+        // Another project is open by now: the name was not meant for it.
+        if (routeSessionId !== project) return;
         nameRevision = revisionOfName();
         const renamed = projectName !== nameShown;
         nameShown = projectName;

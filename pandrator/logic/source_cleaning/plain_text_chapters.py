@@ -37,9 +37,13 @@ _ONE_RE = re.compile(r"one|eine?s?|une?|un[oa]|een|egy|jed(?:en|na)|один|о�
 _TITLE_WIDTH = 60
 _FEW_WORDS = 8
 # Publishing details say nothing of where the story begins. A story may speak of
-# them too: "Copyright protects the work of every writer."
+# them too: "Copyright protects the work of every writer.", "Published by the
+# local newspaper, her story soon reached every house in the town."
 _RIGHTS_RE = re.compile(r"(?:^|[.,;]\s*)all rights reserved\W*$|^isbn\b", re.IGNORECASE)
-_TOLD_RE = re.compile(r"(?i:copyright)\s+(?!(?:by|for|held|in|is|notice|of|page|the)\b)[^\W\d_A-Z]")
+_TOLD_RE = re.compile(
+    r"(?i:copyright)\s+(?!(?:by|for|held|in|is|notice|of|page|the)\b)[^\W\d_A-Z]"
+    r"|(?i:published by)(?:\s+[a-z][\w'’-]*){2,8},\s+[a-z][\w'’-]*(?:\s+\S+){5}"
+)
 # What a book may open with before its first numbered chapter.
 _OPENING_RE = re.compile(
     r"(?:prologue|prolog|preface|foreword|introduction|wst[eę]p|przedmowa|pr[eé]face|"

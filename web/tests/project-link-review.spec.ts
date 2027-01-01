@@ -1022,11 +1022,11 @@ test('a video that cannot be played is asked for again, and the prepared copy pl
   // An attempt that gets no answer leaves the button for the next one.
   const again = page.getByRole('button', { name: 'Try again' });
   const unreachable = (route: Route) => route.abort();
-  await page.route('**/preview?**', unreachable);
+  await page.route('**/public-links/*/review?**', unreachable);
   await again.click();
-  await expect(page.getByRole('alert').first()).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(2);
   await expect(again).toBeVisible();
-  await page.unroute('**/preview?**', unreachable);
+  await page.unroute('**/public-links/*/review?**', unreachable);
   Object.assign(preview, { video: { content_url: '/videos/prepared' } });
   await again.click();
   const video = page.getByLabel('Video of this translation');
@@ -1034,5 +1034,6 @@ test('a video that cannot be played is asked for again, and the prepared copy pl
   await expect
     .poll(() => video.evaluate((element: HTMLVideoElement) => element.duration))
     .toBeGreaterThan(0);
-  await expect(alert).toHaveCount(0);
+  // Neither message outlasts its cause.
+  await expect(page.getByRole('alert')).toHaveCount(0);
 });

@@ -31,6 +31,7 @@ from pandrator.web.db.models import (
     SessionSource,
     SessionStageSelection,
 )
+from pandrator.web.jobs.jobs import Worker
 from pandrator.web.ownership.job_identity import job_creation_ownership
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
 from pandrator.web.subtitles.subtitle_sources import parse_subtitle_source
@@ -856,6 +857,24 @@ class SubtitleFirstWorkflowTests(unittest.TestCase):
         # The way back on the Sources page.
         self.use_source(session_id, first)
         self.assertEqual(self.recording_and_text(session_id), ("first.mp4", "first.mp4"))
+
+    def test_a_recording_that_a_job_brings_takes_the_place_of_the_kept_one(self):
+        other = self.upload(self.create_session(), "second cut", "second.mp4")
+        session_id = self.captioned_film()
+        queued = self.post(
+            f"/api/v1/sessions/{session_id}/sources/reuse", {"artifact_id": other["artifact_id"]}
+        )
+        jobs = self.services["jobs"]
+        handlers = self.services["workflow_handlers"].handlers()
+
+        # The job itself is work of this project, and the only one.
+        self.assertTrue(Worker(jobs, "source-worker", handlers).run_once())
+
+        job = jobs.get(queued["id"])
+        self.assertEqual(job.status, "succeeded", job.error_message)
+        recording, current = self.recording_and_text(session_id)
+        self.assertEqual(recording, current)
+        self.assertNotEqual(recording, "first.mp4")
 
     def test_what_was_made_from_a_kept_recording_ends_when_another_takes_its_place(self):
         session_id = self.create_session()

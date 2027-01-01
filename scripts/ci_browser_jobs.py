@@ -6,7 +6,7 @@ import json
 import os
 from collections.abc import Mapping
 
-PARTS = {"ubuntu-latest": 2, "windows-latest": 4}
+PARTS = {"ubuntu-latest": 3, "windows-latest": 4}
 BROWSERS = ("chromium", "firefox")
 ALL_SPECS = "test:e2e"
 # The specs that work with the real server and with files (web/package.json).

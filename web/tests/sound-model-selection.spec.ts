@@ -769,10 +769,15 @@ async function savedClips(page: Page) {
     exact: true
   });
   const row = takes(page).filter({ hasText: 'Bells, take 1.' });
-  async function addVariant(name: RegExp) {
+  async function addVariant(name: string) {
     await library.click();
-    await page.getByRole('button', { name }).first().click();
+    await page
+      .getByRole('button', { name: new RegExp(`^${name}`) })
+      .first()
+      .click();
     await page.getByRole('button', { name: 'Add a variant' }).click();
+    // From here on the form has no field for a name.
+    await expect(page.getByText(`New variant for ${name}.`)).toBeVisible();
   }
   async function save() {
     const submit = row
@@ -798,10 +803,9 @@ test('a variant chosen while a save is on its way stays chosen', async ({
   const s = await savedClips(page);
   let release = () => {};
   s.server.held = new Promise<void>((resolve) => (release = resolve));
-  await s.addVariant(/^Village bells/);
+  await s.addVariant('Village bells');
   await s.save();
-  await s.addVariant(/^Kettle/);
-  await expect(page.getByText('New variant for Kettle.')).toBeVisible();
+  await s.addVariant('Kettle');
   release();
   await expect(
     page.getByText('“Village bells” is in the library.')
@@ -814,7 +818,7 @@ test('a clip changed elsewhere can be saved onto at the second press', async ({
 }) => {
   const s = await savedClips(page);
   s.server.refuse = true;
-  await s.addVariant(/^Village bells/);
+  await s.addVariant('Village bells');
   await s.save();
   await expect(page.getByRole('alert')).toContainText('Changed elsewhere.');
   await s.row

@@ -77,7 +77,9 @@ test('an event that comes while a single job is read is not undone by it', async
   const list = new JobList();
   list.jobs = [...answer(1, 519).items, job(520, 'running')];
   appApi.jobs = async () => answer(1, 500);
-  jobApi.get = async (id) => {
+  jobApi.get = async (id, signal) => {
+    // A server that never answers must not hold the list up for good.
+    assert.ok(signal instanceof AbortSignal);
     list.heard({
       everything: false,
       progressOnly: true,

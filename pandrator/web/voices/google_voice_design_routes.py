@@ -41,11 +41,12 @@ from .google_voice_design_schemas import GoogleVoiceDesignCreate
 from .voice_provider_effects import voice_provider_effect_summary
 
 
-def _never_sent(session: Session, voice: Voice) -> bool:
-    """The empty voice of a design that ended before Google was asked for it."""
+def _never_made(session: Session, voice: Voice) -> bool:
+    """The empty voice of a design that Google was not asked for, or refused."""
     metadata = voice.metadata_json or {}
     design = metadata.get("google_voice_design") or {}
-    if design.get("state") not in {"queued", "creating"} or metadata.get("providers"):
+    state = design.get("state")
+    if state not in {"queued", "creating", "rejected"} or metadata.get("providers"):
         return False
     job = session.get(Job, str(design.get("job_id") or ""))
     if (
@@ -56,9 +57,10 @@ def _never_sent(session: Session, voice: Voice) -> bool:
     ):
         return False
     effect = job.external_effect_json
-    if effect is not None and (voice_provider_effect_summary(effect) or {}).get("state") != (
-        "prepared"
-    ):
+    answer = (voice_provider_effect_summary(effect) or {}).get("state")
+    refused = state == "rejected" and answer == "rejected"
+    unasked = state != "rejected" and (effect is None or answer == "prepared")
+    if not (refused or unasked):
         return False
     return session.scalar(select(VoiceSample.id).where(VoiceSample.voice_id == voice.id)) is None
 
@@ -178,7 +180,7 @@ def register_google_voice_design_routes(app: DomainBlueprints, context: RouteCon
                 workspace = prove_workspace(session, access, workspace_hint)
                 workspace_id = workspace.id
                 owner = voice_name_owner(session, payload.name, workspace_id=workspace_id)
-                if owner is not None and not _never_sent(session, owner):
+                if owner is not None and not _never_made(session, owner):
                     return error_response(
                         "already_exists", "A voice with that name already exists.", 409
                     )
@@ -235,7 +237,7 @@ def register_google_voice_design_routes(app: DomainBlueprints, context: RouteCon
                     return error_response("configuration_changed", str(error), 409)
                 owner = voice_name_owner(session, payload.name, workspace_id=workspace_id)
                 if owner is not None:
-                    if not _never_sent(session, owner):
+                    if not _never_made(session, owner):
                         idempotency.abandon(session, reservation)
                         return error_response(
                             "already_exists", "A voice with that name already exists.", 409
@@ -254,6 +256,8 @@ def register_google_voice_design_routes(app: DomainBlueprints, context: RouteCon
                         "prompt": payload.prompt,
                         "scope_fingerprint": scope["fingerprint"],
                         "project": scope["project"],
+                        # Another failure does not take it from them either.
+                        **({"taken_up": True} if owner is not None else {}),
                     },
                 }
                 if owner is None:

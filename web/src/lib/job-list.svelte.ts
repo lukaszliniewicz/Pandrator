@@ -14,6 +14,7 @@ import { apiTimestamp } from './run-metrics';
 const PAGE = 40;
 const MOST = 500;
 const AGAIN_MS = 1_000;
+const DETAIL_MS = 15_000;
 
 const newest = (job: JobRecord) => apiTimestamp(job.created_at);
 const behind = (job: JobRecord, other: JobRecord) =>
@@ -131,7 +132,10 @@ export class JobList {
   private async readAgainAtWork(rows: JobRecord[]) {
     const ids = rows.filter((job) => jobIsActive(job)).map((job) => job.id);
     this.told.clear();
-    const read = await Promise.allSettled(ids.map((id) => jobApi.get(id)));
+    // One that gets no answer does not hold up the next look.
+    const read = await Promise.allSettled(
+      ids.map((id) => jobApi.get(id, AbortSignal.timeout(DETAIL_MS)))
+    );
     if (this.closed) return;
     read.forEach((answer, index) => {
       const job = this.jobs.find((item) => item.id === ids[index]);

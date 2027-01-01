@@ -146,8 +146,12 @@ test('a pasted text becomes an audiobook that can be corrected, exported and hea
     await expect.poll(length, slow).toBeGreaterThan(spoken - 0.5);
     expect(await length()).toBeLessThan(spoken + 10);
     await player.getByRole('button', { name: 'Play', exact: true }).click();
+    // Firefox on a computer without a sound card takes its time to begin.
     await expect
-      .poll(() => book.evaluate((audio: HTMLAudioElement) => audio.currentTime))
+      .poll(
+        () => book.evaluate((audio: HTMLAudioElement) => audio.currentTime),
+        slow
+      )
       .toBeGreaterThan(0.5);
   } finally {
     const auth = await (await page.request.get('/api/v1/auth/status')).json();

@@ -179,14 +179,22 @@ def test_the_chapters_of_a_text_are_marked_named_and_narrated(clean, text, langu
 SEA = "Morning came slowly over the harbour, and nobody went out to sea that day."
 
 
-def test_publishing_details_do_not_make_a_contents_entry_a_chapter(clean):
+@pytest.mark.parametrize(
+    "details",
+    [
+        "Copyright 2026. All rights reserved.",
+        "Published by the author, London, 1923.",
+        "Published by Example Press, a part of Example Books, in the spring of 1923.",
+    ],
+)
+def test_publishing_details_do_not_make_a_contents_entry_a_chapter(clean, details):
     title = "Chapter 1: The Harbour"
-    text = f"Contents\n\n{title}\n\nCopyright 2026. All rights reserved.\n\n{title}\n\n{SEA}\n"
+    text = f"Contents\n\n{title}\n\n{details}\n\n{title}\n\n{SEA}\n"
 
     cleaned, _report = clean(text)
 
     assert _marked(cleaned) == [title]
-    assert cleaned.index(MARK) > cleaned.index("All rights reserved.")
+    assert cleaned.index(MARK) > cleaned.index(details)
 
 
 @pytest.mark.parametrize(
@@ -194,6 +202,7 @@ def test_publishing_details_do_not_make_a_contents_entry_a_chapter(clean):
     [
         "Copyright protects the work of every writer.",
         "All rights reserved for himself, he thought, was no way to love.",
+        "Published by the local newspaper, her story soon reached every house in the town.",
     ],
 )
 def test_a_story_about_rights_keeps_two_chapters_apart(clean, story):
