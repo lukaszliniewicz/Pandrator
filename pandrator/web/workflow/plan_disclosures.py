@@ -87,12 +87,23 @@ def safe_endpoint(value: object) -> str | None:
     )
 
 
+def _unreadable(address: object) -> bool:
+    try:
+        _ = urlsplit(str(address or "").strip()).port
+    except ValueError:
+        return True
+    return False
+
+
 def is_external(service: Mapping[str, Any]) -> bool:
     """Whether what is sent there leaves this computer and its network.
 
     The address decides, and without one the kind of the service. A name that somebody
-    gave a connection is only shown: ``kind`` stands beside it where they differ.
+    gave a connection is only shown: ``kind`` stands beside it where they differ. What
+    could be anywhere (``classification`` "unknown") counts as elsewhere.
     """
+    if service.get("classification") == "unknown":
+        return True
     base_url = str(service.get("base_url") or "").strip()
     if base_url:
         host = str(urlsplit(base_url).hostname or "")
@@ -117,6 +128,8 @@ def _service(
     resolved = str(kind or "").strip().lower()
     if resolved and resolved != str(service["provider"] or "").lower():
         service["kind"] = resolved
+    if _unreadable(base_url):
+        service["classification"] = "unknown"
     return service
 
 

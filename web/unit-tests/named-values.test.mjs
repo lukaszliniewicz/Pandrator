@@ -18,6 +18,7 @@ test('a glossary kept as a list shows its entries and keeps them', () => {
     { source: 'Nautilus', target: 'Nautylus' },
     { term: 'crew', translation: 'załoga' },
     null,
+    { source: 'crew', target: '' },
     { target: 'nobody' }
   ];
   const entries = { Nautilus: 'Nautylus', crew: 'załoga' };

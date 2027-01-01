@@ -232,8 +232,14 @@ def test_a_service_with_a_broken_address_is_named_without_it():
         "model": "m",
         "base_url": None,
         "kind": "openai",
+        "classification": "unknown",
     }
     assert plan_disclosures.is_external(service)
+    # Nor is one that usually runs here taken for local; no address at all says it is.
+    speech = {"provider": "xtts", "model": None}
+    for address, external in (("http://[::1/v1", True), ("http://h:port", True), ("", False)):
+        named = plan_disclosures._service("tts", *speech.values(), address)
+        assert plan_disclosures.is_external(named) is external
 
 
 def test_a_run_that_names_deepl_is_named_as_deepl(planning):
