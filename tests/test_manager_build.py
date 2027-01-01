@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import json
 import os
@@ -394,6 +395,21 @@ class ManagerBootstrapBuildTests(unittest.TestCase):
 
             with self.assertRaisesRegex(RuntimeError, "checkout"):
                 _verify_wheel_provenance(root, wheel.parent)
+
+    def test_provenance_takes_a_place_in_the_package_for_no_source(self) -> None:
+        with tempfile.TemporaryDirectory() as raw, contextlib.chdir(raw):
+            root = Path(raw).resolve()
+            inside = Path("pandrator_manager", "text_recognition", "worker.py")
+            analysis = root / "build" / "pandrator_manager_bootstrap"
+            analysis.mkdir(parents=True)
+            for folder in (root, root / "wheel"):
+                (folder / inside).parent.mkdir(parents=True)
+                (folder / inside).write_text("", encoding="utf-8")
+            (analysis / "Analysis-00.toc").write_text(
+                repr([(str(inside), str(root / "wheel" / inside), "DATA")]), encoding="utf-8"
+            )
+
+            _verify_wheel_provenance(root, root / "wheel")
 
     @unittest.skipIf(
         os.name == "nt",
