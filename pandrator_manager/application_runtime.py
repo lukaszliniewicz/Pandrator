@@ -161,7 +161,10 @@ class ApplicationRuntime:
         )
 
     def snapshot(self) -> dict:
-        state = self.application.inspect_component("pandrator").state.value
+        try:
+            state = self.application.inspect_component("pandrator").state.value
+        except KeyError:  # A catalogue that does not offer Pandrator itself.
+            state = "absent"
         services = {
             service.id: service
             for service in self.supervisor.snapshot(wait_seconds=READ_WAIT_SECONDS)
