@@ -29,6 +29,16 @@ from pandrator_manager.components.host import resolve_auto_compute, vulkan_requi
 from pandrator_manager.components.kept_downloads import is_kept
 from pandrator_manager.components.registry import ComponentRegistry
 from pandrator_manager.components.slots import active_component_metadata, active_component_path
+from pandrator_manager.components.text_recognition import (
+    COMPONENT_ID as TEXT_RECOGNITION,
+)
+from pandrator_manager.components.text_recognition import (
+    RECEIPT_NAME,
+    WORKER_NAME,
+    component_revision,
+    model_bytes,
+    package_sizes,
+)
 from pandrator_manager.context import ManagerContext
 from pandrator_manager.errors import ManagerError
 from pandrator_manager.models import (
@@ -330,6 +340,13 @@ class MarkerComponentDriver:
                 desired,
                 inspection,
             )
+        if definition.id == TEXT_RECOGNITION:
+            return TextRecognitionComponentDriver().plan_install(
+                context,
+                definition,
+                desired,
+                inspection,
+            )
         return self._install_tasks(context, definition, desired, inspection, repair=False)
 
     def _install_tasks(
@@ -565,6 +582,53 @@ class CrispASRComponentDriver(MarkerComponentDriver):
             update={
                 "estimated_download_bytes": asset.size_bytes,
                 "estimated_disk_bytes": asset.size_bytes + asset.unpacked_bytes,
+            }
+        )
+        verify = self._task(
+            definition,
+            "verify",
+            f"Verify {definition.label}",
+            kind="verify_component",
+            dependencies=(stage.id,),
+        )
+        activate = self._task(
+            definition,
+            "activate",
+            f"Activate {definition.label}",
+            kind="activate_component",
+            dependencies=(verify.id,),
+        )
+        return stage, verify, activate
+
+
+class TextRecognitionComponentDriver(MarkerComponentDriver):
+    """Install the models that read scanned pages, with a Python of their own."""
+
+    driver_id = TEXT_RECOGNITION
+
+    def plan_install(
+        self,
+        context: ManagerContext,
+        definition: ComponentDefinition,
+        desired: DesiredComponentState,
+        inspection: ComponentInspection,
+    ) -> tuple[TaskSpec, ...]:
+        del inspection
+        resolved = self.resolve(context, definition, desired)
+        packages = package_sizes(context.system)
+        stage = self._task(
+            definition,
+            "stage",
+            f"Download and stage {definition.label}",
+            kind="stage_text_recognition",
+            inputs={
+                "revision": component_revision(),
+                "resolved": resolved.model_dump(mode="json"),
+            },
+        ).model_copy(
+            update={
+                "estimated_download_bytes": packages.download_bytes + model_bytes(),
+                "estimated_disk_bytes": packages.installed_bytes + model_bytes(),
             }
         )
         verify = self._task(
@@ -1074,6 +1138,17 @@ BUILTIN_COMPONENTS: tuple[ComponentDefinition, ...] = (
             ComputeVariant.VULKAN,
             ComputeVariant.METAL,
         ),
+        supported_actions=("install", "update", "repair", "remove"),
+    ),
+    _component(
+        TEXT_RECOGNITION,
+        "Text recognition",
+        path=f"services/{TEXT_RECOGNITION}",
+        markers=(),
+        source_markers=(RECEIPT_NAME, WORKER_NAME),
+        compute=(ComputeVariant.CPU,),
+        required_runtime_tools=("pixi",),
+        supported_architectures=("AMD64", "amd64", "x86_64"),
         supported_actions=("install", "update", "repair", "remove"),
     ),
     _component(

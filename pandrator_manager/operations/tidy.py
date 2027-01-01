@@ -17,7 +17,7 @@ from pathlib import Path
 
 import psutil
 
-from ..components import audiocpp, audiocpp_espeak, audiocpp_kokoro, crispasr
+from ..components import audiocpp, audiocpp_espeak, audiocpp_kokoro, crispasr, text_recognition
 from ..components.slots import active_component_path
 from ..context import WorkspaceLayout
 from ..control_files import remove_tree
@@ -183,6 +183,7 @@ def _archives(layout: WorkspaceLayout) -> Iterator[Path]:
         *(asset.artifact.filename for asset in audiocpp_espeak.ESPEAK_ASSETS.values()),
         *(asset.artifact.filename for asset in audiocpp_kokoro.MECAB_ASSETS.values()),
         audiocpp_kokoro.UNIDIC.filename,
+        *(artifact.filename for artifact in text_recognition.model_artifacts()),
     }
     before = time.time() - _ARCHIVE_DAYS * _DAY
     for root in (layout.cache / "artifacts", layout.cache / "releases"):

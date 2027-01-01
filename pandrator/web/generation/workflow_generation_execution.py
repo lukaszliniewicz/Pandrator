@@ -8,6 +8,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from pandrator.logic import sentence_segmenter
 from pandrator.logic.dubbing.passage_regroup import selection_is_partial
 
 from ..access.generation_execution_policy import (
@@ -17,6 +18,7 @@ from ..access.generation_execution_policy import (
 )
 from ..cast.speech_input_contracts import SpeechInputOwner
 from ..jobs.generation_progress import JobProgressState, open_job_progress_state
+from ..jobs.resource_keys import uses_local_service
 from ..jobs.workflow_generation_protocols import Progress
 from .generation_run_inputs import (
     ChangeSettings,
@@ -231,6 +233,10 @@ def _run_generation(
         validate=validate,
         prepare_reference=prepare_reference,
     )
+    if not inputs.converts_recordings and uses_local_service(speech.used):
+        # A speech model on this computer needs the memory the sentence model
+        # holds. A text being split just now is left to finish.
+        sentence_segmenter.release_model(wait=False)
     stopped = renderer.run()
     if stopped is not None:
         return stopped
@@ -336,7 +342,8 @@ def _repair_timing(
         1.0,
         "The timing was not checked; the recordings are as they were."
         if result.get("early_repair_status") == "failed"
-        else f"Voiceover timing checked; {result.get('repaired_blocks', 0)} block(s) repaired",
+        else result.get("repair_message")
+        or f"Voiceover timing checked; {result.get('repaired_blocks', 0)} block(s) repaired",
     )
 
 
@@ -373,7 +380,11 @@ def _regroup_passages(
         result["source_generation_run_id"] = run_id
         result["generation_run_id"] = result["regrouped_generation_run_id"]
     # A plan edited meanwhile is said as such, not as "0 groups regenerated".
-    if result.get("regroup_status") == "skipped_active_plan_changed":
+    if result.get("regroup_message"):
+        progress(1.0, result["regroup_message"])
+    elif result.get("regroup_status") == "already_attempted":
+        progress(1.0, "Regrouping stopped earlier; the groups accepted then are kept.")
+    elif result.get("regroup_status") == "skipped_active_plan_changed":
         progress(1.0, "Regroup skipped: speech plan was edited during generation")
     elif result.get("regroup_status") == "failed":
         progress(1.0, "The passages were not regrouped; the recordings are as they were.")

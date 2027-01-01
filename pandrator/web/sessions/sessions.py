@@ -14,6 +14,7 @@ from ..db.models import (
     TranslationProjectBranch,
     utcnow,
 )
+from ..db.text_search import name_contains, substring_pattern
 from ..languages.multilingual_setup import (
     MultilingualSetup,
     deferred_source_outcome,
@@ -57,13 +58,16 @@ class SessionService:
             if not include_trashed:
                 statement = statement.where(SessionRecord.trashed_at.is_(None))
             if query and query.strip():
-                term = f"%{query.strip()}%"
+                term = query.strip()
                 statement = statement.where(
                     or_(
-                        SessionRecord.name.ilike(term),
-                        SessionRecord.id.ilike(term),
-                        SessionRecord.source_language.ilike(term),
-                        SessionRecord.target_language.ilike(term),
+                        name_contains(
+                            term,
+                            SessionRecord.name,
+                            SessionRecord.source_language,
+                            SessionRecord.target_language,
+                        ),
+                        SessionRecord.id.ilike(substring_pattern(term), escape="\\"),
                     )
                 )
             records = list(session.scalars(statement).all())

@@ -7,6 +7,7 @@ from .indexer import (
     build_cleaned_epub_source_document,
     build_source_document,
     propose_embedded_chapter_operations,
+    read_embedded_chapter_marks,
 )
 from .left_out import (
     LEFT_OUT_REASONS,
@@ -26,7 +27,7 @@ from .models import (
 )
 from .operations import (
     apply_cleaning_operations,
-    oversized_deletions,
+    oversized_operations,
     write_cleaning_artifacts,
 )
 from .pdf_adapter import PDFIngestionConfig, propose_deterministic_operations
@@ -69,7 +70,7 @@ __all__ = [
     "apply_cleaning_operations",
     "counts_by_reason",
     "current_phase_names",
-    "oversized_deletions",
+    "oversized_operations",
     "read_left_out",
     "word_share_left_out",
     "write_left_out",
@@ -77,6 +78,7 @@ __all__ = [
     "build_source_document",
     "propose_deterministic_operations",
     "propose_embedded_chapter_operations",
+    "read_embedded_chapter_marks",
     "resolve_phase_max_iterations",
     "run_cleaning_pipeline",
     "run_source_cleaning_agent",

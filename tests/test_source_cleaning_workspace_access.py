@@ -80,31 +80,43 @@ def _fake_pipeline(monkeypatch):
     return pipeline
 
 
-def test_non_actor_failure_receipt_uses_the_payload_job_id(library, monkeypatch):
-    from pandrator.logic import source_cleaning
-    from pandrator.logic.llm_handler import ChatCompletionResult
+def test_a_reply_before_a_failure_counts_for_the_job_also_without_an_actor(library, monkeypatch):
+    from pandrator.logic import llm_handler
     from pandrator.logic.source_cleaning.agent import SourceCleaningModelError
     from pandrator.web.providers import provider_settings
+    from pandrator.web.sources import source_cleaning_llm
 
     f, u = library, library.u
     target = _project(u.alice, u.ah, u.workspace_id)
     source, _path = _input(f, target)
+    settings = Mock(return_value=(SimpleNamespace(), "openai/gpt-5.4-mini"))
+    monkeypatch.setattr(provider_settings, "build_llm_settings", settings)
+    monkeypatch.setattr(source_cleaning_llm, "build_llm_settings", settings)
+    monkeypatch.setattr(source_cleaning_llm, "_request_identity", Mock(return_value="same"))
     monkeypatch.setattr(
-        provider_settings,
-        "build_llm_settings",
-        Mock(return_value=(SimpleNamespace(), "openai/gpt-5.4-mini")),
+        llm_handler,
+        "_resolve_model_request_details",
+        Mock(return_value={"model": "openai/gpt-5.4-mini", "provider_key": "openai"}),
     )
-    spent = ChatCompletionResult(
-        model="openai/gpt-5.4-mini",
-        usage={"prompt_tokens": 7, "completion_tokens": 2},
-        cost=0.01,
-        cost_source="response_usage",
+    replies = iter(
+        [
+            {
+                "model": "openai/gpt-5.4-mini",
+                "choices": [{"message": {"content": '{"action":"find_heading_candidates"}'}}],
+                "usage": {"prompt_tokens": 7, "completion_tokens": 2},
+                "_hidden_params": {"response_cost": 0.01},
+            }
+        ]
     )
 
-    def fail(*_args, **_kwargs):
-        raise SourceCleaningModelError("The model refused the request.", result=spent)
+    def native_completion(**_request):
+        for reply in replies:
+            return reply
+        refusal = RuntimeError("The key was refused.")
+        refusal.status_code = 401
+        raise refusal
 
-    monkeypatch.setattr(source_cleaning, "run_cleaning_pipeline", fail)
+    monkeypatch.setattr(llm_handler, "_get_litellm_clients", lambda: (native_completion, None))
     job_id = "non-actor-receipt-job"
     with f.case.database.immediate_session() as unit:
         unit.add(
@@ -117,27 +129,24 @@ def test_non_actor_failure_receipt_uses_the_payload_job_id(library, monkeypatch)
                 session_id=target["id"],
             )
         )
-    with execution_actor_scope(None):
-        with pytest.raises(SourceCleaningModelError):
-            clean_source(
-                _context(f),
-                _payload(
-                    target,
-                    source,
-                    _job_id=job_id,
-                    settings={"agentic": True, "phase_names": ["boilerplate"]},
-                ),
-                Mock(),
-                threading.Event(),
-            )
+    with execution_actor_scope(None), pytest.raises(SourceCleaningModelError, match="refused"):
+        clean_source(
+            _context(f),
+            _payload(
+                target,
+                source,
+                _job_id=job_id,
+                settings={"agentic": True, "phase_names": ["boilerplate"]},
+            ),
+            Mock(),
+            threading.Event(),
+        )
     with f.case.database.snapshot_session() as unit:
-        receipt = unit.scalar(select(m.UsageEvent).where(m.UsageEvent.job_id == job_id))
-    assert receipt is not None
-    assert receipt.input_tokens == 7
-    assert receipt.cost_usd == 0.01
+        receipts = unit.scalars(select(m.UsageEvent).where(m.UsageEvent.job_id == job_id)).all()
+    assert [(row.input_tokens, row.cost_usd) for row in receipts] == [(7, 0.01)]
 
 
-def test_trusted_none_keeps_original_callbacks_and_omits_completion_adapter(library, monkeypatch):
+def test_trusted_none_keeps_original_callbacks_and_asks_for_no_access(library, monkeypatch):
     from pandrator.logic import source_cleaning
     from pandrator.logic.source_cleaning.pdf_text_adapter import build_source_document_from_text
 
@@ -182,7 +191,7 @@ def test_trusted_none_keeps_original_callbacks_and_omits_completion_adapter(libr
     assert phases.call_args.args == (progress, 0.45, 0.9)
     assert pipeline.call_args.kwargs["progress_callback"] is phase_callback
     assert pipeline.call_args.kwargs["stop_event"] is cancel
-    assert "completion_func" not in pipeline.call_args.kwargs
+    assert callable(pipeline.call_args.kwargs["completion_func"])
     assert set(result) == {"artifact_id", "path", "characters", "report"}
 
 
@@ -430,7 +439,8 @@ def test_member_cleans_after_creator_departure_with_baseline_bytes_and_edges(lib
             threading.Event(),
         )
     assert path.read_bytes() == original
-    assert f.services.paths.managed_path(result["path"]).read_bytes() == original
+    marked = b"[[Chapter]]" + original
+    assert f.services.paths.managed_path(result["path"]).read_bytes() == marked
     with f.case.database.snapshot_session() as unit:
         clean = unit.get_one(m.Artifact, result["artifact_id"])
         baseline = unit.scalar(
@@ -601,3 +611,29 @@ def test_converted_scratch_and_clean_output_share_unique_operation_directory(
     assert output.name == f"{source_path.stem}_cleaned.txt"
     assert output.read_text("utf-8") == "Converted scratch text."
     assert source_path.read_bytes() == original
+
+
+@pytest.mark.parametrize("suffix", [".docx", ".mobi"])
+def test_a_converted_book_has_its_chapters(library, monkeypatch, suffix):
+    from pandrator.logic import file_handler
+
+    f, u = library, library.u
+    target = _project(u.alice, u.ah)
+    source, _path = _input(f, target, suffix=suffix)
+    story = "The boat went out before dawn, and nobody on the quay waved to it that day."
+
+    def convert(_input_path, output_path, **_kwargs):
+        Path(output_path).write_text(
+            f"Chapter 1\n\n{story}\n\nChapter 2\n\n{story}\n", encoding="utf-8"
+        )
+        return None
+
+    monkeypatch.setattr(file_handler, "convert_doc_to_text", convert)
+    with execution_actor_scope(None):
+        result = clean_source(_context(f), _payload(target, source), Mock(), threading.Event())
+    cleaned = f.services.paths.managed_path(result["path"]).read_text("utf-8")
+    assert [line for line in cleaned.splitlines() if line.startswith("[[Chapter]]")] == [
+        "[[Chapter]]Chapter 1",
+        "[[Chapter]]Chapter 2",
+    ]
+    assert result["report"]["chapters"] == ["Chapter 1", "Chapter 2"]

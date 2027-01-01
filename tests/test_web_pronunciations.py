@@ -361,6 +361,44 @@ class ReviewedPronunciationLanguageTests(unittest.TestCase):
         self.assertEqual(["shivawn paid for the tee."], optimized)
 
 
+def test_pronunciation_search_folds_letters_outside_ascii_and_keeps_wildcards_literal(
+    case, monkeypatch
+):
+    members = team(case, monkeypatch)
+    entries = (
+        ("Łukasz", "woo-kash"),
+        ("Über", "ew-ber"),
+        ("Straße", "shtrah-seh"),
+        ("Дождь", "dozhd"),
+        ("50% off", "fifty percent"),
+        ("500 days", "five hundred days"),
+        ("a_b", "ay bee"),
+        ("axb", "ax bee"),
+    )
+    for source_form, phonetic in entries:
+        body(
+            members.owner.post(
+                "/api/v1/pronunciations",
+                json={"source_form": source_form, "phonetic": phonetic, "language": "en"},
+                headers=members.oh,
+            ),
+            201,
+        )
+
+    def found(query):
+        response = members.owner.get("/api/v1/pronunciations", query_string={"q": query})
+        return {item["source_form"] for item in body(response)["items"]}
+
+    assert found("łuk") == {"Łukasz"}
+    assert found("ŁUK") == {"Łukasz"}
+    assert found("über") == {"Über"}
+    assert found("U\u0308ber") == {"Über"}
+    assert found("strasse") == {"Straße"}
+    assert found("дождь") == {"Дождь"}
+    assert found("50%") == {"50% off"}
+    assert found("a_b") == {"a_b"}
+
+
 def _personal_workspace(client) -> str:
     items = body(client.get("/api/v1/workspaces"))["items"]
     return next(item["id"] for item in items if item["kind"] == "personal")

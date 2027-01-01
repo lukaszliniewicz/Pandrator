@@ -2577,9 +2577,8 @@
                 ><span class="block text-sm font-semibold"
                   >Agentic review loop</span
                 ><span class="muted mt-1 block text-xs"
-                  >Runs focused metadata, navigation, boilerplate,
-                  repeated-element, and chapter passes. Provider costs may
-                  apply.</span
+                  >Runs separate passes over contents lists, publishing details,
+                  repeated lines and chapters. Provider costs may apply.</span
                 ></span
               ></label
             >{#if draft.agentic}<label class="text-sm font-semibold"

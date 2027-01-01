@@ -10,6 +10,7 @@ from bs4 import BeautifulSoup
 from ebooklib import epub
 
 from .models import SourceBlock, SourceDocument
+from .source_names import metadata_from_filename
 
 BLOCK_TAGS = {
     "h1",
@@ -348,42 +349,10 @@ def _extract_metadata_candidates(
                 }
             )
 
-    filename_stem = os.path.splitext(filename)[0]
-    filename_candidates = _metadata_from_filename(filename_stem)
-    for key, values in filename_candidates.items():
-        for value in values:
-            candidates.setdefault(key, []).append(
-                {
-                    "value": value,
-                    "source": "filename",
-                    "confidence": 0.45,
-                }
-            )
+    for key, values in metadata_from_filename(filename).items():
+        candidates.setdefault(key, []).extend(values)
 
     return candidates
-
-
-def _metadata_from_filename(stem: str) -> dict[str, list[str]]:
-    cleaned = re.sub(r"[_]+", " ", stem).strip()
-    if not cleaned:
-        return {}
-
-    result: dict[str, list[str]] = {"title": [cleaned]}
-    for separator in (" - ", " -- ", " by "):
-        if separator not in cleaned:
-            continue
-        left, right = [part.strip() for part in cleaned.split(separator, 1)]
-        if not left or not right:
-            continue
-        if separator.strip().lower() == "by":
-            result = {"title": [left], "author": [right]}
-        else:
-            result = {
-                "title": [right, cleaned],
-                "author": [left],
-            }
-        break
-    return result
 
 
 def _first_metadata_value(candidates: dict[str, list[dict[str, Any]]], key: str) -> str:

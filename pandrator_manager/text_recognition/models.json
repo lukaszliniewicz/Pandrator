@@ -1,0 +1,279 @@
+{
+  "detection": {
+    "file": "PP-OCRv6_det_small.onnx"
+  },
+  "recognition": [
+    {
+      "file": "PP-OCRv6_rec_small.onnx",
+      "version": "PP-OCRv6",
+      "script": "ch",
+      "languages": [
+        "auto",
+        "latin",
+        "en",
+        "ch",
+        "chinese_cht",
+        "japan",
+        "zh",
+        "ja",
+        "af",
+        "az",
+        "bs",
+        "ca",
+        "cs",
+        "cy",
+        "da",
+        "de",
+        "es",
+        "et",
+        "eu",
+        "fi",
+        "fr",
+        "french",
+        "ga",
+        "german",
+        "gl",
+        "hr",
+        "hu",
+        "id",
+        "is",
+        "it",
+        "ku",
+        "la",
+        "lb",
+        "lt",
+        "lv",
+        "mi",
+        "ms",
+        "mt",
+        "nl",
+        "no",
+        "oc",
+        "pl",
+        "pt",
+        "qu",
+        "rm",
+        "ro",
+        "rs_latin",
+        "sk",
+        "sl",
+        "sq",
+        "sv",
+        "sw",
+        "tl",
+        "tr",
+        "uz",
+        "vi",
+        "nb",
+        "nn"
+      ]
+    },
+    {
+      "file": "eslav_PP-OCRv5_mobile_rec.onnx",
+      "version": "PP-OCRv5",
+      "script": "eslav",
+      "languages": [
+        "ru",
+        "uk",
+        "be"
+      ],
+      "url": "https://huggingface.co/PaddlePaddle/eslav_PP-OCRv5_mobile_rec_onnx/resolve/9a32171fc5718746875e1a261818884517975013/inference.onnx",
+      "sha256": "b3018ef2b09a0250b6e0c8e871c927098363e5fd4df890cc68e8358eb0aaf1bd",
+      "bytes": 7887627,
+      "characters": {
+        "file": "eslav_PP-OCRv5_mobile_rec.yml",
+        "url": "https://huggingface.co/PaddlePaddle/eslav_PP-OCRv5_mobile_rec_onnx/resolve/9a32171fc5718746875e1a261818884517975013/inference.yml",
+        "sha256": "025039bac23eb4a308efcefa4d58eab3af440767815c6ba6938468bf6353ee5a",
+        "bytes": 4538
+      }
+    },
+    {
+      "file": "cyrillic_PP-OCRv5_mobile_rec.onnx",
+      "version": "PP-OCRv5",
+      "script": "cyrillic",
+      "languages": [
+        "bg",
+        "sr",
+        "cyrillic",
+        "abq",
+        "ady",
+        "ava",
+        "ba",
+        "bua",
+        "che",
+        "cv",
+        "dar",
+        "inh",
+        "kaa",
+        "kbd",
+        "kk",
+        "kv",
+        "ky",
+        "lbe",
+        "lez",
+        "mhr",
+        "mk",
+        "mn",
+        "mo",
+        "os",
+        "rs_cyrillic",
+        "sah",
+        "tab",
+        "tg",
+        "tt",
+        "tyv",
+        "udm",
+        "xal"
+      ],
+      "url": "https://huggingface.co/PaddlePaddle/cyrillic_PP-OCRv5_mobile_rec_onnx/resolve/2cef88145434beb8afa9dd82d77d799eb1ad7b29/inference.onnx",
+      "sha256": "5371ee1ddaa7983cc62d0818d99e982b6804638c85e4f960d59a574094e172e5",
+      "bytes": 8048799,
+      "characters": {
+        "file": "cyrillic_PP-OCRv5_mobile_rec.yml",
+        "url": "https://huggingface.co/PaddlePaddle/cyrillic_PP-OCRv5_mobile_rec_onnx/resolve/2cef88145434beb8afa9dd82d77d799eb1ad7b29/inference.yml",
+        "sha256": "5c76cc91fa98410178a09f498db10050d0ec1634a660053d3005ab7be581f501",
+        "bytes": 6991
+      }
+    },
+    {
+      "file": "el_PP-OCRv5_mobile_rec.onnx",
+      "version": "PP-OCRv5",
+      "script": "el",
+      "languages": [
+        "el"
+      ],
+      "url": "https://huggingface.co/PaddlePaddle/el_PP-OCRv5_mobile_rec_onnx/resolve/8152b89d2ee0e1d4c92decab75fe75e5e3d836b6/inference.onnx",
+      "sha256": "2acf17fcaea2bc81b878e311e6263b8885f48bb03796f75f9f30ed3242bbaa6d",
+      "bytes": 7808735,
+      "characters": {
+        "file": "el_PP-OCRv5_mobile_rec.yml",
+        "url": "https://huggingface.co/PaddlePaddle/el_PP-OCRv5_mobile_rec_onnx/resolve/8152b89d2ee0e1d4c92decab75fe75e5e3d836b6/inference.yml",
+        "sha256": "17d85b2fe2d2f24cd4ab07bcbc33e0c126859b956ced36e281dc65e2d0c1f0bf",
+        "bytes": 3317
+      }
+    },
+    {
+      "file": "korean_PP-OCRv5_mobile_rec.onnx",
+      "version": "PP-OCRv5",
+      "script": "korean",
+      "languages": [
+        "ko",
+        "korean"
+      ],
+      "url": "https://huggingface.co/PaddlePaddle/korean_PP-OCRv5_mobile_rec_onnx/resolve/5c6f574b8e2230adf4287b33e736d71b9fabd28e/inference.onnx",
+      "sha256": "92f0b7785e64fc9090106a241cf4c1eb97472824558272751b88a2a4476d3a08",
+      "bytes": 13418787,
+      "characters": {
+        "file": "korean_PP-OCRv5_mobile_rec.yml",
+        "url": "https://huggingface.co/PaddlePaddle/korean_PP-OCRv5_mobile_rec_onnx/resolve/5c6f574b8e2230adf4287b33e736d71b9fabd28e/inference.yml",
+        "sha256": "f757fa1c40e99edcf27e9cce879b93eb2a51fa46f5ef39095689b8c37dd75998",
+        "bytes": 96039
+      }
+    },
+    {
+      "file": "arabic_PP-OCRv5_mobile_rec.onnx",
+      "version": "PP-OCRv5",
+      "script": "arabic",
+      "languages": [
+        "ar",
+        "arabic",
+        "bal",
+        "fa",
+        "ps",
+        "sd",
+        "ug",
+        "ur"
+      ],
+      "url": "https://huggingface.co/PaddlePaddle/arabic_PP-OCRv5_mobile_rec_onnx/resolve/14aaedcd75825982689ecf5cd64ab33ee083215a/inference.onnx",
+      "sha256": "799113ebf267fbe742deb99eb36e8d42c9ddc5291ceacf92add41b4d52a59110",
+      "bytes": 7998947,
+      "characters": {
+        "file": "arabic_PP-OCRv5_mobile_rec.yml",
+        "url": "https://huggingface.co/PaddlePaddle/arabic_PP-OCRv5_mobile_rec_onnx/resolve/14aaedcd75825982689ecf5cd64ab33ee083215a/inference.yml",
+        "sha256": "21368419e6c016c31db55d316d59e11c128e1913e6e6fe10287084710043d3a6",
+        "bytes": 6165
+      }
+    },
+    {
+      "file": "devanagari_PP-OCRv5_mobile_rec.onnx",
+      "version": "PP-OCRv5",
+      "script": "devanagari",
+      "languages": [
+        "hi",
+        "devanagari",
+        "ang",
+        "bgc",
+        "bh",
+        "bho",
+        "gom",
+        "mah",
+        "mai",
+        "mr",
+        "ne",
+        "new",
+        "sa",
+        "sck"
+      ],
+      "url": "https://huggingface.co/PaddlePaddle/devanagari_PP-OCRv5_mobile_rec_onnx/resolve/251aec19e36739540d35e2cc943f6aa7503b98e5/inference.onnx",
+      "sha256": "cb789212ce96c69d3e74728ae4309d179281d68cb3945d0616b67cafab41c986",
+      "bytes": 7912311,
+      "characters": {
+        "file": "devanagari_PP-OCRv5_mobile_rec.yml",
+        "url": "https://huggingface.co/PaddlePaddle/devanagari_PP-OCRv5_mobile_rec_onnx/resolve/251aec19e36739540d35e2cc943f6aa7503b98e5/inference.yml",
+        "sha256": "9bd172dd26440c8ce94d1cde5d5baea6aefdc7cf3c5c8492e0beedef656d4e54",
+        "bytes": 5027
+      }
+    },
+    {
+      "file": "th_PP-OCRv5_mobile_rec.onnx",
+      "version": "PP-OCRv5",
+      "script": "th",
+      "languages": [
+        "th"
+      ],
+      "url": "https://huggingface.co/PaddlePaddle/th_PP-OCRv5_mobile_rec_onnx/resolve/1d4adbbafb1034a2fd6618498575b81ea7b69f69/inference.onnx",
+      "sha256": "27618be66018f8598ac0a526a593f9f1cebf794e7eded93428e8fb016e537f5f",
+      "bytes": 7891015,
+      "characters": {
+        "file": "th_PP-OCRv5_mobile_rec.yml",
+        "url": "https://huggingface.co/PaddlePaddle/th_PP-OCRv5_mobile_rec_onnx/resolve/1d4adbbafb1034a2fd6618498575b81ea7b69f69/inference.yml",
+        "sha256": "f6ba7fefc38ca1ff398ddafa75d67d16e0b3757c4e6c833adffee98a981766c9",
+        "bytes": 4667
+      }
+    },
+    {
+      "file": "ta_PP-OCRv5_mobile_rec.onnx",
+      "version": "PP-OCRv5",
+      "script": "ta",
+      "languages": [
+        "ta"
+      ],
+      "url": "https://huggingface.co/PaddlePaddle/ta_PP-OCRv5_mobile_rec_onnx/resolve/0db89798af0d5218fad9ea7ace0557526e9077f1/inference.onnx",
+      "sha256": "c6d2b682d2a0ea4cb1fccdba295976f93fd439964d16cdc666cadef531accbee",
+      "bytes": 7885691,
+      "characters": {
+        "file": "ta_PP-OCRv5_mobile_rec.yml",
+        "url": "https://huggingface.co/PaddlePaddle/ta_PP-OCRv5_mobile_rec_onnx/resolve/0db89798af0d5218fad9ea7ace0557526e9077f1/inference.yml",
+        "sha256": "88a28f5a1bb30cabe38a0985cb5e6619fa4f0c7c78e57a08274674228c5219a6",
+        "bytes": 4579
+      }
+    },
+    {
+      "file": "te_PP-OCRv5_mobile_rec.onnx",
+      "version": "PP-OCRv5",
+      "script": "te",
+      "languages": [
+        "te"
+      ],
+      "url": "https://huggingface.co/PaddlePaddle/te_PP-OCRv5_mobile_rec_onnx/resolve/f1197c83430241c58c64b0952b3a80366d04eeba/inference.onnx",
+      "sha256": "8238bfc46d4cffe720ed6706e3842802467343497428693ff2bfb4e6b3caa36b",
+      "bytes": 7898759,
+      "characters": {
+        "file": "te_PP-OCRv5_mobile_rec.yml",
+        "url": "https://huggingface.co/PaddlePaddle/te_PP-OCRv5_mobile_rec_onnx/resolve/f1197c83430241c58c64b0952b3a80366d04eeba/inference.yml",
+        "sha256": "acebbe53f1831bf28ddfed75aedf58225d7aa5d09100c1d5a9140a2a53b137ce",
+        "bytes": 4795
+      }
+    }
+  ]
+}

@@ -1,4 +1,4 @@
-"""Geometry-aware PDF ingestion with selective PP-OCRv6 medium OCR."""
+"""Geometry-aware PDF ingestion with text recognition (OCR) for the pages that need it."""
 
 from __future__ import annotations
 
@@ -6,11 +6,20 @@ import importlib
 import json
 import os
 import statistics
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import asdict
+from pathlib import Path
 from typing import Any
 
 from .models import SourceBlock, SourceDocument
+from .ocr_worker import (
+    COMPONENT,
+    INSTALL_HINT,
+    RecognitionFailed,
+    RecognitionUnavailable,
+    TextRecognitionWorker,
+    component_folder,
+)
 from .pdf_cache import PDF_INGESTION_VERSION as PDF_INGESTION_VERSION
 from .pdf_cache import PDFIngestionConfig as PDFIngestionConfig
 from .pdf_cache import _load_cached_document, _source_fingerprint, _write_json
@@ -28,7 +37,8 @@ from .pdf_structure import (
     _annotate_page_continuations,
     _annotate_structural_roles,
 )
-from .pdf_text_adapter import _front_matter_metadata, _metadata_from_filename
+from .pdf_text_adapter import _front_matter_metadata
+from .source_names import metadata_from_filename
 
 ProgressCallback = Callable[[str], None]
 _LATIN_V6_LANGUAGES = {
@@ -90,7 +100,10 @@ _LATIN_V6_LANGUAGES = {
 
 
 class PaddleOCRMediumEngine:
-    """Lazy CPU ONNX OCR engine. PP-OCRv6 medium is used whenever it supports the script."""
+    """Lazy CPU ONNX OCR engine. PP-OCRv6 medium is used whenever it supports the script.
+
+    For an installation without the Manager that has the optional packages.
+    """
 
     def __init__(self):
         self._engines: dict[tuple[str, str], Any] = {}
@@ -99,16 +112,12 @@ class PaddleOCRMediumEngine:
         self, page: Any, language: str, dpi: int
     ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         import numpy as np
-        import pymupdf as fitz
 
         engine, engine_name = self._get_engine(language)
-        pixmap = page.get_pixmap(dpi=dpi, colorspace=fitz.csRGB, alpha=False)
-        channels = pixmap.n
+        pixmap = _picture(page, dpi)
         image = np.frombuffer(pixmap.samples, dtype=np.uint8).reshape(
-            pixmap.height, pixmap.width, channels
+            pixmap.height, pixmap.width, 3
         )
-        if channels == 4:
-            image = image[:, :, :3]
         result = next(iter(engine.predict(image)))
         texts = list(result.get("rec_texts") or [])
         scores = list(result.get("rec_scores") or [])
@@ -119,42 +128,15 @@ class PaddleOCRMediumEngine:
                 [[box[0], box[1]], [box[2], box[1]], [box[2], box[3]], [box[0], box[3]]]
                 for box in boxes
             ]
-
-        scale_x = float(page.rect.width) / max(1, pixmap.width)
-        scale_y = float(page.rect.height) / max(1, pixmap.height)
-        lines: list[dict[str, Any]] = []
-        for polygon, text, score in zip(polygons, texts, scores, strict=False):
-            cleaned = _normalize_space(str(text))
-            if not cleaned:
-                continue
-            xs = [float(point[0]) for point in polygon]
-            ys = [float(point[1]) for point in polygon]
-            bbox = [
-                min(xs) * scale_x,
-                min(ys) * scale_y,
-                max(xs) * scale_x,
-                max(ys) * scale_y,
-            ]
-            lines.append(
-                {
-                    "text": cleaned,
-                    "bbox": _round_bbox(bbox),
-                    "font_size": round(max(5.0, bbox[3] - bbox[1]) * 0.75, 3),
-                    "font": "PP-OCR",
-                    "confidence": round(float(score), 4),
-                }
-            )
-        return lines, {
-            "engine": engine_name,
-            "model": "PP-OCRv6_medium_det + PP-OCRv6_medium_rec"
+        lines = _recognized_lines(page, pixmap, zip(polygons, texts, scores, strict=False))
+        return lines, _recognition_report(
+            lines,
+            engine=engine_name,
+            model="PP-OCRv6_medium_det + PP-OCRv6_medium_rec"
             if engine_name == "ppocrv6_medium"
             else "PP-OCRv5 language-specific",
-            "dpi": dpi,
-            "line_count": len(lines),
-            "mean_confidence": round(statistics.fmean(line["confidence"] for line in lines), 4)
-            if lines
-            else 0.0,
-        }
+            dpi=dpi,
+        )
 
     def _get_engine(self, language: str) -> tuple[Any, str]:
         cache_root = str(os.environ.get("XDG_CACHE_HOME") or "").strip()
@@ -192,6 +174,97 @@ class PaddleOCRMediumEngine:
         return self._engines[key], "ppocrv5_language"
 
 
+class ComponentOCREngine:
+    """The Manager's "Text recognition", which reads in a process of its own."""
+
+    def __init__(self, folder: Path, stop_event: Any | None = None) -> None:
+        self._worker = TextRecognitionWorker(folder, stop_event)
+
+    def recognize(
+        self, page: Any, language: str, dpi: int
+    ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        pixmap = _picture(page, dpi)
+        answer = self._worker.read(
+            page=page.number + 1,
+            width=pixmap.width,
+            height=pixmap.height,
+            picture=pixmap.samples,
+            language=language,
+        )
+        found = ((item["box"], item["text"], item["confidence"]) for item in answer["lines"])
+        lines = _recognized_lines(page, pixmap, found)
+        return lines, _recognition_report(
+            lines, engine=COMPONENT, model=str(answer.get("model") or ""), dpi=dpi
+        )
+
+    def close(self) -> None:
+        self._worker.close()
+
+
+def _picture(page: Any, dpi: int) -> Any:
+    """The page as rows of red, green and blue bytes."""
+    import pymupdf as fitz
+
+    return page.get_pixmap(dpi=dpi, colorspace=fitz.csRGB, alpha=False)
+
+
+def _recognized_lines(
+    page: Any, pixmap: Any, found: Iterable[tuple[Any, Any, Any]]
+) -> list[dict[str, Any]]:
+    """What was read on a picture of the page, in the places of the page itself."""
+    scale_x = float(page.rect.width) / max(1, pixmap.width)
+    scale_y = float(page.rect.height) / max(1, pixmap.height)
+    lines: list[dict[str, Any]] = []
+    for polygon, text, score in found:
+        cleaned = _normalize_space(str(text))
+        if not cleaned:
+            continue
+        xs = [float(point[0]) for point in polygon]
+        ys = [float(point[1]) for point in polygon]
+        bbox = [
+            min(xs) * scale_x,
+            min(ys) * scale_y,
+            max(xs) * scale_x,
+            max(ys) * scale_y,
+        ]
+        lines.append(
+            {
+                "text": cleaned,
+                "bbox": _round_bbox(bbox),
+                "font_size": round(max(5.0, bbox[3] - bbox[1]) * 0.75, 3),
+                "font": "PP-OCR",
+                "confidence": round(float(score), 4),
+            }
+        )
+    return lines
+
+
+def _recognition_report(
+    lines: list[dict[str, Any]], *, engine: str, model: str, dpi: int
+) -> dict[str, Any]:
+    return {
+        "engine": engine,
+        "model": model,
+        "dpi": dpi,
+        "line_count": len(lines),
+        "mean_confidence": round(statistics.fmean(line["confidence"] for line in lines), 4)
+        if lines
+        else 0.0,
+    }
+
+
+def _recognition_error(error: Exception) -> str:
+    """Its own sentence where there is one; the kind of any other error says more."""
+    return (
+        str(error) if isinstance(error, RecognitionFailed) else f"{type(error).__name__}: {error}"
+    )
+
+
+def _installed_engine(stop_event: Any | None) -> PaddleOCRMediumEngine | ComponentOCREngine:
+    folder = component_folder()
+    return PaddleOCRMediumEngine() if folder is None else ComponentOCREngine(folder, stop_event)
+
+
 def build_source_document(
     pdf_path: str,
     config: PDFIngestionConfig | None = None,
@@ -217,9 +290,7 @@ def build_source_document(
         source_type="pdf_structured",
         source_path=normalized_path,
         filename=os.path.basename(normalized_path),
-        metadata_candidates=_metadata_from_filename(
-            os.path.splitext(os.path.basename(normalized_path))[0]
-        ),
+        metadata_candidates=metadata_from_filename(os.path.basename(normalized_path)),
         attributes={
             "pdf_ingestion": {
                 "version": PDF_INGESTION_VERSION,
@@ -236,8 +307,9 @@ def build_source_document(
                 document.attributes["pycroppdf_provenance"] = json.load(file_handle)
         except (OSError, ValueError) as error:
             document.warnings.append(f"Could not read PyCropPDF provenance manifest: {error}")
-    engine = ocr_engine or PaddleOCRMediumEngine()
-    missing_ocr: ImportError | None = None
+    # Found with the first page that needs it; a printed PDF needs none.
+    engine = ocr_engine
+    missing_ocr: ImportError | RecognitionUnavailable | None = None
     pages_without_ocr: list[int] = []
     pdf = fitz.open(normalized_path)
     line_number = 1
@@ -263,7 +335,7 @@ def build_source_document(
             lines = native_lines
             if use_ocr and missing_ocr is not None:
                 source_method = "native_fallback"
-                ocr_report = {"error": f"{type(missing_ocr).__name__}: {missing_ocr}"}
+                ocr_report = {"error": _recognition_error(missing_ocr)}
                 pages_without_ocr.append(page_index + 1)
             elif use_ocr:
                 source_method = "ocr"
@@ -272,6 +344,8 @@ def build_source_document(
                         progress_callback,
                         f"Running OCR on PDF page {page_index + 1}/{pdf.page_count}...",
                     )
+                    if engine is None:
+                        engine = _installed_engine(stop_event)
                     lines, ocr_report = engine.recognize(
                         page, resolved.ocr_language, resolved.ocr_dpi
                     )
@@ -282,13 +356,15 @@ def build_source_document(
                         source_method = "native"
                         lines = native_lines
                         ocr_report = {**(ocr_report or {}), "retained_native_text": True}
-                except ImportError as error:
+                except InterruptedError:
+                    raise
+                except (ImportError, RecognitionUnavailable) as error:
                     # The same on every page, so say it once and go on without.
-                    _emit(progress_callback, "Text recognition (OCR) is not installed...")
+                    _emit(progress_callback, "Going on without text recognition (OCR)...")
                     missing_ocr = error
                     source_method = "native_fallback"
                     lines = native_lines
-                    ocr_report = {"error": f"{type(error).__name__}: {error}"}
+                    ocr_report = {"error": _recognition_error(error)}
                     pages_without_ocr.append(page_index + 1)
                 except Exception as error:  # noqa: BLE001 - OCR backends expose varied failures
                     document.warnings.append(
@@ -296,7 +372,7 @@ def build_source_document(
                     )
                     source_method = "native_fallback"
                     lines = native_lines
-                    ocr_report = {"error": f"{type(error).__name__}: {error}"}
+                    ocr_report = {"error": _recognition_error(error)}
             if stop_event is not None and stop_event.is_set():
                 raise InterruptedError("PDF extraction was canceled.")
 
@@ -348,12 +424,18 @@ def build_source_document(
             )
     finally:
         pdf.close()
+        if isinstance(engine, ComponentOCREngine):
+            engine.close()
 
     if missing_ocr is not None:
+        reason, remedy = (
+            ("could not be used", str(missing_ocr))
+            if isinstance(missing_ocr, RecognitionUnavailable)
+            else ("is not installed", INSTALL_HINT)
+        )
         document.warnings.append(
-            "Text recognition (OCR) is not installed, so these pages were left as they are: "
-            f"{', '.join(map(str, pages_without_ocr))} "
-            f"(retained native extraction; {missing_ocr})."
+            f"Text recognition (OCR) {reason}, so these pages were left as they are: "
+            f"{', '.join(map(str, pages_without_ocr))}. {remedy}"
         )
 
     _emit(progress_callback, "Analyzing PDF structure and layout...")

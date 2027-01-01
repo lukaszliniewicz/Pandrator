@@ -23429,6 +23429,8 @@ export interface operations {
                 view?: "summary" | "annotations" | "full";
                 include_units?: boolean;
                 plan_revision_id?: string;
+                /** @description false leaves replaced plans out of the list; superseded_count still says how many there are. */
+                include_superseded?: boolean;
             };
             header?: never;
             path: {

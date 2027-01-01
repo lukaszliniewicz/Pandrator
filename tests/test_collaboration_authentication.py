@@ -21,10 +21,10 @@ from tests.web_test_support import AccountCommands
 PASSWORD = "disposable test password for named login"
 
 
-def new_account(case, login="alice", role="user"):
+def new_account(case, login="alice", role="user", display_name=None):
     commands = AccountCommands(case.database)
     account = commands.create_user(
-        case.actor, login_name=login, display_name=login.title(), role=role
+        case.actor, login_name=login, display_name=display_name or login.title(), role=role
     )
     grant = commands.issue_password_reset(
         case.actor, account.user_id, expected_auth_revision=account.auth_revision

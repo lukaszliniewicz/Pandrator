@@ -18,6 +18,8 @@ from ..models import (
     ComponentSection,
     SizeProvenance,
 )
+from .text_recognition import model_bytes as text_recognition_model_bytes
+from .text_recognition import package_sizes
 
 MiB = 1024**2
 GiB = 1024**3
@@ -945,6 +947,34 @@ PRESENTATIONS: dict[str, ComponentPresentation] = {
         ),
         estimated_download_bytes=3 * GiB,
         estimated_installed_bytes=7 * GiB,
+    ),
+    "text_recognition": ComponentPresentation(
+        section=ComponentSection.DOCUMENTS,
+        order=10,
+        summary="Reads scanned PDFs. Needs about 630 MB.",
+        guidance=(
+            "Install this if you have books whose pages are pictures. Pandrator "
+            "then reads the text on such pages when it cleans a source. It runs "
+            "on the processor and needs no network once it is installed."
+        ),
+        languages=(
+            "About 50 languages in the Latin alphabet, Chinese and Japanese by themselves",
+            "Russian, Ukrainian, Bulgarian, Greek, Korean, Arabic, Hindi, Thai and others when "
+            "you name the language in the cleaning settings",
+        ),
+        capabilities=(
+            capability("scanned_pages", "Scanned pages"),
+            capability("multilingual", "Multilingual"),
+            capability("offline", "Works without a network"),
+        ),
+        estimated_download_bytes=sum(
+            (package_sizes("linux").download_bytes, text_recognition_model_bytes())
+        ),
+        estimated_installed_bytes=sum(
+            (package_sizes("linux").installed_bytes, text_recognition_model_bytes())
+        ),
+        size_provenance=SizeProvenance.MEASURED,
+        size_note="Measured on Linux. On Windows it needs about 120 MB less.",
     ),
     "xtts_finetuning": ComponentPresentation(
         section=ComponentSection.TRAINING,

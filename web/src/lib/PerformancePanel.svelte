@@ -164,6 +164,9 @@
     error = $state(''),
     message = $state('');
   let ancestorPlan = $state<AncestorPlan | null>(null);
+  // Replaced plans are many after some edits, so they are listed when asked for.
+  let showEarlier = $state(false),
+    earlierCount = $state(0);
   let history = $state<Plan[]>([]),
     selected = $state<Plan | null>(null),
     capability = $state<Capability | null>(null);
@@ -526,8 +529,9 @@
           items: Plan[];
           capabilities: Capability;
           ancestor_adopted_plan?: AncestorPlan | null;
+          superseded_count?: number;
         }>(
-          `${base}?limit=100&plan_revision_id=${encodeURIComponent(revisionId)}`
+          `${base}?limit=100&plan_revision_id=${encodeURIComponent(revisionId)}&include_superseded=${showEarlier}`
         ),
         sessionApi.settings(sessionId, 'tts'),
         apiJson<{ characters: Character[] }>(
@@ -537,6 +541,7 @@
       if (!alive || request !== serial) return false;
       if (overtaken()) return false;
       history = listing.items;
+      earlierCount = listing.superseded_count ?? 0;
       ancestorPlan = listing.ancestor_adopted_plan ?? null;
       capability = listing.capabilities;
       characters = dictionary.characters;
@@ -1284,13 +1289,22 @@
             event.currentTarget.value = selected?.id ?? '';
             navigate(() => load(id, 0, false));
           }}
-          >{#each history as plan}<option value={plan.id}
+          >{#each selected && !history.some((plan) => plan.id === selected?.id) ? [...history, selected] : history as plan}<option
+              value={plan.id}
               >{purposeLabel(plan.settings.purpose)} · {plan.status} · {plan.steered_count}
               directed / {plan.total} blocks{plan.stale
                 ? ' · stale'
                 : ''}</option
             >{/each}</select
         ></label
+      >{/if}
+    {#if !showEarlier && earlierCount}<button
+        class="btn btn-secondary"
+        disabled={unreadable}
+        onclick={() => {
+          showEarlier = true;
+          void load();
+        }}>Show earlier plans ({earlierCount})</button
       >{/if}
     {#if selected}
       <p class="muted text-sm">

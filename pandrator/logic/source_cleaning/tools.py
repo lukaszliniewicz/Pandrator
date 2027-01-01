@@ -33,6 +33,35 @@ _UNNUMBERED_MAJOR_HEADING_RE = re.compile(
 )
 
 
+# A model is shown so many groups of repeated lines; the rest is counted.
+MAX_REPEATED_GROUPS = 20
+
+
+def repeated_line_groups(repeated: list[dict[str, Any]]) -> dict[str, Any]:
+    """The answer of ``list_repeated_lines`` as a model can use it.
+
+    Each group with its count, two places where it stands and a selector for all
+    of it, the largest first, as the list has them already.
+    """
+    groups = []
+    for item in repeated[:MAX_REPEATED_GROUPS]:
+        lines = item["line_numbers"]
+        words = r"\s+".join(re.escape(word) for word in str(item["text"]).split())
+        groups.append(
+            {
+                "text": item["text"],
+                "count": item["count"],
+                "sample_lines": [lines[0], lines[len(lines) // 2]],
+                "selector": {"text_regex": rf"\A\s*{words}\s*\Z"},
+            }
+        )
+    return {
+        "groups": groups,
+        "group_count": len(repeated),
+        "omitted_smaller_groups": len(repeated) - len(groups),
+    }
+
+
 class SourceCleaningTools:
     """Deterministic inspection helpers intended for an LLM tool loop."""
 
@@ -227,7 +256,14 @@ class SourceCleaningTools:
         navigation_entries = self.document.navigation_entries
         navigation_with_fragments = sum(bool(entry.get("fragment")) for entry in navigation_entries)
         diagnostics: list[str] = []
-        if self.document.source_type.startswith("epub") and not heading_tag_count:
+        if (
+            self.document.source_type.startswith("epub")
+            and not heading_tag_count
+            # A cleaned text has no markup to inspect, unless the book is kept beside it.
+            and self.document.attributes.get("epub_baseline", {}).get(
+                "raw_markup_tools_available", True
+            )
+        ):
             diagnostics.append(
                 "No semantic h1-h6 headings were parsed; inspect navigation, text patterns, nearby ranges, and raw markup."
             )
@@ -614,6 +650,12 @@ class SourceCleaningTools:
                     and is_explicit_chapter_heading_text(text)
                 )
                 or (self.document.source_type.startswith("epub") and explicit_heading)
+                # The text of a cleaned EPUB has lost its heading tags. "Chapter 7"
+                # needs none, but "7. Ibid." is a note.
+                or (
+                    self.document.source_type == "epub_cleaned_text"
+                    and is_explicit_chapter_heading_text(text)
+                )
                 or self.document.source_type == "pdf_text"
             ):
                 evidence = "numbered_heading"

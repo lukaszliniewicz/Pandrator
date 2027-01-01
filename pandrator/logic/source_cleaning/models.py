@@ -173,6 +173,8 @@ class CleaningResult:
     deleted_block_ids: list[str]
     report: dict[str, Any]
     left_out: list[LeftOut] = field(default_factory=list)
+    # The blocks that open a chapter.
+    chapter_block_ids: list[str] = field(default_factory=list)
 
 
 @dataclass

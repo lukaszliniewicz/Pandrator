@@ -1,14 +1,13 @@
 """
 Multi-phase source-cleaning pipeline.
 
-Runs five focused LLM passes in sequence, each with a tight system prompt
+Runs four focused LLM passes in sequence, each with a tight system prompt
 and its own iteration budget:
 
-  1. metadata          — extract title / author / language
-  2. navigation        — delete TOC documents and inline contents lists
-  3. boilerplate       — delete copyright, license, ads, "also by" lists
-  4. repeated_elements — delete running headers/footers, page numbers, captions
-  5. chapter_marking   — mark narrative chapter headings with [[Chapter]]
+  1. navigation        — delete TOC documents and inline contents lists
+  2. boilerplate       — delete copyright, license, ads, "also by" lists
+  3. repeated_elements — delete running headers/footers and page numbers
+  4. chapter_marking   — mark narrative chapter headings with [[Chapter]]
 
 Between phases the pipeline builds a filtered view of the original document
 (excluding already-deleted blocks). Because block IDs and line numbers are
@@ -25,7 +24,7 @@ from typing import Any
 
 from .agent import SourceCleaningAgentConfig, run_source_cleaning_agent
 from .models import PhaseResult, PipelineResult, SourceDocument
-from .operations import apply_cleaning_operations
+from .operations import apply_cleaning_operations, standing_chapter_marks
 
 logger = logging.getLogger(__name__)
 
@@ -53,7 +52,6 @@ def current_phase_names(names: list[str]) -> list[str]:
 
 
 PHASE_DESCRIPTIONS = {
-    "metadata": "Metadata extraction",
     "navigation": "Navigation/TOC removal",
     "boilerplate": "Boilerplate/copyright removal",
     "repeated_elements": "Repeated element removal",
@@ -61,7 +59,6 @@ PHASE_DESCRIPTIONS = {
 }
 
 PHASE_HELP_TEXT = {
-    "metadata": "Find the title, author, and language.",
     "navigation": "Remove navigation documents and inline contents lists.",
     "boilerplate": "Remove copyright, license, ads, and other non-narrative matter.",
     "repeated_elements": "Remove confirmed repeated headers, footers and page numbers. Preserve meaningful captions, descriptions, table rows and narrative repetitions retained by source preparation.",
@@ -69,7 +66,6 @@ PHASE_HELP_TEXT = {
 }
 
 DEFAULT_PHASE_MAX_ITERATIONS = {
-    "metadata": 4,
     "navigation": 11,
     "boilerplate": 11,
     "repeated_elements": 8,
@@ -81,7 +77,6 @@ MAX_PHASE_MAX_ITERATIONS = 100
 
 # Operations each phase may propose
 _PHASE_ALLOWED_OPS: dict[str, frozenset[str] | None] = {
-    "metadata": frozenset({"set_metadata"}),
     "navigation": frozenset({"delete_range", "delete_blocks", "delete_by_selector"}),
     "boilerplate": frozenset({"delete_range", "delete_blocks", "delete_by_selector"}),
     "repeated_elements": frozenset({"delete_range", "delete_blocks", "delete_by_selector"}),
@@ -90,7 +85,6 @@ _PHASE_ALLOWED_OPS: dict[str, frozenset[str] | None] = {
 
 # Source-overview components each phase needs (reduces pre-loop LLM-adjacent work)
 _PHASE_OVERVIEW_COMPONENTS: dict[str, frozenset[str]] = {
-    "metadata": frozenset({"structure"}),
     "navigation": frozenset({"structure", "cleanup_hypotheses"}),
     "boilerplate": frozenset({"structure", "cleanup_hypotheses"}),
     "repeated_elements": frozenset({"structure"}),
@@ -136,7 +130,7 @@ class SourceCleaningPipelineConfig:
     max_batch_commands: int = 8
     # Existing deterministic chapter markers are reviewable by the chapter pass.
     baseline_operations: list[dict[str, Any]] = field(default_factory=list)
-    # Override which phases run (None = all five in order)
+    # Override which phases run (None = all four in order)
     phase_names: list[str] | None = None
 
 
@@ -227,7 +221,9 @@ def run_cleaning_pipeline(
             max_finish_reviews=phase_max_finish_reviews,
             require_verified_finish_for_long_sources=(phase_name == "chapter_marking"),
             baseline_operations=(
-                list(resolved.baseline_operations) if phase_name == "chapter_marking" else []
+                standing_chapter_marks(working_doc, resolved.baseline_operations)
+                if phase_name == "chapter_marking"
+                else []
             ),
         )
 

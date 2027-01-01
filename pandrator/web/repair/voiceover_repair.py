@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import tempfile
 import threading
+import time
 from collections import Counter
 from collections.abc import Collection
 from copy import deepcopy
@@ -40,6 +41,8 @@ from pandrator.logic.media.audio_assembly import (
     build_audio_assembly_plan,
     preferred_pcm_format,
 )
+from pandrator.logic.tts_handler import TtsGenerationError
+from pandrator.logic.tts_retry import TtsConfigurationError, TtsNoAudioError, tts_failure_reason
 
 from ..artifacts.output_assembly_lifecycle import mark_output_assemblies_stale
 from ..cast import plan_blocks
@@ -59,10 +62,73 @@ from ..plans.generation_audio_identity import plan_audio_identities
 from ..plans.generation_topology import GenerationTopologyService
 from ..plans.speech_plan_context import plan_signature
 from ..plans.speech_plan_workspace import freeze_speech_snapshot
+from ..providers.tts_provider_contracts import TtsProviderError
 from ..settings.settings_policy import stable_hash
 from ..sounds.sound_project_revisions import activate_speech_revision
 
 logger = logging.getLogger(__name__)
+
+
+#: Failed voicings in a row after which a pass stops asking the speech service.
+MAX_UNANSWERED_IN_A_ROW = 3
+
+#: Seconds the answer to "has a stop been asked for" may be reused.
+_STOP_ANSWER_SECONDS = 0.2
+
+
+def is_voicing_failure(error: BaseException) -> bool:
+    """Whether the speech service, and nothing else, failed this passage.
+
+    A lost claim on the job, a refusal of access and a changed voice are other
+    classes, and end the pass. A plain ``RuntimeError`` is what a provider's
+    message becomes once a secret has been taken out of it.
+    """
+
+    return type(error) is RuntimeError or isinstance(
+        error,
+        (
+            TtsGenerationError,
+            TtsProviderError,
+            TtsNoAudioError,
+            TtsConfigurationError,
+            TimeoutError,
+        ),
+    )
+
+
+def voice_passage(
+    handler: Any, staged_run_id: str, stop: RepairCancellation
+) -> tuple[dict[str, Any], str | None]:
+    """Voice a staged run, and say why where the speech service did not deliver.
+
+    The second value is ``None`` for a completed run and for one that did not
+    fail because of the service; the run's result then says how it ended.
+    """
+
+    try:
+        generated = handler.run_generation(
+            {
+                "generation_run_id": staged_run_id,
+                "segment_ids": [],
+                "operation": "resume",
+            },
+            lambda _value, _detail=None: None,
+            stop,
+        )
+    except Exception as error:
+        if stop.is_set(fresh=True) or not is_voicing_failure(error):
+            raise
+        logger.warning("A passage could not be voiced again.", exc_info=True)
+        with handler.database.session() as session:
+            staged = session.get(GenerationRun, staged_run_id)
+            if staged is not None and staged.status not in {"completed", "canceled"}:
+                staged.status = "failed"
+        return {"status": "failed"}, tts_failure_reason(error)
+    status = generated.get("status")
+    failed = generated.get("failed_segments")
+    if status in {"completed", "paused", "canceled"} or stop.is_set(fresh=True) or not failed:
+        return generated, None
+    return generated, str(failed[0].get("reason") or "provider_error")
 
 
 class _RepairNotApplied(Exception):
@@ -101,6 +167,18 @@ def _record_repair_outcome(
             "repair_status": status,
             "repair_reason": reason,
         }
+
+
+def _reopen_attempts(handler: Any, revision_ids: list[str]) -> None:
+    """Record rejected attempts as unfinished, so that a later pass tries them."""
+
+    with handler.database.immediate_session() as session:
+        if not job_lease_held(session, statuses=OWNED_JOB_STATUSES):
+            return
+        for revision_id in revision_ids:
+            revision = session.get(GenerationPlanRevision, revision_id)
+            if revision and (revision.operation_json or {}).get("repair_status") == "not_applied":
+                _record_repair_outcome(session, revision_id, "failed", "generation_failed")
 
 
 @dataclass
@@ -617,18 +695,31 @@ def _lineage_descendants(
     split and can keep them out of the loop as single slots.
     """
 
+    def link(run_id: str) -> Any:
+        return session.execute(
+            select(
+                GenerationRun.id,
+                GenerationRun.plan_revision_id,
+                GenerationRun.source_generation_run_id,
+            ).where(GenerationRun.id == run_id)
+        ).first()
+
     revisions: list[str] = []
-    current = session.get(GenerationRun, active_run_id)
+    current = link(active_run_id)
     while current is not None and current.id != root_id:
         revisions.append(current.plan_revision_id)
         source_id = current.source_generation_run_id
-        current = session.get(GenerationRun, source_id) if source_id else None
+        current = link(source_id) if source_id else None
     if current is None:
         raise ValueError("A repair continuation has no chain back to its root.")
     descendants = {block_id: [block_id] for block_id in block_ids}
     for revision_id in reversed(revisions):
-        revision = session.get(GenerationPlanRevision, revision_id)
-        lineage = (revision.operation_json or {}).get("lineage") if revision else None
+        operation = session.scalar(
+            select(GenerationPlanRevision.operation_json).where(
+                GenerationPlanRevision.id == revision_id
+            )
+        )
+        lineage = (operation or {}).get("lineage")
         if not isinstance(lineage, dict):
             raise ValueError("A repair revision has no lineage to continue from.")
         descendants = {
@@ -970,13 +1061,30 @@ class RepairCancellation:
         self.handler = handler
         self.source_run_id = source_run_id
         self.event = event
+        self._answer = False
+        self._asked: float | None = None
 
-    def is_set(self) -> bool:
+    def is_set(self, *, fresh: bool = False) -> bool:
+        """Whether to stop; ``fresh`` asks the database again before a decision.
+
+        Audio loops ask many times a second, so the answer of the last 0.2 s
+        serves them.
+        """
+
         if self.event.is_set():
             return True
+        now = time.monotonic()
+        if not fresh and self._asked is not None and now - self._asked < _STOP_ANSWER_SECONDS:
+            return self._answer
         with self.handler.database.session() as session:
-            run = session.get(GenerationRun, self.source_run_id)
-            return run is None or run.cancel_requested or run.pause_requested
+            row = session.execute(
+                select(GenerationRun.cancel_requested, GenerationRun.pause_requested).where(
+                    GenerationRun.id == self.source_run_id
+                )
+            ).first()
+        self._asked = now
+        self._answer = row is None or bool(row[0]) or bool(row[1])
+        return self._answer
 
     def wait(self, timeout: float | None = None) -> bool:
         return self.is_set() or self.event.wait(timeout) or self.is_set()
@@ -1082,6 +1190,10 @@ def repair_early_blocks(
         # holds (its inputs moved on, or this worker lost its lease): the pass
         # then stops, as a selection change caught earlier does.
         decision_invalidated = False
+        # The passages the speech service failed one after another: the staged
+        # revision of each, and why.
+        unanswered: list[tuple[str, str]] = []
+        service_silent = False
         # The cursor that entered each block in this pass's own placement. A
         # later attempt needs it to compare a refreshed preceding neighbour
         # against the placement the pass actually used.
@@ -1126,7 +1238,7 @@ def repair_early_blocks(
                 break
             group = groups[index]
             entry_cursors[index] = cursor
-            if stop.is_set():
+            if stop.is_set(fresh=True):
                 rejection_reasons["generation_stopped"] += 1
                 break
             progress(
@@ -1319,7 +1431,7 @@ def repair_early_blocks(
                     child_snapshot["generation_audio_identities"] = plan_audio_identities(
                         session, proposal["plan_revision_id"], child_snapshot
                     )
-                if stop.is_set():
+                if stop.is_set(fresh=True):
                     repair_status, repair_reason = "stopped", "generation_stopped"
                     break
                 with handler.database.immediate_session() as session:
@@ -1397,22 +1509,25 @@ def repair_early_blocks(
                     f"Repairing timing: {index + 1} of {len(groups)} blocks "
                     f"(regenerating the split halves of block {segment.ordinal})",
                 )
-                generated = handler.run_generation(
-                    {
-                        "generation_run_id": staged_run_id,
-                        "segment_ids": [],
-                        "operation": "resume",
-                    },
-                    lambda _value, _detail=None: None,
-                    stop,
-                )
-                if generated.get("status") != "completed" or stop.is_set():
-                    if stop.is_set() or generated.get("status") in {
+                generated, failure = voice_passage(handler, cast(str, staged_run_id), stop)
+                if failure is not None:
+                    # The finally clause below keeps this only while the plan,
+                    # the takes and the claim on the job are still as they were.
+                    repair_status, repair_reason = "not_applied", "generation_failed"
+                    cursor = baseline_cursor
+                    unanswered.append((staged_revision_id, failure))
+                    if len(unanswered) >= MAX_UNANSWERED_IN_A_ROW:
+                        service_silent = True
+                        break
+                    continue
+                if generated.get("status") != "completed" or stop.is_set(fresh=True):
+                    if stop.is_set(fresh=True) or generated.get("status") in {
                         "paused",
                         "canceled",
                     }:
                         repair_status, repair_reason = "stopped", "generation_stopped"
                     break
+                unanswered.clear()
                 # A contextual neighbour is re-synthesised because its
                 # before/after window changed, so its take may also change
                 # length.  Shorter audio cannot worsen its original timing
@@ -1582,7 +1697,7 @@ def repair_early_blocks(
                     )
                     lease_lost = not job_lease_held(session)
                     if (
-                        stop.is_set()
+                        stop.is_set(fresh=True)
                         or lease_lost
                         or active.active_revision_id != current_revision_id
                         or plan_signature(session, current_revision_id) != source_signature
@@ -1591,7 +1706,7 @@ def repair_early_blocks(
                     ):
                         repair_status, repair_reason = (
                             ("stopped", "generation_stopped")
-                            if stop.is_set() or lease_lost
+                            if stop.is_set(fresh=True) or lease_lost
                             else ("not_applied", "selection_changed")
                         )
                         break
@@ -1701,7 +1816,7 @@ def repair_early_blocks(
                 cursor = baseline_cursor
                 continue
             except Exception:
-                if stop.is_set():
+                if stop.is_set(fresh=True):
                     repair_status, repair_reason = "stopped", "generation_stopped"
                 logger.warning(
                     "Optional voiceover repair stopped; the last selected plan and audio remain usable.",
@@ -1751,7 +1866,11 @@ def repair_early_blocks(
                 if repair_status != "applied":
                     rejection_reasons[repair_reason or repair_status] += 1
         else:
-            pass_completed = not stop.is_set() and not decision_invalidated
+            pass_completed = not stop.is_set(fresh=True) and not decision_invalidated
+        if service_silent and any(reason != "content_refused" for _, reason in unanswered):
+            # The service did not judge these passages, so a later request
+            # takes them up again. A provider's refusal of the text stays.
+            _reopen_attempts(handler, [revision_id for revision_id, _ in unanswered])
     if pass_completed and left is not None and len(left) == len(groups):
         # The whole voiceover as it now stands. A pass that stopped, or that
         # continued one, has not placed every block and says nothing.
@@ -1776,6 +1895,12 @@ def repair_early_blocks(
         # repair was applied, where blocks is zero.
         "repair_effect": dict(effect),
     }
+    if service_silent:
+        result["repair_message"] = (
+            "The speech service did not answer, so the timing repair stopped. What was "
+            "repaired so far is kept. Ask for a timing repair again when the service runs."
+        )
+        progress(1.0, result["repair_message"])
     if continuation is not None:
         # The same pass, picked up: the receipt names the block it continued
         # after so a reader can tell one pass's two parts from two passes.

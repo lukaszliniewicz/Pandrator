@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from pandrator.logic.dubbing.repair_markers import EARLY_REPAIR_MARKER_KEY, REGROUP_MARKER_KEY
@@ -25,6 +25,50 @@ from ..jobs.generation_scheduling import (
 )
 from ..jobs.jobs import JobQueue
 from ..settings.workspace_settings import WorkspaceSettingsService
+
+
+def _second_pass_refusal(
+    session: Session, run: GenerationRun, plan: GenerationPlan | None
+) -> str | None:
+    """Why the result of a second pass cannot be repaired, and what to use instead."""
+
+    snapshot = run.settings_snapshot_json or {}
+    root_id = snapshot.get(EARLY_REPAIR_MARKER_KEY) or snapshot.get(REGROUP_MARKER_KEY)
+    if not root_id:
+        return None
+    # The optional second pass is intentionally single-pass: a staged child must
+    # not start another automatic repair or regroup cycle.
+    root = session.get(GenerationRun, str(root_id))
+    if root is None or root.session_id != run.session_id:
+        return "This voiceover is the result of a second pass, which runs once."
+    name = f"{_run_name(session, root)} (ID {root.id})"
+    if plan is not None and plan.active_revision_id == root.plan_revision_id:
+        return (
+            f"This is an attempt of a timing repair, not a voiceover. Ask for the repair of {name}."
+        )
+    return (
+        f"This voiceover already has its second pass, made from {name}, and that runs once. "
+        "Use this voiceover as it is; for another timing repair, voice the speech plan again "
+        "and repair that run."
+    )
+
+
+def _run_name(session: Session, run: GenerationRun) -> str:
+    """The number the history shows for a run that is not itself a second pass."""
+
+    snapshot = GenerationRun.settings_snapshot_json
+    number = session.scalar(
+        select(func.count())
+        .select_from(GenerationRun)
+        .where(
+            GenerationRun.session_id == run.session_id,
+            GenerationRun.output_generation_run_id.is_(None),
+            GenerationRun.sequence_number <= run.sequence_number,
+            snapshot[EARLY_REPAIR_MARKER_KEY].as_string().is_(None),
+            snapshot[REGROUP_MARKER_KEY].as_string().is_(None),
+        )
+    )
+    return f"run {number}"
 
 
 class TimingRepairService:
@@ -92,7 +136,11 @@ class TimingRepairService:
                 raise ValueError(
                     "Timing repair requires a completed voiceover on its active speech plan."
                 )
-        elif (
+        else:
+            refusal = _second_pass_refusal(session, run, plan)
+            if refusal is not None:
+                raise ValueError(refusal)
+        if continuation is None and (
             plan is None
             or source is None
             or source.workflow_kind != "voiceover"
@@ -104,15 +152,6 @@ class TimingRepairService:
                 "Timing repair requires a completed voiceover on its active speech plan."
             )
         snapshot = dict(run.settings_snapshot_json or {})
-        if continuation is None and (
-            snapshot.get(EARLY_REPAIR_MARKER_KEY) or snapshot.get(REGROUP_MARKER_KEY)
-        ):
-            # The optional second pass is intentionally single-pass. A staged
-            # child must not start another automatic repair/regroup cycle.
-            raise ValueError(
-                "This generation is already an automatic second-pass result; "
-                "timing repair runs at most once."
-            )
         # The automatic pass skips casting and performance voiceovers
         # (``select_second_pass``): a repair replaces blocks, and the speaker
         # plan is reviewed block by block. The explicit request follows the
@@ -232,6 +271,14 @@ class TimingRepairService:
                 continue
             rejections = result.get("repair_rejection_reasons")
             rejection_keys = set(rejections) if isinstance(rejections, dict) else set()
+            if (
+                previous.status == "succeeded"
+                and "generation_failed" in rejection_keys
+                and not int(result.get("repaired_blocks") or 0)
+            ):
+                # A passage was not voiced and nothing changed: asking again is
+                # how a person tries it once more.
+                continue
             if previous.status == "succeeded" and (
                 result.get("repair_completed") is False
                 or bool(result.get("repair_inspection_failed"))

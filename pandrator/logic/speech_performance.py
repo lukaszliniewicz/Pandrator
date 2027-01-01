@@ -90,7 +90,7 @@ class Delivery(StrictModel):
 
 
 class Anchor(StrictModel):
-    quote: str = Field(min_length=1, max_length=2000)
+    quote: str = Field(min_length=1, max_length=8000)
     occurrence: int | None = Field(default=None, ge=1, le=10000)
 
 

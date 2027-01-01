@@ -314,3 +314,55 @@ def test_a_guest_of_one_project_does_not_learn_the_connected_services(case, monk
 
     assert offered(owner, owner_headers) == ["Private name"]
     assert offered(reader, reader_headers) == []
+
+
+def test_name_search_folds_letters_outside_ascii_and_keeps_wildcards_literal(case, monkeypatch):
+    enable(case, monkeypatch)
+    lukasz = new_account(case, "lukasz", display_name="Łukasz Liniewicz")
+    owner, owner_headers = login(case, "owner")
+    reader, _ = login(case, "lukasz")
+    services = case.app.extensions["pandrator"]["services"]
+
+    def project_id_of(name):
+        record = services.sessions.create(name, workflow_kind="subtitles", source_language="en")
+        with case.database.snapshot_session() as session:
+            return session.get_one(Project, record.project_id).id
+
+    lesson = project_id_of("Viewers lesson")
+    for query in ("łuk", "ŁUK"):
+        candidates = owner.get(
+            f"/api/v1/projects/{lesson}/viewers/users", query_string={"query": query}
+        )
+        assert candidates.status_code == 200, candidates.get_json()
+        found = ProjectViewingCandidatesResponse.model_validate(candidates.get_json())
+        assert [item.user_id for item in found.items] == [lukasz.user_id]
+
+    for name in (
+        "Дождь над городом",
+        "Über plans",
+        "Straße plans",
+        "50% off",
+        "a_b plan",
+        "axb plan",
+    ):
+        path = f"/api/v1/projects/{project_id_of(name)}/viewers"
+        access = ProjectViewersResponse.model_validate(owner.get(path).get_json())
+        granted = owner.put(
+            f"{path}/{lukasz.user_id}",
+            json={"expected_revision": access.revision},
+            headers=owner_headers,
+        )
+        assert granted.status_code == 200, granted.get_json()
+
+    def shared(query):
+        response = reader.get("/api/v1/projects/shared-with-me", query_string={"query": query})
+        assert response.status_code == 200, response.get_json()
+        return {item["name"] for item in response.get_json()["items"]}
+
+    assert shared("дождь") == {"Дождь над городом"}
+    assert shared("ДОЖДЬ") == {"Дождь над городом"}
+    assert shared("über") == {"Über plans"}
+    assert shared("50%") == {"50% off"}
+    assert shared("a_b") == {"a_b plan"}
+    assert shared("U\u0308ber") == {"Über plans"}
+    assert shared("strasse") == {"Straße plans"}

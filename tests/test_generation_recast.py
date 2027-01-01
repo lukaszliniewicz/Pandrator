@@ -1,5 +1,6 @@
 """Disposable recast impact, historical provenance and scoped render contracts."""
 
+import threading
 from copy import deepcopy
 from unittest.mock import patch
 
@@ -1136,3 +1137,38 @@ def test_recast_coverage_and_status_report_a_block_without_audio(recast_case):
     response = case["client"].get(f"/api/v1/generation-operations/{run['job_id']}")
     assert response.status_code == 200, response.get_json()
     assert response.get_json()["coverage"]["missing_audio_count"] == 1
+
+
+def test_the_preview_says_how_many_kept_recordings_speak_other_words(recast_case):
+    from pydub import AudioSegment
+
+    from pandrator.web.providers.tts_providers import TtsCapabilities
+
+    case = recast_case
+    handlers = case["services"]["workflow_handlers"]
+    generation = case["services"]["generation"]
+    started = generation.start(case["session_id"], speech_plan_revision_id=case["revision_id"])
+    with (
+        patch.object(
+            handlers.tts_providers,
+            "synthesize",
+            side_effect=lambda *_args, **_options: AudioSegment.silent(duration=20),
+        ),
+        patch.object(
+            handlers.tts_providers, "synthesis_capabilities", return_value=TtsCapabilities()
+        ),
+    ):
+        handlers.run_generation(
+            {"generation_run_id": started["id"]}, lambda *args: None, threading.Event()
+        )
+    change(case)
+    preview = prepare(case, selector_keys=["character:fred"])["preview"]
+    assert preview["generate_count"] == 1 and preview["kept_with_other_words"] == 0
+    with case["services"]["database"].session() as session:
+        revision = plan_blocks.block_by_id(session, case["segment_ids"][1]).revision
+    generation.update_segment(
+        case["segment_ids"][1], revision, {"text": "The words are other ones now."}
+    )
+    preview = prepare(case, selector_keys=["character:fred"])["preview"]
+    assert preview["generate_count"] == 1
+    assert preview["kept_with_other_words"] == 1

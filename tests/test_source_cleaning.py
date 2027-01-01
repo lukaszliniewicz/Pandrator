@@ -154,7 +154,7 @@ class SourceCleaningTests(unittest.TestCase):
             )
         )
         self.assertEqual(
-            configured_baselines, [[] for _ in PHASE_ORDER[:-1]] + [baseline_operations]
+            configured_baselines, [[] for _ in PHASE_ORDER[:-1]] + [baseline_operations[1:]]
         )
         self.assertTrue(
             all("Title" not in call.args[0].plain_text() for call in run_agent.call_args_list)
@@ -4108,7 +4108,7 @@ class SourceCleaningGuardTests(unittest.TestCase):
             '{"action": "finish", "operations": 5, "confidence": 0.5}',
             '{"action": "evaluate_operations", "arguments": {"operations": true}}',
         ):
-            _document, result = self._finish_after(reply, phase_name="metadata")
+            _document, result = self._finish_after(reply, phase_name="navigation")
             self.assertEqual(2, result.iterations)
             self.assertIn("not a list", result.warnings[0])
 
@@ -4127,6 +4127,24 @@ class SourceCleaningGuardTests(unittest.TestCase):
         self.assertIn("deletion_review", [item["action"] for item in result.tool_trace])
         _document, insisted = self._finish_after(inspect, large, large, phase_name="navigation")
         self.assertEqual(3, insisted.iterations)
+
+    def test_a_selector_may_mark_half_of_a_text_and_all_of_a_short_one(self):
+        def marked(text, pattern, trusted=0):
+            operation = {"op": "mark_chapters_by_selector", "selector": {"text_regex": pattern}}
+            result = apply_cleaning_operations(
+                build_source_document_from_text(text), [operation], trusted_operations=trusted
+            )
+            return result.cleaned_text.count("[[Chapter]]"), result.skipped_operations
+
+        lines = [f"{'Day' if number % 2 else 'Night'} {number}" for number in range(24)]
+        self.assertEqual((12, []), marked("\n".join(lines), "^Day"))
+        self.assertEqual((20, []), marked("\n".join(lines[:20]), "."))
+        count, skipped = marked("\n".join([*lines, "Day 25"]), "^Day")
+        self.assertEqual(0, count)
+        self.assertEqual(
+            "13 of the 25 blocks would become chapters; a selector may mark at most half of a text",
+            skipped[0]["reason"],
+        )
 
     def test_line_bounds_beyond_every_number_are_skipped(self):
         document = build_source_document_from_text("One line.\nAnother line.")

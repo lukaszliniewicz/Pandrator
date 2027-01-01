@@ -1391,9 +1391,11 @@ def test_real_mixed_selected_copy_member_assembly_and_partial_recast(
     )
 
 
-@pytest.mark.parametrize("kept_by_a_later_revision", [False, True])
+@pytest.mark.parametrize(
+    ("kept_by_a_later_revision", "respelled"), [(False, False), (True, False), (False, True)]
+)
 def test_real_plain_retained_narrator_copy_and_recopy(
-    design, monkeypatch, tmp_path, kept_by_a_later_revision
+    design, monkeypatch, tmp_path, kept_by_a_later_revision, respelled
 ):
     f, users = design, design.users
     route_config(users.owner, users.oh, workspace=users.workspace_id, revision=1)
@@ -1456,10 +1458,25 @@ def test_real_plain_retained_narrator_copy_and_recopy(
         f"/api/v1/voices/{voice['id']}/samples/{sample_id}", headers={**users.ah, "If-Match": '"1"'}
     )
     assert deleted.status_code == 200 and not path.exists()
+    if respelled:
+        body(
+            users.alice.post(
+                "/api/v1/pronunciations",
+                json={
+                    "source_form": "Wilma",
+                    "phonetic": "vil-ma",
+                    "language": "und",
+                    "status": "reviewed",
+                },
+                headers=headers(users.ah, "plain-audio-word"),
+            ),
+            201,
+        )
     calls = native_transport(monkeypatch)
     worker = worker_for(f)
     run_id = generate(f, users.alice, users.ah, source["id"], worker, "plain-audio-generation")
     original = active_rows(f, source["id"])[0]
+    assert (original.artifact.metadata_json["synthesized_text"] != TEXT) is respelled
     with f.case.database.snapshot_session() as session:
         assert (
             session.get_one(m.GenerationRun, run_id).settings_snapshot_json.get(
@@ -1750,3 +1767,27 @@ def test_a_copy_keeps_which_pronunciations_were_spoken(mark):
 def test_a_damaged_mark_of_pronunciations_is_refused(mark):
     with pytest.raises(ValueError):
         copy_audio.audio_metadata({**signal_metadata(), "reviewed_pronunciations": mark}, TEXT)
+
+
+@pytest.mark.parametrize(
+    ("changes", "kept"),
+    [
+        ({}, True),
+        ({"reviewed_pronunciations": []}, False),
+        ({"synthesized_text": "Fred speaks. Somebody else replies."}, False),
+        ({"source_text": "Other words."}, False),
+    ],
+)
+def test_a_copy_takes_a_respelled_recording_only_where_its_mark_explains_it(changes, kept):
+    metadata = {
+        **signal_metadata(),
+        "source_text": TEXT,
+        "synthesized_text": "Fred speaks. vilma replies.",
+        "reviewed_pronunciations": [["Wilma", "vil-ma"]],
+        **changes,
+    }
+    if kept:
+        assert copy_audio.audio_metadata(metadata, TEXT)["synthesized_text"] != TEXT
+    else:
+        with pytest.raises(ValueError):
+            copy_audio.audio_metadata(metadata, TEXT)

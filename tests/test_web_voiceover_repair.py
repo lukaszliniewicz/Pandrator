@@ -1,5 +1,6 @@
 import tempfile
 import threading
+import time
 import unittest
 from datetime import timedelta
 from pathlib import Path
@@ -635,6 +636,8 @@ class VoiceoverRepairTests(unittest.TestCase):
             calls += 1
             if stage == "child" and calls == 3:
                 request_pause()
+                # Real speech takes longer than the stop check's memory.
+                time.sleep(0.25)
             return Sine(440).to_audio_segment(
                 duration=(2000 if text.startswith(self.first) and self.second in text else 1000)
             )
@@ -1516,7 +1519,7 @@ class VoiceoverRepairTests(unittest.TestCase):
         service = self.repair_service()
         with self.assertRaisesRegex(ValueError, "active speech plan"):
             timing_repairs_of(service).request(run_id)
-        with self.assertRaisesRegex(ValueError, "at most once"):
+        with self.assertRaisesRegex(ValueError, "already has its second pass"):
             timing_repairs_of(service).request(result["repaired_generation_run_id"])
         with self.database.session() as session:
             self.assertEqual(
@@ -2311,6 +2314,145 @@ class VoiceoverRepairTests(unittest.TestCase):
             )
         self.assertEqual(0, clear_rejected_attempts(self.database, self.paths, 30))
 
+    def synth_without_first_half(self, calls, *, times=1):
+        """The service returns no audio for the first half of a split, ``times`` times."""
+
+        left = [times]
+
+        def synth(text, *_args, **_kwargs):
+            calls.append(text)
+            if text == self.first and left[0]:
+                left[0] -= 1
+                return None
+            return Sine(440).to_audio_segment(
+                duration=2000 if text.startswith(self.first) and self.second in text else 1000
+            )
+
+        return synth
+
+    def test_a_passage_without_audio_does_not_end_the_repair(self):
+        self.plan(enabled=False, groups=3)
+        self.generate()
+        calls: list[str] = []
+        timing_repairs_of(self.repair_service()).request(self.run_id)
+        job, result = self.run_queued_repair_job(synth=self.synth_without_first_half(calls))
+        self.complete_repair_job(job, result)
+
+        self.assertEqual(4, result["repair_checked_blocks"])
+        self.assertTrue(result["repair_completed"])
+        self.assertEqual(2, result["repaired_blocks"])
+        self.assertEqual({"generation_failed": 1}, result["repair_rejection_reasons"])
+        self.assertEqual(
+            [("not_applied", "generation_failed"), ("applied", None), ("applied", None)],
+            [(item["repair_status"], item["repair_reason"]) for item in self.pass_revisions()],
+        )
+        # A second request neither voices that passage again nor queues a pass.
+        with self.assertRaisesRegex(ValueError, "active speech plan"):
+            timing_repairs_of(self.repair_service()).request(self.run_id)
+        with self.database.session() as session:
+            child_id = session.scalar(
+                select(GenerationRun.id).where(GenerationRun.plan_revision_id == self.active())
+            )
+        with self.assertRaisesRegex(ValueError, f"run 1 \\(ID {self.run_id}\\)"):
+            timing_repairs_of(self.repair_service()).request(child_id)
+
+    def test_a_continuation_starts_after_a_passage_that_could_not_be_voiced(self):
+        self.plan(enabled=False, groups=3)
+        self.generate()
+        event = threading.Event()
+        calls: list[str] = []
+        synth = self.synth_without_first_half(calls)
+
+        def stop_at_third(text, *args, **kwargs):
+            # The third split's first half arrives after a failure and one acceptance.
+            if text == self.first and calls.count(self.first) == 2:
+                event.set()
+            return synth(text, *args, **kwargs)
+
+        timing_repairs_of(self.repair_service()).request(self.run_id)
+        job, result = self.run_queued_repair_job(event=event, synth=stop_at_third)
+        self.fail_as_lost_lease(job)
+        self.assertEqual(1, result["repaired_blocks"])
+
+        calls.clear()
+        timing_repairs_of(self.repair_service()).request(self.run_id)
+        job, continued = self.run_queued_repair_job(synth=synth)
+        self.complete_repair_job(job, continued)
+        self.assertEqual([self.first, self.second], calls)
+        self.assertEqual(1, continued["repaired_blocks"])
+        self.assertTrue(continued["repair_completed"])
+
+    def test_a_silent_service_ends_the_repair_and_leaves_the_passages_open(self):
+        from pandrator.logic.tts_handler import TtsGenerationError
+
+        self.plan(enabled=False, groups=4)
+        self.generate()
+        calls: list[str] = []
+
+        def down(text, *_args, **_kwargs):
+            calls.append(text)
+            raise TtsGenerationError("No answer.", retryable=True, reason="unreachable")
+
+        timing_repairs_of(self.repair_service()).request(self.run_id)
+        job, result = self.run_queued_repair_job(synth=down)
+        self.complete_repair_job(job, result)
+
+        self.assertEqual(3, result["repair_checked_blocks"])
+        self.assertFalse(result["repair_completed"])
+        self.assertIn("speech service did not answer", result["repair_message"])
+        self.assertIn("kept", result["repair_message"])
+        self.assertEqual(["failed"] * 3, [item["repair_status"] for item in self.pass_revisions()])
+        self.assertEqual(self.revision_id, self.active())
+
+        timing_repairs_of(self.repair_service()).request(self.run_id)
+        job, again = self.run_queued_repair_job()
+        self.complete_repair_job(job, again)
+        self.assertEqual(4, again["repaired_blocks"])
+
+    def test_a_completed_repair_without_a_voiced_passage_can_be_asked_for_again(self):
+        self.plan(enabled=False)
+        self.generate()
+        calls: list[str] = []
+        first = timing_repairs_of(self.repair_service()).request(self.run_id)
+        job, result = self.run_queued_repair_job(synth=self.synth_without_first_half(calls))
+        self.complete_repair_job(job, result)
+        self.assertTrue(result["repair_completed"])
+        self.assertEqual(0, result["repaired_blocks"])
+
+        again = timing_repairs_of(self.repair_service()).request(self.run_id)
+        self.assertFalse(again["reused_job"])
+        self.assertNotEqual(first["job_id"], again["job_id"])
+
+    def test_the_stop_check_and_the_chain_read_no_settings_snapshot(self):
+        from sqlalchemy import event
+
+        from pandrator.web.generation.repair_continuation import on_active_chain
+        from pandrator.web.repair.voiceover_repair import RepairCancellation, _lineage_descendants
+
+        self.plan()
+        result, _calls = self.generate()
+        child_id = result["generation_run_id"]
+        whole = "generation_runs.settings_snapshot_json AS"
+        statements: list[str] = []
+
+        def log(_connection, _cursor, statement, *_args):
+            statements.append(statement)
+
+        stop = RepairCancellation(self.handlers, self.run_id, threading.Event())
+        event.listen(self.database.engine, "before_cursor_execute", log)
+        try:
+            self.assertFalse(stop.is_set())
+            self.assertFalse(stop.is_set())
+            self.assertEqual(1, len(statements))
+            with self.database.session() as session:
+                root = session.get(GenerationRun, self.run_id)
+                statements.clear()
+                self.assertTrue(on_active_chain(session, root, child_id))
+                _lineage_descendants(session, self.run_id, child_id, self.segment_ids)
+        finally:
+            event.remove(self.database.engine, "before_cursor_execute", log)
+        self.assertEqual([], [item for item in statements if whole in item])
+
     def test_failure_keeps_original_plan_and_successful_original_run(self):
         self.plan()
 
@@ -2322,7 +2464,10 @@ class VoiceoverRepairTests(unittest.TestCase):
         result, _ = self.generate(synth)
         self.assertEqual("completed", result["status"])
         self.assertEqual(self.revision_id, self.active())
-        self.assertEqual("failed", self.repairs()[0]["repair_status"])
+        self.assertEqual(
+            ("not_applied", "generation_failed"),
+            (self.repairs()[0]["repair_status"], self.repairs()[0]["repair_reason"]),
+        )
 
     def test_cancel_during_repair_keeps_original_selected(self):
         self.plan()

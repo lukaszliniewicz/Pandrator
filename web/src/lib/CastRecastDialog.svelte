@@ -181,6 +181,11 @@
             {preview.generate_count === 1 ? 'segment' : 'segments'} to generate</strong
           >
           · {preview.keep_count} retained
+          {#if preview.kept_with_other_words}<span class="block text-xs mt-1"
+              >{preview.kept_with_other_words === 1
+                ? '1 recording is kept although its words have changed since.'
+                : `${preview.kept_with_other_words} recordings are kept although their words have changed since.`}</span
+            >{/if}
           {#if preview.shared_segment_count}<span
               class="muted block text-xs mt-1"
               >{preview.shared_segment_count} shared {preview.shared_segment_count ===

@@ -269,6 +269,62 @@ def test_self_credential_routes_hide_other_accounts_and_do_not_escalate_scopes(c
     )
 
 
+def test_user_search_folds_letters_outside_ascii_and_keeps_wildcards_literal(case, monkeypatch):
+    enable(case, monkeypatch)
+    lukasz = new_account(case, "lukasz", display_name="Łukasz Liniewicz")
+    gross = new_account(case, "gross", display_name="Straße Gross")
+    muller = new_account(case, "muller", display_name="Müller Planung")
+    crew = new_account(case, "crew", display_name="a_b Crew")
+    wid = create_workspace(case)["id"]
+    expected_users = (
+        ("łuk", lukasz),
+        ("ŁUK", lukasz),
+        ("strasse", gross),
+        ("Mu\u0308ller", muller),
+        ("a_b", crew),
+    )
+    for query, account in expected_users:
+        found = case.client.get(f"/api/v1/workspaces/{wid}/user-search", query_string={"q": query})
+        assert found.status_code == 200, found.get_json()
+        assert [item["user_id"] for item in found.get_json()["items"]] == [account.user_id]
+
+
+def test_session_list_search_folds_names_and_keeps_wildcards_literal(case, monkeypatch):
+    enable(case, monkeypatch)
+    names = (
+        "Łukasz notes",
+        "Дождь над городом",
+        "Über plans",
+        "Straße notes",
+        "Müller notes",
+        "50% off",
+        "500 days",
+        "a_b plan",
+        "axb plan",
+    )
+    for name in names:
+        created = case.client.post(
+            "/api/v1/sessions",
+            json={"name": name},
+            headers={"X-CSRF-Token": case.csrf, "Idempotency-Key": str(uuid4())},
+        )
+        assert created.status_code == 201, created.get_json()
+
+    def sessions(query):
+        response = case.client.get("/api/v1/sessions", query_string={"q": query})
+        assert response.status_code == 200, response.get_json()
+        return {item["name"] for item in response.get_json()["items"]} & set(names)
+
+    assert sessions("łuk") == {"Łukasz notes"}
+    assert sessions("ŁUK") == {"Łukasz notes"}
+    assert sessions("дождь") == {"Дождь над городом"}
+    assert sessions("über") == {"Über plans"}
+    assert sessions("50%") == {"50% off"}
+    assert sessions("a_b") == {"a_b plan"}
+    assert sessions("strasse") == {"Straße notes"}
+    assert sessions("Mu\u0308ller") == {"Müller notes"}
+
+
 def test_mode_admission_is_independent_of_json_key_order_and_rejects_extra_fields(
     case, monkeypatch
 ):

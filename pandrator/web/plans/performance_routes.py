@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import cast
 
 from flask import jsonify, request
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from ..access.contracts import ProjectAction
 from ..access.session_policy import require_session_access
@@ -209,31 +209,40 @@ def register_performance_routes(app, context) -> None:
             offset, limit = paging()
             view = read_view()
             include_units = include_units_query(False)
+            with_superseded = request.args.get("include_superseded", "true")
+            if with_superseded not in {"true", "false"}:
+                raise ValueError("include_superseded must be true or false.")
             with services.database.session() as session:
                 runtime = settings(session, session_id)
-                statement = select(m.PerformancePlan).where(
-                    m.PerformancePlan.session_id == session_id
-                )
+                matching = [m.PerformancePlan.session_id == session_id]
                 revision = request.args.get("plan_revision_id")
                 if revision:
                     if len(revision) > 80:
                         raise ValueError("Invalid plan revision identifier.")
-                    statement = statement.where(m.PerformancePlan.plan_revision_id == revision)
+                    matching.append(m.PerformancePlan.plan_revision_id == revision)
+                superseded = m.PerformancePlan.status == "superseded"
+                superseded_count = session.scalar(
+                    select(func.count()).select_from(m.PerformancePlan).where(*matching, superseded)
+                )
+                if with_superseded == "false":
+                    matching.append(~superseded)
                 rows = list(
                     session.scalars(
-                        statement.order_by(
-                            m.PerformancePlan.created_at.desc(), m.PerformancePlan.id
-                        )
+                        select(m.PerformancePlan)
+                        .where(*matching)
+                        .order_by(m.PerformancePlan.created_at.desc(), m.PerformancePlan.id)
                         .offset(offset)
                         .limit(limit)
                     )
                 )
+                facts = plans.read_plan_facts(session, rows)
                 items = [
                     plans.describe_plan(
                         session,
                         plan,
                         include_units=include_units,
                         view=view,
+                        facts=facts[plan.id],
                     )
                     for plan in rows
                 ]
@@ -248,6 +257,7 @@ def register_performance_routes(app, context) -> None:
                         "items": items,
                         "offset": offset,
                         "limit": limit,
+                        "superseded_count": superseded_count,
                         **(
                             {"capabilities": capabilities}
                             if view == "full"

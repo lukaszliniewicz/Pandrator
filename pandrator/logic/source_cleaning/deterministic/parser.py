@@ -189,9 +189,12 @@ class EPUBHTMLParser(HTMLParser):
                 "class": class_val,
                 "epub_type": epub_type,
                 "role": role_val,
+                "raised": any(item[0] == "sup" for item in self.tag_stack),
                 "accumulator": [],
             }
             self.anchor_stack.append(anchor_info)
+        elif tag == "sup" and self.anchor_stack:
+            self.anchor_stack[-1]["raised"] = True
 
     def handle_data(self, data):
         if any(
@@ -245,6 +248,7 @@ class EPUBHTMLParser(HTMLParser):
                     "class": anchor_info["class"],
                     "epub_type": anchor_info["epub_type"],
                     "role": anchor_info["role"],
+                    "raised": anchor_info["raised"],
                     "content": anchor_content,
                 }
             )
