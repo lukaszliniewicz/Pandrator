@@ -79,7 +79,7 @@ test('any subtitle can be divided, joined and broken into lines, and is saved li
     .getByRole('button', { name: 'Split', exact: true })
     .first()
     .click();
-  const place = review.getByLabel('Where', { exact: true });
+  const place = review.getByLabel('Where to divide it');
   await place.selectOption(
     (await place
       .locator('option', { hasText: 'Good morning. | The boat' })
@@ -118,7 +118,7 @@ test('any subtitle can be divided, joined and broken into lines, and is saved li
   expect(four.text.replace('\n', ' ')).toBe(long);
 
   // The way back: the program divides the text again, and says what goes.
-  await review.getByRole('button', { name: 'Tools', exact: true }).click();
+  await review.getByRole('button', { name: /^Tools/ }).click();
   await review.getByRole('button', { name: 'Lay out again…' }).click();
   const question = page.getByRole('alertdialog', {
     name: 'Lay out all subtitles again?'

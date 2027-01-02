@@ -2193,6 +2193,7 @@
         </p>{:else}<label class="mt-3 block text-xs"
           >Where<select
             bind:value={selectedSplitBoundary}
+            aria-label="Where to divide it"
             onchange={chooseSplitBoundary}
             class="input mt-1 w-full"
             ><option value="">Choose a place</option
