@@ -10,7 +10,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 
-from .text_units import fragment_separator
+from .text_units import clean_text, split_words
 from .words_in_rows import Word, words_of
 
 
@@ -34,6 +34,7 @@ class _Place:
 
 def _changed_words(old: str, new: str) -> dict[int, str] | None:
     """For positions of words in ``old`` what stands there in ``new``; None if it had none."""
+    new = clean_text(new)
     before, after = words_of(old), words_of(new)
     if not before:
         return None
@@ -46,7 +47,11 @@ def _changed_words(old: str, new: str) -> dict[int, str] | None:
     )
 
     def said(first: int, end: int) -> str:
-        return " ".join(new[after[first].start : after[end - 1].end].split()) if end > first else ""
+        return clean_text(new[after[first].start : after[end - 1].end]) if end > first else ""
+
+    def gap(position: int) -> str:
+        """What stands before a word of the new text: a space, or nothing in Thai or Japanese."""
+        return new[after[position - 1].end : after[position].start]
 
     for kind, old_start, old_end, new_start, new_end in matcher.get_opcodes():
         if kind == "insert":
@@ -54,8 +59,9 @@ def _changed_words(old: str, new: str) -> dict[int, str] | None:
             at = max(0, old_start - 1)
             known = changed.get(at, old[before[at].start : before[at].end])
             added = said(new_start, new_end)
-            pair = (known, added) if old_start else (added, known)
-            changed[at] = pair[0] + fragment_separator(*pair) + pair[1]
+            changed[at] = (
+                known + gap(new_start) + added if old_start else added + gap(new_end) + known
+            )
         elif kind != "equal":
             count, room = new_end - new_start, old_end - old_start
             for offset in range(room):
@@ -71,7 +77,7 @@ def _row_text(text: str, places: Sequence[_Place]) -> str:
         result += text[end : place.word.start] + place.text
         end = place.word.end
     lines = (result + text[end:]).split("\n")
-    return "\n".join(line for line in (" ".join(line.split()) for line in lines) if line)
+    return "\n".join(line for line in (" ".join(split_words(line)) for line in lines) if line)
 
 
 def correct_rows(

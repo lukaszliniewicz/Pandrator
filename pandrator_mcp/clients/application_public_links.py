@@ -11,6 +11,8 @@ from ..schemas.public_links import PUBLIC_LINK_ACTION_INPUT_MODELS
 from .application_requests import ApplicationRequests
 
 _MAX_REQUEST_BYTES = 8 * 1024
+# As much as Pandrator takes: one decision for each sentence that two people changed.
+_MAX_DECISIONS_BYTES = 256 * 1024
 _ROUTES = {
     "get_public_sharing_settings": ("GET", "/api/v1/admin/public-sharing"),
     "configure_public_sharing": ("PUT", "/api/v1/admin/public-sharing"),
@@ -29,7 +31,7 @@ _ROUTES = {
 }
 
 
-def _request_body(body: dict[str, Any]) -> dict[str, Any]:
+def _request_body(body: dict[str, Any], maximum_bytes: int = _MAX_REQUEST_BYTES) -> dict[str, Any]:
     try:
         encoded = json.dumps(
             body,
@@ -39,8 +41,8 @@ def _request_body(body: dict[str, Any]) -> dict[str, Any]:
         ).encode("utf-8")
     except (TypeError, ValueError) as error:
         raise ValueError("Public-link request values must be finite JSON.") from error
-    if len(encoded) > _MAX_REQUEST_BYTES:
-        raise ValueError("Public-link request bodies may not exceed 8 KiB.")
+    if len(encoded) > maximum_bytes:
+        raise ValueError(f"Public-link request bodies may not exceed {maximum_bytes // 1024} KiB.")
     return body
 
 
@@ -91,7 +93,8 @@ class ApplicationPublicLinkMethods(ApplicationRequests):
             body.update({name: values[name] for name in ("keep", "take") if values[name]})
 
         if body is not None:
-            body = _request_body(body)
+            decides = "keep" in body or "take" in body
+            body = _request_body(body, _MAX_DECISIONS_BYTES if decides else _MAX_REQUEST_BYTES)
 
         return self._request_json(
             route,

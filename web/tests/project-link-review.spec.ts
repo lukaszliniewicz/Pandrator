@@ -673,6 +673,7 @@ test('keeps the rejection note while paging one submission and clears it for ano
   const firstId = '44444444-4444-4444-8444-444444444441';
   const secondId = '44444444-4444-4444-8444-444444444442';
   const targetId = '33333333-3333-4333-8333-333333333331';
+  let selected = { revision: 2, present: 'What Ann wrote first' };
   const summary = (id: string, label: string) => ({
     submission_id: id,
     status: 'pending',
@@ -718,7 +719,7 @@ test('keeps the rejection note while paging one submission and clears it for ano
       before: `Before ${offset + index}`,
       after: `After ${offset + index}`,
       state: index === 1 ? 'both_changed' : 'free',
-      present: index === 1 ? 'What Ann wrote' : `Before ${index}`
+      present: index === 1 ? selected.present : `Before ${index}`
     }));
     return route.fulfill({
       json: {
@@ -730,7 +731,7 @@ test('keeps the rejection note while paging one submission and clears it for ano
         target_composition_hash: TARGET_HASH,
         selected_artifact_id: targetId,
         selected_hash: 'b'.repeat(64),
-        selected_revision: 3,
+        selected_revision: selected.revision,
         undecided: ['segment-1', 'segment-51'],
         changes,
         total: 75,
@@ -765,18 +766,41 @@ test('keeps the rejection note while paging one submission and clears it for ano
   const accept = page.getByRole('button', {
     name: 'Accept and use reviewed subtitles'
   });
-  await expect(page.getByText('What Ann wrote')).toBeVisible();
-  await expect(accept).toBeDisabled();
-  await page.getByRole('radio', { name: 'Use this correction' }).check();
-  await expect(accept).toBeDisabled();
-  await page
-    .getByRole('button', { name: 'Keep the present text for the rest' })
-    .click();
+  const choose = async () => {
+    await expect(
+      page.getByText(selected.present, { exact: true })
+    ).toBeVisible();
+    await expect(accept).toBeDisabled();
+    await page.getByRole('radio', { name: 'Use this correction' }).check();
+    await expect(accept).toBeDisabled();
+    await page
+      .getByRole('button', { name: 'Keep the present text for the rest' })
+      .click();
+  };
+  await choose();
+  await page.route(/\/link-submissions\/[^/]+\/accept$/, (route) => {
+    if (selected.revision === 3)
+      return route.fulfill({ json: summary(secondId, 'Reviewer B') });
+    selected = { revision: 3, present: 'What Ann wrote then' };
+    return route.fulfill({
+      status: 409,
+      json: {
+        error: {
+          code: 'submission_source_conflict',
+          message: 'It has changed.'
+        }
+      }
+    });
+  });
+  await accept.click();
+  // Ann has changed the sentence again, so what was chosen before says nothing about it.
+  await expect(page.getByText('It has changed.')).toBeVisible();
+  await expect(
+    page.getByRole('radio', { name: 'Use this correction' })
+  ).not.toBeChecked();
+  await choose();
   const sent = page.waitForRequest((request) =>
     request.url().endsWith(`/link-submissions/${secondId}/accept`)
-  );
-  await page.route(/\/link-submissions\/[^/]+\/accept$/, (route) =>
-    route.fulfill({ json: summary(secondId, 'Reviewer B') })
   );
   await accept.click();
   expect((await sent).postDataJSON()).toMatchObject({

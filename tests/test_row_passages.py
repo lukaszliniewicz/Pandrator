@@ -125,6 +125,84 @@ def test_a_speaker_who_takes_over_in_the_middle_divides_the_passage():
     assert [item["source_passage_ids"] for item in result.passages][1:3] == [["p2"], ["p2"]]
 
 
+def test_a_sentence_moved_into_another_one_divides_it():
+    """Words keep the order in which the rows show them."""
+    rows = _kept()
+    rows[1:3] = [
+        Row("Tonight we talk about", 3000, 4000, "Ada", origins=("b",)),
+        Row("Good evening\nand welcome.", 4000, 4500, "Ada", origins=("a",)),
+        rows[2],
+    ]
+    result = _after(rows[1:])
+    assert _texts(result)[:3] == [
+        "Tonight we talk about",
+        "Good evening and welcome.",
+        "bees and honey.",
+    ]
+    ends = [item["end_ms"] for item in result.passages[:2]]
+    assert ends[0] <= result.passages[1]["start_ms"] and ends[1] <= result.passages[2]["start_ms"]
+
+
+def test_a_full_stop_before_a_bracket_stays_with_its_sentence():
+    """A row ends between the two signs, and the next sentence has a full stop as well."""
+    passages = [
+        _passage("p1", 0, 5000, "祖母は言いました。「太陽のようで、月のようです」"),
+        _passage("p2", 6000, 9000, "それが道でした。当時の私は"),
+    ]
+    old = [
+        Row("祖母は言いました。", 0, 1500, "Ada", "a"),
+        Row("「太陽のようで、\n月のようです」", 1600, 5000, "Ada", "b"),
+        Row("それが道でした。\n当時の私は", 6000, 9000, "Ada", "c"),
+    ]
+    rows = _kept(old)
+    rows.insert(1, Row("Yes.", 1500, 1600, "Ada"))
+    assert _texts(passages_for_rows(passages, old, rows)) == [
+        "祖母は言いました。",
+        "Yes.",
+        "「太陽のようで、月のようです」",
+        "それが道でした。当時の私は",
+    ]
+
+
+def test_two_voices_without_names_that_spoke_at_once_stay_as_they_were():
+    passages = [
+        _passage("p1", 0, 6000, "One two three four.", "", ["a", "c"]),
+        _passage("p2", 2000, 4000, "Five six.", "", ["b"]),
+        _passage("p3", 7000, 8000, "Seven.", "", ["d"]),
+    ]
+    old = [
+        Row("One two", 0, 2000, "", "a"),
+        Row("Five six.", 2000, 4000, "", "b"),
+        Row("three four.", 4000, 6000, "", "c"),
+        Row("Seven.", 7000, 8000, "", "d"),
+    ]
+    new = _kept(old)
+    new[3] = replace(new[3], text="Eight.")
+    result = passages_for_rows(passages, old, new)
+    assert _texts(result) == ["One two three four.", "Five six.", "Eight."]
+
+
+@pytest.mark.parametrize(
+    ("text", "rows"),
+    [
+        ("ฉันรักแมว และหมา", ["ฉันรัก", "แมว และหมา"]),
+        ("ฉันรักแมว และหมา", ["ฉันรัก\nแมว และหมา"]),
+        ("今日は蜂の話です。", ["今日は蜂の\n話です。"]),
+        ("Il y a 1\u202f000 abeilles ici.", ["Il y a 1\u202f000", "abeilles\nici."]),
+    ],
+    ids=["Thai, divided", "Thai, lines", "Japanese, lines", "a narrow space"],
+)
+def test_a_sentence_keeps_its_own_spaces_however_it_is_divided(text, rows):
+    passages = [_passage("p1", 0, 4000, text, cues=["a"])]
+    old = [Row(text, 0, 4000, "Ada", "a")]
+    length = 4000 // len(rows)
+    new = [
+        Row(row, length * index, length * (index + 1), "Ada", origins=("a",))
+        for index, row in enumerate(rows)
+    ]
+    assert _texts(passages_for_rows(passages, old, new)) == [text]
+
+
 def test_something_new_in_the_middle_of_a_sentence_divides_it():
     """Otherwise the sentence would be spoken at the same time as what stands inside it."""
     rows = _kept()

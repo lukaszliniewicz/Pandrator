@@ -10,7 +10,7 @@ const bundle = await build({
   format: 'esm',
   platform: 'node'
 });
-const { joinedText, originIds, splitPlaces } = await import(
+const { joinedText, offsetInRow, originIds, splitPlaces } = await import(
   `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`
 );
 
@@ -68,4 +68,33 @@ test('joined subtitles lose their line breaks and remember where they came from'
   assert.deepEqual(originIds({ id: 'a', origin_ids: ['b'] }), ['a']);
   assert.deepEqual(originIds({ origin_ids: ['a', 'b'] }), ['a', 'b']);
   assert.deepEqual(originIds({}), []);
+});
+
+test('a later place in a text of two scripts never begins earlier', () => {
+  const times = splitPlaces({
+    text: 'One two three 船 four five',
+    start_ms: 0,
+    end_ms: 10000
+  }).map((place) => place.right_start_ms);
+  assert.deepEqual(
+    times,
+    [...times].sort((a, b) => a - b)
+  );
+  assert.ok(times.at(-1) < 9000);
+});
+
+test('the places of the server are found in a text with line breaks', () => {
+  const english = 'Good evening\nand  welcome.';
+  const at = (text, place) => text.slice(offsetInRow(text, place));
+  assert.equal(at(english, { after_word: 1 }), 'evening\nand  welcome.');
+  assert.equal(at(english, { after_word: 3 }), 'welcome.');
+  const japanese = '今日は\n蜂の話です。';
+  assert.equal(
+    at(japanese, { after_word: 2, text_offset_utf16: 2 }),
+    'は\n蜂の話です。'
+  );
+  assert.equal(
+    at(japanese, { after_word: 4, text_offset_utf16: 4 }),
+    'の話です。'
+  );
 });

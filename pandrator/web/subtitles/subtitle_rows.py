@@ -16,7 +16,7 @@ from typing import Any
 from sqlalchemy import select
 
 from pandrator.logic.dubbing.row_passages import Row, passages_for_rows
-from pandrator.logic.dubbing.srt_utils import split_speaker_label
+from pandrator.logic.dubbing.srt_utils import close_empty_lines, split_speaker_label
 from pandrator.logic.dubbing.subtitle_finalization import (
     SubtitleFinalizationConfig,
     wrap_subtitle_text,
@@ -46,6 +46,19 @@ def _saved_row(segment: Segment) -> Row:
             if metadata.get("canonical_passage_review")
             else ()
         ),
+    )
+
+
+def _written_row(value: Mapping[str, Any]) -> Row:
+    # "[SPEAKER_01] Hello." names the speaker, here as in every other way of saving.
+    label, text = split_speaker_label(close_empty_lines(str(value["text"])).strip())
+    return Row(
+        text,
+        int(value["start_ms"]),
+        int(value["end_ms"]),
+        str(value.get("speaker") or label or "").strip(),
+        origins=tuple(value.get("origin_ids") or ()),
+        opens=bool(value.get("starts_new_turn")),
     )
 
 
@@ -144,17 +157,7 @@ def prepare_rows(
         )
         passages = source_passages(session, source, segments=segments)
         saved = {segment.id: segment.metadata_json or {} for segment in segments}
-        rows = [
-            Row(
-                str(value["text"]).strip(),
-                int(value["start_ms"]),
-                int(value["end_ms"]),
-                str(value.get("speaker") or "").strip(),
-                origins=tuple(value.get("origin_ids") or ()),
-                opens=bool(value.get("starts_new_turn")),
-            )
-            for value in values
-        ]
+        rows = [_written_row(value) for value in values]
         _require_showable(rows)
         unknown = {origin for row in rows for origin in row.origins} - set(saved)
         if unknown:

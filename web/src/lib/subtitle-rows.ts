@@ -1,5 +1,5 @@
 import type { SubtitleSegment } from './api-models';
-import { characterCount, joinLines } from './caption-limits';
+import { characterCount, hasWideLetters, joinLines } from './caption-limits';
 
 /** Where one subtitle can be divided, and when the second half begins. */
 export type SplitPlace = {
@@ -27,7 +27,8 @@ export function splitPlaces(
 ): SplitPlace[] {
   const { text, start_ms, end_ms } = segment;
   const length = end_ms - start_ms;
-  const whole = characterCount(text);
+  const wide = hasWideLetters(text);
+  const whole = characterCount(text, wide);
   if (!(length >= 2 * MIN_HALF_MS) || !whole) return [];
   const places: SplitPlace[] = [];
   const words = new Intl.Segmenter(undefined, { granularity: 'word' });
@@ -37,7 +38,7 @@ export function splitPlaces(
     const offset = index - text.slice(0, index).match(OPENING)![0].length;
     const left = text.slice(0, offset).trim();
     if (!left || places.at(-1)?.offset === offset) continue;
-    const share = characterCount(left) / whole;
+    const share = characterCount(left, wide) / whole;
     const at = Math.round(start_ms + length * share);
     const time = Math.min(
       Math.max(at, start_ms + MIN_HALF_MS),
@@ -51,6 +52,25 @@ export function splitPlaces(
     });
   }
   return places;
+}
+
+/**
+ * Where a place that the server names stands in the text of the row. The server
+ * counts words, or letters of the text without its line breaks.
+ */
+export function offsetInRow(
+  text: string,
+  place: { after_word: number; text_offset_utf16?: number }
+) {
+  if (place.text_offset_utf16 === undefined)
+    return [...text.matchAll(/\S+/g)][place.after_word]?.index;
+  const flat = joinLines(text);
+  let at = 0;
+  for (let position = 0; position < place.text_offset_utf16; position += 1) {
+    while (text[at] === '\n' && flat[position] !== ' ') at += 1;
+    at += 1;
+  }
+  return at;
 }
 
 /** Two rows as one. Its lines are divided anew when it is saved. */

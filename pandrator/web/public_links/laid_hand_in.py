@@ -33,7 +33,11 @@ def lay_hand_in(
     positions = {str(row["id"]): index for index, row in enumerate(base)}
     corrections = {positions[change["segment_id"]]: change["text"] for change in changes}
     laid = lay_corrections(
-        [str(row["text"]) for row in base], [str(row["text"]) for row in present], corrections
+        [str(row["text"]) for row in base],
+        [str(row["text"]) for row in present],
+        corrections,
+        [(row["start_ms"], row["end_ms"]) for row in base],
+        [(row["start_ms"], row["end_ms"]) for row in present],
     )
     places: dict[int, tuple[ChangeState, tuple[int, ...]]] = {
         index: ("free", (place,)) for index, place in laid.places.items()

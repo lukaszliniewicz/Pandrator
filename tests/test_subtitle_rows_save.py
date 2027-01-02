@@ -331,3 +331,24 @@ def test_a_long_row_without_a_line_break_gets_one_if_the_caller_asks(film):
     own = [{**after.rows[0], "text": "Good\nevening."}, *after.rows[1:]]
     kept = _read(film, _save(film, after, 3, own, break_long_lines=True).get_json()["artifact_id"])
     assert kept.rows[0]["text"] == "Good\nevening."
+
+
+def test_a_label_before_the_text_is_the_speaker_of_the_row_and_of_its_sentence(film):
+    before = _read(film, film.first)
+    rows = [dict(row) for row in before.rows]
+    rows[0]["text"] = "[SPEAKER_01] Good evening and welcome."
+    answer = _save(film, before, 1, rows)
+    assert answer.status_code == 201, answer.get_json()
+    after = _read(film, answer.get_json()["artifact_id"])
+    assert (after.rows[0]["speaker"], after.rows[0]["text"]) == (
+        "SPEAKER_01",
+        "Good evening and welcome.",
+    )
+    with film.services.database.session() as session:
+        sentence = stored_passages(session.get(Artifact, after.id))[0]
+    assert (sentence["speaker"], sentence["text"]) == ("SPEAKER_01", "Good evening and welcome.")
+
+    rows[0]["text"] = "[SPEAKER_01]"
+    refused = _save(film, before, 1, rows)
+    assert refused.status_code == 422
+    assert "Row 1 has no text" in str(refused.get_json())

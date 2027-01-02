@@ -135,6 +135,27 @@ def split_words(text: str) -> list[str]:
     return [word for word in _WORD_SPACE.split(str(text or "")) if word]
 
 
+def joined_as_in(pieces: Iterable[str], known: str) -> str:
+    """Join pieces of a text with what stood between them in ``known``.
+
+    Thai and others put a space between phrases and none between words, so the
+    letters alone do not say whether one belongs at a seam.
+    """
+    context = 12
+    known = clean_text(known)
+    result = ""
+    for piece in pieces:
+        text = clean_text(piece)
+        if not text:
+            continue
+        if result:
+            left, right = result[-context:], text[:context]
+            between = next((gap for gap in ("", " ") if left + gap + right in known), None)
+            result += fragment_separator(result, text) if between is None else between
+        result += text
+    return result
+
+
 def clean_text(value: object) -> str:
     """Flatten presentation line breaks without romanizing or changing script."""
     text = _INLINE_SPACE.sub(" ", str(value or ""))

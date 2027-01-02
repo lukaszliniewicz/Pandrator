@@ -13,9 +13,10 @@ from bisect import bisect_right
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
+from itertools import groupby
 from typing import Any
 
-from .text_units import join_fragments
+from .text_units import joined_as_in
 from .words_in_rows import Word, words_of
 
 
@@ -220,21 +221,37 @@ def _new_owners(
     return owners, unchanged
 
 
+def _spoken_between(owners: Sequence[Sequence[int | None]]) -> set[tuple[int, int | None]]:
+    """Pairs of passages of which the second is shown between two rows of the first."""
+    runs = [owner for row in owners for owner, _words in groupby(row)]
+    latest: dict[int, int] = {}
+    between: set[tuple[int, int | None]] = set()
+    for position, owner in enumerate(runs):
+        if owner is None:
+            continue
+        since = latest.get(owner, position)
+        between.update((owner, other) for other in runs[since + 1 : position])
+        latest[owner] = position
+    return between
+
+
 def _found_passages(
     rows: Sequence[Row],
     words: Sequence[Sequence[Word]],
     owners: Sequence[Sequence[int | None]],
     touched: set[int],
+    between_before: set[tuple[int, int | None]],
 ) -> list[_Found]:
     """The passages in the order in which the rows show them.
 
     One is divided where somebody changed the speaker, where a new utterance
-    begins, and where the same speaker says something new in the middle of it,
-    which ``touched`` learns here.
+    begins, and where the same speaker now says something else in the middle
+    of it, which ``touched`` learns here.
     """
     found: list[_Found] = []
     latest: dict[int, _Found] = {}
-    said_new: dict[str, int] = {}
+    runs: list[tuple[int | None, str]] = []
+    run_of: dict[int, int] = {}
     for index, (row, row_words, row_owners) in enumerate(zip(rows, words, owners, strict=True)):
         start = 0
         while start < len(row_words):
@@ -248,7 +265,13 @@ def _found_passages(
             known = latest.get(owner) if owner is not None else None
             if known is not None and owner is not None:
                 new_here = row.opens and start == 0 and known.parts[-1].row != index
-                if new_here or said_new.get(row.speaker, -1) > known.parts[-1].row:
+                interrupted = any(
+                    speaker == row.speaker
+                    and other != owner
+                    and (other is None or (owner, other) not in between_before)
+                    for other, speaker in runs[run_of[owner] + 1 :]
+                )
+                if new_here or interrupted:
                     touched.add(owner)
                     known = None
                 elif owner in touched and rows[known.parts[-1].row].speaker != row.speaker:
@@ -256,11 +279,12 @@ def _found_passages(
             if known is None:
                 known = _Found(owner)
                 found.append(known)
-                if owner is None:
-                    said_new[row.speaker] = index
-                else:
+                if owner is not None:
                     latest[owner] = known
             known.parts.append(part)
+            if owner is not None:
+                run_of[owner] = len(runs)
+            runs.append((owner, row.speaker))
             start = end + 1
     return found
 
@@ -345,10 +369,14 @@ def _keep_apart(
             passage["start_ms"] = earlier["end_ms"]
 
 
-def _text(found: _Found, rows: Sequence[Row]) -> str:
-    return join_fragments(
-        " ".join(rows[part.row].text[part.first.start : part.last.end].split())
-        for part in found.parts
+def _text(found: _Found, rows: Sequence[Row], known: str) -> str:
+    return joined_as_in(
+        (
+            line
+            for part in found.parts
+            for line in rows[part.row].text[part.first.start : part.last.end].splitlines()
+        ),
+        known,
     )
 
 
@@ -375,7 +403,7 @@ def passages_for_rows(
     # For each row the end of the last passage that ends in it.
     ended: dict[int, int] = {}
     changed: set[int] = set()
-    all_found = _found_passages(new, new_words, owners, touched)
+    all_found = _found_passages(new, new_words, owners, touched, _spoken_between(old_owners))
     for found in all_found:
         for part in found.parts:
             if len(result) not in of_row[part.row]:
@@ -398,7 +426,7 @@ def passages_for_rows(
         result.append(
             {
                 **(source or {}),
-                "text": _text(found, new),
+                "text": _text(found, new, str(source["text"]) if source is not None else ""),
                 "start_ms": start,
                 "end_ms": end,
                 "speaker": new[first.row].speaker,

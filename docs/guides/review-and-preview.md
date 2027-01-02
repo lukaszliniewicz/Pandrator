@@ -8,7 +8,7 @@ In **Compare and refine**, use Tools to choose the editable revision, add compar
 
 **Display cues** are the subtitles as people will see them. Each one can be divided, joined with the next, moved in time, given another speaker or deleted. What you save is what an export shows, line breaks and times included. Only a changed subtitle without a line break of its own is broken into lines if it is too long for one.
 
-- **Split** offers every place between two words. Where the recording has times for the words, the halves take them; elsewhere, as in a translation, the time is worked out from the length of the text, and you can change it afterwards.
+- **Split** offers every place between two words. The halves take the times of the words if the recording has them and the subtitle is a whole sentence as it was saved. Otherwise, as in a translation, in part of a sentence or in text you have just typed, the time is worked out from the length of the text, and you can change it afterwards.
 - **Merge next** joins two subtitles of the same speaker.
 - **Lay out again**, in the tools, divides the whole text anew by the project's line length and reading speed. Splits, joins, line breaks and times set by hand go; the present version stays in the list of versions.
 - A line length or reading speed that you change later marks the subtitles that exceed it under **Hard to read**. It changes none of them.

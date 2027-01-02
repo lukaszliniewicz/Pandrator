@@ -7,6 +7,7 @@ from itertools import permutations
 import pytest
 
 from pandrator.logic.dubbing.laid_corrections import BothChanged, counterparts, lay_corrections
+from pandrator.web.public_links.laid_hand_in import lay_hand_in
 
 TEXT = [
     "Good evening and welcome.",
@@ -101,3 +102,50 @@ def test_the_order_in_which_hand_ins_are_taken_over_does_not_matter():
 
 def test_unchanged_texts_find_themselves_even_when_sentences_repeat():
     assert counterparts(TEXT, TEXT) == {index: (index,) for index in range(len(TEXT))}
+
+
+def test_a_sentence_of_the_same_words_is_told_apart_by_its_time():
+    """Somebody else has made the first sentence read like the second."""
+    base = ["Hello.", "Goodbye."]
+    present = ["Goodbye.", "Goodbye."]
+    times = [(0, 900), (1000, 2000)]
+    laid = lay_corrections(base, present, {1: "Farewell."}, times, times)
+    assert laid.places == {1: 1}
+    assert not laid.both_changed
+
+
+def test_where_not_even_the_time_tells_sentences_apart_a_person_is_asked():
+    base = ["Hello.", "Goodbye."]
+    present = ["Goodbye.", "Goodbye."]
+    for times in ((), ([(0, 900), (1000, 2000)], [(50, 950), (1050, 2050)])):
+        laid = lay_corrections(base, present, {1: "Farewell."}, *times)
+        assert not laid.places
+        assert [both.base for both in laid.both_changed] == [1]
+
+
+def test_times_that_moved_do_not_hold_up_what_the_sentences_around_it_make_clear():
+    times = [(1000 * index, 1000 * index + 900) for index in range(len(TEXT))]
+    later = [(start + 40, end + 40) for start, end in times]
+    laid = lay_corrections(TEXT, _with(at1="Bees!"), {2: "Yes!", 4: "Yes, yes."}, times, later)
+    assert laid.places == {2: 2, 4: 4}
+    assert not laid.both_changed
+
+
+def test_a_hand_in_is_laid_by_the_times_of_its_sentences():
+    def version(*texts):
+        return [
+            {
+                "id": f"p{index}",
+                "text": text,
+                "start_ms": 1000 * index,
+                "end_ms": 1000 * index + 900,
+            }
+            for index, text in enumerate(texts)
+        ]
+
+    laid = lay_hand_in(
+        version("Hello.", "Goodbye."),
+        version("Goodbye.", "Goodbye."),
+        [{"segment_id": "p1", "text": "Farewell."}],
+    )
+    assert [(change.state, change.present[0]["id"]) for change in laid] == [("free", "p1")]

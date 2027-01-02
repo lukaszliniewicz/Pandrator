@@ -19,9 +19,7 @@ const srt = ['Good morning. The boat', 'is late.', 'We wait here.', 'Again.']
   )
   .join('\n');
 
-test('any subtitle can be divided, joined and broken into lines, and is saved like that', async ({
-  page
-}, info) => {
+async function openReview(page: Page) {
   await signIn(page);
   const { csrf_token } = await (
     await page.request.get('/api/v1/auth/status')
@@ -71,6 +69,50 @@ test('any subtitle can be divided, joined and broken into lines, and is saved li
   const first = await newest();
   await page.goto(`/sessions/${id}/text?review=${first.artifact_id}`);
   const review = page.getByRole('dialog', { name: 'Compare and refine' });
+  return { newest, review };
+}
+
+test('a subtitle is divided at the times of its words where the recording has them', async ({
+  page
+}) => {
+  const place = (after_word: number, left_end_ms: number) => ({
+    id: `sb-${after_word}`,
+    after_word,
+    left_end_ms,
+    right_start_ms: left_end_ms + 100
+  });
+  await page.route('**/subtitles/split-boundaries', (route) =>
+    route.fulfill({
+      json: {
+        status: 'available',
+        reason: null,
+        next_offset: null,
+        boundaries: [place(1, 16500), place(2, 19000)]
+      }
+    })
+  );
+  const { review } = await openReview(page);
+  await review
+    .getByRole('button', { name: 'Split', exact: true })
+    .nth(2)
+    .click();
+  const where = review.getByLabel('Where to divide it');
+  await expect(where.locator('option', { hasText: '|' })).toContainText([
+    'We | wait here. · 16.50s',
+    'We wait | here. · 19.00s'
+  ]);
+  await where.selectOption({ index: 2 });
+  await review.getByRole('button', { name: 'Apply split' }).click();
+  const field = (name: string) =>
+    review.locator(`[data-review-focus="cue-${name}"]`);
+  await expect(field('2-end_ms')).toHaveValue('19000');
+  await expect(field('3-start_ms')).toHaveValue('19100');
+});
+
+test('any subtitle can be divided, joined and broken into lines, and is saved like that', async ({
+  page
+}, info) => {
+  const { newest, review } = await openReview(page);
   const texts = review.getByLabel('Subtitle text');
   await expect(texts).toHaveCount(4);
 
@@ -123,11 +165,25 @@ test('any subtitle can be divided, joined and broken into lines, and is saved li
   const question = page.getByRole('alertdialog', {
     name: 'Lay out all subtitles again?'
   });
-  await question.getByRole('button', { name: 'Lay out again' }).click();
+  // The first answer is lost on its way; asked again, it is not done twice.
+  const keys: string[] = [];
+  await page.route('**/subtitles/*/layout', async (route) => {
+    keys.push(route.request().headers()['idempotency-key']);
+    if (keys.length > 1) return route.continue();
+    await route.fetch();
+    await route.abort();
+  });
+  const layOut = question.getByRole('button', { name: 'Lay out again' });
+  await layOut.click();
+  await expect.poll(() => keys.length).toBe(1);
+  await expect(layOut).toBeEnabled();
+  await layOut.click();
   await expect(question).toHaveCount(0);
   await expect(
     review.getByRole('button', { name: 'Lay out again…' })
   ).toHaveCount(0);
+  expect(keys).toHaveLength(2);
+  expect(keys[1]).toBe(keys[0]);
   const again = await newest();
   expect(again.captions_exact).toBe(false);
   expect(again.segments.map((item) => item.text.replace('\n', ' '))).toContain(

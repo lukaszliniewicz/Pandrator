@@ -28,8 +28,11 @@ const INVISIBLE = /^[\p{M}\p{Cf}]+$/u;
 
 let graphemes: Intl.Segmenter | undefined;
 
+/** Whether letters count as half or whole widths, as Chinese, Japanese and Korean do. */
+export const hasWideLetters = (text: string) => CJK.test(text);
+
 /** As the export counts: a letter with its accents is one character. */
-export function characterCount(text: string, wide = CJK.test(text)) {
+export function characterCount(text: string, wide = hasWideLetters(text)) {
   if (/^\p{ASCII}*$/u.test(text)) return text.length * (wide ? 0.5 : 1);
   graphemes ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' });
   let count = 0;

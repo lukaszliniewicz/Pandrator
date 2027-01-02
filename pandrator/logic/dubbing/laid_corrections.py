@@ -4,6 +4,9 @@ A volunteer reads one version, and until the corrections arrive others may have
 saved newer ones. Each corrected piece is looked up in the present version: where
 nobody else touched it, the correction counts; where both changed the same piece,
 a person has to choose. The pieces are sentences or subtitle rows, in order.
+
+The same words can stand in a text many times ("Yes."). Then the time at which
+they are said tells which piece is meant, if it is known.
 """
 
 from __future__ import annotations
@@ -32,6 +35,10 @@ class LaidCorrections:
     #: The same for corrections that the present version has already.
     already_there: dict[int, int] = field(default_factory=dict)
     both_changed: list[BothChanged] = field(default_factory=list)
+
+
+#: When a piece is said, from and to.
+Time = tuple[int, int]
 
 
 def _plain(text: str) -> str:
@@ -66,48 +73,100 @@ def _by_words(
     return found
 
 
-def counterparts(base: Sequence[str], present: Sequence[str]) -> dict[int, tuple[int, ...]]:
-    """For each piece of ``base`` the pieces of ``present`` that hold its words now."""
-    old = [_plain(text) for text in base]
-    new = [_plain(text) for text in present]
+def _by_text(
+    old: Sequence[str], new: Sequence[str], old_from: int, new_from: int
+) -> dict[int, tuple[int, ...]]:
     found: dict[int, tuple[int, ...]] = {}
     for kind, old_start, old_end, new_start, new_end in SequenceMatcher(
         None, old, new, autojunk=False
     ).get_opcodes():
         if kind == "equal":
             for offset in range(old_end - old_start):
-                found[old_start + offset] = (new_start + offset,)
+                found[old_from + old_start + offset] = (new_from + new_start + offset,)
         elif kind == "replace":
             by_words = _by_words(
-                old[old_start:old_end], new[new_start:new_end], old_start, new_start
+                old[old_start:old_end],
+                new[new_start:new_end],
+                old_from + old_start,
+                new_from + new_start,
             )
             if old_end - old_start == new_end - new_start:
                 # As many pieces as before: one that was written anew stands where it stood.
                 taken = {place for places in by_words.values() for place in places}
                 for offset in range(old_end - old_start):
-                    if new_start + offset not in taken:
-                        by_words.setdefault(old_start + offset, (new_start + offset,))
+                    place = new_from + new_start + offset
+                    if place not in taken:
+                        by_words.setdefault(old_from + old_start + offset, (place,))
             found.update(by_words)
     return found
 
 
+def counterparts(
+    base: Sequence[str],
+    present: Sequence[str],
+    base_times: Sequence[Time] | None = None,
+    present_times: Sequence[Time] | None = None,
+) -> dict[int, tuple[int, ...]]:
+    """For each piece of ``base`` the pieces of ``present`` that hold its words now."""
+    old = [_plain(text) for text in base]
+    new = [_plain(text) for text in present]
+    if base_times is None or present_times is None:
+        return _by_text(old, new, 0, 0)
+    # The same words at the same time are the same piece; only what is left needs a guess.
+    found: dict[int, tuple[int, ...]] = {}
+    for kind, old_start, old_end, new_start, new_end in SequenceMatcher(
+        None,
+        list(zip(old, base_times, strict=True)),
+        list(zip(new, present_times, strict=True)),
+        autojunk=False,
+    ).get_opcodes():
+        if kind == "equal":
+            for offset in range(old_end - old_start):
+                found[old_start + offset] = (new_start + offset,)
+        else:
+            found.update(
+                _by_text(old[old_start:old_end], new[new_start:new_end], old_start, new_start)
+            )
+    return found
+
+
 def lay_corrections(
-    base: Sequence[str], present: Sequence[str], corrections: Mapping[int, str]
+    base: Sequence[str],
+    present: Sequence[str],
+    corrections: Mapping[int, str],
+    base_times: Sequence[Time] | None = None,
+    present_times: Sequence[Time] | None = None,
 ) -> LaidCorrections:
     """What ``corrections`` of pieces of ``base`` mean for the ``present`` version."""
-    places = counterparts(base, present)
+    places = counterparts(base, present, base_times, present_times)
     shown_by = Counter(place for found in places.values() for place in found)
+    old = [_plain(text) for text in base]
+    new = [_plain(text) for text in present]
+    often = {text for texts in (old, new) for text, count in Counter(texts).items() if count > 1}
+
+    def same(index: int, place: int) -> bool:
+        return places.get(index) == (place,) and old[index] == new[place]
+
+    def doubtful(index: int, place: int) -> bool:
+        """Whether another piece of the same words could be meant as well."""
+        if old[index] not in often:
+            return False
+        if base_times and present_times and base_times[index] == present_times[place]:
+            return False
+        return not (same(index - 1, place - 1) or same(index + 1, place + 1))
+
     result = LaidCorrections()
     for index, text in sorted(corrections.items()):
         found = places.get(index, ())
         one_for_one = len(found) == 1 and shown_by[found[0]] == 1
         if one_for_one:
-            now = _plain(present[found[0]])
-            if now == _plain(text):
+            now = new[found[0]]
+            if now == old[index]:
+                if not doubtful(index, found[0]):
+                    result.places[index] = found[0]
+                    continue
+            elif now == _plain(text):
                 result.already_there[index] = found[0]
-                continue
-            if now == _plain(base[index]):
-                result.places[index] = found[0]
                 continue
         result.both_changed.append(BothChanged(index, found, one_for_one))
     return result

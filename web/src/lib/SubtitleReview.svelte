@@ -8,6 +8,7 @@
   import ChoiceDialog from './ChoiceDialog.svelte';
   import {
     joinedText,
+    offsetInRow,
     originIds,
     splitPlaces,
     type SplitPlace
@@ -141,6 +142,7 @@
   let justSaved = $state(false);
   let permitNavigation = false;
   let pendingSave: { signature: string; key: string } | undefined;
+  let pendingLayout: { signature: string; key: string } | undefined;
   let lastEditorField: HTMLInputElement | HTMLTextAreaElement | null = null;
   let heldDraftKey = '';
   let heldDraft: (() => ReviewDraft) | undefined;
@@ -1040,6 +1042,7 @@
     splitStartsTurn = false;
     selectedSplitBoundary = '';
     splitMeasured = false;
+    splitLoading = false;
     splitChoices = splitPlaces(segment);
     // Word times belong to the saved text, and to a subtitle of one passage.
     if (
@@ -1062,14 +1065,16 @@
             offset
           });
         if (editArtifactId !== artifactId || splitSegment !== segment) return;
-        for (const place of found.boundaries)
-          if (Number.isInteger(place.text_offset_utf16))
+        for (const place of found.boundaries) {
+          const at = offsetInRow(segment.text, place);
+          if (at)
             measured.push({
               id: place.id,
-              offset: place.text_offset_utf16 as number,
+              offset: at,
               left_end_ms: place.left_end_ms,
               right_start_ms: place.right_start_ms
             });
+        }
         offset = found.next_offset;
       }
       if (measured.length) {
@@ -1134,24 +1139,32 @@
     saving = true;
     error = '';
     conflict = false;
+    const request = {
+      source_artifact_id: column.artifact_id,
+      expected_revision: column.revision,
+      expected_source_hash: column.source_content_hash || '',
+      expected_composition_hash: column.composition_hash,
+      dry_run: false
+    };
+    // The same key again if the answer was lost: then it may have been done already.
+    const signature = JSON.stringify([sessionId, column.stage, request]);
+    if (pendingLayout?.signature !== signature)
+      pendingLayout = { signature, key: createId() };
     try {
       const result = await sessionApi.laySubtitlesOutAgain(
         sessionId,
         column.stage,
-        {
-          source_artifact_id: column.artifact_id,
-          expected_revision: column.revision,
-          expected_source_hash: column.source_content_hash || '',
-          expected_composition_hash: column.composition_hash,
-          dry_run: false
-        },
-        createId()
+        request,
+        pendingLayout.key
       );
       const ids = selectedArtifactIds.map((id) =>
         id === column.artifact_id ? result.artifact_id : id
       );
       askToLayOut = false;
-      if (await load(ids, true, 'display', result.artifact_id)) await onsaved();
+      if (await load(ids, true, 'display', result.artifact_id)) {
+        pendingLayout = undefined;
+        await onsaved();
+      }
     } catch (caught) {
       error = errorMessage(caught);
     } finally {

@@ -193,11 +193,16 @@
     error = '';
     try {
       const next = await publicLinkApi.submission(id, at);
-      detail = next;
-      if (detailId !== id) {
-        rejectNote = '';
+      if (detailId !== id) rejectNote = '';
+      // A choice holds for the text on which it was made.
+      if (
+        detailId !== id ||
+        next.selected_artifact_id !== detail?.selected_artifact_id ||
+        next.selected_hash !== detail?.selected_hash ||
+        next.selected_revision !== detail?.selected_revision
+      )
         decided = {};
-      }
+      detail = next;
       detailId = id;
     } catch (caught) {
       error = errorMessage(caught);

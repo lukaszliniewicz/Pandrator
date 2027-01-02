@@ -85,3 +85,29 @@ def test_after_any_correction_the_rows_say_what_the_sentences_say():
         texts = [row.text for row in corrected if row.text]
         assert join_fragments(" ".join(text.split()) for text in texts) == " ".join(new)
         assert all("\n\n" not in text and text == text.strip() for text in texts)
+
+
+@pytest.mark.parametrize(
+    ("row", "old", "new", "corrected"),
+    [
+        ("ฉันรักแมว", "ฉันรักแมว", "ฉันรักแมวดำ", "ฉันรักแมวดำ"),
+        ("ฉันรักแมว", "ฉันรักแมว", "วันนี้ ฉันรักแมว", "วันนี้ ฉันรักแมว"),
+        (
+            "今日は蜂の\n話です。",
+            "今日は蜂の話です。",
+            "今日は蜜蜂の話です。",
+            "今日は蜜蜂の\n話です。",
+        ),
+        (
+            "Il y a 1\u202f000 ruches",
+            "Il y a 1\u202f000 ruches",
+            "Il y a 2\u202f000 ruches ici",
+            None,
+        ),
+    ],
+    ids=["Thai", "a Thai phrase", "Japanese", "a narrow space"],
+)
+def test_added_words_bring_their_own_spaces(row, old, new, corrected):
+    result = correct_rows([row], [old], [new])
+    assert result is not None
+    assert result[0].text == (corrected or new)

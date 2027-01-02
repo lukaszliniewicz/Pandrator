@@ -407,6 +407,26 @@ def test_request_body_serializer_enforces_eight_kibibytes() -> None:
         _request_body({"bounded": "x" * (8 * 1024)})
 
 
+def test_decisions_on_many_sentences_fit_into_one_request() -> None:
+    """Pandrator wants all of them at once, so they cannot be sent in parts."""
+    recorder = Recorder()
+    take = [f"p{number:06d}" for number in range(5000)]
+    recorder.public_link_request(
+        "review_link_submission",
+        {
+            "submission_id": "submission-one",
+            "action": "accept",
+            "expected_revision": 1,
+            "expected_source_hash": "a" * 64,
+            "expected_document_revision": 2,
+            "expected_selected_artifact_id": "artifact-one",
+            "take": take,
+            "idempotency_key": _IDEMPOTENCY_UUID,
+        },
+    )
+    assert recorder.calls[0]["body"]["take"] == take
+
+
 def test_invalid_actions_and_arguments_fail_before_transport() -> None:
     client = Recorder()
     with pytest.raises(ValueError, match="Unknown public-link action"):
