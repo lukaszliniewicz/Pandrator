@@ -34,6 +34,15 @@ async function seed(page: Page, prefix = 'Scrooge') {
   return { name, headers, voice: await response.json() };
 }
 
+/** A voice can be in the list before the search begins, and the search then replaces what was opened meanwhile. */
+async function search(page: Page, name: string) {
+  const answered = page.waitForResponse((response) =>
+    new URL(response.url()).searchParams.has('query')
+  );
+  await page.getByLabel('Search voices', { exact: true }).fill(name);
+  await answered;
+}
+
 test('catalog profiles, dirty-state protection and collections persist', async ({
   page
 }) => {
@@ -182,7 +191,7 @@ test('a list that changed starts again instead of showing voices twice', async (
     }
     await route.fulfill({ response, json: body });
   });
-  await page.getByLabel('Search voices', { exact: true }).fill(name);
+  await search(page, name);
   const voice = page.getByRole('button', { name, exact: true });
   await expect(voice).toHaveCount(1);
   await page.getByRole('button', { name: 'Load more voices' }).click();
@@ -214,7 +223,7 @@ test('further voices stay open when a voice is added elsewhere', async ({
     await route.fulfill({ response, json: body });
   });
   await page.reload();
-  await page.getByLabel('Search voices', { exact: true }).fill(name);
+  await search(page, name);
   const voice = (label: string) =>
     page.getByRole('button', { name: label, exact: true });
   await expect(voice(name)).toHaveCount(1);
