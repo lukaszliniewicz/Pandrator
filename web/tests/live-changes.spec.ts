@@ -78,11 +78,11 @@ async function audiobook(page: Page) {
       );
       expect(edited.ok(), await edited.text()).toBeTruthy();
     },
-    async rename(value: string) {
+    async rename(value: string, project = id) {
       const session = await (
-        await page.request.get(`/api/v1/sessions/${id}`)
+        await page.request.get(`/api/v1/sessions/${project}`)
       ).json();
-      const renamed = await page.request.patch(`/api/v1/sessions/${id}`, {
+      const renamed = await page.request.patch(`/api/v1/sessions/${project}`, {
         headers: { ...headers, 'If-Match': `"${session.revision}"` },
         data: { name: value }
       });
@@ -250,7 +250,7 @@ test('the list of projects shows what happens to them elsewhere', async ({
 test('work that an assistant begins appears on the open project, and ends there', async ({
   page
 }) => {
-  const { headers } = await audiobook(page);
+  const { headers, rename } = await audiobook(page);
   const created = await page.request.post('/api/v1/sessions', {
     headers,
     data: {
@@ -301,6 +301,12 @@ test('work that an assistant begins appears on the open project, and ends there'
   await expect(work).toContainText('0 of 1', { timeout: 5_000 });
 
   await work.getByRole('button', { name: /^End:/ }).click();
+  // The question stays open while the page reads the project again.
+  await rename('Renamed meanwhile', id);
+  await expect(page.getByRole('heading', { level: 1 })).toContainText(
+    'Renamed meanwhile',
+    { timeout: 5_000 }
+  );
   await work.getByRole('button', { name: 'End this work' }).click();
   await expect(work).toHaveCount(0);
   const { items } = await (

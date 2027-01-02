@@ -10,9 +10,11 @@ import shutil
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
+from packaging.version import Version
 
 from ..artifacts import ArtifactDownloader, ArtifactSpec, SafeExtractor
 from ..context import ManagerContext, WorkspaceLayout
@@ -144,11 +146,59 @@ def pixi_executable(layout: WorkspaceLayout, manifest: Path | None = None) -> Pa
 
 def _refuses_current(manifest: Path) -> bool:
     try:
-        document = tomllib.loads(manifest.read_text(encoding="utf-8"))
-        required = SpecifierSet(document["workspace"]["requires-pixi"])
+        return _requires_another(manifest)
     except (OSError, ValueError, KeyError, TypeError, InvalidSpecifier):
         return False
-    return PIXI_VERSION not in required
+
+
+def _requires_another(manifest: Path) -> bool:
+    document: Any = tomllib.loads(manifest.read_text(encoding="utf-8"))
+    if manifest.name == "pyproject.toml":
+        document = document.get("tool", {}).get("pixi", {})
+    return any(
+        PIXI_VERSION not in SpecifierSet(document[table]["requires-pixi"])
+        for table in ("workspace", "project")
+        if "requires-pixi" in document.get(table, {})
+    )
+
+
+def outdated_pixi(layout: WorkspaceLayout) -> list[Path]:
+    """Pixi programs of earlier Managers that nothing installed asks for any more.
+
+    Every manifest of every kept version is read. One that cannot be read keeps
+    them all, as does a current Pixi that is not there yet.
+    """
+    member = "pixi.exe" if os.name == "nt" else "pixi"
+    if not (layout.bin / _versioned(member)).is_file():
+        return []
+    older = []
+    for path in layout.bin.glob("pixi*"):
+        found = re.fullmatch(r"pixi(?:-(\d+(?:\.\d+)+))?(?:\.exe)?", path.name)
+        if found and path.is_file() and (path.suffix == ".exe") == (os.name == "nt"):
+            version = found.group(1)
+            if version is None or Version(version) < Version(PIXI_VERSION):
+                older.append(path)
+    if not older:
+        return []
+    # Installed and kept versions, and what the installer before the Manager left.
+    patterns = (
+        "pixi.toml",
+        "*/pixi.toml",
+        "*/pyproject.toml",
+        "envs/*/pixi.toml",
+        "app/versions/*/pixi.toml",
+        "services/*/versions/*/pixi.toml",
+        "services/*/versions/*/pyproject.toml",
+        "services/*/versions/*/.pandrator-manager/pixi.toml",
+    )
+    try:
+        for pattern in patterns:
+            for manifest in layout.root.glob(pattern):
+                if _requires_another(manifest):
+                    return []
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, InvalidSpecifier):
+        return []
+    return older
 
 
 class PixiBootstrapper:

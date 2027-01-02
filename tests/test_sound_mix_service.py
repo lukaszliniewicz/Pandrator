@@ -71,7 +71,7 @@ class SoundMixDomain:
         self.paths = DataPaths.from_value(root / "data").ensure()
         self.database = Database(self.paths.database)
         upgrade_database(self.database.path)
-        monkeypatch.setattr(jobs_module, "ensure_app_job_allowed", lambda _path: None)
+        monkeypatch.setattr(jobs_module, "ensure_app_job_allowed", lambda *_job: None)
         self.artifacts = ArtifactService(self.database, self.paths)
         self.jobs = JobQueue(self.database)
         self.service = SoundMixService(

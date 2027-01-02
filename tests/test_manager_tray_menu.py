@@ -253,6 +253,31 @@ class TrayApplicationEngineTests(unittest.TestCase):
             application._status_label(),
         )
 
+    def test_the_menu_asks_for_components_in_short(self):
+        client = mock.Mock()
+        client.status.return_value = {"active_operation_id": None}
+        client.components.return_value = [component()]
+        client.services.return_value = [service()]
+
+        TrayApplication(client).engine_snapshot()
+
+        client.components.assert_called_once_with(summary=True)
+
+    def test_the_menu_looks_again_as_soon_as_an_action_has_ended(self):
+        import threading
+
+        client = mock.Mock()
+        client.status.return_value = {"active_operation_id": None}
+        client.components.return_value = [component()]
+        client.services.return_value = [service()]
+        application = TrayApplication(client)
+        heard = threading.Event()
+        application.hears_actions(heard.set)
+
+        application.start_pandrator()
+
+        self.assertTrue(heard.wait(30))
+
     def test_tray_engine_action_uses_manager_runtime_api(self):
         import threading
 

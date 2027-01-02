@@ -43,8 +43,11 @@ function dismiss(key, operationId) {
   }
 }
 
-export function dismissFailedOperation() {
+export async function dismissFailedOperation() {
   dismiss(FAILURE_KEY, failedOperation?.id || "");
+  renderOperationFailure();
+  // An earlier one may still have to be finished.
+  await updateFailureContext();
   renderOperationFailure();
 }
 
@@ -384,6 +387,9 @@ export function failureOf(operation) {
   const { explanation, retry } = operation.recovery?.failure || {};
   const titles =
     operation.state === "cancelled" ? cancelledTitles : failureTitles;
+  // What is half undone is undone first: the Manager refuses a new attempt.
+  const halfUndone = operation.state === "recovery_required";
+  const undone = halfUndone ? operation.recovery?.rollback_errors || [] : [];
   return {
     title:
       titles[operation.kind] || `${stateLabel(operation.kind)} did not finish`,
@@ -391,9 +397,18 @@ export function failureOf(operation) {
       explanation ||
       operation.error_message ||
       "The Manager stopped safely, but no error message was recorded.",
-    original: operation.error_message || "",
+    original: [
+      operation.error_message,
+      ...undone.map((item) => item.error?.message),
+    ]
+      .filter(Boolean)
+      .join("\n"),
     code: operation.error_code || "",
-    retry: Boolean(retry),
+    retry: Boolean(retry) && !halfUndone,
+    left: undone.map((item) => item.explanation).filter(Boolean),
+    finishUndo:
+      halfUndone &&
+      (operation.recovery?.actions || []).includes("finish_undo"),
   };
 }
 
@@ -411,10 +426,20 @@ export function renderOperationFailure() {
   setText(byId("failure-title"), failure.title);
   setText(byId("failure-message"), failure.message);
   setText(byId("failure-original"), failure.original || "none recorded");
-  byId("retry-failed").classList.toggle("hidden", !failure.retry);
-  updateButton(byId("retry-failed"), {
-    disabled: Boolean(runtimeState.activeOperation),
-  });
+  const left = failure.left || [];
+  byId("failure-left").classList.toggle("hidden", !left.length);
+  byId("failure-left-list").replaceChildren(
+    ...left.map((sentence) => text("li", sentence)),
+  );
+  for (const [id, offered] of [
+    ["retry-failed", failure.retry],
+    ["finish-undo", failure.finishUndo],
+  ]) {
+    byId(id).classList.toggle("hidden", !offered);
+    updateButton(byId(id), {
+      disabled: Boolean(runtimeState.activeOperation),
+    });
+  }
   setText(byId("failure-code"), failure.code || task?.error?.code || "unknown");
   setText(byId("failure-operation-id"), failedOperation.id);
   setText(
@@ -427,15 +452,19 @@ export function renderOperationFailure() {
 }
 
 export async function updateFailureContext() {
-  const latest = snapshot.operations[0] || null;
-  const selected =
+  const latest = snapshot.operations[0];
+  const needsReading =
     latest &&
+    dismissedOperation(FAILURE_KEY) !== latest.id &&
     (["failed", "recovery_required"].includes(latest.state) ||
       (latest.state === "cancelled" && latest.recovery?.failure?.retry) ||
       wentOnWithout(latest) ||
-      Boolean(failedStart(latest)))
-      ? latest
-      : null;
+      Boolean(failedStart(latest)));
+  // What is half undone waits for a person, whatever has worked since.
+  const selected =
+    (needsReading && latest) ||
+    snapshot.operations.find((operation) => failureOf(operation).finishUndo) ||
+    null;
   if (!selected) {
     failedOperation = null;
     failedOperationTasks = [];
@@ -466,6 +495,21 @@ export async function retryFailedOperation() {
       { method: "POST", body: "{}" },
     );
     showPlan(plan, "Try again");
+  } catch (error) {
+    showMessage(error.message, true);
+  }
+}
+
+/** Put back the rest of what was there before, which did not work at first. */
+export async function finishUndoing() {
+  if (!failedOperation) return;
+  try {
+    runtimeState.activeOperation = await requestJson(
+      `/v1/operations/${encodeURIComponent(failedOperation.id)}/finish-undo`,
+      { method: "POST", body: "{}" },
+    );
+    renderOperationFailure();
+    focusActiveOperation();
   } catch (error) {
     showMessage(error.message, true);
   }

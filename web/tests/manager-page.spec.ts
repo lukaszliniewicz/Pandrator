@@ -3,10 +3,9 @@ import {
   audioModel,
   component,
   fulfillJson,
-  installManagerFixture
+  installManagerFixture,
+  lookAgain
 } from './helpers/manager-page';
-
-const POLL = 2500;
 
 const network = (application: Record<string, unknown> = {}) => ({
   application: {
@@ -101,7 +100,9 @@ test('reading the Manager again leaves the focus and the live regions alone', as
     const button = page.getByRole('button', { name }).last();
     await button.focus();
     const before = reads;
-    await expect.poll(() => reads).toBeGreaterThan(before + 1);
+    await lookAgain(page);
+    await lookAgain(page);
+    expect(reads).toBeGreaterThan(before + 1);
     await expect(button).toBeFocused();
   }
   expect(await rewritten()).toEqual({});
@@ -139,9 +140,7 @@ test('a model added elsewhere is neither offered for removal nor lost in a repai
     })
   ];
   const installed = ['pocket_tts_english_q8_0'];
-  let reads = 0;
   await page.route('**/v1/components', (route) => {
-    reads += 1;
     audio.inspection.installed_model_ids = [...installed];
     audio.desired.options = { models: [...installed] };
     return fulfillJson(route, {
@@ -160,6 +159,7 @@ test('a model added elsewhere is neither offered for removal nor lost in a repai
   await expect(bar).toContainText('Add Supertonic 3');
 
   installed.push('kokoro_82m_q8_0');
+  await lookAgain(page);
   await expect(row('Kokoro 82M')).toContainText('Installed');
   await expect(bar).toContainText('Add Supertonic 3');
   await expect(bar).not.toContainText('Remove');
@@ -189,8 +189,7 @@ test('a model added elsewhere is neither offered for removal nor lost in a repai
 
   // What was asked for is there: nothing is pending any more.
   installed.push('supertonic_3_q8_0');
-  const before = reads;
-  await expect.poll(() => reads).toBeGreaterThan(before + 1);
+  await lookAgain(page);
   await expect(page.locator('#selection-bar')).toBeHidden();
 });
 
@@ -225,6 +224,7 @@ test('another version of a chosen model, installed elsewhere, takes its place', 
   await expect(page.locator('#selection-count')).toContainText('Add');
 
   installed.push('supertonic_3_bf16');
+  await lookAgain(page);
   await expect(row).toContainText('Installed');
   await expect(page.locator('#selection-bar')).toBeHidden();
 });
@@ -318,7 +318,7 @@ for (const width of [390, 1280]) {
     const address = page.getByLabel('Address you will open');
     await expect(address).toHaveValue('http://192.168.1.5:8097');
     await address.fill('');
-    await page.waitForTimeout(POLL + 500);
+    await lookAgain(page);
     await expect(address).toHaveValue('');
     await address.fill('http://desk.local:8097');
     await page.locator('#network-owner-password').fill('one-long-password');
@@ -509,6 +509,53 @@ test('a check runs once, says so, and shows its result in its place', async ({
   expect(checks).toBe(1);
 });
 
+test('a stopped service found by the check has a button that starts it', async ({
+  page
+}) => {
+  await installManagerFixture(page);
+  const asked: unknown[] = [];
+  await page.route('**/v1/doctor', (route) =>
+    fulfillJson(route, {
+      healthy: asked.length > 0,
+      summary: { error: asked.length ? 0 : 1, warning: 1 },
+      checks: [
+        {
+          id: 'service.pandrator.worker',
+          status: asked.length ? 'pass' : 'error',
+          message: 'Managed service pandrator.worker stopped. Start it again.',
+          repairable: true,
+          repair_target: 'service:pandrator.worker'
+        },
+        {
+          id: 'ownership.manifest',
+          status: 'warning',
+          message: 'Some records refer to missing paths. Nothing needs doing.',
+          repairable: false,
+          repair_target: null
+        }
+      ]
+    })
+  );
+  await page.route('**/v1/runtime/start', (route) => {
+    asked.push(route.request().postDataJSON());
+    return fulfillJson(route, { items: [] });
+  });
+  await page.goto('/recovery');
+  await page.getByRole('tab', { name: 'Maintenance' }).click();
+  await page.locator('#run-doctor').click();
+  await expect(page.locator('#doctor-summary')).toContainText(
+    '1 problem found.'
+  );
+  const found = page.locator('#doctor-summary');
+  await expect(found.getByRole('button')).toHaveCount(1);
+  await found.getByRole('button', { name: 'Start' }).click();
+  await expect.poll(() => asked.length).toBe(1);
+  expect(JSON.stringify(asked[0])).toContain('pandrator.worker');
+  // What was mended is not on the list any more.
+  await expect(found).toContainText('Nothing is broken.');
+  await expect(found.getByRole('button')).toHaveCount(0);
+});
+
 test('a service that stopped says why, and shows its log', async ({ page }) => {
   await installManagerFixture(page);
   const failure = 'Pandrator’s worker stopped (SIGKILL): the memory was full.';
@@ -561,6 +608,16 @@ test('while something is being installed it is not called installed, and Pandrat
     recovery: { detail: 'Downloading Kokoro: 10 of 80 MB' }
   };
   let working = 'kokoro';
+  // Only Pandrator stops for its update; until then it is as it was.
+  let running = true;
+  await page.route('**/v1/application', (route) =>
+    fulfillJson(route, {
+      installed: true,
+      component_state: 'present',
+      running,
+      healthy: running
+    })
+  );
   await page.route('**/v1/operations', (route) =>
     fulfillJson(route, { items: [{ ...operation, id: `op-${working}` }] })
   );
@@ -582,8 +639,20 @@ test('while something is being installed it is not called installed, and Pandrat
   expect(await rewritten()).toEqual({});
 
   working = 'pandrator';
-  await expect(page.locator('#application-state')).toHaveText('Updating');
-  await expect(page.locator('#application-primary')).toBeDisabled();
+  const state = page.locator('#application-state');
+  const primary = page.locator('#application-primary');
+  await expect(state).toHaveText('Updating');
+  await expect(primary).toHaveText('Open Pandrator');
+  await expect(primary).toBeEnabled();
+  running = false;
+  await expect(primary).toBeDisabled();
+  await expect(state).toHaveText('Updating');
+
+  // What is not in use yet does not keep anybody from the other services.
+  await page.getByRole('tab', { name: 'Activity' }).click();
+  await page.getByText('Advanced service details').click();
+  await page.getByRole('button', { name: 'Stop Kokoro' }).last().click();
+  await expect(page.locator('#message')).toHaveText('Kokoro stopped.');
 });
 
 test('access for other devices waits on the page, and is not lost in silence', async ({
@@ -752,6 +821,7 @@ test('an installation ends with a sentence to listen to, or says why not', async
     device_changed_from: null,
     reason: 'The memory was full.'
   });
+  await lookAgain(page);
   await expect(panel).toContainText('The memory was full.');
   await expect(panel.locator('audio')).toBeHidden();
   await panel.getByRole('button', { name: 'Close' }).click();
@@ -760,4 +830,64 @@ test('an installation ends with a sentence to listen to, or says why not', async
     'Manager ready'
   );
   await expect(panel).toBeHidden();
+});
+
+test('an idle page looks every 15 seconds, a hidden one not at all', async ({
+  page
+}) => {
+  await installManagerFixture(page);
+  let lists = 0;
+  const tags: string[] = [];
+  await page.route('**/v1/components', (route) => {
+    const tag = route.request().headers()['if-none-match'];
+    if (tag) {
+      tags.push(tag);
+      return route.fulfill({ status: 304, headers: { etag: tag } });
+    }
+    lists += 1;
+    return route.fulfill({
+      contentType: 'application/json',
+      headers: { etag: 'W/"one"' },
+      body: JSON.stringify({
+        items: [
+          component('pandrator', 'Pandrator', null),
+          component('kokoro', 'Kokoro', 'tts.kokoro')
+        ]
+      })
+    });
+  });
+  let looks = 0;
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname === '/v1/status') looks += 1;
+  });
+  await page.clock.install();
+  await page.goto('/recovery');
+  await page.getByText('Programs that run the models').click();
+  await expect(page.locator('[data-component-id="kokoro"]')).toBeVisible();
+  const hidden = (value: boolean) =>
+    page.evaluate((hide) => {
+      Object.defineProperty(document, 'hidden', {
+        configurable: true,
+        get: () => hide
+      });
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, value);
+  await page.clock.runFor(1_000);
+  const start = looks;
+
+  await page.clock.runFor(12_000);
+  expect(looks).toBe(start);
+  await page.clock.runFor(4_000);
+  await expect.poll(() => looks).toBe(start + 1);
+  await expect.poll(() => tags).toEqual(['W/"one"']);
+  expect(lists).toBe(1);
+  // Nothing was new, and the page still shows what it had.
+  await expect(page.locator('[data-component-id="kokoro"]')).toBeVisible();
+
+  await hidden(true);
+  const before = looks;
+  await page.clock.runFor(120_000);
+  expect(looks).toBe(before);
+  await hidden(false);
+  await expect.poll(() => looks).toBe(before + 1);
 });

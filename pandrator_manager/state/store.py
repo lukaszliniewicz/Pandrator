@@ -9,7 +9,7 @@ import threading
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Iterator, Mapping
+from typing import Any, Callable, Iterator, Mapping
 
 from ..errors import ConflictError, NotFoundError
 from ..models import (
@@ -729,6 +729,62 @@ class ManagerStore:
         with self.transaction() as connection:
             rows = connection.execute(query, parameters).fetchall()
         return [OperationRecord.model_validate_json(row["record_json"]) for row in rows]
+
+    def operations_after(self, record: OperationRecord) -> list[OperationRecord]:
+        """Every operation that was asked for later than this one."""
+
+        with self.transaction() as connection:
+            # By the order in which they were written: a clock can be set back.
+            rows = connection.execute(
+                "SELECT record_json FROM operations WHERE rowid>"
+                "(SELECT rowid FROM operations WHERE operation_id=?)",
+                (record.id,),
+            ).fetchall()
+        return [OperationRecord.model_validate_json(row["record_json"]) for row in rows]
+
+    def reopen_to_undo(self, record: OperationRecord, *, still: Callable[[], bool]) -> None:
+        """Let an operation that could not be undone to the end go on with it.
+
+        ``still`` is asked while nobody else can write here: another operation
+        may have changed the same programs since the caller looked.
+        """
+
+        with self.transaction(write=True) as connection:
+            terminal = sorted(state.value for state in TERMINAL_OPERATION_STATES)
+            active = connection.execute(
+                "SELECT operation_id FROM operations "
+                f"WHERE state NOT IN ({','.join('?' for _ in terminal)}) LIMIT 1",
+                terminal,
+            ).fetchone()
+            if active is not None:
+                raise ConflictError(
+                    "Another manager operation is already in progress.",
+                    {"active_operation_id": str(active["operation_id"])},
+                )
+            if not still():
+                raise ConflictError(
+                    "These programs were changed again in the meantime, so there is nothing "
+                    "to undo here any more.",
+                    {"operation_id": record.id},
+                )
+            changed = connection.execute(
+                """
+                UPDATE operations
+                SET state=?, record_json=?, updated_at=?, finished_at=NULL, cancel_requested=0
+                WHERE operation_id=? AND state=?
+                """,
+                (
+                    record.state.value,
+                    record.model_dump_json(),
+                    _timestamp(record.updated_at),
+                    record.id,
+                    OperationState.RECOVERY_REQUIRED.value,
+                ),
+            )
+            if changed.rowcount != 1:
+                raise ConflictError(
+                    "There is nothing left to undo here.", {"operation_id": record.id}
+                )
 
     def request_cancellation(self, operation_id: str) -> bool:
         with self.transaction(write=True) as connection:

@@ -859,6 +859,20 @@
     }
   }
 
+  async function startDiagnostic(check: DoctorCheck) {
+    if (!appState.isAdministrator) return;
+    const serviceId = String(check.repair_target ?? '').slice(
+      'service:'.length
+    );
+    try {
+      await managerApi.runtime('start', [serviceId]);
+      await load();
+      await runDoctor();
+    } catch (caught) {
+      report(caught);
+    }
+  }
+
   function repairDiagnostic(check: DoctorCheck) {
     if (!appState.isAdministrator) return;
     const target = String(check.repair_target ?? '');
@@ -1041,10 +1055,12 @@
                     component.inspection.installed_version?.trim() ?? ''}
                   {@const installedRevision =
                     component.inspection.installed_revision?.trim() ?? ''}
-                  {@const busy =
+                  {@const held =
                     !appState.isAdministrator ||
                     planning === component.definition.id ||
-                    runtimeBusy === component.definition.id ||
+                    runtimeBusy === component.definition.id}
+                  {@const busy =
+                    held ||
                     Boolean(
                       operation && !MANAGER_TERMINAL_STATES.has(operation.state)
                     )}
@@ -1290,7 +1306,7 @@
                       {#if runtimeState.action === 'start'}
                         <button
                           class="btn btn-sm btn-secondary"
-                          disabled={busy}
+                          disabled={held}
                           onclick={() => runtime(component, 'start')}
                         >
                           <Play size={13} /> Start
@@ -1299,7 +1315,7 @@
                       {#if runtimeState.action === 'stop'}
                         <button
                           class="btn btn-sm btn-secondary"
-                          disabled={busy}
+                          disabled={held}
                           onclick={() => runtime(component, 'stop')}
                         >
                           <Square size={13} /> Stop
@@ -1353,7 +1369,7 @@
             <strong
               >{doctor.healthy
                 ? 'Nothing is broken'
-                : `${doctor.summary.error} ${doctor.summary.error === 1 ? 'problem' : 'problems'} to repair`}</strong
+                : `${doctor.summary.error} ${doctor.summary.error === 1 ? 'problem' : 'problems'} found`}</strong
             >
             <span class="muted text-xs"
               >{doctor.summary.pass} checks passed</span
@@ -1381,6 +1397,12 @@
                       disabled={!appState.isAdministrator}
                       onclick={() => repairDiagnostic(check)}
                       >Review repair</button
+                    >
+                  {:else if check.repairable && String(check.repair_target ?? '').startsWith('service:')}
+                    <button
+                      class="btn btn-sm btn-secondary"
+                      disabled={!appState.isAdministrator}
+                      onclick={() => startDiagnostic(check)}>Start</button
                     >
                   {/if}
                 </div>

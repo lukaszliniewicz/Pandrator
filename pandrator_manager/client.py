@@ -28,6 +28,7 @@ from .environments.temporary import (
     discard_process_temporary,
     packaged_process_environment,
 )
+from .instance_lock import manager_holds_lock, manager_process
 from .launcher_runtime import (
     LauncherRuntime,
     current_runtime_executable,
@@ -50,11 +51,13 @@ from .processes.identity import (
     IdentityMismatch,
     validate_identity,
 )
+from .redaction import DiagnosticRedactor
 from .releases.bundles import active_manager_bundle
 from .releases.handoff import (
     handoff_operation_waiting,
     manager_handoff_is_waiting,
     pending_handoffs,
+    staged_manager_helper,
 )
 from .uninstall import (
     clear_uninstall_status,
@@ -65,6 +68,7 @@ from .uninstall import (
     uninstall_helper_running,
     uninstall_statuses,
 )
+from .user_scope import start_in_own_scope
 
 _Answer = TypeVar("_Answer", bound=BaseModel)
 
@@ -135,6 +139,7 @@ class ManagerClient:
         self.layout = layout
         self.descriptor = descriptor
         self.secret = secret
+        self._start_mark: str | None = None
         self.session = session or requests.Session()
         self.session.trust_env = False
 
@@ -167,14 +172,8 @@ class ManagerClient:
             or not is_loopback(host)
         ):
             raise ManagerUnavailable("Manager descriptor contains an unsafe endpoint.")
-        identity = ProcessIdentity(
-            pid=descriptor.pid,
-            create_time=descriptor.process_create_time,
-            executable=descriptor.executable,
-            manager_instance_id=descriptor.instance_id,
-        )
         try:
-            process = validate_identity(identity)
+            process, mark = manager_process(layout, descriptor)
         except (IdentityMismatch, IdentityInspectionFailed) as error:
             raise ManagerUnavailable("Manager process identity is invalid.") from error
         if process is None:
@@ -183,7 +182,10 @@ class ManagerClient:
             secret = read_client_secret(layout.credential)
         except (OSError, RuntimeError) as error:
             raise ManagerUnavailable("Manager client credential is unavailable.") from error
-        return cls(layout, descriptor, secret)
+        client = cls(layout, descriptor, secret)
+        # The record with the mark goes with the Manager, so it is kept here.
+        client._start_mark = mark
+        return client
 
     @classmethod
     def ensure_running(
@@ -192,11 +194,13 @@ class ManagerClient:
         *,
         timeout_seconds: float = 30,
         reinstall: bool = False,
+        own_scope: bool = False,
     ) -> "ManagerClient":
         """Connect to the Manager, and start it if it does not run.
 
         After an uninstall only ``reinstall`` starts it again. What Windows
         held back then keeps its record, so that it is still cleared later.
+        With ``own_scope`` it does not end with the unit of this process.
         """
 
         layout = WorkspaceLayout.from_value(workspace)
@@ -236,10 +240,19 @@ class ManagerClient:
             OSError,
         ):
             pass
-        cls.start_daemon(workspace)
+        if own_scope:
+            started = cls.start_daemon(workspace, own_scope=True)
+        else:
+            started = cls.start_daemon(workspace)
         deadline = time.monotonic() + timeout_seconds
         last_error: Exception | None = None
+        ended = False
         while time.monotonic() < deadline:
+            if not ended and isinstance(started.poll(), int):
+                # It may have given way to one that is starting, which holds the lock.
+                ended = True
+                if not manager_holds_lock(layout):
+                    deadline = min(deadline, time.monotonic() + 5)
             try:
                 client = cls.discover(workspace)
                 client.status()
@@ -256,7 +269,26 @@ class ManagerClient:
             ) as error:
                 last_error = error
                 time.sleep(0.1)
-        raise ManagerUnavailable(f"Manager did not become ready: {last_error or 'timeout'}")
+        raise ManagerUnavailable(
+            f"Manager did not become ready: {last_error or 'timeout'}{cls._launch_messages(layout)}"
+        )
+
+    @staticmethod
+    def _launch_messages(layout: WorkspaceLayout) -> str:
+        """The last lines the starting Manager wrote, without keys and names."""
+
+        path = layout.logs / "manager-launch.log"
+        try:
+            with path.open("rb") as handle:
+                handle.seek(max(0, path.stat().st_size - 4096))
+                text = handle.read().decode("utf-8", errors="replace")
+        except OSError:
+            return ""
+        redactor = DiagnosticRedactor(layout.workspace)
+        lines = [line.strip() for line in redactor.text(text).splitlines() if line.strip()]
+        if not lines:
+            return ""
+        return f"\nThe last messages in {path}:\n" + "\n".join(lines[-4:])
 
     @classmethod
     def _idle(cls, client: "ManagerClient") -> bool:
@@ -384,7 +416,7 @@ class ManagerClient:
         raise ManagerUnavailable("Pending uninstall did not finish before the recovery timeout.")
 
     @staticmethod
-    def start_daemon(workspace: str | Path) -> subprocess.Popen:
+    def start_daemon(workspace: str | Path, *, own_scope: bool = False) -> subprocess.Popen:
         layout = WorkspaceLayout.from_value(workspace)
         manager_pending = pending_handoffs(layout)
         uninstall_pending = pending_uninstalls(layout)
@@ -429,7 +461,7 @@ class ManagerClient:
             and handoff_operation_waiting(layout, pending[0])
         ):
             command = runtime_command(
-                stable or fallback,
+                staged_manager_helper(layout, pending[0]) or stable or fallback,
                 action="handoff",
                 workspace=layout.workspace,
                 operation_id=pending[0],
@@ -456,9 +488,10 @@ class ManagerClient:
                 layout,
                 environment,
             )
-        try:
-            process = subprocess.Popen(
-                command,
+
+        def start(selected: list[str]) -> subprocess.Popen:
+            return subprocess.Popen(
+                selected,
                 stdin=subprocess.DEVNULL,
                 stdout=log,
                 stderr=subprocess.STDOUT,
@@ -467,6 +500,11 @@ class ManagerClient:
                 env=environment,
                 **detached_process_options(),
             )
+
+        try:
+            process = start_in_own_scope(layout, command, start) if own_scope else None
+            if process is None:
+                process = start(command)
         except Exception:
             log.close()
             discard_process_temporary(temporary_folder)
@@ -571,8 +609,11 @@ class ManagerClient:
             except Exception:
                 pass
 
-    def components(self) -> list[dict]:
-        return self.request("GET", "/v1/components").json()["items"]
+    def components(self, *, summary: bool = False) -> list[dict]:
+        """The components; in short for a menu, which an older Manager answers in full."""
+
+        path = "/v1/components?summary=1" if summary else "/v1/components"
+        return self.request("GET", path).json()["items"]
 
     def services(self) -> list[dict]:
         return self.request("GET", "/v1/services").json()["items"]
@@ -763,7 +804,7 @@ class ManagerClient:
         deadline = time.monotonic() + timeout_seconds
         while time.monotonic() < deadline:
             try:
-                if validate_identity(identity) is None:
+                if validate_identity(identity, mark=self._start_mark) is None:
                     return True
             except IdentityMismatch:
                 # The recorded PID now refers to another process, so the exact

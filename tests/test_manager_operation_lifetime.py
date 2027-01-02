@@ -25,6 +25,7 @@ from pandrator_manager import daemon
 from pandrator_manager.application import create_application
 from pandrator_manager.components import ComponentRegistry
 from pandrator_manager.components.slots import active_component_path
+from pandrator_manager.instance_lock import ManagerInstanceLock
 from pandrator_manager.models import (
     DesiredComponentState,
     ManagedProcessSpec,
@@ -402,7 +403,8 @@ class OperationLifetimeTests(unittest.TestCase):
                     for task in application.store.operation_tasks(updated.id)
                     if task.task.kind == "stop_service"
                 )
-                self.assertEqual(recovered_stop.attempt, 2)
+                # The first attempt ended before it reached the service, so it does not count.
+                self.assertEqual(recovered_stop.attempt, 1)
                 self.assertTrue(recovered_stop.result["desired_running"])
                 self.assertEqual(application.store.configuration_revision(), 2)
                 active = active_component_path(application.context.layout, "fixture")
@@ -617,6 +619,13 @@ class OperationLifetimeTests(unittest.TestCase):
         server = mock.Mock()
         server.effective_port = 12345
         server._map = {}
+        # A Manager that keeps its folder keeps the lock until its process ends.
+        locks: list[ManagerInstanceLock] = []
+
+        def instance_lock(path: Path) -> ManagerInstanceLock:
+            locks.append(ManagerInstanceLock(path))
+            self.addCleanup(locks[-1].release)
+            return locks[-1]
 
         def action() -> None:
             action_threads.append(threading.current_thread())
@@ -710,6 +719,7 @@ class OperationLifetimeTests(unittest.TestCase):
 
         with (
             mock.patch.object(daemon, "create_application", return_value=self.application),
+            mock.patch.object(daemon, "ManagerInstanceLock", side_effect=instance_lock),
             mock.patch.object(daemon, "ProcessSupervisor", return_value=supervisor),
             mock.patch.object(daemon, "OperationEngine", side_effect=engine_factory),
             mock.patch.object(daemon, "create_api", return_value=object()),

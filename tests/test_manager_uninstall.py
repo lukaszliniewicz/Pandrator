@@ -75,6 +75,9 @@ class _UninstallSupervisor(ProcessSupervisor):
         self.store.save_service(self.services["fixture.service"])
         self.started: list[str] = []
 
+    def runs_or_comes_back(self, service_ids) -> bool:
+        return False
+
     def snapshot(self, *, wait_seconds: float = -1) -> list[ManagedService]:
         return [service.model_copy(deep=True) for service in self.services.values()]
 
@@ -191,6 +194,55 @@ class ManagerUninstallTests(unittest.TestCase):
         pending = self.application.store.get_operation(operation.id)
         self.assertEqual(pending.state, OperationState.HANDOFF_PENDING)
         return operation
+
+    @unittest.skipIf(os.name == "nt", "needs a small program that can be copied")
+    def test_a_program_started_by_hand_from_the_installation_stops_the_removal(self):
+        program = self.layout.root / "app" / "versions" / "one" / "waits"
+        program.parent.mkdir(parents=True)
+        # Not a copy of "sleep": some systems keep all such commands in one program.
+        shutil.copy(shutil.which("sh"), program)
+        # A Python environment often has only a link to the program.
+        python = self.layout.root / "envs" / "one" / "bin" / "python"
+        python.parent.mkdir(parents=True)
+        python.symlink_to(sys.executable)
+        by_hand = [
+            subprocess.Popen(command, stdin=subprocess.PIPE)
+            for command in (
+                [str(program), "-c", "read line"],
+                [str(python), "-c", "input()"],
+            )
+        ]
+
+        def close() -> None:
+            for process in by_hand:
+                process.communicate()
+
+        self.addCleanup(close)
+        plan = self._plan()
+        operation, _created = self.application.submit_operation(
+            plan_id=plan.id,
+            plan_digest=plan.digest,
+            accepted_confirmations=tuple(item.key for item in plan.confirmations),
+            idempotency_key=f"uninstall-{plan.id}",
+        )
+        engine = OperationEngine(
+            self.application.context,
+            self.application.store,
+            self.application.registry,
+            supervisor=self.supervisor,
+            manager_handoff_callback=lambda _execution, _result: None,
+        )
+        engine._execute(operation.id)
+
+        ended = self.application.store.get_operation(operation.id)
+        self.assertNotEqual(ended.state, OperationState.HANDOFF_PENDING)
+        self.assertIn(f"waits (process {by_hand[0].pid})", str(ended.error_message))
+        self.assertIn(f"(process {by_hand[1].pid})", str(ended.error_message))
+        self.assertTrue(self.supervisor.services["fixture.service"].desired_running)
+        self.assertTrue(program.is_file())
+
+        close()
+        self._pending_operation(self._plan())
 
     def test_the_helper_does_not_work_in_a_folder_it_moves_away(self):
         # A packaged helper is unpacked in its temporary folder. In that of the

@@ -68,6 +68,41 @@ def test_tray_claim_keeps_live_pid_when_birth_time_is_invalid(tmp_path, birth_ti
     assert path.read_text(encoding="ascii") == identity
 
 
+@pytest.mark.parametrize("command", ["tray", "another program"])
+def test_a_tray_is_known_by_its_command_when_the_clock_was_corrected(tmp_path, command):
+    layout = WorkspaceLayout.from_value(tmp_path / "workspace")
+    layout.state.mkdir(parents=True)
+    other = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            "import sys; sys.stdin.readline()",
+            command,
+            "--workspace",
+            str(layout.workspace),
+        ],
+        stdin=subprocess.PIPE,
+    )
+    path = layout.state / "tray.pid"
+    try:
+        born = psutil.Process(other.pid).create_time()
+        path.write_text(json.dumps({"pid": other.pid, "create_time": born - 3600}), "ascii")
+        if command == "tray":
+            assert tray_lifecycle._claim_tray_instance(layout) is None
+            assert tray_lifecycle.tray_process_running(layout)
+            assert tray_lifecycle.stop_tray_background(layout) == (True, "")
+            other.wait(30)
+        else:
+            # Another program has its number now, so there is no tray to stop.
+            assert not tray_lifecycle.tray_process_running(layout)
+            assert tray_lifecycle.stop_tray_background(layout) == (False, "")
+            assert other.poll() is None
+        assert not path.exists()
+    finally:
+        other.kill()
+        other.communicate()
+
+
 @pytest.mark.parametrize("platform", ["linux", "win32"])
 def test_tray_launch_preserves_platform_options_and_keeps_a_waiter(platform):
     process = mock.Mock(pid=123)
@@ -138,7 +173,7 @@ class _TrayClient:
             raise requests.ConnectionError("Manager connection refused")
         return {"active_operation_id": None}
 
-    def components(self):
+    def components(self, *, summary=False):
         return []
 
     def services(self):
@@ -261,11 +296,13 @@ def test_a_bad_title_does_not_end_the_refresh_loop(tmp_path):
             self.menu_updates += 1
 
     icon = _Icon()
-    with mock.patch.object(
-        application._menu_refresh_stop,
-        "wait",
-        side_effect=[False, True],
-    ):
+
+    def wait(_seconds):
+        # After the second look the loop is told to end.
+        if icon.menu_updates:
+            application._menu_refresh_stop.set()
+
+    with mock.patch.object(application._menu_refresh_now, "wait", side_effect=wait):
         application._refresh_pystray_menu(icon)
     assert icon.menu_updates == 1
     assert icon.title == "Pandrator Manager: No optional engines installed"

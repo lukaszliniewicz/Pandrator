@@ -54,6 +54,7 @@ from ..components.kept_downloads import keep_packages, kept_slot
 from ..components.slots import active_component_path
 from ..computer import free_bytes
 from ..control_files import atomic_json as _atomic_json
+from ..control_files import move_path, remove_tree
 from ..errors import CancellationRequested
 from ..failures import RETRY_DELAYS, is_transient, name_download
 from ..models import TaskSpec
@@ -575,7 +576,13 @@ class ComponentStagingTasks(ComponentSourceTasks):
         return {"fetched": True}
 
     def _prepare_python(
-        self, execution: OperationTaskContext, environment: dict[str, str], reached: float
+        self,
+        execution: OperationTaskContext,
+        environment: dict[str, str],
+        reached: float,
+        *,
+        command: tuple[str, ...] = (),
+        message: str = "Downloading Pandrator's Python packages, which happens once",
     ) -> None:
         """Make Pandrator's Python before a model download that needs it.
 
@@ -584,7 +591,7 @@ class ComponentStagingTasks(ComponentSourceTasks):
         model download that stands still.
         """
 
-        command = python_command(execution.context.layout)
+        command = command or python_command(execution.context.layout)
         if len(command) == 1:
             return  # An interpreter that is there.
 
@@ -606,10 +613,8 @@ class ComponentStagingTasks(ComponentSourceTasks):
             total = tracker.total if tracker is not None else 0
             if total != shown:
                 shown = total
-                message = "Downloading Pandrator's Python packages, which happens once"
-                if total > 0:
-                    message += f" ({total / 1e6:,.0f} MB written so far)"
-                execution.report_progress(reached, message)
+                written = f" ({total / 1e6:,.0f} MB written so far)" if total > 0 else ""
+                execution.report_progress(reached, message + written)
             return total
 
         self._run_download(
@@ -732,7 +737,17 @@ class ComponentStagingTasks(ComponentSourceTasks):
         if staging_root.exists():
             # An attempt the Manager was stopped in may hold finished models.
             keep_packages(execution.context.layout, target, digest=_sha256_file)
-            shutil.rmtree(staging_root)
+            try:
+                remove_tree(staging_root, attempts=10)
+            except OSError as error:
+                # Models in it can be links to files that the running engine reads.
+                # It goes with the rest of the operation's folder.
+                logging.info("Left an earlier attempt where it is: %s", error)
+                move_path(
+                    staging_root,
+                    staging_root.with_name(f"{staging_root.name}-{time.time_ns()}"),
+                    attempts=10,
+                )
         staging_root.mkdir(parents=True, exist_ok=True)
         unpacked = staging_root / "unpacked"
         offline = bool(task.inputs.get("offline"))

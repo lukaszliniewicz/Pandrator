@@ -33,6 +33,7 @@ from .models import (
     DoctorStatus,
     HealthState,
 )
+from .operations.tidy import working_folders
 from .planning import Planner
 from .preflight import long_for_windows
 from .releases.bundles import validate_release_bundle
@@ -65,6 +66,9 @@ def _check(
         repair_target=repair_target,
         details=details,
     )
+
+
+_REINSTALL_MANAGER = "Download the Manager again and open it."
 
 
 def _read_json(path: Path) -> tuple[dict[str, Any] | None, str | None]:
@@ -267,7 +271,8 @@ class ManagerDoctor:
                 "workspace.disk",
                 "workspace",
                 "error",
-                "Workspace disk usage could not be inspected.",
+                "Workspace disk usage could not be inspected. "
+                "Check that the drive of this folder is connected.",
                 error_type=type(error).__name__,
             )
         else:
@@ -279,7 +284,8 @@ class ManagerDoctor:
                 (
                     "Workspace disk headroom is available."
                     if usage.free >= reserve
-                    else "Workspace disk headroom is below the safety reserve."
+                    else "Workspace disk headroom is below the safety reserve. "
+                    "Free some space on this drive."
                 ),
                 free_bytes=usage.free,
                 reserved_bytes=reserve,
@@ -295,7 +301,8 @@ class ManagerDoctor:
             (
                 "Workspace and manager state are writable by the current user."
                 if writable
-                else "Workspace or manager state is not writable by the current user."
+                else "Workspace or manager state is not writable by the current user. "
+                "Give your user the right to write to this folder."
             ),
             path=str(layout.root),
         )
@@ -308,7 +315,8 @@ class ManagerDoctor:
             "workspace",
             status,
             (
-                "The path of this folder is long for the speech engines on Windows."
+                "The path of this folder is long for the speech engines on Windows. "
+                "Nothing needs doing while they work."
                 if long
                 else "The path of this folder is short enough."
             ),
@@ -326,7 +334,8 @@ class ManagerDoctor:
                 (
                     f"{key} points to an existing CA bundle."
                     if candidate.is_file()
-                    else f"{key} points to a missing CA bundle."
+                    else f"{key} points to a missing CA bundle. "
+                    "Correct or remove this setting and start the Manager again."
                 ),
                 path=str(candidate),
             )
@@ -337,7 +346,8 @@ class ManagerDoctor:
                 "network.ca.selected",
                 "network",
                 "error",
-                error.message,
+                f"{error.message} Correct the certificate settings of this computer "
+                "and start the Manager again.",
                 **dict(error.details or {}),
             )
         else:
@@ -363,14 +373,17 @@ class ManagerDoctor:
         schema_ok = schema_version == expected
         if state == "stopped":
             manager_status = "warning"
-            manager_message = "The Manager stopped before the state database was checked."
+            manager_message = (
+                "The Manager stopped before the state database was checked. Run this again."
+            )
         elif state == "ok" and schema_ok:
             manager_status = "pass"
             manager_message = "Manager state database is healthy and current."
         else:
             manager_status = "error"
             manager_message = (
-                "Manager state database is missing, corrupt, or has an unexpected schema."
+                "Manager state database is missing, corrupt, or has an unexpected schema. "
+                "Save a report for support before changing anything."
             )
         yield _check(
             "database.manager",
@@ -391,10 +404,16 @@ class ManagerDoctor:
             )
         elif app_state == "missing":
             status = "warning"
-            message = "Pandrator application database revision is not present yet."
+            message = (
+                "Pandrator application database revision is not present yet. "
+                "It appears once Pandrator has been started."
+            )
         else:
             status = "warning"
-            message = "Pandrator application database could not be read."
+            message = (
+                "Pandrator application database could not be read. "
+                "If Pandrator does not open, save a report for support."
+            )
         yield _check(
             "database.pandrator",
             "database",
@@ -420,16 +439,19 @@ class ManagerDoctor:
                 detail = "the library passed SQLite integrity checks."
             elif outcome == "stopped":
                 check_status = "warning"
-                detail = "it was stopped before it finished."
+                detail = "it was stopped before it finished. Check the library again."
             elif outcome == "missing":
                 check_status = "warning"
-                detail = "no application database was found."
+                detail = "no application database was found. Check again after using Pandrator."
             elif outcome == "error":
                 check_status = "warning"
-                detail = "the database could not be opened or read; try again."
+                detail = "the database could not be opened or read. Check the library again."
             else:
                 check_status = "error"
-                detail = "it reported a damaged database."
+                detail = (
+                    "it reported a damaged database. Keep your backups and save a report "
+                    "for support."
+                )
             yield _check(
                 "database.pandrator.full_check",
                 "database",
@@ -482,12 +504,10 @@ class ManagerDoctor:
                 "release",
                 status,
                 (
-                    f"The active {product} release pointer is invalid."
+                    f"The active {product} release pointer is invalid. {_REINSTALL_MANAGER}"
                     if status == "error"
                     else f"No managed {product} release is installed."
                 ),
-                repairable=status == "error",
-                repair_target=f"release:{product}",
                 reason=error,
                 path=str(pointer_path),
             )
@@ -522,21 +542,23 @@ class ManagerDoctor:
                 # still lacking signed-release provenance.
                 status = "warning"
                 message = (
-                    f"The {product} bundle is valid but has no accepted signed release record."
+                    f"The {product} bundle is valid but has no accepted signed release record. "
+                    "The next update of the Manager records one."
                 )
             elif accepted_matches and slot_matches:
                 status = "pass"
                 message = f"The active {product} release is consistent."
             else:
                 status = "error"
-                message = f"The {product} pointer, slot, and accepted release records disagree."
+                message = (
+                    f"The {product} pointer, slot, and accepted release records disagree. "
+                    f"{_REINSTALL_MANAGER}"
+                )
             yield _check(
                 f"release.{product}.pointer",
                 "release",
                 status,
                 message,
-                repairable=status != "pass",
-                repair_target=f"release:{product}",
                 version=version,
                 slot_path=str(bundle.root),
                 manifest_digest=digest,
@@ -548,9 +570,7 @@ class ManagerDoctor:
                 f"release.{product}.pointer",
                 "release",
                 "error",
-                f"The active {product} release pointer or bundle is invalid.",
-                repairable=True,
-                repair_target=f"release:{product}",
+                f"The active {product} release pointer or bundle is invalid. {_REINSTALL_MANAGER}",
                 path=str(pointer_path),
                 reason=str(release_error),
             )
@@ -562,13 +582,15 @@ class ManagerDoctor:
             try:
                 inspection = self.planner.inspect(definition.id, desired)
             except Exception as error:
+                repairs = "repair" in definition.supported_actions
                 yield _check(
                     f"component.{definition.id}",
                     "component",
                     "error",
-                    f"{definition.label} could not be inspected.",
-                    repairable=True,
-                    repair_target=f"component:{definition.id}",
+                    f"{definition.label} could not be inspected."
+                    + ("" if repairs else " Save a report for support."),
+                    repairable=repairs,
+                    repair_target=f"component:{definition.id}" if repairs else None,
                     error_type=type(error).__name__,
                     reason=str(error),
                 )
@@ -592,6 +614,15 @@ class ManagerDoctor:
             else:
                 status = "pass"
                 repairable = False
+            advice = ""
+            if status != "pass" and not (repairable and "repair" in definition.supported_actions):
+                repairable = False
+                if inspection.state == ComponentState.UNSUPPORTED:
+                    advice = " This computer does not support it; remove it if you do not need it."
+                elif "install" in definition.supported_actions:
+                    advice = " Remove it and install it again."
+                else:
+                    advice = " It can no longer be installed, so keep it if you still use it."
             yield _check(
                 f"component.{definition.id}",
                 "component",
@@ -600,6 +631,7 @@ class ManagerDoctor:
                     f"{definition.label} matches its recorded desired state."
                     if status == "pass"
                     else f"{definition.label} does not fully match its recorded desired state."
+                    + advice
                 ),
                 repairable=repairable,
                 repair_target=(f"component:{definition.id}" if repairable else None),
@@ -615,7 +647,8 @@ class ManagerDoctor:
                 "service.supervisor",
                 "service",
                 "warning",
-                "Live supervisor diagnostics are unavailable in offline mode.",
+                "Live supervisor diagnostics are unavailable in offline mode. "
+                "Start the Manager to check the services.",
             )
             return
         services = self.supervisor.snapshot(wait_seconds=READ_WAIT_SECONDS)
@@ -651,6 +684,17 @@ class ManagerDoctor:
             else:
                 status = "pass"
             log_path = self.context.layout.logs / "services" / f"{service.id}.log"
+            stopped = status != "pass" and not slow and service.process is None
+            said = service.failure or (health.message if health is not None else "")
+            advice = ""
+            if stopped:
+                if said:
+                    advice = f" Its last message: {said.rstrip('.')}."
+                advice += " Start it again."
+            elif slow:
+                advice = " Nothing needs doing; the Manager waits for it."
+            elif status != "pass":
+                advice = " Restart it under Activity, and look at its log if that does not help."
             yield _check(
                 f"service.{service.id}",
                 "service",
@@ -660,14 +704,13 @@ class ManagerDoctor:
                     if starting
                     else f"Managed service {service.id} is consistent with its desired state."
                     if status == "pass"
-                    else f"Managed service {service.id} is slow to answer."
+                    else f"Managed service {service.id} is slow to answer.{advice}"
                     if slow
                     else f"Managed service {service.id} is unhealthy or unexpectedly stopped."
+                    + advice
                 ),
-                repairable=status != "pass" and not slow,
-                repair_target=(
-                    f"component:{service.component_id}" if status != "pass" and not slow else None
-                ),
+                repairable=stopped,
+                repair_target=f"service:{service.id}" if stopped else None,
                 desired_running=service.desired_running,
                 health=(health.model_dump(mode="json") if health is not None else None),
                 process=(
@@ -694,7 +737,8 @@ class ManagerDoctor:
                 "ownership.manifest",
                 "ownership",
                 "warning",
-                "No manager ownership records have been committed.",
+                "No manager ownership records have been committed. "
+                "This is usual until something has been installed.",
             )
             return
         unsafe: list[str] = []
@@ -734,18 +778,18 @@ class ManagerDoctor:
                 "Ownership records are contained and present."
                 if status == "pass"
                 else (
-                    "Ownership records contain paths outside manager-owned roots."
+                    "Ownership records contain paths outside manager-owned roots. "
+                    "Keep those folders and save a report for support."
                     if unsafe
                     else (
                         "Legacy positively identified paths remain outside the "
-                        "versioned manager layout."
+                        "versioned manager layout. Nothing needs doing."
                         if legacy
-                        else "Some ownership records refer to missing paths."
+                        else "Some ownership records refer to missing paths. "
+                        "Nothing needs doing unless a part of Pandrator fails."
                     )
                 )
             ),
-            repairable=bool(missing or legacy) and not unsafe,
-            repair_target="ownership",
             record_count=len(records),
             unsafe_paths=unsafe,
             missing_paths=missing,
@@ -768,9 +812,7 @@ class ManagerDoctor:
                 "integration.launcher",
                 "integration",
                 "error",
-                "The installed stable launcher is corrupt or redirected.",
-                repairable=True,
-                repair_target="stable-launcher",
+                f"The installed stable launcher is corrupt or redirected. {_REINSTALL_MANAGER}",
                 reason=str(error),
             )
         else:
@@ -788,15 +830,14 @@ class ManagerDoctor:
             else:
                 launcher_status = "error"
                 launcher_message = (
-                    "No cleanup runtime can survive removal of the managed installation."
+                    "No cleanup runtime can survive removal of the managed installation. "
+                    f"{_REINSTALL_MANAGER}"
                 )
             yield _check(
                 "integration.launcher",
                 "integration",
                 launcher_status,
                 launcher_message,
-                repairable=launcher_status == "error",
-                repair_target=("stable-launcher" if launcher_status == "error" else None),
                 mode=cleanup.mode if cleanup is not None else None,
                 path=(str(cleanup.executable) if cleanup is not None else None),
             )
@@ -807,7 +848,8 @@ class ManagerDoctor:
                 "integration.autostart",
                 "integration",
                 "warning",
-                "Per-user manager autostart is unavailable on this platform.",
+                "Per-user manager autostart is unavailable on this platform. "
+                "Open Pandrator from its icon or the launcher.",
                 reason=str(error),
             )
             return
@@ -819,27 +861,24 @@ class ManagerDoctor:
         start_enabled = preference if preference is not None else tray_installed
         if preference is True and not (tray_installed or manager_starts):
             check_status = "warning"
-            message = "Pandrator is set to start when you log in, but the login entry is missing."
-            repairable = True
+            message = (
+                "Pandrator is set to start when you log in, but the login entry is missing. "
+                "Switch 'Start Pandrator when I log in' off and on again under Maintenance."
+            )
         elif start_enabled and tray_installed:
             check_status = "pass"
             message = "Pandrator starts when you log in."
-            repairable = False
         elif manager_starts:
             check_status = "pass"
             message = "Per-user manager autostart is installed."
-            repairable = False
         else:
             check_status = "pass"
             message = "Pandrator does not start when you log in."
-            repairable = False
         yield _check(
             "integration.autostart",
             "integration",
             check_status,
             message,
-            repairable=repairable,
-            repair_target="autostart" if repairable else None,
             supported=status.supported,
             installed=status.installed,
             enabled=status.enabled,
@@ -876,6 +915,16 @@ class ManagerDoctor:
                 if child.name not in active_ids and age > _STALE_TRANSACTION_SECONDS:
                     orphaned.append(str(child))
         status = "warning" if stale_operations or orphaned else "pass"
+        removed_by_tidy = {
+            str(path) for path in working_folders(layout, self.store.list_operations(limit=500))
+        }
+        tidied = bool(orphaned) and set(orphaned) <= removed_by_tidy
+        advice = (
+            " The next install or update removes them."
+            if tidied and not stale_operations
+            else " Finish or cancel what is listed under Activity, and keep these folders "
+            "until then; save a report for support if nothing is listed."
+        )
         yield _check(
             "transaction.residue",
             "transaction",
@@ -883,10 +932,10 @@ class ManagerDoctor:
             (
                 "No stale operations or transactional residue were found."
                 if status == "pass"
-                else "Stale operations or transactional residue need review."
+                else f"Stale operations or transactional residue need review.{advice}"
             ),
-            repairable=bool(orphaned),
-            repair_target="transaction-residue",
+            repairable=tidied,
+            repair_target="transaction-residue" if tidied else None,
             active_operation_ids=sorted(active_ids),
             stale_operation_ids=stale_operations,
             orphaned_paths=orphaned,

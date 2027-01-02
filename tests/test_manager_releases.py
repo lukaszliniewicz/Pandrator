@@ -1448,6 +1448,45 @@ class DurableApplicationReleaseTests(unittest.TestCase):
             1,
         )
 
+    def test_a_second_helper_stays_out_while_the_first_writes_its_record(self):
+        """Without hard links the record of the owner is created first and written then."""
+
+        _plan, operation = self._prepare_pending_manager_handoff()
+        launched = _FakeLaunchedProcess()
+        first = threading.current_thread()
+        real_write = os.write
+        writes: list[int] = []
+        second_results: list[int] = []
+
+        def second():
+            second_results.append(handoff_module.run_handoff(self.layout.workspace, operation.id))
+
+        def write(descriptor, payload):
+            if threading.current_thread() is first:
+                writes.append(descriptor)
+                if len(writes) == 2:
+                    # The record is there, and nobody is named in it yet.
+                    other = threading.Thread(target=second)
+                    other.start()
+                    other.join(60)
+            return real_write(descriptor, payload)
+
+        with (
+            mock.patch.object(handoff_module, "protect_path"),
+            mock.patch.object(handoff_module, "_wait_for_old_manager") as begun,
+            mock.patch.object(handoff_module, "_probe_new_runtime"),
+            mock.patch.object(handoff_module.subprocess, "Popen", return_value=launched),
+            mock.patch.object(handoff_module, "LaunchedManagerProcess", return_value=launched),
+            mock.patch.object(handoff_module, "_wait_for_new_manager"),
+            mock.patch.object(control_files_module.os, "link", side_effect=OSError(errno.EPERM)),
+            mock.patch.object(control_files_module.os, "write", side_effect=write),
+        ):
+            result = handoff_module.run_handoff(self.layout.workspace, operation.id)
+        self.assertEqual((result, second_results), (0, [0]))
+        begun.assert_called_once()
+        self.assertEqual(pending_handoffs(self.layout), ())
+        self.assertEqual(list((self.layout.state / "handoffs").glob("*.lock")), [])
+
     def test_external_handoff_health_failure_restores_old_manager_state(self):
         _plan, operation = self._prepare_pending_manager_handoff()
         launched = _FakeLaunchedProcess()

@@ -547,6 +547,37 @@ test('four live event-stream tabs leave request capacity available', async ({
   await Promise.all(tabs.slice(1).map((tab) => tab.close()));
 });
 
+test('a job that ends before the page hears of changes is shown as finished', async ({
+  page
+}) => {
+  await installControllableEventSource(page);
+  await signIn(page);
+  let status = 'running';
+  const record = () => ({
+    id: 'early-job',
+    kind: 'voice.publish',
+    status,
+    progress: 0.5,
+    created_at: '2027-01-01T12:00:00Z',
+    session_id: null
+  });
+  await page.route('**/api/v1/jobs?*', (route) =>
+    route.fulfill({ json: { items: [record()] } })
+  );
+  let answer = () => {};
+  const asked = new Promise<void>((resolve) => (answer = resolve));
+  await page.route('**/api/v1/events/snapshot*', async (route) => {
+    await asked;
+    await route.continue();
+  });
+  await page.goto('/activity');
+  const job = page.getByRole('button', { name: /^Voice upload/ });
+  await expect(job).toHaveAccessibleDescription(/^Running/);
+  status = 'succeeded';
+  answer();
+  await expect(job).toHaveAccessibleDescription(/^Finished/);
+});
+
 for (const when of [
   'expanded',
   'collapsed',
@@ -633,6 +664,11 @@ for (const when of [
     });
     await signIn(page);
     await page.goto('/activity');
+    await expect
+      .poll(() =>
+        page.evaluate(() => window.__pandratorEventSources?.length ?? 0)
+      )
+      .toBeGreaterThan(0);
     const toggle = page.getByRole('button', { name: /^Voice upload/ });
     const receipt = page.getByRole('region', {
       name: 'Provider operation receipt'

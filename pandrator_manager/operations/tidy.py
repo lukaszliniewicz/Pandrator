@@ -21,7 +21,7 @@ from ..components import audiocpp, audiocpp_espeak, audiocpp_kokoro, crispasr, t
 from ..components.slots import active_component_path
 from ..context import WorkspaceLayout
 from ..control_files import remove_tree
-from ..environments import PIXI_VERSION
+from ..environments import PIXI_VERSION, outdated_pixi
 from ..models import TERMINAL_OPERATION_STATES, OperationRecord, OperationState
 from ..state import ManagerStore
 
@@ -30,7 +30,9 @@ _DAY = 24 * 60 * 60
 _ARCHIVE_DAYS = 7
 
 
-def set_aside(layout: WorkspaceLayout, store: ManagerStore) -> list[Path]:
+def set_aside(
+    layout: WorkspaceLayout, store: ManagerStore, *, starting: bool = False
+) -> list[Path]:
     """Move aside what is no longer needed. Only while no operation is at work."""
     operations = store.list_operations(limit=500)
     if any(operation.state not in TERMINAL_OPERATION_STATES for operation in operations):
@@ -42,7 +44,13 @@ def set_aside(layout: WorkspaceLayout, store: ManagerStore) -> list[Path]:
         made = _put_into_use(store, operations)
         old = [slot for slot in old if slot in made or slot.parent == layout.manager_versions]
     used = _in_use(old)
-    doomed = [*_left_set_aside(layout), *_working_folders(layout, operations), *_archives(layout)]
+    doomed = [*_left_set_aside(layout), *working_folders(layout, operations), *_archives(layout)]
+    if starting:
+        # Only before this Manager has started anything: what it knows how to start
+        # was written down with the program that was there then.
+        programs = outdated_pixi(layout)
+        running = _programs_running() if programs else set()
+        doomed += [path for path in programs if path.resolve() not in running]
     for slot in old:
         if slot in used:
             continue
@@ -149,6 +157,17 @@ def _is_new(pointer: Path) -> bool:
     return time.time() - pointer.stat().st_mtime < _DAY
 
 
+def _programs_running() -> set[Path]:
+    running: set[Path] = set()
+    for process in psutil.process_iter():
+        try:
+            if executable := process.exe():
+                running.add(Path(executable))
+        except (psutil.Error, OSError):
+            continue
+    return running
+
+
 def _in_use(slots: list[Path]) -> set[Path]:
     if not slots:
         return set()
@@ -167,7 +186,7 @@ def _in_use(slots: list[Path]) -> set[Path]:
     return used
 
 
-def _working_folders(layout: WorkspaceLayout, operations: list[OperationRecord]) -> Iterator[Path]:
+def working_folders(layout: WorkspaceLayout, operations: list[OperationRecord]) -> Iterator[Path]:
     for operation in operations:
         if operation.state != OperationState.RECOVERY_REQUIRED:
             for root in (layout.staging, layout.backups):

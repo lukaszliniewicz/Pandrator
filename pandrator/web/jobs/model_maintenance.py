@@ -1,16 +1,74 @@
-"""Cross-process guard for manager-owned audio.cpp model maintenance."""
+"""Keeps new work away from an engine while the Manager is changing it."""
 
 from __future__ import annotations
 
 import json
 import os
 import sqlite3
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
+from pandrator.logic.tts_service_identity import service_display_name
+
 AUDIO_CPP_COMPONENT_ID = "audio_cpp"
 """The component ID persisted by Manager plans for audio.cpp."""
+
+# The next three are the Manager's (``pandrator_manager.model_maintenance``), which
+# is another program. A test compares them.
+PREPARING_KINDS = frozenset(
+    {
+        "preflight_operation",
+        "ensure_runtime_tool",
+        "stage_component",
+        "stage_crispasr",
+        "stage_audio_cpp",
+        "stage_text_recognition",
+        "verify_component",
+        "verify_release",
+        "download_release",
+        "stage_release",
+    }
+)
+"""The tasks of an operation that leave alone what is in use."""
+
+SERVICE_KEYS = {
+    "audio_cpp": "service:tts:audio_cpp",
+    "chatterbox": "service:tts:chatterbox",
+    "fish_speech": "service:tts:fishs2",
+    "kokoro": "service:tts:kokoro",
+    "magpie": "service:tts:magpie",
+    "qwen_tts": "service:tts:kobold_qwen",
+    "rvc": "service:rvc",
+    "silero": "service:tts:silero",
+    "voxcpm": "service:tts:voxcpm",
+    "voxtral": "service:tts:voxtral",
+    "xtts": "service:tts:xtts",
+}
+"""Under what name a job reserves the service of each engine."""
+
+JOBS_WITHOUT_ENGINE = frozenset(
+    {
+        "audio.preview",
+        "audio.waveform",
+        "generation.assemble",
+        "generation.repair-preview",
+        "maintenance.session_purge",
+        "maintenance.session_purge_preview",
+        "media_edit.render",
+        "output.mix_preview",
+        "project.copy.current",
+        "project.exports.bundle",
+        "session.bundle.export",
+        "session.bundle.import",
+        "sound.mix",
+        "source.download_url",
+        "source.reuse",
+        "video.preview",
+    }
+)
+"""Work on files only. An export is not here: it can run audio.cpp's own program."""
 
 MANAGER_TERMINAL_OPERATION_STATES = frozenset(
     {
@@ -77,7 +135,7 @@ def managed_manager_database(
     return manager_database
 
 
-def _plan_touches_audio_cpp(plan_json: str, *, operation_id: str) -> bool:
+def _tasks(plan_json: str, *, operation_id: str) -> list[dict[str, Any]]:
     try:
         plan = json.loads(plan_json)
     except (TypeError, ValueError, json.JSONDecodeError) as error:
@@ -96,20 +154,62 @@ def _plan_touches_audio_cpp(plan_json: str, *, operation_id: str) -> bool:
             raise ValueError(
                 f"The managed Manager operation {operation_id} contains an invalid task owner."
             )
-        if component_id == AUDIO_CPP_COMPONENT_ID:
-            return True
-    return False
+    return plan["tasks"]
 
 
-def has_active_audio_cpp_maintenance(
-    manager_database: str | os.PathLike[str],
+def _waits_for_work(task: dict[str, Any]) -> bool:
+    """Whether the Manager looks for work again before it stops this engine.
+
+    One that does marks the task. An older one stops the engine before it
+    downloads the new version, and only looks when the operation begins.
+    """
+
+    inputs = task.get("inputs")
+    return task.get("kind") != "stop_service" or (
+        isinstance(inputs, dict) and inputs.get("waits_for_work") is True
+    )
+
+
+def _has_begun(
+    connection: sqlite3.Connection, operation_id: str, engines: list[dict[str, Any]]
 ) -> bool:
-    """Read Manager operation state without creating or writing its database."""
+    """Whether the operation has begun to change an engine, by its journal.
+
+    Until then it only downloads and unpacks.
+    """
+
+    try:
+        journal = {
+            task_id: (state, attempt)
+            for task_id, state, attempt in connection.execute(
+                "SELECT task_id, state, attempt FROM operation_tasks WHERE operation_id=?",
+                (operation_id,),
+            )
+        }
+    except sqlite3.OperationalError as error:
+        if "no such" not in str(error):
+            raise
+        return True
+    return any(
+        journal.get(task.get("id")) not in {("pending", 0), ("skipped", 0)}
+        for task in engines
+        if task.get("kind") not in PREPARING_KINDS
+    )
+
+
+def engines_being_changed(manager_database: str | os.PathLike[str]) -> dict[str, bool]:
+    """Read from the Manager which engines it is changing now.
+
+    The value says whether all work has to wait for that: an older Manager gives
+    up an operation of audio.cpp that it resumes beside any work at all. This
+    never creates or writes the Manager's database.
+    """
 
     path = Path(manager_database).expanduser().resolve(strict=False)
     if not path.is_file():
         raise ValueError("The managed Manager database is unavailable.")
     connection: sqlite3.Connection | None = None
+    changed: dict[str, bool] = {}
     try:
         connection = sqlite3.connect(
             _sqlite_read_uri(path),
@@ -132,15 +232,17 @@ def has_active_audio_cpp_maintenance(
         for operation_id, state, plan_json in rows:
             if not isinstance(operation_id, str) or not isinstance(state, str):
                 raise ValueError("The managed Manager database contains invalid operation state.")
-            touches_audio_cpp = _plan_touches_audio_cpp(
-                plan_json,
-                operation_id=operation_id,
-            )
-            if not touches_audio_cpp:
-                continue
-            return True
+            engines = [
+                task
+                for task in _tasks(plan_json, operation_id=operation_id)
+                if task.get("component_id") in SERVICE_KEYS
+            ]
+            older = not all(_waits_for_work(task) for task in engines)
+            if older or _has_begun(connection, operation_id, engines):
+                for task in engines:
+                    engine = str(task["component_id"])
+                    changed[engine] = older and engine == AUDIO_CPP_COMPONENT_ID
         connection.commit()
-        return False
     except (sqlite3.DatabaseError, OSError, ValueError) as error:
         if isinstance(error, ValueError):
             raise
@@ -154,15 +256,49 @@ def has_active_audio_cpp_maintenance(
             except sqlite3.Error:
                 pass
             connection.close()
+    return changed
 
 
-def ensure_app_job_allowed(database_path: str | os.PathLike[str]) -> None:
-    """Reject app work while a managed audio.cpp operation is active."""
+def ensure_app_job_allowed(
+    database_path: str | os.PathLike[str],
+    kind: str = "",
+    resource_keys: Iterable[str] = (),
+) -> None:
+    """Refuse a job that needs an engine the Manager is changing at this moment.
+
+    The caller holds the writer's lock of Pandrator's database. The Manager looks
+    for work under the same lock after it has stored that it begins, so either it
+    sees this job, or this job sees that the Manager has begun.
+    """
 
     manager_database = managed_manager_database(database_path)
     if manager_database is None:
         return
-    if has_active_audio_cpp_maintenance(manager_database):
+    changed = engines_being_changed(manager_database)
+    if not changed:
+        return
+    services = {key for key in resource_keys if key.startswith("service:")}
+    # One that does not say what it needs may run a program of audio.cpp.
+    unknown = not services and kind not in JOBS_WITHOUT_ENGINE
+    refused = {
+        engine
+        for engine, everything in changed.items()
+        if everything
+        or SERVICE_KEYS[engine] in services
+        # A narration that changes the voice afterwards names only the service that speaks.
+        or (engine == "rvc" and any(key.startswith("service:tts:") for key in services))
+        or (unknown and engine == AUDIO_CPP_COMPONENT_ID)
+    }
+    if refused:
+        names = " and ".join(
+            sorted(
+                "RVC"
+                if engine == "rvc"
+                else service_display_name(SERVICE_KEYS[engine].rpartition(":")[2])
+                for engine in refused
+            )
+        )
         raise ValueError(
-            "Cannot enqueue Pandrator work while audio.cpp model maintenance is active."
+            f"The Manager is changing {names} at the moment, so this cannot start yet. "
+            "Try again in a few minutes."
         )

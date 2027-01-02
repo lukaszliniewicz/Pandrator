@@ -19,6 +19,7 @@ from .application_work import ApplicationWork
 from .context import DirectStartSignal
 from .control_files import is_loopback
 from .errors import CancellationRequested, ManagerError
+from .model_maintenance import operation_that_changes
 from .models import (
     HealthState,
     ManagedProcessSpec,
@@ -91,7 +92,10 @@ class ApplicationRuntime:
         exposure: EndpointExposure | None = None,
         environment: dict[str, str] | None = None,
         shutdown_event: threading.Event | None = None,
+        exclusive: threading.Lock | None = None,
     ) -> None:
+        # The lock under which the API changes what runs.
+        self.exclusive = exclusive if exclusive is not None else threading.Lock()
         self.application = application
         self.supervisor = supervisor
         self.client_secret = client_secret
@@ -100,26 +104,24 @@ class ApplicationRuntime:
         self.environment = environment
         self.shutdown_event = shutdown_event if shutdown_event is not None else threading.Event()
         self.work = ApplicationWork(supervisor, client_secret)
+        self._mcp_asked: object | None = None
 
     @contextmanager
     def lifecycle(self, action: str):
         if not self.application.lifecycle_lock.acquire(blocking=False):
             raise ManagerError(
                 "maintenance_in_progress",
-                "Manager maintenance is active; retry the runtime action after it completes.",
+                "The Manager is changing an installation at the moment. Try again when it has finished.",
                 {"action": action},
                 409,
             )
         try:
-            active = self.application.store.list_operations(
-                active_only=True,
-                limit=1,
-            )
-            if active:
-                operation = active[0]
+            # One that only downloads and unpacks leaves the programs alone.
+            operation = operation_that_changes(self.application.store)
+            if operation is not None:
                 raise ManagerError(
                     "maintenance_in_progress",
-                    "Manager maintenance is active; retry the runtime action after it completes.",
+                    "The Manager is changing an installation at the moment. Try again when it has finished.",
                     {
                         "action": action,
                         "active_operation_id": operation.id,
@@ -356,7 +358,7 @@ class ApplicationRuntime:
             return str(error) or "Pandrator MCP could not be started."
         return None
 
-    def start(self) -> dict:
+    def start(self, *, with_mcp: bool = True) -> dict:
         with self.lifecycle("start"):
             self.emit_application_event("application.action_requested", "start")
             try:
@@ -378,7 +380,7 @@ class ApplicationRuntime:
                     str(error) or "Pandrator could not be started.",
                     http_status=409,
                 ) from error
-            mcp_error = self.start_mcp_if_available()
+            mcp_error = self.start_mcp_if_available() if with_mcp else None
             self.emit_application_event("application.started", "start", error=mcp_error)
             if self.environment is not None:
                 self.environment.pop("PANDRATOR_OWNER_PASSWORD", None)
@@ -455,13 +457,42 @@ class ApplicationRuntime:
 
     def launch_url(self) -> str:
         current = self.snapshot()
+        mcp_asked = None
         if not self._ready_to_open(current):
+            # From now on somebody may ask for the MCP server to be stopped.
+            mcp_asked = self._mcp_asked = object()
             with self.lifecycle("launch"):
                 current = self.snapshot()
                 if not self._ready_to_open(current):
-                    current = self.start()
+                    current = self.start(with_mcp=False)
         # What runs is only opened, so this may happen beside an installation.
-        return self._browser_url(current)
+        try:
+            return self._browser_url(current)
+        finally:
+            if mcp_asked is not None:
+                self._start_mcp_afterwards(mcp_asked)
+
+    def _start_mcp_afterwards(self, asked: object) -> None:
+        """Start the optional MCP server without keeping a person from Pandrator."""
+
+        def run() -> None:
+            # Held like any other change, so a stop that came first is seen.
+            with self.exclusive:
+                if self.shutdown_event.is_set() or self._mcp_asked is not asked:
+                    return
+                try:
+                    with self.lifecycle("start"):
+                        if self.snapshot()["worker_running"]:
+                            self.start_mcp_if_available()
+                except Exception:
+                    logging.warning("Pandrator MCP was not started.", exc_info=True)
+
+        threading.Thread(target=run, name="pandrator-manager-mcp-start", daemon=True).start()
+
+    def leave_mcp_stopped(self) -> None:
+        """Somebody stops the MCP server: it does not start behind their back."""
+
+        self._mcp_asked = None
 
     def _browser_url(self, current: dict) -> str:
         endpoint = str(current.get("endpoint") or "").rstrip("/")

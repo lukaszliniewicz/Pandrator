@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import shutil
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -17,14 +19,19 @@ from unittest import mock
 
 from dulwich import porcelain
 
+from pandrator_manager import application as application_module
+from pandrator_manager import daemon
 from pandrator_manager.api import create_api
 from pandrator_manager.application import create_application
 from pandrator_manager.components import ComponentRegistry
 from pandrator_manager.components.builtin import MarkerComponentDriver
 from pandrator_manager.components.slots import active_component_path
 from pandrator_manager.context import CancellationToken
+from pandrator_manager.failures import ServiceFailure
 from pandrator_manager.models import (
+    TERMINAL_OPERATION_STATES,
     ComponentDefinition,
+    ComputeVariant,
     DesiredComponentState,
     HealthProbeSpec,
     HealthResult,
@@ -36,11 +43,13 @@ from pandrator_manager.models import (
     ProcessIdentity,
     TaskState,
 )
-from pandrator_manager.operations import OperationEngine, service_tasks
+from pandrator_manager.operations import OperationEngine, activation_tasks, service_tasks
+from pandrator_manager.operations import engine as engine_module
 from pandrator_manager.operations.contracts import OperationTaskContext
 from pandrator_manager.operations.handlers import FilesystemTaskHandler
 from pandrator_manager.supervisor import ProcessSupervisor
 from pandrator_manager.supervisor import runtime as supervisor_runtime
+from tests.manager_sentence_model import have_sentence_model
 
 
 class _StopInterrupted(BaseException):
@@ -84,11 +93,13 @@ class ServiceRecoveryTests(unittest.TestCase):
                     owned_paths=("services/fixture",),
                     resource_locks=("component:fixture",),
                     service_key="fixture.service",
+                    compute_variants=(ComputeVariant.CPU, ComputeVariant.CUDA),
                 ),
             ),
             (MarkerComponentDriver(),),
         )
         self.application = create_application(self.base / "workspace", registry=self.registry)
+        have_sentence_model(self.application.context.layout)
         self.supervisor = self._supervisor(self.application)
 
     def _commit(self, contents: str) -> None:
@@ -932,6 +943,301 @@ class ServiceRecoveryTests(unittest.TestCase):
     def test_resumed_failure_restores_original_running_intent(self) -> None:
         self._resume(rollback=True)
 
+    def _work_with_short_pauses(self) -> None:
+        for name, seconds in (("FIRST_RETRY_SECONDS", 0.05), ("LONGEST_RETRY_SECONDS", 0.2)):
+            pause = mock.patch.object(engine_module, name, seconds)
+            pause.start()
+            self.addCleanup(pause.stop)
+
+    def _ended(self, application, operation_id) -> OperationState:
+        deadline = time.monotonic() + 30
+        while True:
+            # SQLite can refuse a reader while another connection closes the file.
+            with contextlib.suppress(sqlite3.OperationalError):
+                state = application.store.get_operation(operation_id).state
+                if state in TERMINAL_OPERATION_STATES:
+                    return state
+            self.assertLess(time.monotonic(), deadline, "the operation does not end")
+            time.sleep(0.05)
+
+    def _full_disk(self, application) -> threading.Event:
+        """While the event is set, the Manager's database takes nothing new."""
+
+        full = threading.Event()
+        refused = []
+        transaction = application.store.transaction
+
+        def refuse_to_write(*, write: bool = False):
+            if write and full.is_set():
+                refused.append(1)
+                if len(refused) == 12:
+                    full.clear()  # Somebody made room.
+                raise sqlite3.OperationalError("database or disk is full")
+            return transaction(write=write)
+
+        store = mock.patch.object(application.store, "transaction", side_effect=refuse_to_write)
+        store.start()
+        self.addCleanup(store.stop)
+        return full
+
+    def test_an_operation_ends_by_itself_when_the_disk_has_room_again(self) -> None:
+        self._install()
+        self._commit("two")
+        self._work_with_short_pauses()
+        full = self._full_disk(self.application)
+
+        class DiskFills(FilesystemTaskHandler):
+            def _execute_activate_component(self, execution, task):
+                result = super()._execute_activate_component(execution, task)
+                full.set()
+                return result
+
+        operation = self._submit(OperationKind.UPDATE)
+        engine = self._engine(self.application, self.supervisor, handler=DiskFills())
+        engine.start()
+        # Once the disk has room, the second attempt fills it up no more.
+        deadline = time.monotonic() + 30
+        while not full.is_set():
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.01)
+        engine.task_handler = FilesystemTaskHandler()
+        self.assertEqual(self._ended(self.application, operation.id), OperationState.SUCCEEDED)
+        self._assert_running(self.supervisor)
+        active = active_component_path(self.application.context.layout, "fixture")
+        assert active is not None
+        self.assertEqual((active / "marker.txt").read_text(), "two")
+
+    def test_undoing_goes_on_by_itself_when_the_disk_has_room_again(self) -> None:
+        self._install()
+        self._commit("two")
+        self._work_with_short_pauses()
+        full = self._full_disk(self.application)
+
+        class DiskFills(FilesystemTaskHandler):
+            def _execute_validate_service(self, execution, task):
+                raise RuntimeError("the new version does not start")
+
+            def _rollback_activate_component(self, execution, task, result):
+                super()._rollback_activate_component(execution, task, result)
+                if not full.is_set():
+                    full.set()
+
+        operation = self._submit(OperationKind.UPDATE)
+        handler = DiskFills()
+        engine = self._engine(self.application, self.supervisor, handler=handler)
+        engine.start()
+        deadline = time.monotonic() + 30
+        while not full.is_set():
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.01)
+        engine.task_handler = FilesystemTaskHandler()
+        self.assertEqual(self._ended(self.application, operation.id), OperationState.FAILED)
+        self.assertEqual(
+            active_component_path(self.application.context.layout, "fixture"), self.original_slot
+        )
+        self._assert_running(self.supervisor)
+
+    def _contract(self, _layout, component_id, resolved):
+        """A launch contract that says which version and which choice it is for."""
+
+        spec = self._spec(self.application, component_id)
+        return spec.model_copy(
+            update={"arguments": (*spec.arguments, resolved.compute.value, spec.cwd)}
+        )
+
+    def _first_start_cut_off(self, *, choice: ComputeVariant, kind: OperationKind, cut: str):
+        """An operation loses power in one task; then the Manager starts again."""
+
+        class PowerCut(FilesystemTaskHandler):
+            def execute(self, execution, task):
+                result = super().execute(execution, task)
+                if task.kind == cut:
+                    raise _StopInterrupted()
+                return result
+
+        found = {item: (True, "fixture") for item in ComputeVariant}
+        for patched in (
+            mock.patch.object(daemon, "component_runtime_spec", side_effect=self._contract),
+            mock.patch("pandrator_manager.components.host.detect_compute", return_value=found),
+            mock.patch("pandrator_manager.preflight.detect_compute", return_value=found),
+        ):
+            patched.start()
+            self.addCleanup(patched.stop)
+        operation = self._submit(
+            kind, DesiredComponentState(compute=choice, options={"start_after_install": True})
+        )
+        engine = self._engine(self.application, self.supervisor, handler=PowerCut())
+        engine.service_spec_factory = lambda component_id, resolved: self._contract(
+            None, component_id, resolved
+        )
+        write = activation_tasks._atomic_json
+
+        def write_or_lose_power(path, payload):
+            if cut == "pointer" and path.name == "current.json":
+                raise _StopInterrupted()
+            write(path, payload)
+
+        with (
+            mock.patch.object(activation_tasks, "_atomic_json", side_effect=write_or_lose_power),
+            self.assertRaises(_StopInterrupted),
+        ):
+            engine._execute(operation.id)
+        self.supervisor.shutdown(stop_children=True)
+
+        self.application = create_application(self.base / "workspace", registry=self.registry)
+        self.supervisor = self._supervisor(self.application)
+        self.supervisor.register_many(
+            daemon.installed_component_runtime_specs(
+                self.application, self.application.context.layout
+            )
+        )
+        resumed = self._engine(self.application, self.supervisor)
+        resumed.service_spec_factory = engine.service_spec_factory
+        return operation, resumed
+
+    def test_a_first_start_with_a_choice_of_ones_own_goes_on_after_a_power_cut(self) -> None:
+        # On this computer the Manager would choose the graphics card by itself.
+        operation, engine = self._first_start_cut_off(
+            choice=ComputeVariant.CPU, kind=OperationKind.INSTALL, cut="validate_service"
+        )
+        engine.start()
+        self.assertEqual(self._ended(self.application, operation.id), OperationState.SUCCEEDED)
+        self._assert_running(self.supervisor)
+        spec = self.supervisor.spec("fixture.service")
+        assert spec is not None
+        self.assertIn("cpu", spec.arguments)
+
+    def test_undoing_after_a_power_cut_puts_the_earlier_choice_back(self) -> None:
+        self._install()
+        original = self.supervisor.spec("fixture.service")
+        for cut in ("pointer", "activate_component", "validate_service"):
+            with self.subTest(cut=cut):
+                self._commit(f"two for {cut}")
+                operation, engine = self._first_start_cut_off(
+                    choice=ComputeVariant.CUDA, kind=OperationKind.UPDATE, cut=cut
+                )
+                self.application.store.request_cancellation(operation.id)
+                engine.start()
+                self.assertEqual(
+                    self._ended(self.application, operation.id), OperationState.CANCELLED
+                )
+                self.assertEqual(
+                    active_component_path(self.application.context.layout, "fixture"),
+                    self.original_slot,
+                )
+                self.assertEqual(self.supervisor.spec("fixture.service"), original)
+                self._assert_running(self.supervisor)
+                self.assertTrue(engine.shutdown(timeout=30))
+
+    def _half_undone(self):
+        """An update that fails, and a folder that is in use when it is undone."""
+
+        self._install()
+        self._commit("two")
+        operation = self._submit(OperationKind.UPDATE)
+        handler = FilesystemTaskHandler()
+        validate = mock.patch.object(
+            handler, "_execute_validate_service", side_effect=ServiceFailure("It did not start.")
+        )
+        undo = mock.patch.object(
+            handler,
+            "_rollback_activate_component",
+            side_effect=PermissionError(13, "being used by another process"),
+        )
+        engine = self._engine(self.application, self.supervisor, handler=handler)
+        self.application.attach_operation_queue(engine)
+        with validate, undo:
+            engine.start()
+            self.assertEqual(
+                self._ended(self.application, operation.id), OperationState.RECOVERY_REQUIRED
+            )
+        return operation, engine
+
+    def _ask(self, operation, what: str):
+        client, auth = self._api()
+        return client.post(
+            f"/v1/operations/{operation.id}/{what}",
+            headers={**auth, "Idempotency-Key": str(uuid.uuid4())},
+            json={},
+        )
+
+    def test_undoing_that_failed_once_can_be_finished(self) -> None:
+        operation, _engine = self._half_undone()
+        recovery = self.application.store.get_operation(operation.id).recovery
+        self.assertEqual(["finish_undo"], recovery.get("actions"))
+        self.assertEqual(
+            [
+                "Fixture service could not go back to the version before. A file could not be "
+                "written because another program is using it or a virus scanner blocks it. "
+                "Close other programs, then try again."
+            ],
+            [item["explanation"] for item in recovery["rollback_errors"]],
+        )
+        self.assertIs(False, recovery["failure"]["retry"])
+        self.assertEqual(409, self._ask(operation, "retry").status_code)
+
+        # Meanwhile the earlier version speaks again, from a folder of its own.
+        self._assert_running(self.supervisor)
+        answer = self._ask(operation, "finish-undo")
+        self.assertEqual(202, answer.status_code)
+        self.assertEqual("rolling_back", answer.get_json()["state"])
+        self.assertEqual(self._ended(self.application, operation.id), OperationState.FAILED)
+        record = self.application.store.get_operation(operation.id)
+        self.assertEqual([], record.recovery["rollback_errors"])
+        self.assertNotIn("actions", record.recovery)
+        self.assertEqual("It did not start.", record.error_message)
+        self.assertEqual(
+            active_component_path(self.application.context.layout, "fixture"), self.original_slot
+        )
+        self._assert_running(self.supervisor)
+        self.assertEqual(409, self._ask(operation, "finish-undo").status_code)
+        self.assertEqual(201, self._ask(operation, "retry").status_code)
+
+    def test_what_an_earlier_manager_left_half_undone_can_be_finished_too(self) -> None:
+        operation, engine = self._half_undone()
+        self.assertTrue(engine.shutdown(timeout=30))
+        record = self.application.store.get_operation(operation.id)
+        record.recovery = {
+            "failure": {"explanation": "It did not start.", "retry": True},
+            "rollback_errors": [
+                {key: item[key] for key in ("task_id", "error")}
+                for item in record.recovery["rollback_errors"]
+            ],
+        }
+        self.application.store.update_operation(record)
+        again = self._engine(self.application, self.supervisor)
+        self.application.attach_operation_queue(again)
+        again.start()
+        offered = self.application.store.get_operation(operation.id).recovery
+        self.assertEqual(["finish_undo"], offered["actions"])
+        self.assertTrue(
+            offered["rollback_errors"][0]["explanation"].startswith(
+                "Fixture service could not go back to the version before."
+            )
+        )
+
+        # Once the same program was changed again, going back would undo that.
+        repaired = self._submit(OperationKind.REPAIR)
+        self.assertEqual(self._ended(self.application, repaired.id), OperationState.SUCCEEDED)
+        # That counts as later also when the clock was set back in between.
+        with self.application.store.transaction(write=True) as connection:
+            connection.execute(
+                "UPDATE operations SET created_at=0 WHERE operation_id=?", (repaired.id,)
+            )
+        # It may be changed after the first look, and by the oldest of a great many.
+        with mock.patch.object(application_module, "can_undo", side_effect=[True, False]):
+            self.assertEqual(409, self._ask(operation, "finish-undo").status_code)
+        with mock.patch.object(self.application.store, "list_operations", return_value=[]):
+            self.assertEqual(409, self._ask(operation, "finish-undo").status_code)
+        client, auth = self._api()
+        listed = client.get("/v1/operations", headers=auth).get_json()["items"]
+        said = next(item for item in listed if item["id"] == operation.id)
+        self.assertNotIn("actions", said["recovery"])
+        self.assertEqual(
+            self.application.store.get_operation(operation.id).state,
+            OperationState.RECOVERY_REQUIRED,
+        )
+
     def test_cancel_after_recovery_uses_empty_receipt_journal(self) -> None:
         operation = self._interrupt()
         journal = self._journal(operation)
@@ -939,7 +1245,7 @@ class ServiceRecoveryTests(unittest.TestCase):
         # Native archive staging replaces this component directory. The
         # service journal must survive that scope's cleanup.
         component_staging = self.application.context.layout.staging / operation.id / "fixture"
-        component_staging.mkdir()
+        component_staging.mkdir(exist_ok=True)
         (component_staging / "partial-output").write_text("fixture")
         shutil.rmtree(component_staging)
         self.assertEqual(journal.read_bytes(), original)

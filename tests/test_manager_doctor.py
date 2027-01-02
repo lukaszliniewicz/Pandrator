@@ -14,9 +14,13 @@ from pandrator_manager.api import create_api
 from pandrator_manager.application import create_application
 from pandrator_manager.doctor import ManagerDoctor
 from pandrator_manager.models import (
+    ComponentInspection,
+    ComponentState,
+    DesiredComponentState,
     HealthResult,
     HealthState,
     ManagedService,
+    ProcessIdentity,
 )
 from pandrator_manager.supervisor import ProcessSupervisor
 
@@ -55,6 +59,18 @@ class ManagerDoctorTests(unittest.TestCase):
             revision,
         )
         self.assertEqual(self.application.store.event_bounds(), events)
+
+    def test_what_can_only_be_removed_is_not_to_be_installed_again(self):
+        definition = self.application.registry.definition("xtts_finetuning")
+        self.assertEqual(("remove",), definition.supported_actions)
+        present = ComponentInspection(component_id="xtts_finetuning", state=ComponentState.PRESENT)
+        driver = self.application.registry.driver("xtts_finetuning")
+        with patch.object(type(driver), "inspect", return_value=present):
+            report = self.application.doctor()
+        said = self.check(report, "component.xtts_finetuning")
+        self.assertEqual("warning", said.status)
+        self.assertFalse(said.repairable)
+        self.assertIn("keep it if you still use it", said.message)
 
     def test_invalid_release_pointer_and_unsafe_ownership_are_errors(self):
         slot = self.layout.manager_versions / "1.0.0"
@@ -146,7 +162,8 @@ class ManagerDoctorTests(unittest.TestCase):
         check = self.check(report, "service.tts.fixture")
         self.assertEqual(check.status, "error")
         self.assertTrue(check.repairable)
-        self.assertEqual(check.repair_target, "component:xtts")
+        self.assertEqual(check.repair_target, "service:tts.fixture")
+        self.assertIn("Its last message: fixture failure.", check.message)
 
     def test_slow_service_is_a_warning_and_not_repairable(self):
         service = ManagedService(
@@ -175,6 +192,50 @@ class ManagerDoctorTests(unittest.TestCase):
         self.assertEqual("pass", check.status)
         self.assertIn("is starting", check.message)
         self.assertFalse(check.repairable)
+
+    def test_whatever_says_repairable_has_something_that_repairs_it(self):
+        # A part that is wanted and not there, a lost launcher record, a
+        # missing login entry, missing files and an unknown working folder.
+        definition = self.application.registry.definitions()[1]
+        self.application.store.save_component(
+            self.application.inspect_component(definition.id),
+            desired=DesiredComponentState(present=True),
+        )
+        self.application.store.record_owned_path(
+            self.layout.services / "gone",
+            owner_kind="component",
+            owner_id="xtts",
+            evidence={},
+        )
+        left = self.layout.staging / "no-such-operation"
+        left.mkdir(parents=True)
+        long_ago = time.time() - 3 * 24 * 60 * 60
+        os.utime(left, (long_ago, long_ago))
+        running = ManagedService(
+            id="tts.running",
+            component_id="xtts",
+            service_key="tts.running",
+            desired_running=True,
+            health=HealthResult(state=HealthState.UNHEALTHY, service_id="tts.running"),
+            process=ProcessIdentity(
+                pid=1, create_time=1.0, executable="x", manager_instance_id="x"
+            ),
+        )
+        report = self.application.doctor(supervisor=_DiagnosticSupervisor([running]))
+
+        findings = [check for check in report.checks if check.status != "pass"]
+        self.assertTrue(findings)
+        for check in findings:
+            if check.repairable:
+                # The pages have a button for these two, and nothing else.
+                self.assertRegex(check.repair_target or "", "^(component|service):", check.id)
+            else:
+                self.assertIsNone(check.repair_target, check.id)
+                self.assertGreater(check.message.count("."), 1, check.message)
+        residue = self.check(report, "transaction.residue")
+        self.assertFalse(residue.repairable)
+        self.assertFalse(self.check(report, "service.tts.running").repairable)
+        self.assertTrue(self.check(report, f"component.{definition.id}").repairable)
 
     def test_positively_identified_legacy_ownership_is_warning_not_unsafe(self):
         legacy = self.layout.root / "xtts2_api"

@@ -572,13 +572,13 @@ class ManagerCliStoredSettingsTests(unittest.TestCase):
         self.assertEqual(stored["options"], state.options)
         self.assertTrue(state.present)
 
-    def test_update_of_pandrator_starts_it_like_the_page_does(self):
+    def test_update_of_pandrator_leaves_it_running_or_stopped_as_it_was(self):
         _client, desired = self._run("update", "--component", "pandrator")
 
-        state = desired["pandrator"]
-        self.assertTrue(state.options["start_after_install"])
+        # The plan restarts one that runs, unless it is told not to.
+        self.assertEqual({"start_after_install": False}, desired["pandrator"].options)
 
-    def test_update_overrides_a_stored_stop_after_install_choice_for_pandrator(self):
+    def test_repair_overrides_a_stored_stop_after_install_choice_for_pandrator(self):
         client = _FakeManagerClient()
         client.items.append(
             {
@@ -606,7 +606,7 @@ class ManagerCliStoredSettingsTests(unittest.TestCase):
                         "--workspace",
                         directory,
                         "--json",
-                        "update",
+                        "repair",
                         "--component",
                         "pandrator",
                     ]
@@ -1088,6 +1088,35 @@ class StateStoreTests(unittest.TestCase):
 
 
 class RegistryAndPlanningTests(unittest.TestCase):
+    def test_this_computer_is_looked_at_again_after_two_minutes(self):
+        now = [100.0]
+        context = ManagerContext(
+            layout=WorkspaceLayout.from_value("fixture"),
+            system="Linux",
+            architecture="x86_64",
+            environment={},
+            clock=SimpleNamespace(time=lambda: now[0], monotonic=lambda: now[0]),
+        )
+        definition = builtin_registry().definition("qwen_tts")
+        with (
+            mock.patch("pandrator_manager.components.host._graphics_descriptions", return_value=()),
+            mock.patch(
+                "pandrator_manager.components.host.shutil.which", return_value=None
+            ) as which,
+            mock.patch(
+                "pandrator_manager.components.host.ctypes.util.find_library", return_value=None
+            ) as library,
+        ):
+            for _ in range(3):
+                resolve_auto_compute(context, definition)
+                resolve_auto_compute(context.with_event_sink(context.event_sink), definition)
+            self.assertEqual(1, library.call_count)
+            asked = which.call_count
+            now[0] += 121
+            resolve_auto_compute(context, definition)
+        self.assertEqual(2, library.call_count)
+        self.assertGreater(which.call_count, asked)
+
     def test_legacy_amd_adapter_disables_automatic_vulkan(self):
         definition = builtin_registry().definition("qwen_tts")
         context = ManagerContext(
@@ -1804,7 +1833,7 @@ class RegistryAndPlanningTests(unittest.TestCase):
             imported = set(sys.modules).difference(before)
             self.assertFalse(any(name.startswith("PyQt") for name in imported))
 
-    def test_service_update_stops_before_replacement_and_validates_last(self):
+    def test_service_update_downloads_before_it_stops_and_validates_last(self):
         with tempfile.TemporaryDirectory() as directory:
             context = ManagerContext(layout=WorkspaceLayout.from_value(directory))
             definition = ComponentDefinition(
@@ -1824,9 +1853,13 @@ class RegistryAndPlanningTests(unittest.TestCase):
                     state=ComponentState.PRESENT,
                 ),
             )
-            self.assertEqual(tasks[0].id, "fixture:stop")
-            self.assertIn("fixture:stop", tasks[1].dependencies)
-            self.assertEqual(tasks[-1].id, "fixture:validate-service")
+            self.assertEqual(
+                [task.id.partition(":")[2] for task in tasks],
+                ["stage", "verify", "stop", "activate", "validate-service"],
+            )
+            self.assertIn("fixture:verify", tasks[2].dependencies)
+            self.assertIn("fixture:stop", tasks[3].dependencies)
+            self.assertIs(tasks[2].inputs["waits_for_work"], True)
 
 
 class LegacyImporterTests(unittest.TestCase):

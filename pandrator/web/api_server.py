@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import signal
 import threading
 from collections.abc import Callable
@@ -12,7 +13,7 @@ from wsgiref.types import WSGIApplication
 from waitress import wasyncore
 from waitress.channel import HTTPChannel
 from waitress.proxy_headers import PROXY_HEADERS, clear_untrusted_headers
-from waitress.server import BaseWSGIServer, create_server
+from waitress.server import BaseWSGIServer, TcpWSGIServer, create_server
 
 from pandrator.runtime.service_logging import configure_service_logging
 
@@ -79,14 +80,38 @@ def keep_loopback_proxy_headers(application: WSGIApplication) -> WSGIApplication
     return cast(WSGIApplication, application_behind_loopback_proxy)
 
 
+LOOPBACK = "127.0.0.1"
+
+
+def _leaves_loopback_out(host: str) -> bool:
+    """Whether a server on ``host`` is not reached at 127.0.0.1.
+
+    Manager and the assistants on this computer ask there, and the Manager's
+    key is accepted from loopback only. An address of one network leaves it
+    out, and so does ``::``, which waitress opens for IPv6 alone.
+    """
+
+    try:
+        ipaddress.ip_address(host.split("%", 1)[0])
+    except ValueError:
+        # A name, such as localhost, is looked up by waitress.
+        return False
+    return host not in {LOOPBACK, "0.0.0.0"}
+
+
 def create_api_server(
     application: WSGIApplication,
     socket_map: dict[int, Any],
     *,
     trust_loopback_proxy: bool = False,
+    loopback_too: bool = False,
     **adjustments: Any,
 ):
-    """Create the waitress server the API and its timing harness share."""
+    """Create the waitress server the API and its timing harness share.
+
+    With ``loopback_too`` it listens on 127.0.0.1 as well, if its address
+    leaves that out.
+    """
 
     if trust_loopback_proxy:
         # This wrapper decides which peers' forwarded headers survive; waitress's
@@ -94,12 +119,27 @@ def create_api_server(
         application = keep_loopback_proxy_headers(application)
         adjustments["clear_untrusted_proxy_headers"] = False
     adjustments.setdefault("max_request_body_size", MAX_REQUEST_BODY_BYTES)
-    server = create_server(
-        application,
-        map=socket_map,
-        channel_request_lookahead=REQUEST_LOOKAHEAD,
-        **adjustments,
-    )
+    adjustments["channel_request_lookahead"] = REQUEST_LOOKAHEAD
+    server = create_server(application, map=socket_map, **adjustments)
+    if (
+        loopback_too
+        and _leaves_loopback_out(str(adjustments["host"]))
+        and isinstance(server, TcpWSGIServer)
+        and server.socket is not None
+    ):
+        try:
+            # It shares the map and the threads, so it is served and closed with the first.
+            TcpWSGIServer(
+                application,
+                map=socket_map,
+                dispatcher=server.task_dispatcher,
+                # Port 0 means any free one, and both have to have the same.
+                **{**adjustments, "host": LOOPBACK, "port": server.socket.getsockname()[1]},
+            )
+        except OSError:
+            close_waitress_connections(socket_map)
+            server.task_dispatcher.shutdown()
+            raise
     # Each listener registered itself in the map; give them the read-only watch.
     for dispatcher in socket_map.values():
         if isinstance(dispatcher, BaseWSGIServer):
@@ -130,6 +170,7 @@ def serve_api(
     threads: int,
     url_scheme: str,
     trust_loopback_proxy: bool = False,
+    loopback_too: bool = False,
     on_listening: Callable[[], None] | None = None,
     stop_event: threading.Event | None = None,
 ) -> None:
@@ -146,12 +187,15 @@ def serve_api(
         threads=threads,
         url_scheme=url_scheme,
         trust_loopback_proxy=trust_loopback_proxy,
+        loopback_too=loopback_too,
     )
     if on_listening is not None:
         # The port is held from here on, so the caller can say so and start the
         # work that will answer on it.
         on_listening()
-    server.print_listen("Serving on http://{}:{}")
+    for dispatcher in list(socket_map.values()):
+        if isinstance(dispatcher, BaseWSGIServer):
+            dispatcher.print_listen("Serving on http://{}:{}")
     requested = False
 
     def request_stop(_signum: int, _frame: FrameType | None) -> None:

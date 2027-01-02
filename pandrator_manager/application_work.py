@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 import requests
 
 from .context import CancellationSignal
+from .errors import CancellationRequested
 from .local_http import local_session
 from .runtime_specs import PANDRATOR_API_SERVICE, PANDRATOR_WORKER_SERVICES
 
@@ -92,12 +93,16 @@ class ApplicationWork:
             self.pause(goes_on=goes_on)
             yield
         except BaseException:
-            self._ask(self._running()[0], "/continue", {})
+            self.go_on()
             raise
         if goes_on:
             # It has done so by itself if it was started anew, but a worker may
             # have been restarted alone.
-            self._ask(self._running()[0], "/continue", {})
+            self.go_on()
+
+    def go_on(self) -> None:
+        """Let recordings go on, since nothing was stopped or all of it runs again."""
+        self._ask(self._running()[0], "/continue", {})
 
     def pause(
         self,
@@ -130,7 +135,12 @@ class ApplicationWork:
             if self._no_more_waiting.wait(1.0):
                 return
             if cancellation is not None:
-                cancellation.raise_if_requested()
+                try:
+                    cancellation.raise_if_requested()
+                except CancellationRequested:
+                    # Nothing was stopped, so no start follows that lets it go on.
+                    self.go_on()
+                    raise
             items = self._ask(endpoint)
 
     def _running(self) -> tuple[str | None, bool]:

@@ -42,6 +42,7 @@ from pandrator_manager.components.text_recognition import (
 from pandrator_manager.context import ManagerContext
 from pandrator_manager.errors import ManagerError
 from pandrator_manager.models import (
+    PREPARING_KINDS,
     ComponentDefinition,
     ComponentInspection,
     ComponentState,
@@ -377,6 +378,13 @@ class MarkerComponentDriver:
             f"Verify {definition.label}",
             kind="verify_component",
             dependencies=(stage.id,),
+            inputs=(
+                # While the present version goes on working. A first one has none.
+                {"prepare_environment": True}
+                if definition.id == "pandrator"
+                and inspection.state in {ComponentState.PRESENT, ComponentState.DEGRADED}
+                else None
+            ),
         )
         activate = self._task(
             definition,
@@ -511,14 +519,25 @@ class MarkerComponentDriver:
         )
         if not definition.service_key:
             return install
-        stop = self._task(
+        # The service goes on until its new version is there and has been verified.
+        prepared = tuple(task for task in install if task.kind in PREPARING_KINDS)
+        change, *rest = install[len(prepared) :]
+        stop = self._stop_task(definition, dependencies=(prepared[-1].id,))
+        change = change.model_copy(update={"dependencies": (*change.dependencies, stop.id)})
+        return *prepared, stop, change, *rest
+
+    def _stop_task(
+        self, definition: ComponentDefinition, *, dependencies: tuple[str, ...] = ()
+    ) -> TaskSpec:
+        return self._task(
             definition,
             "stop",
             f"Stop {definition.label}",
             kind="stop_service",
+            dependencies=dependencies,
+            # Pandrator reads here that this Manager looks for work before it stops it.
+            inputs={"waits_for_work": True},
         )
-        first = install[0].model_copy(update={"dependencies": (*install[0].dependencies, stop.id)})
-        return stop, first, *install[1:]
 
     def plan_remove(
         self,
@@ -526,12 +545,7 @@ class MarkerComponentDriver:
         definition: ComponentDefinition,
         inspection: ComponentInspection,
     ) -> tuple[TaskSpec, ...]:
-        stop = self._task(
-            definition,
-            "stop",
-            f"Stop {definition.label}",
-            kind="stop_service",
-        )
+        stop = self._stop_task(definition)
         remove = self._task(
             definition,
             "remove",

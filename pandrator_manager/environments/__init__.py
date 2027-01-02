@@ -4,6 +4,7 @@ from .bootstrap import (
     PIXI_VERSION,
     PixiAsset,
     PixiBootstrapper,
+    outdated_pixi,
     pixi_asset_for,
     pixi_executable,
 )
@@ -13,5 +14,6 @@ __all__ = [
     "PixiAsset",
     "PixiBootstrapper",
     "pixi_asset_for",
+    "outdated_pixi",
     "pixi_executable",
 ]

@@ -23,6 +23,7 @@ from pandrator_manager.network import (
 )
 from pandrator_manager.runtime_specs import (
     PANDRATOR_API_SERVICE,
+    PANDRATOR_MCP_SERVICE,
     PANDRATOR_WORKER_SERVICE,
 )
 
@@ -174,6 +175,86 @@ class ApplicationRuntimeTests(unittest.TestCase):
             set(supervisor.specs),
             {PANDRATOR_API_SERVICE, PANDRATOR_WORKER_SERVICE},
         )
+
+    def test_an_assistant_server_stopped_meanwhile_does_not_start_after_all(self):
+        supervisor = self._running_supervisor()
+        supervisor.specs[PANDRATOR_MCP_SERVICE] = supervisor.specs[
+            PANDRATOR_API_SERVICE
+        ].model_copy(update={"service_id": PANDRATOR_MCP_SERVICE})
+        runtime = self._runtime(supervisor)
+        for stopped in (True, False):
+            with runtime.exclusive:
+                asked = runtime._mcp_asked = object()
+                runtime._start_mcp_afterwards(asked)
+                if stopped:
+                    runtime.leave_mcp_stopped()
+            for thread in threading.enumerate():
+                if thread.name == "pandrator-manager-mcp-start":
+                    thread.join(30)
+            self.assertIs(PANDRATOR_MCP_SERVICE not in supervisor.running, stopped)
+
+    def test_opening_does_not_wait_for_the_assistant_server(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+        supervisor = _Supervisor()
+        start = supervisor.start
+
+        def start_slowly(service_id, **options):
+            if service_id == PANDRATOR_MCP_SERVICE:
+                self.assertTrue(release.wait(30))
+            return start(service_id, **options)
+
+        supervisor.start = start_slowly
+
+        def specs(layout, **options):
+            api, worker = _specs(layout, **options)
+            mcp = api.model_copy(update={"service_id": PANDRATOR_MCP_SERVICE})
+            return api, worker, mcp
+
+        runtime = self._runtime(supervisor)
+        with (
+            mock.patch.object(runtime_module, "pandrator_runtime_specs", side_effect=specs),
+            mock.patch.object(runtime_module.requests, "Session") as session,
+        ):
+            answer = session.return_value.__enter__.return_value.post.return_value
+            answer.status_code = 200
+            answer.json.return_value = {"token": "sign-in"}
+            opened: list[str] = []
+            opening = threading.Thread(target=lambda: opened.append(runtime.launch_url()))
+            opening.start()
+            opening.join(20)
+            self.assertFalse(opening.is_alive(), "Opening waited for the assistant server.")
+            self.assertEqual(["http://127.0.0.1:18097/#bootstrap=sign-in"], opened)
+            self.assertNotIn(PANDRATOR_MCP_SERVICE, supervisor.running)
+            release.set()
+            for thread in threading.enumerate():
+                if thread.name == "pandrator-manager-mcp-start":
+                    thread.join(30)
+        self.assertIn(PANDRATOR_MCP_SERVICE, supervisor.running)
+
+    def test_an_assistant_server_stopped_while_pandrator_opens_stays_stopped(self):
+        supervisor = _Supervisor()
+
+        def specs(layout, **options):
+            api, worker = _specs(layout, **options)
+            return api, worker, api.model_copy(update={"service_id": PANDRATOR_MCP_SERVICE})
+
+        runtime = self._runtime(supervisor)
+
+        def stopped_meanwhile(_current):
+            runtime.leave_mcp_stopped()
+            return "http://127.0.0.1:18097/"
+
+        with (
+            mock.patch.object(runtime_module, "pandrator_runtime_specs", side_effect=specs),
+            mock.patch.object(runtime, "_browser_url", side_effect=stopped_meanwhile),
+        ):
+            runtime.launch_url()
+            for thread in threading.enumerate():
+                if thread.name == "pandrator-manager-mcp-start":
+                    thread.join(30)
+        self.assertIn(PANDRATOR_WORKER_SERVICE, supervisor.running)
+        self.assertNotIn(PANDRATOR_MCP_SERVICE, supervisor.running)
 
     def test_what_runs_can_be_opened_beside_an_installation(self):
         runtime = self._runtime(self._running_supervisor())

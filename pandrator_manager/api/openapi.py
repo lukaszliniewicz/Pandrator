@@ -43,6 +43,7 @@ def build_openapi(*, session_cookie: str) -> dict:
         ),
         "/v1/operations/{operation_id}/cancel": ("post", "cancelManagerOperation"),
         "/v1/operations/{operation_id}/retry": ("post", "retryManagerOperation"),
+        "/v1/operations/{operation_id}/finish-undo": ("post", "finishUndoingManagerOperation"),
         "/v1/computer": ("get", "getManagerComputer"),
         "/v1/updates": ("get", "getManagerUpdates"),
         "/v1/activity": ("get", "listManagerActivity"),
@@ -194,6 +195,9 @@ def build_openapi(*, session_cookie: str) -> dict:
             "429": {"description": "Automation client request rate exceeded"},
         },
     }
+    undoing = paths["/v1/operations/{operation_id}/finish-undo"]["post"]["responses"]
+    undoing["202"] = {"description": "The rest is being undone"}
+    del undoing["200"]
     paths["/v1/autostart"]["put"] = {
         "operationId": "updateStartAtLogin",
         "security": [

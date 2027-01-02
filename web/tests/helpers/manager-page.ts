@@ -1,5 +1,5 @@
 /** The Manager's own page with a small, controllable Manager behind it. */
-import type { Page, Route } from '@playwright/test';
+import { expect, type Page, type Route } from '@playwright/test';
 import { resolve } from 'node:path';
 import type { AudioCppModelInfo } from '../../src/lib/audio-cpp-catalogue';
 
@@ -312,4 +312,16 @@ export async function installManagerFixture(page: Page) {
   });
 
   return { runtimeRequests };
+}
+
+/** An idle page looks every 15 seconds; shown again, it looks at once. */
+export async function lookAgain(page: Page) {
+  const answered = page.waitForResponse('**/v1/components');
+  // The page writes the state down anew when it has all answers.
+  await page.evaluate(() => {
+    document.querySelector('#status')!.textContent = 'not read yet';
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await answered;
+  await expect(page.locator('#status')).not.toHaveText('not read yet');
 }

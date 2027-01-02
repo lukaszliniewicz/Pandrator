@@ -22,7 +22,7 @@ from urllib.parse import parse_qs, urlsplit
 import psutil
 import requests
 
-from pandrator_manager import __version__
+from pandrator_manager import __version__, tray
 from pandrator_manager.api import create_api
 from pandrator_manager.api.app import _scoped_recovery_cookie_name
 from pandrator_manager.application import create_application
@@ -914,6 +914,47 @@ class ApiContractTests(unittest.TestCase):
         document = self.client.get("/v1/openapi.json", headers=self.auth).get_json()
         operation = document["paths"]["/v1/automation/assistant-command"]["get"]
         self.assertIn({"managerAutomationBearer": ["manager.read"]}, operation["security"])
+        undoing = document["paths"]["/v1/operations/{operation_id}/finish-undo"]["post"]
+        self.assertIn("202", undoing["responses"])
+        self.assertNotIn("200", undoing["responses"])
+
+    def test_the_component_list_is_sent_again_only_when_it_has_changed(self):
+        first = self.client.get("/v1/components", headers=self.auth)
+        tag = first.headers["ETag"]
+        again = self.client.get("/v1/components", headers={**self.auth, "If-None-Match": tag})
+        self.assertEqual((304, b""), (again.status_code, again.data))
+        self.assertEqual(tag, again.headers["ETag"])
+        # Without the tag, as an older page or tray asks, everything comes.
+        self.assertEqual(200, self.client.get("/v1/components", headers=self.auth).status_code)
+
+        identifier = first.get_json()["items"][0]["definition"]["id"]
+        self.application.store.save_component(
+            self.application.inspect_component(identifier),
+            desired=DesiredComponentState(present=True),
+        )
+        changed = self.client.get("/v1/components", headers={**self.auth, "If-None-Match": tag})
+        self.assertEqual(200, changed.status_code)
+        self.assertNotEqual(tag, changed.headers["ETag"])
+
+    def test_a_menu_gets_the_components_without_their_models(self):
+        full = self.client.get("/v1/components", headers=self.auth)
+        with mock.patch("pandrator_manager.application.detect_compute") as probe:
+            short = self.client.get("/v1/components?summary=1", headers=self.auth)
+        probe.assert_not_called()
+        self.assertEqual(200, short.status_code)
+        pairs = [
+            (item["definition"]["id"], item["inspection"]["state"])
+            for item in full.get_json()["items"]
+        ]
+        self.assertEqual(
+            pairs,
+            [
+                (item["definition"]["id"], item["inspection"]["state"])
+                for item in short.get_json()["items"]
+            ],
+        )
+        self.assertNotIn(b"model_info", short.data)
+        self.assertLess(len(short.data) * 50, len(full.data))
 
     def test_authenticated_inventory_has_exact_contract_and_openapi_scope(self):
         components = [{"definition": {"id": "fixture"}}]
@@ -2233,6 +2274,13 @@ class DaemonClientIntegrationTests(unittest.TestCase):
 
 
 class OptionalDesktopIntegrationTests(unittest.TestCase):
+    def test_an_icon_needs_a_session_that_somebody_sees(self):
+        with mock.patch.object(tray.sys, "platform", "win32"):
+            for session, seen in ((0, False), (1, True), (None, True)):
+                with mock.patch.object(tray, "_windows_session", return_value=session):
+                    self.assertIs(tray.desktop_session_available(), seen)
+        self.assertEqual(tray._windows_session() is not None, os.name == "nt")
+
     def test_headless_linux_tray_check_does_not_import_x11_backend(self):
         with (
             mock.patch("pandrator_manager.tray.sys.platform", "linux"),

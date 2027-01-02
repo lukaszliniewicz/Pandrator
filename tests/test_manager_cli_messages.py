@@ -4,18 +4,19 @@ import json
 import os
 import subprocess
 from contextlib import redirect_stderr, redirect_stdout
-from io import StringIO
+from io import BytesIO, StringIO, TextIOWrapper
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
 import pytest
+import requests
 
 from pandrator_manager import cli
-from pandrator_manager.client import ManagerApiError
+from pandrator_manager.client import ManagerApiError, ManagerClient, ManagerUnavailable
 from pandrator_manager.components.slots import component_container, component_pointer
 from pandrator_manager.context import WorkspaceLayout
-from pandrator_manager.models import OperationKind
+from pandrator_manager.models import OperationKind, OperationState
 
 
 def _run(arguments, client=None):
@@ -287,3 +288,151 @@ def test_a_changing_command_after_an_uninstall_fails_loudly(tmp_path, arguments)
     assert code != 0
     assert "uninstalled" in errors
     assert not (tmp_path / "Pandrator").exists()
+
+
+@pytest.mark.parametrize(
+    "arguments,failure,expected",
+    [
+        (["doctor"], requests.ReadTimeout("late"), ("did not answer in time", "doctor")),
+        (
+            ["runtime-start", "audio_cpp"],
+            requests.ReadTimeout("late"),
+            ("did not answer in time", "may still be going on", "pandrator-manager"),
+        ),
+        (
+            ["operations"],
+            requests.ConnectionError("gone"),
+            ("connection to the Manager was lost", "status"),
+        ),
+    ],
+)
+def test_a_late_or_lost_answer_is_said_in_words(tmp_path, arguments, failure, expected):
+    _installed(tmp_path)
+
+    def fail(*_args, **_kwargs):
+        raise failure
+
+    client = SimpleNamespace(doctor=fail, runtime=fail, request=fail, running_work=list)
+    code, _, errors = _run(["--workspace", str(tmp_path), *arguments], client)
+    assert code == 2
+    for part in expected:
+        assert part in errors
+    assert "Traceback" not in errors
+
+    code, _, errors = _run(["--workspace", str(tmp_path), "--json", *arguments], client)
+    assert code == 2
+    assert json.loads(errors)["error"]["code"] == "manager_no_answer"
+
+
+def test_waiting_ends_when_the_manager_is_gone(tmp_path):
+    layout = WorkspaceLayout.from_value(tmp_path)
+    operation = SimpleNamespace(
+        id="op-7", state=OperationState.RUNNING, detail=None, kind=OperationKind.UPDATE
+    )
+
+    def gone(*_args, **_kwargs):
+        raise requests.ConnectionError("gone")
+
+    client = SimpleNamespace(layout=layout, request=gone)
+    with (
+        mock.patch.object(cli, "_NO_CONTACT_SECONDS", 0),
+        mock.patch.object(cli.time, "sleep"),
+        pytest.raises(ManagerUnavailable) as ended,
+    ):
+        cli._wait_for_operation(client, operation)
+    assert "operation op-7" in str(ended.value)
+
+
+def test_output_into_a_pipe_keeps_every_letter(tmp_path):
+    _installed(tmp_path)
+    output = TextIOWrapper(BytesIO(), encoding="cp1252")
+    # A name on Linux may hold bytes that are no letters at all.
+    client = SimpleNamespace(status=lambda: {"workspace": "C:/Users/Łukasz/\udcff"})
+    with (
+        redirect_stdout(output),
+        mock.patch("pandrator_manager.cli.ManagerClient.ensure_running", return_value=client),
+    ):
+        assert cli.main(["--workspace", str(tmp_path), "status"]) == 0
+    output.flush()
+    assert "Łukasz/\\udcff" in output.buffer.getvalue().decode("utf-8")
+
+
+def test_the_application_is_asked_in_utf8(tmp_path):
+    layout = _installed(tmp_path)
+    answer = subprocess.CompletedProcess((), 0, "{}\n", "")
+    python = tmp_path / "python"
+    python.write_text("")
+    with (
+        mock.patch("pandrator_manager.cli.runtime_python", return_value=python),
+        mock.patch("pandrator_manager.cli.application_root", return_value=tmp_path),
+        mock.patch("pandrator_manager.cli.subprocess.run", return_value=answer) as run,
+    ):
+        cli._run_application_mcp(SimpleNamespace(layout=layout), ("print-config",))
+    assert run.call_args.kwargs["encoding"] == "utf-8"
+    assert run.call_args.kwargs["env"]["PYTHONUTF8"] == "1"
+
+
+@pytest.mark.parametrize("running", [True, False])
+@pytest.mark.parametrize("no_restart", [False, True])
+def test_update_leaves_pandrator_as_it_was_and_says_so(tmp_path, no_restart, running):
+    _installed(tmp_path)
+    sent = []
+
+    def create_plan(kind, desired, **_):
+        sent.append(desired["pandrator"].options)
+        return SimpleNamespace(tasks=[], confirmations=(), desired=desired)
+
+    client = SimpleNamespace(
+        status=lambda: {"configuration_revision": 1},
+        components=list,
+        create_plan=create_plan,
+        submit_operation=lambda *_args, **_kwargs: {"status": "queued"},
+        services=lambda: [{"id": "pandrator.api", "process": {"pid": 1} if running else None}],
+    )
+    arguments = ["--workspace", str(tmp_path), "update", "--component", "pandrator", "--yes"]
+    code, _, errors = _run(arguments + (["--no-restart"] if no_restart else []), client)
+    assert code == 0
+    declined = {"restart_if_running": False} if no_restart else {}
+    assert sent == [{"start_after_install": False, **declined}]
+    assert ("goes on running the old version" in errors) is (running and no_restart)
+    assert ("runtime-start pandrator" in errors) is not running
+
+
+def test_an_accepted_update_is_reported_even_if_the_manager_is_silent_then(tmp_path):
+    _installed(tmp_path)
+
+    def services():
+        raise requests.ConnectionError("The Manager is busy.")
+
+    client = SimpleNamespace(
+        status=lambda: {"configuration_revision": 1},
+        components=list,
+        create_plan=lambda _kind, desired, **_: SimpleNamespace(
+            tasks=[], confirmations=(), desired=desired
+        ),
+        submit_operation=lambda *_args, **_kwargs: {"status": "queued"},
+        services=services,
+    )
+    arguments = ["--workspace", str(tmp_path), "update", "--component", "pandrator", "--yes"]
+    code, output, _errors = _run(arguments, client)
+    assert code == 0
+    assert "queued" in output
+
+
+def test_a_manager_that_ends_while_starting_is_reported_with_its_last_lines(tmp_path):
+    layout = _installed(tmp_path)
+
+    def start(_workspace):
+        layout.logs.mkdir(parents=True, exist_ok=True)
+        (layout.logs / "manager-launch.log").write_text(
+            "OSError: port 8098 is taken, see http://127.0.0.1:1/?token=very-secret\n"
+        )
+        return SimpleNamespace(poll=lambda: 1)
+
+    with (
+        mock.patch.object(ManagerClient, "start_daemon", side_effect=start),
+        pytest.raises(ManagerUnavailable) as failed,
+    ):
+        ManagerClient.ensure_running(tmp_path, timeout_seconds=60)
+    assert "port 8098 is taken" in str(failed.value)
+    assert "very-secret" not in str(failed.value)

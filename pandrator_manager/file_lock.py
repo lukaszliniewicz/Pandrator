@@ -7,6 +7,7 @@ write, to read half written or to judge as left behind.
 from __future__ import annotations
 
 import contextlib
+import errno
 import os
 import sys
 import time
@@ -26,11 +27,17 @@ else:
         fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
+# What the system answers about a lock that another process holds. Any other
+# answer comes from a drive that has no locks, as some network drives.
+_HELD = {errno.EACCES, errno.EAGAIN, errno.EDEADLK, errno.EWOULDBLOCK}
+
+
 class FileLock:
     """Hold ``path`` for this process alone, until ``release`` or its end."""
 
     def __init__(self, path: Path) -> None:
         self.path = path
+        self.unsupported = False
         self._descriptor: int | None = None
 
     def acquire(self, *, timeout: float = 0.0) -> bool:
@@ -61,8 +68,10 @@ class FileLock:
             # does not delete an open file.
             if os.name == "nt" or os.path.samestat(os.fstat(descriptor), os.stat(self.path)):
                 return descriptor
-        except OSError:
+        except FileNotFoundError:
             pass
+        except OSError as error:
+            self.unsupported = error.errno not in _HELD
         os.close(descriptor)
         return None
 
@@ -81,7 +90,10 @@ class FileLock:
 
 
 def is_locked(path: Path) -> bool:
-    """Whether a process holds this lock. Leaves the file as it is."""
+    """Whether a process holds this lock. Leaves the file as it is.
+
+    On a drive without locks nobody does, so the caller needs another sign.
+    """
 
     try:
         descriptor = os.open(path, os.O_RDWR)
@@ -91,8 +103,8 @@ def is_locked(path: Path) -> bool:
         return True
     try:
         _lock(descriptor)
-    except OSError:
-        return True
+    except OSError as error:
+        return error.errno in _HELD
     finally:
         os.close(descriptor)
     return False

@@ -22,6 +22,7 @@ from .doctor import ManagerDoctor
 from .errors import ConflictError, ManagerError
 from .legacy import LegacyImporter
 from .lifecycle import LifecyclePlanner, unused_export_destination
+from .model_maintenance import can_undo
 from .models import (
     ComponentInspection,
     DesiredComponentState,
@@ -412,6 +413,24 @@ class ManagerApplication:
             )
         return result
 
+    def summarize_components(self) -> list[dict[str, Any]]:
+        """What the tray's menu needs of each component: no models, no choices."""
+
+        stored = self.store.component_records()
+        result: list[dict[str, Any]] = []
+        for definition in self.registry.definitions():
+            desired = stored.get(definition.id, (None, None))[0]
+            result.append(
+                {
+                    "definition": definition.model_dump(
+                        mode="json",
+                        include={"id", "label", "service_key", "supported_actions"},
+                    ),
+                    "inspection": {"state": self._inspect_stored(definition.id, desired).state},
+                }
+            )
+        return result
+
     def inspect_component(self, component_id: str) -> ComponentInspection:
         """One component as it stands, without a look at the others."""
 
@@ -598,6 +617,40 @@ class ManagerApplication:
             "This operation cannot be planned again. Start it from the Manager instead.",
             {"operation_id": operation_id},
         )
+
+    def operation_for_reading(self, operation: OperationRecord) -> dict[str, Any]:
+        """As it is stored, but it offers to be undone only while that is possible."""
+
+        said = operation.model_dump(mode="json")
+        if "actions" in operation.recovery and not can_undo(self.store, operation):
+            del said["recovery"]["actions"]
+        return said
+
+    def finish_undo(self, operation_id: str) -> OperationRecord:
+        """Undo the rest of an operation that could not be undone to the end."""
+
+        operation = self.store.get_operation(operation_id)
+        if not can_undo(self.store, operation):
+            raise ConflictError(
+                "There is nothing to undo here any more: it is undone already, or these "
+                "programs were changed again since.",
+                {"operation_id": operation_id, "state": operation.state.value},
+            )
+        if self.operation_queue is None:
+            raise ManagerError(
+                "operation_engine_unavailable",
+                "The Manager does not carry out operations at the moment. Start it again.",
+                http_status=503,
+            )
+        operation.state = OperationState.ROLLING_BACK
+        operation.finished_at = None
+        operation.updated_at = datetime.fromtimestamp(self.context.clock.time(), timezone.utc)
+        self.store.reopen_to_undo(
+            operation,
+            still=lambda: can_undo(self.store, self.store.get_operation(operation_id)),
+        )
+        self.operation_queue.enqueue(operation.id)
+        return operation
 
     def submit_operation(
         self,

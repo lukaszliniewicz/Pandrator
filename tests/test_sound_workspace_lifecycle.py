@@ -67,7 +67,7 @@ def domain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[SoundDom
     database = Database(paths.database)
     artifacts = ArtifactService(database, paths)
     jobs = JobQueue(database)
-    monkeypatch.setattr(jobs_module, "ensure_app_job_allowed", lambda _path: None)
+    monkeypatch.setattr(jobs_module, "ensure_app_job_allowed", lambda *_job: None)
 
     identity = {
         "provider": "audio_cpp",

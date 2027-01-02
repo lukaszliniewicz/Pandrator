@@ -104,7 +104,7 @@ def library_case(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             session.add(
                 WorkspaceMembership(workspace_id=identifier, user_id=owner.id, role="owner")
             )
-    monkeypatch.setattr(jobs_module, "ensure_app_job_allowed", lambda _path: None)
+    monkeypatch.setattr(jobs_module, "ensure_app_job_allowed", lambda *_job: None)
 
     case = LibraryCase(
         app=app,

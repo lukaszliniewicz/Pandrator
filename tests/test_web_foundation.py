@@ -988,7 +988,8 @@ class DurableJobTests(unittest.TestCase):
         self.assertEqual(completed.result_json["echo"], "ready")
         self.assertEqual(
             [event.event_type for event in self.queue.events_for(job.id)],
-            ["job.queued", "job.started", "job.succeeded"],
+            # The two lines say when its work began and how it ended.
+            ["job.queued", "job.started", "job.log", "job.log", "job.succeeded"],
         )
 
     def test_session_jobs_are_serialized_while_other_sessions_can_run(self):
@@ -1177,9 +1178,10 @@ class DurableJobTests(unittest.TestCase):
         captured = [
             event for event in self.queue.events_for(job.id) if event.event_type == "job.log"
         ]
-        self.assertEqual(1, len(captured))
-        self.assertEqual("INFO", captured[0].payload_json["level"])
-        self.assertEqual("provider retry detail", captured[0].payload_json["message"])
+        # Between the line that starts the job and the one that ends it.
+        self.assertEqual(3, len(captured))
+        self.assertEqual("INFO", captured[1].payload_json["level"])
+        self.assertEqual("provider retry detail", captured[1].payload_json["message"])
 
     def test_worker_persists_latest_progress_detail(self):
         def reporting(_payload, progress, _cancel_event):

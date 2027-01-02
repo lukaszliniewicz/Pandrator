@@ -147,6 +147,17 @@ test('a failed first load says so instead of showing an empty library', async ({
 }) => {
   let failing = true;
   await signIn(page);
+  // It works from the press on, not before: the page also loads again by itself.
+  await page.exposeFunction('pressed', () => {
+    failing = false;
+  });
+  await page.addInitScript(() =>
+    document.addEventListener(
+      'pointerdown',
+      () => (window as unknown as { pressed: () => void }).pressed(),
+      true
+    )
+  );
   await page.route('**/api/v1/events/snapshot*', (route) =>
     failing
       ? route.fulfill({
@@ -161,7 +172,6 @@ test('a failed first load says so instead of showing an empty library', async ({
   });
   await expect(again.first()).toBeVisible();
   await expect(page.getByText('No projects yet')).toHaveCount(0);
-  failing = false;
   const loaded = page.waitForResponse(
     (response) =>
       response.url().includes('/api/v1/events/snapshot') && response.ok()

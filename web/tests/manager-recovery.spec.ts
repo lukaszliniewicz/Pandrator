@@ -443,6 +443,90 @@ test('a cancelled installation says so and can be tried again', async ({
   await expect(panel).toBeHidden();
 });
 
+test('what could not be undone is listed and can be finished', async ({
+  page
+}) => {
+  await installManagerFixture(page);
+  const operation = {
+    id: 'op-half-undone',
+    kind: 'update',
+    state: 'recovery_required',
+    progress: 0.6,
+    error_code: 'servicefailure',
+    error_message: 'The engine did not start.',
+    created_at: '2027-01-01T12:00:00Z',
+    recovery: {
+      failure: {
+        explanation: 'XTTS did not start.',
+        retry: true,
+        retry_when_undone: true
+      },
+      actions: ['finish_undo'],
+      rollback_errors: [
+        {
+          task_id: 'xtts:activate',
+          error: { code: 'permissionerror', message: '[WinError 32]' },
+          explanation:
+            'XTTS could not go back to the version before. Another program is using a file.'
+        }
+      ]
+    } as Record<string, unknown>
+  };
+  // Something else did not work since, which takes away no way out.
+  const later = {
+    id: 'op-later',
+    kind: 'install',
+    state: 'failed',
+    progress: 1,
+    error_message: 'There is no room on the disk.',
+    created_at: '2027-01-01T12:30:00Z',
+    recovery: {}
+  };
+  await page.route('**/v1/operations', (route) =>
+    fulfillJson(route, {
+      // The one that changed last comes first.
+      items:
+        operation.state === 'recovery_required'
+          ? [later, operation]
+          : [operation, later]
+    })
+  );
+  let asked = '';
+  await page.route('**/v1/operations/*/finish-undo', async (route) => {
+    asked = new URL(route.request().url()).pathname;
+    operation.state = 'rolling_back';
+    await fulfillJson(route, operation);
+  });
+  await page.goto('/recovery');
+  const failure = page.locator('#operation-failure');
+  await expect(failure).toContainText('There is no room on the disk.');
+  await page.locator('#dismiss-failure').click();
+  await expect(failure).toContainText('XTTS did not start.');
+  await expect(failure.getByRole('listitem')).toHaveText([
+    'XTTS could not go back to the version before. Another program is using a file.'
+  ]);
+  await expect(failure.getByRole('button', { name: 'Try again' })).toBeHidden();
+
+  await failure.getByRole('button', { name: 'Finish undoing' }).click();
+  const panel = page.locator('#active-operation');
+  await expect(panel).toContainText('Putting back what was there before.');
+  expect(asked).toBe('/v1/operations/op-half-undone/finish-undo');
+  await expect(failure).toBeHidden();
+
+  operation.state = 'failed';
+  operation.recovery = {
+    failure: { explanation: 'XTTS did not start.', retry: true },
+    rollback_errors: []
+  };
+  await expect(
+    failure.getByRole('button', { name: 'Try again' })
+  ).toBeEnabled();
+  await expect(
+    failure.getByRole('button', { name: 'Finish undoing' })
+  ).toBeHidden();
+  await expect(failure.getByRole('listitem')).toHaveCount(0);
+});
+
 test('the page says what happens when Pandrator is removed', async ({
   page
 }) => {
@@ -581,8 +665,15 @@ test('Pandrator refreshes and controls the same engine state', async ({
         configured: true,
         status: {
           configuration_revision: 1,
-          active_operation_id: null
+          active_operation_id: 'op-download'
         }
+      });
+    } else if (path === '/api/v1/manager/operations/op-download') {
+      await fulfillJson(route, {
+        id: 'op-download',
+        kind: 'install',
+        state: 'running',
+        progress: 0.2
       });
     } else if (path === '/api/v1/manager/components') {
       await fulfillJson(route, {
@@ -614,6 +705,10 @@ test('Pandrator refreshes and controls the same engine state', async ({
   await page.goto('/providers?tab=local');
   const card = page.locator('#component-kokoro');
   await expect(card.getByText('Running', { exact: true })).toBeVisible();
+  // A download beside it changes nothing about the service.
+  await expect(
+    card.getByRole('button', { name: 'Check/update' })
+  ).toBeDisabled();
   await card.getByRole('button', { name: 'Stop' }).click();
 
   await expect(card.getByText('Stopped', { exact: true })).toBeVisible();

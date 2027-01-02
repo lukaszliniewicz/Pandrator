@@ -11,7 +11,7 @@ import socket
 import subprocess
 import threading
 import time
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -33,6 +33,7 @@ from ..models import (
     ManagedService,
     ProcessIdentity,
 )
+from ..network import http_address
 from ..processes.identity import (
     IdentityInspectionFailed,
     IdentityMismatch,
@@ -167,6 +168,20 @@ class _StartCancellation:
             raise CancellationRequested()
 
 
+@contextmanager
+def _when(
+    may_start: Callable[[], bool], lifecycle_lock: Any, cancellation: CancellationSignal | None
+) -> Iterator[None]:
+    """Hold the lock at a moment when a service may be started."""
+
+    while True:
+        with lifecycle_lock:
+            if (cancellation is not None and cancellation.requested) or may_start():
+                yield
+                return
+        time.sleep(0.5)
+
+
 class ProcessSupervisor:
     def __init__(
         self,
@@ -230,6 +245,16 @@ class ProcessSupervisor:
         with self._lock:
             selected = self._specs.get(service_id)
             return selected.model_copy(deep=True) if selected is not None else None
+
+    def component_specs(self, component_id: str) -> tuple[ManagedProcessSpec, ...]:
+        """The launch contracts of every service of a component."""
+
+        with self._lock:
+            return tuple(
+                spec.model_copy(deep=True)
+                for spec in self._specs.values()
+                if spec.component_id == component_id
+            )
 
     @contextmanager
     def service_transition_guard(self):
@@ -410,14 +435,21 @@ class ProcessSupervisor:
         )
 
     @staticmethod
-    def _port_available(port: int) -> bool:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+    def _port_available(port: int, host: str = "127.0.0.1") -> bool:
+        family = socket.AF_INET6 if ":" in host else socket.AF_INET
+        with socket.socket(family, socket.SOCK_STREAM) as probe:
             probe.settimeout(0.25)
-            return probe.connect_ex(("127.0.0.1", port)) != 0
+            return probe.connect_ex((host, port)) != 0
+
+    @staticmethod
+    def _endpoint(spec: ManagedProcessSpec) -> str | None:
+        """Where the programs of this computer reach a service, as its probe does."""
+
+        return http_address(spec.readiness.local_host, spec.ports[0]) if spec.ports else None
 
     def _check_ports(self, spec: ManagedProcessSpec) -> None:
         for port in spec.ports:
-            if not self._port_available(port):
+            if not self._port_available(port, spec.readiness.local_host):
                 raise RuntimeError(
                     f"{spec.label} cannot start because port {port} is in use "
                     "by an unrecognized process."
@@ -431,13 +463,12 @@ class ProcessSupervisor:
         desired_running: bool = True,
     ) -> ManagedService:
         port = runtime.spec.ports[0] if runtime.spec.ports else None
-        endpoint = f"http://127.0.0.1:{port}" if port is not None else None
         return ManagedService(
             id=runtime.spec.service_id,
             component_id=runtime.spec.component_id,
             service_key=runtime.spec.service_id,
             desired_running=desired_running,
-            endpoint=endpoint,
+            endpoint=self._endpoint(runtime.spec),
             port=port,
             health=health,
             process=runtime.identity,
@@ -631,7 +662,7 @@ class ProcessSupervisor:
             component_id=spec.component_id,
             service_key=spec.service_id,
             desired_running=desired_running,
-            endpoint=f"http://127.0.0.1:{port}" if port is not None else None,
+            endpoint=self._endpoint(spec),
             port=port,
             health=HealthResult(
                 state=health_state,
@@ -669,6 +700,25 @@ class ProcessSupervisor:
                 names.add(service_id)
                 names.add(component_id)
             return names
+
+    def runs_or_comes_back(self, service_ids: Collection[str]) -> bool:
+        """Whether one of these is running, or has ended and starts again by itself."""
+
+        # A restart goes from one record to the next while it holds the lock. One that
+        # takes longer than this wait has reached the second: what is starting.
+        live = self._lock.acquire(timeout=READ_WAIT_SECONDS)
+        try:
+            return (
+                any(service_id in self._pending for service_id in service_ids)
+                or not self.starting_names().isdisjoint(service_ids)
+                or any(
+                    service.id in service_ids and service.process is not None
+                    for service in self.store.list_services()
+                )
+            )
+        finally:
+            if live:
+                self._lock.release()
 
     @contextmanager
     def _within_reach_of_stop(
@@ -1235,6 +1285,7 @@ class ProcessSupervisor:
         *,
         cancellation: CancellationSignal | None = None,
         lifecycle_lock: Any = None,
+        may_start: Callable[[], bool] = lambda: True,
     ) -> dict[str, str]:
         """Restore persisted desired-running services after daemon startup.
 
@@ -1243,7 +1294,8 @@ class ProcessSupervisor:
         and which are no longer alive.  Failures are isolated per service so a
         broken optional backend cannot prevent the manager API from starting.
         ``lifecycle_lock`` is taken for each service's own start, so another
-        service can open or stop between them.
+        service can open or stop between them.  While ``may_start`` says no,
+        somebody else decides what runs, so nothing is started.
         """
 
         self.validate_complete()
@@ -1261,7 +1313,7 @@ class ProcessSupervisor:
                         stoppable=True,
                     )
                 else:
-                    with lifecycle_lock:
+                    with _when(may_start, lifecycle_lock, cancellation):
                         if cancellation is not None and cancellation.requested:
                             break
                         if not self._restore_is_wanted(service_id):
@@ -1341,7 +1393,7 @@ class ProcessSupervisor:
                             id=service_id,
                             component_id=spec.component_id,
                             service_key=service_id,
-                            endpoint=(f"http://127.0.0.1:{port}" if port is not None else None),
+                            endpoint=self._endpoint(spec),
                             port=port,
                             health=HealthResult(
                                 state=HealthState.STOPPED,

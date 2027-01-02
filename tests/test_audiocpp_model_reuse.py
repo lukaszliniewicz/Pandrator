@@ -98,6 +98,28 @@ def test_cross_device_fallback_is_a_private_copy(package):
         assert digest(source) == digest(copied)
 
 
+def test_a_model_that_is_read_at_the_moment_stays_as_it_is(package):
+    """The engine goes on reading it while a new version is prepared beside it."""
+
+    active, target, definition = package
+    sources = definition.required_paths(active / "models")
+
+    def state():
+        return [(path.stat().st_ino, path.stat().st_mtime_ns, digest(path)) for path in sources]
+
+    before = state()
+    with (
+        sources[0].open("rb") as reading,
+        mock.patch(
+            "pandrator_manager.components.audiocpp_reuse.os.link",
+            side_effect=PermissionError(errno.EACCES, "used by another process"),
+        ),
+    ):
+        reading.read(1)
+        assert reuse(active, target, definition) == "copy"
+    assert state() == before
+
+
 def test_a_disposable_source_is_moved_where_links_are_refused(package):
     kept, target, definition = package
     with mock.patch(

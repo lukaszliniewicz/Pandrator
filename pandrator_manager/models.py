@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from enum import StrEnum
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 from pydantic import (
     BaseModel,
@@ -299,6 +300,24 @@ class DoctorReport(StrictModel):
     generated_at: datetime = Field(default_factory=utc_now)
 
 
+# These tasks leave alone what is in use. Every other kind changes something.
+# ``pandrator.web.jobs.model_maintenance`` has the same list.
+PREPARING_KINDS = frozenset(
+    {
+        "preflight_operation",
+        "ensure_runtime_tool",
+        "stage_component",
+        "stage_crispasr",
+        "stage_audio_cpp",
+        "stage_text_recognition",
+        "verify_component",
+        "verify_release",
+        "download_release",
+        "stage_release",
+    }
+)
+
+
 class TaskSpec(StrictModel):
     id: str
     kind: str
@@ -499,6 +518,12 @@ class HealthProbeSpec(StrictModel):
         ):
             raise ValueError("Identity expectations require a typed health probe.")
         return self
+
+    @property
+    def local_host(self) -> str:
+        """The address on this computer that the probe asks."""
+
+        return str(urlsplit(self.url).hostname or self.host) if self.url else self.host
 
 
 class RestartPolicy(StrictModel):

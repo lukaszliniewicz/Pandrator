@@ -170,3 +170,19 @@ test('a part that cannot be loaded is not taken for a server that is gone', () =
   }
   assert.equal(isMissingPart('Failed to fetch dynamically imported'), false);
 });
+
+test('an unexpected error ends with the number the log has', () => {
+  const unexpected = Object.assign(new Error('The server failed.'), {
+    code: 'internal_error',
+    requestId: 'abc-123'
+  });
+  assert.equal(
+    errorMessage(unexpected),
+    'The server failed. Reference: abc-123'
+  );
+  const refusal = Object.assign(new Error('Choose a voice.'), {
+    code: 'speech_voice_not_chosen',
+    requestId: 'abc-123'
+  });
+  assert.equal(errorMessage(refusal), 'Choose a voice.');
+});

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import html
 import logging
@@ -48,9 +49,7 @@ from ..diagnostics import build_diagnostic_bundle
 from ..errors import ConflictError, ManagerError, NotFoundError
 from ..measurements import header as measurements_header
 from ..models import API_VERSION, OperationKind, OperationPlan
-from ..network import (
-    EndpointExposure,
-)
+from ..network import LOCAL_HOST_NAMES, EndpointExposure
 from ..planning import PlannerValidationError
 from ..runtime_specs import (
     PANDRATOR_API_SERVICE,
@@ -93,6 +92,37 @@ def _host_name(value: str) -> str:
         return str(urlsplit(f"//{value}").hostname or "")
     except ValueError:
         return ""
+
+
+def _accepted_origins(exposure: EndpointExposure) -> tuple[str, ...]:
+    """Where a page of this Manager can come from, for a request to an accepted host.
+
+    It is the public address, or the very host that was asked for: a trusted
+    name, or a local one when the browser is on this computer. Behind an HTTPS
+    proxy only the browser on this computer comes without HTTPS.
+    """
+
+    public = (str(exposure.public_url),) if exposure.public_url else ()
+    name, scheme = _host_name(request.host).lower().rstrip("."), request.scheme
+    if name in LOCAL_HOST_NAMES:
+        if not is_loopback(request.remote_addr):
+            return public
+    elif exposure.secure_cookies:
+        scheme = "https"
+    return public if name == exposure.public_hostname else (*public, f"{scheme}://{request.host}")
+
+
+def _same_origin(origin: str, accepted: str) -> bool:
+    try:
+        first, second = urlsplit(origin), urlsplit(accepted)
+        return (
+            first.scheme in {"http", "https"}
+            and first.scheme == second.scheme
+            and first.hostname == second.hostname
+            and first.port == second.port
+        )
+    except ValueError:
+        return False
 
 
 def _accepted_language(value: str | None) -> str | None:
@@ -183,6 +213,7 @@ def create_api(
         exposure=application_exposure or EndpointExposure(port=8097),
         environment=application_environment,
         shutdown_event=api_shutdown,
+        exclusive=mutation_lock,
     )
     application.planner.running_work = application_runtime.work.items
     # Keys of requests to stop something that have no answer yet.
@@ -506,25 +537,11 @@ def create_api(
         if host not in selected_manager_exposure.allowed_hosts:
             return jsonify(error={"code": "invalid_host"}), 400
         origin = request.headers.get("Origin")
-        if origin:
-            parsed_origin = urlsplit(origin)
-            expected_origin = (
-                selected_manager_exposure.public_url
-                if selected_manager_exposure.remote_enabled
-                else f"{request.scheme}://{request.host}"
-            )
-            parsed_expected = urlsplit(str(expected_origin))
-            try:
-                invalid_origin = (
-                    parsed_origin.scheme not in {"http", "https"}
-                    or parsed_origin.scheme != parsed_expected.scheme
-                    or parsed_origin.hostname != parsed_expected.hostname
-                    or parsed_origin.port != parsed_expected.port
-                )
-            except ValueError:
-                invalid_origin = True
-            if invalid_origin:
-                return jsonify(error={"code": "invalid_origin"}), 403
+        if origin and not any(
+            _same_origin(origin, accepted)
+            for accepted in _accepted_origins(selected_manager_exposure)
+        ):
+            return jsonify(error={"code": "invalid_origin"}), 403
 
         public = {
             "health",
@@ -1009,7 +1026,23 @@ def create_api(
 
     @api.get("/v1/components")
     def components():
-        return jsonify(items=application.list_components())
+        if request.args.get("summary") == "1":
+            return jsonify(items=application.summarize_components())
+        items = application.list_components()
+        # The whole list is large and seldom changes. When it was looked at is
+        # not a change, so it is left out of the tag.
+        tag = hashlib.sha256(
+            api.json.dumps(
+                [
+                    {**item, "inspection": {**item.get("inspection", {}), "inspected_at": None}}
+                    for item in items
+                ]
+            ).encode()
+        ).hexdigest()
+        unchanged = request.if_none_match.contains_weak(tag)
+        response = make_response("", 304) if unchanged else jsonify(items=items)
+        response.set_etag(tag, weak=True)
+        return response
 
     @api.get("/v1/doctor")
     def doctor():
@@ -1260,7 +1293,7 @@ def create_api(
         if request.method == "GET":
             return jsonify(
                 items=[
-                    operation.model_dump(mode="json")
+                    application.operation_for_reading(operation)
                     for operation in application.store.list_operations()
                 ]
             )
@@ -1323,6 +1356,11 @@ def create_api(
         except PlannerValidationError as error:
             raise ManagerError("validation_error", str(error)[:2_000], http_status=400) from error
         return jsonify(plan.model_dump(mode="json")), 201
+
+    @api.post("/v1/operations/<operation_id>/finish-undo")
+    @partial(idempotent, lock=planning_lock)
+    def finish_undoing_operation(operation_id: str):
+        return jsonify(application.finish_undo(operation_id).model_dump(mode="json")), 202
 
     @api.post("/v1/operations/<operation_id>/cancel")
     @partial(idempotent, lock=ending_lock)
@@ -1535,6 +1573,8 @@ def create_api(
         }
         # One unknown name refuses the whole request, so it must end nothing.
         if set(selected) <= known:
+            if not selected or PANDRATOR_MCP_SERVICE in selected:
+                application_runtime.leave_mcp_stopped()
             supervisor.request_stop(selected)
 
     @api.post("/v1/runtime/stop")
