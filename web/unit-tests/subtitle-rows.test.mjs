@@ -115,4 +115,5 @@ test('halves of one saved subtitle are joined as they were', () => {
   assert.equal(joinedText('ฉันรักแมว', 'และหมา', saved), saved);
   assert.equal(joinedText('ฉันรักแมว', 'และหมา'), saved);
   assert.equal(joinedText('We', 'wait.', 'We wait.'), 'We wait.');
+  assert.equal(joinedText('a', 'part', 'a part apart'), 'a part');
 });

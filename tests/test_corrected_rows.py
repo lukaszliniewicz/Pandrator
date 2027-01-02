@@ -126,9 +126,22 @@ def test_line_breaks_that_a_sentence_was_saved_with_do_not_confuse_its_words():
         (["ฉันรักแมว"], "ฉันรักแมว", "ฉัน รักแมว", ["ฉัน รักแมว"]),
         (["ฉัน รักแมว"], "ฉัน รักแมว", "ฉันรักแมว", ["ฉันรักแมว"]),
         (["ฉัน\nรัก", "แมว"], "ฉันรักแมว", "ฉัน รัก แมว", ["ฉัน\nรัก", "แมว"]),
+        (["สวัสดี"], "สวัสดี", "กขค งจ", ["กขค งจ"]),
+        (["大 阪府"], "大 阪府", "東京都", ["東京都"]),
+        (["a b c"], "a b c", "x y\u202fz", ["x y\u202fz"]),
+        (["w a b"], "w a b", "w\u202fx", ["w\u202fx"]),
         (["1 000 ruches"], "1 000 ruches", "1\u202f000 ruches", ["1\u202f000 ruches"]),
     ],
-    ids=["a space more", "a space less", "at a line break", "a narrow space"],
+    ids=[
+        "a space more",
+        "a space less",
+        "at a line break",
+        "in a new word",
+        "gone in a new word",
+        "a narrow space in new words",
+        "fewer words",
+        "a narrow space",
+    ],
 )
 def test_a_correction_of_nothing_but_spaces_arrives(rows, old, new, corrected):
     result = correct_rows(rows, [old], [new])

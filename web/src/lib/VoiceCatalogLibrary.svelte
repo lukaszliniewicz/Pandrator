@@ -278,7 +278,7 @@
 
   let firstLook = true;
   let loadedFor = '';
-  let loadedTyping = '';
+  let loadedTyping = $state('');
   /** What is typed letter by letter; everything else is chosen. */
   const typed = $derived(JSON.stringify([query, accent, tag]));
   let underWay: Promise<void> | undefined;
@@ -287,11 +287,15 @@
   function load(cursor?: string): Promise<void> {
     return (underWay = readPage(cursor));
   }
-  async function readPage(cursor?: string): Promise<void> {
-    const ticket = ++sequence;
-    const request = { ...parameters, limit: 100, cursor };
+  /** What is asked for now. The page knows by it when the filters have changed. */
+  function wantedPage(cursor?: string) {
     loadedFor = JSON.stringify(parameters);
     loadedTyping = typed;
+    return { ...parameters, limit: 100, cursor };
+  }
+  async function readPage(cursor?: string): Promise<void> {
+    const ticket = ++sequence;
+    const request = wantedPage(cursor);
     loading = true;
     error = '';
     try {
@@ -314,7 +318,10 @@
           ? { ...result, items: [...page.items, ...result.items] }
           : result;
     } catch (caught) {
-      if (alive && ticket === sequence) error = errorMessage(caught);
+      if (alive && ticket === sequence) {
+        error = errorMessage(caught);
+        loadedFor = '';
+      }
     } finally {
       if (alive && ticket === sequence) loading = false;
     }
@@ -326,7 +333,7 @@
     const open = page?.items.length ?? 0;
     if (!open) return load();
     const ticket = ++sequence;
-    const request = { ...parameters, limit: 100 };
+    const request = wantedPage();
     const current = () => alive && ticket === sequence;
     try {
       let result = await voiceLibraryApi.query(request, scope);
@@ -1702,7 +1709,7 @@
         </div>
         {#if page?.next_cursor}<button
             class="btn mt-5 w-full"
-            disabled={loading}
+            disabled={loading || typed !== loadedTyping}
             onclick={() => void load(page?.next_cursor ?? undefined)}
             >Load more voices</button
           >{/if}

@@ -80,8 +80,9 @@ export function offsetInRow(
  * saved text get back what stood between them, which in Thai can be nothing.
  */
 export function joinedText(left: string, right: string, saved = '') {
-  const halves = joinLines(left) + joinLines(right);
-  return joinLines(saved).includes(halves)
-    ? halves
-    : joinLines(`${left}\n${right}`);
+  const apart = joinLines(`${left}\n${right}`);
+  const together = joinLines(left) + joinLines(right);
+  const whole = joinLines(saved);
+  // "in to" stays two words, also where the same sentence has an "into".
+  return !whole.includes(apart) && whole.includes(together) ? together : apart;
 }

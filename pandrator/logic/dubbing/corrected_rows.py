@@ -77,13 +77,16 @@ def _changed_words(old: str, new: str) -> tuple[dict[int, str], dict[int, str]] 
         elif kind != "equal":
             count, room = new_end - new_start, old_end - old_start
             for offset in range(room):
-                changed[old_start + offset] = said(
-                    new_start + offset * count // room, new_start + (offset + 1) * count // room
-                )
-        for offset in range(old_end - old_start if kind == "equal" else kind == "replace"):
-            at, position = old_start + offset, new_start + offset
-            if at and position and between(old, before, at) != gap(position):
-                gaps[at] = gap(position)
+                at, position = old_start + offset, new_start + offset * count // room
+                changed[at] = said(position, new_start + (offset + 1) * count // room)
+                if count and at and position:
+                    gaps[at] = gap(position) if changed[at] else ""
+        else:
+            for at, position in zip(
+                range(old_start, old_end), range(new_start, new_end), strict=True
+            ):
+                if at and position and between(old, before, at) != gap(position):
+                    gaps[at] = gap(position)
     return changed, gaps
 
 

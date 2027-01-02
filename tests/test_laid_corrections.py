@@ -150,6 +150,18 @@ def test_two_who_speak_at_once_are_told_apart_by_their_words():
     assert laid.places == {0: 1}
 
 
+def test_of_two_who_said_the_same_at_once_nobody_is_overwritten():
+    """One of them was rewritten since, and the correction does not say whose it was."""
+    at_once = [(0, 900), (0, 900)]
+    laid = lay_corrections(
+        ["Yes.", "Yes."], ["Absolutely.", "Yes."], {0: "Certainly."}, at_once, at_once
+    )
+    assert not laid.places
+    assert [change.can_be_replaced for change in laid.both_changed] == [False]
+    laid = lay_corrections(["Yes."] * 2, ["Yes."] * 2, {0: "Certainly."}, at_once, at_once)
+    assert laid.places == {0: 0}
+
+
 def test_a_space_more_is_no_correction():
     laid = lay_corrections(["Hello."], ["Hello."], {0: "Hello. "}, [(0, 900)], [(0, 900)])
     assert laid.already_there == {0: 0}

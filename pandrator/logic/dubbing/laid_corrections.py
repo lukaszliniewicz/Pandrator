@@ -150,17 +150,24 @@ def lay_corrections(
     old = [_plain(text) for text in base]
     new = [_plain(text) for text in present]
     in_old, in_new = Counter(old), Counter(new)
+    said_old = Counter(zip(old, base_times or (), strict=False))
+    said_new = Counter(zip(new, present_times or (), strict=False))
     often = {text for counts in (in_old, in_new) for text, count in counts.items() if count > 1}
 
     def same(index: int, place: int) -> bool:
         return places.get(index) == (place,) and old[index] == new[place]
+
+    def one_of_two_at_once(index: int) -> bool:
+        """Whether two said the same at the same time, and one of them was changed since."""
+        said = (old[index], base_times[index]) if base_times else None
+        return said is not None and said_old[said] > 1 and said_old[said] != said_new[said]
 
     def doubtful(index: int, place: int) -> bool:
         """Whether another piece of the same words could be meant as well."""
         if old[index] not in often:
             return False
         if base_times and present_times and base_times[index] == present_times[place]:
-            return False
+            return one_of_two_at_once(index)
         return not (same(index - 1, place - 1) or same(index + 1, place + 1))
 
     result = LaidCorrections()
@@ -180,5 +187,7 @@ def lay_corrections(
             if now == old[index] and not doubtful(index, found[0]):
                 result.places[index] = found[0]
                 continue
-        result.both_changed.append(BothChanged(index, found, one_for_one))
+        # Nobody could tell which of the two a correction would overwrite.
+        replaceable = one_for_one and not one_of_two_at_once(index)
+        result.both_changed.append(BothChanged(index, found, replaceable))
     return result
