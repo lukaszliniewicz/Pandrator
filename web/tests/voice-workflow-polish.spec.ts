@@ -626,6 +626,78 @@ test('collections support rename and bulk add and remove without deleting voices
   ).toBe(true);
 });
 
+test('a collection created while voices change elsewhere stays in the list', async ({
+  page
+}) => {
+  const headers = await login(page);
+  const suffix = crypto.randomUUID().slice(0, 8);
+  const made = await page.request.post('/api/v1/voice-collections', {
+    headers: { ...headers, 'Idempotency-Key': crypto.randomUUID() },
+    data: { name: `Earlier ${suffix}` }
+  });
+  expect(made.ok(), await made.text()).toBeTruthy();
+  const gate = () => {
+    let open = () => {};
+    const opened = new Promise<void>((resolve) => (open = resolve));
+    return { open, opened };
+  };
+  const creating = gate();
+  const read = gate();
+  const created = gate();
+  // The lists are read again while the collection is on its way, and that answer comes after it.
+  let onItsWay = false;
+  await page.route(/\/api\/v1\/voice-collections(\?.*)?$/, async (route) => {
+    if (route.request().method() === 'POST') {
+      onItsWay = true;
+      creating.open();
+      await read.opened;
+      return route.continue();
+    }
+    const held = onItsWay;
+    onItsWay = false;
+    const response = await route.fetch();
+    if (held) {
+      read.open();
+      await created.opened;
+    }
+    await route.fulfill({ response });
+  });
+  await page.reload();
+  await page
+    .getByRole('button', { name: 'Create collection', exact: true })
+    .click();
+  const field = page.getByLabel('Collection name', { exact: true });
+  await field.fill(`New ${suffix}`);
+  await page
+    .locator('form')
+    .getByRole('button', { name: 'Create collection', exact: true })
+    .click();
+  await creating.opened;
+  const elsewhere = await page.request.post('/api/v1/voices', {
+    headers,
+    data: { name: `Elsewhere ${suffix}` }
+  });
+  expect(elsewhere.ok(), await elsewhere.text()).toBeTruthy();
+  await expect(field).toHaveCount(0);
+  const late = page.waitForResponse(
+    (response) =>
+      response.url().includes('/voice-collections') &&
+      response.request().method() === 'GET'
+  );
+  created.open();
+  await late;
+  const choice = page.getByRole('combobox', {
+    name: 'Collection',
+    exact: true
+  });
+  await expect(choice).toContainText(`Earlier ${suffix} (0)`);
+  await expect(choice).toContainText(`New ${suffix} (0)`);
+  await page
+    .getByRole('button', { name: 'Rename collection', exact: true })
+    .click();
+  await expect(field).toHaveValue(`New ${suffix}`);
+});
+
 test('voice page exposes a compact cast, inheritance and a navigation guard', async ({
   page
 }) => {

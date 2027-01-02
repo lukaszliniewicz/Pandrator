@@ -724,7 +724,7 @@ def _run_application_mcp(
             text=True,
             encoding="utf-8",
             errors="replace",
-            env={**os.environ, "PYTHONUTF8": "1"},
+            env={**host_process_environment(), "PYTHONUTF8": "1"},
             timeout=30,
             check=False,
         )

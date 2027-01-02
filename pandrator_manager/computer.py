@@ -13,6 +13,7 @@ from typing import Any
 import psutil
 
 from .components import graphics_card
+from .desktop import host_process_environment
 
 PROBE_SECONDS = 5.0
 
@@ -59,7 +60,7 @@ class ComputerProbe:
 
     def _probe(self) -> None:
         try:
-            self._devices = list(graphics_card.probe_gpu()["devices"])
+            self._devices = list(graphics_card.probe_gpu(host_process_environment())["devices"])
         except Exception:
             logging.exception("Could not look for graphics cards")
         finally:

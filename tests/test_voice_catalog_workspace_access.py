@@ -67,7 +67,7 @@ def no_named_effects(catalogue, monkeypatch):
     for name in ("resolve_provider_credentials", "list_tts_provider_profiles"):
         monkeypatch.setattr(tts_module, name, forbidden)
     for name in (
-        "_previews",
+        "previews",
         "_cached_native_discovery",
         "_merge_remembered_google_voices",
         "_apply_health_observations",

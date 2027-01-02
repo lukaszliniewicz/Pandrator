@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import os
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Protocol, cast
 
@@ -332,6 +332,27 @@ def _format_frame_time(milliseconds: int, frame_rate: float) -> str:
     return f"{frame_index * frame_ms / 1000:.6f}"
 
 
+# Long enough that no click is heard where two pieces meet, too short to be heard
+# as a pause. The pieces do not overlap, so picture and sound stay in step.
+JOIN_FADE_SECONDS = 0.01
+
+
+def _join_fades(
+    ranges: Sequence[tuple[int, int]], index: int, format_time: Callable[[int], str]
+) -> str:
+    """Fades for the ends of a piece at which something was removed."""
+
+    start_ms, end_ms = ranges[index]
+    seconds = float(format_time(end_ms)) - float(format_time(start_ms))
+    fade = min(JOIN_FADE_SECONDS, seconds / 4)
+    filters = ""
+    if index > 0 and ranges[index - 1][1] != start_ms:
+        filters += f",afade=t=in:d={fade:.6f}:curve=qsin"
+    if index + 1 < len(ranges) and ranges[index + 1][0] != end_ms:
+        filters += f",afade=t=out:st={seconds - fade:.6f}:d={fade:.6f}:curve=qsin"
+    return filters
+
+
 def build_removal_only_video_command(
     video_path: str,
     output_path: str,
@@ -354,7 +375,8 @@ def build_removal_only_video_command(
 
     The source is split into exact millisecond keep ranges.  Every segment has
     its timestamps reset before concat so the resulting media timeline is
-    contiguous.  Audio is intentionally encoded as AAC: stream-copy audio
+    contiguous, and the sound fades for a hundredth of a second on both sides of
+    each join.  Audio is intentionally encoded as AAC: stream-copy audio
     cannot be used through a filter/concat graph. ``include_progress`` sends
     FFmpeg's progress records to stdout for an opted-in streaming reader.
     """
@@ -418,6 +440,7 @@ def build_removal_only_video_command(
             audio_trim = (
                 f"atrim=start={format_time(start_ms)}:"
                 f"end={format_time(end_ms)},asetpts=PTS-STARTPTS"
+                f"{_join_fades(normalized_ranges, index, format_time)}"
             )
             filter_parts.append(f"[0:a:0]{timeline_audio_filter(audio_trim)}[{audio_label}]")
             concat_inputs.append(f"[{audio_label}]")

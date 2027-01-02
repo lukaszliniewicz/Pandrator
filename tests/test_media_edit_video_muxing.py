@@ -29,6 +29,55 @@ def test_removal_builder_with_audio_uses_exact_trim_concat_and_aac():
     assert "-movflags +faststart" in rendered
 
 
+def test_the_sound_fades_only_where_something_was_removed():
+    command = build_removal_only_video_command(
+        "input.mp4",
+        "output.mp4",
+        [(0, 1250), (2500, 3000), (3000, 3020), (4000, 5000)],
+        has_audio=True,
+    )
+    pieces = [
+        part.partition("asetpts=PTS-STARTPTS")[2].partition("[")[0]
+        for part in command[command.index("-filter_complex") + 1].split(";")
+        if "atrim" in part
+    ]
+    fade_in = ",afade=t=in:d={}:curve=qsin"
+    fade_out = ",afade=t=out:st={}:d={}:curve=qsin"
+    assert pieces == [
+        fade_out.format("1.240000", "0.010000"),
+        fade_in.format("0.010000"),
+        fade_out.format("0.015000", "0.005000"),
+        fade_in.format("0.010000"),
+    ]
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="FFmpeg is required")
+def test_no_click_is_heard_where_two_pieces_meet(tmp_path):
+    """A steady tone, cut where its wave stands high on one side and low on the other."""
+
+    source, output = tmp_path / "tone.mkv", tmp_path / "cut.mp4"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=s=64x48:r=100:d=3"]
+        + ["-f", "lavfi", "-i", "sine=f=105:r=48000:d=3", "-c:v", "libx264", "-preset"]
+        + ["ultrafast", "-c:a", "pcm_s16le", str(source)],
+        check=True,
+    )
+    # 105 Hz: 1.05 whole waves in 10 ms, so the sound jumps at this join.
+    command = build_removal_only_video_command(
+        str(source), str(output), [(0, 1050), (2000, 3000)], has_audio=True, frame_rate=100.0
+    )
+    subprocess.run(command, check=True, capture_output=True)
+    decoded = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", str(output), "-map", "0:a", "-af", "highpass=f=3000:p=2"]
+        + ["-f", "s16le", "-ac", "1", "-ar", "48000", "-"],
+        check=True,
+        capture_output=True,
+    ).stdout
+    samples = [abs(value) for value in memoryview(decoded).cast("h")]
+    at_the_join = max(samples[int(1.03 * 48000) : int(1.07 * 48000)])
+    assert at_the_join < 60
+
+
 def test_removal_builder_can_emit_ffmpeg_progress_without_changing_default():
     default_command = build_removal_only_video_command(
         "input.mp4", "output.mp4", [(0, 1000)], has_audio=False

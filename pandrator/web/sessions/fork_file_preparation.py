@@ -100,7 +100,7 @@ def _signature(path: Path) -> tuple[int, int, int, int]:
     # branch requests and purges of earlier branches. Content is hash-checked.
     stat = path.stat()
     if not path.is_file():
-        raise FileNotFoundError(f"Referenced fork artifact file is missing: {path}")
+        raise FileNotFoundError(f"Referenced fork artifact file is missing: {path.name}")
     return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns
 
 
@@ -364,7 +364,7 @@ class _PreparedForkFiles:
             for artifact_id, row in self.artifacts.items():
                 path = self.service.paths.managed_path(row["relative_path"])
                 if not path.is_file():
-                    raise FileNotFoundError(f"The {row['role']} file is missing: {path}")
+                    raise FileNotFoundError(f"The {row['role']} file is missing: {path.name}")
                 before = _signature(path)
                 digest = sha256_file(path)
                 if (row["content_hash"] and digest != row["content_hash"]) or before != _signature(

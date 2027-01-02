@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
@@ -13,7 +14,7 @@ from pathlib import Path
 import psutil
 
 from ..context import WorkspaceLayout
-from ..control_files import atomic_write
+from ..control_files import atomic_write, make_private_directory, protect_path
 from ..desktop import HOST_TEMP_MARKER, host_process_environment
 
 # Longer than a start takes to name the new process as the owner of its folder.
@@ -102,7 +103,12 @@ def cleanup_process_temporaries(layout: WorkspaceLayout) -> list[Path]:
     if not root.is_dir():
         return []
     removed: list[Path] = []
-    for child in root.iterdir():
+    try:
+        children = list(root.iterdir())
+    except OSError:
+        # Whoever may not look into it is told what to do when a folder is made there.
+        return []
+    for child in children:
         if child.is_symlink() or not child.is_dir():
             continue
         try:
@@ -124,11 +130,31 @@ def cleanup_process_temporaries(layout: WorkspaceLayout) -> list[Path]:
     return removed
 
 
+def _open_to_this_person(root: Path) -> None:
+    """Mend a folder that a Manager made while it ran as administrator.
+
+    Only such a Manager may change the folder, or whoever it belongs to.
+    """
+
+    with contextlib.suppress(RuntimeError, OSError):
+        protect_path(root, directory=True)
+
+
 def _new_process_folder(layout: WorkspaceLayout) -> Path:
     root = temporary_root(layout)
-    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    make_private_directory(root)
+    _open_to_this_person(root)
     folder = root / f"process-{uuid.uuid4().hex}"
-    folder.mkdir(mode=0o700)
+    try:
+        make_private_directory(folder)
+    except PermissionError as error:
+        raise PermissionError(
+            error.errno,
+            "You may not write in this folder of Pandrator Manager, probably because the "
+            "Manager once ran as administrator. Start the Manager once with 'Run as "
+            "administrator', which mends it, or delete the folder",
+            str(root),
+        ) from error
     try:
         current = psutil.Process(os.getpid())
         _write_identity(folder, current.pid, current.create_time())

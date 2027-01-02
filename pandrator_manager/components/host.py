@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from ..context import ManagerContext
+from ..desktop import host_process_environment
 from ..models import ComponentDefinition, ComputeVariant
 
 # A page that is open asks about this computer again and again.
@@ -63,6 +64,7 @@ def _rocm_report(executable: str) -> str:
 
     return subprocess.run(
         (executable,),
+        env=host_process_environment(),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -149,6 +151,7 @@ def _graphics_descriptions(system: str, system_root: str) -> tuple[str, ...]:
     try:
         result = subprocess.run(
             command,
+            env=host_process_environment(),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,

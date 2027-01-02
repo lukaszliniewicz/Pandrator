@@ -201,6 +201,7 @@
   let initialized = $state(false);
   let sequence = 0;
   let auxiliarySequence = 0;
+  let collectionsSequence = 0;
   let alive = true;
   let opener: HTMLButtonElement | null = null;
   let scrollY = 0;
@@ -277,6 +278,7 @@
 
   let firstLook = true;
   let loadedFor = '';
+  let loadedQuery = '';
   let underWay: Promise<void> | undefined;
   /** Shown until the list could be read again. */
   let readAgainError = '';
@@ -287,6 +289,7 @@
     const ticket = ++sequence;
     const request = { ...parameters, limit: 100, cursor };
     loadedFor = JSON.stringify(parameters);
+    loadedQuery = query;
     loading = true;
     error = '';
     try {
@@ -346,7 +349,9 @@
   $effect(() => {
     const wanted = JSON.stringify(parameters);
     if (!initialized || wanted === loadedFor) return;
-    const timeout = setTimeout(() => void load(), 220);
+    // Only typing asks for several lists in a row.
+    const wait = query === loadedQuery ? 0 : 200;
+    const timeout = setTimeout(() => void load(), wait);
     return () => clearTimeout(timeout);
   });
   async function savedVoice(id: string) {
@@ -409,16 +414,21 @@
       saved: await readSavedServices(catalogue)
     };
   }
+  /** Also after every change made here, since an answer asked for before may not know of it. */
+  async function readCollections() {
+    const ticket = ++collectionsSequence;
+    const { items } = await voiceLibraryApi.collections(scope);
+    if (alive && ticket === collectionsSequence) collections = items;
+  }
   async function refreshAuxiliary() {
     const ticket = ++auxiliarySequence;
     const before = defaultsSaved;
-    const [groupPayload, speech, library] = await Promise.all([
-      voiceLibraryApi.collections(scope),
+    const [speech, library] = await Promise.all([
       readServices(),
-      voiceApi.list<VoiceRecord>(scope)
+      voiceApi.list<VoiceRecord>(scope),
+      readCollections()
     ]);
     if (!alive || ticket !== auxiliarySequence) return;
-    collections = groupPayload.items;
     services = speech.services;
     // What was read before a default was saved does not know of it.
     if (before === defaultsSaved) savedServices = speech.saved;
@@ -477,7 +487,12 @@
       defaultKind = 'provider';
     kind = defaultKind;
     initialized = true;
-    void refreshAuxiliary().catch((caught) => (error = errorMessage(caught)));
+    // The voices first: what the filters and the default need takes the server longer.
+    void load()
+      .then(async () => {
+        if (alive) await refreshAuxiliary();
+      })
+      .catch((caught) => (error = errorMessage(caught)));
     if (initialVoice)
       void voiceLibraryApi
         .query({ query: initialVoice, kind: 'managed', limit: 1 }, scope)
@@ -619,7 +634,6 @@
   async function createCollection() {
     if (!collectionName.trim() || !canEdit || !writeWorkspaceId) return;
     collectionBusy = true;
-    auxiliarySequence++;
     error = '';
     try {
       const existing = collections.find(
@@ -642,11 +656,12 @@
         ? collections.map((collection) =>
             collection.id === created.id ? created : collection
           )
-        : [...collections, created];
+        : [...collections.filter((item) => item.id !== created.id), created];
       renameId = '';
       collectionName = '';
       collectionForm = false;
       collectionId = created.id;
+      await readCollections();
     } catch (caught) {
       error = errorMessage(caught);
     } finally {
@@ -657,7 +672,6 @@
     if (!detail || !canEdit || !writeWorkspaceId) return;
     const target = detail;
     collectionBusy = true;
-    auxiliarySequence++;
     error = '';
     try {
       const updated = await voiceLibraryApi.membership(
@@ -678,7 +692,7 @@
               ]
             : detail.collections.filter((c) => c.id !== collection.id)
         };
-      await load();
+      await Promise.all([readCollections(), load()]);
     } catch (caught) {
       error = errorMessage(caught);
       await refreshAuxiliary();
@@ -697,7 +711,6 @@
     )
       return;
     collectionBusy = true;
-    auxiliarySequence++;
     error = '';
     try {
       const updated = await voiceLibraryApi.updateCollection(
@@ -715,7 +728,7 @@
       );
       notice = `${bulkVoices.length} voice${bulkVoices.length === 1 ? '' : 's'} ${add ? 'added to' : 'removed from'} ${updated.name}.`;
       bulkVoices = [];
-      await load();
+      await Promise.all([readCollections(), load()]);
     } catch (caught) {
       error = errorMessage(caught);
       await refreshAuxiliary();

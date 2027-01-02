@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ..context import ManagerContext
-from ..models import ComputeVariant
+from ..models import ComputeVariant, DesiredComponentState
 from ..sizes import unpacked_archive_bytes
 from .host import compute_choices, normalized_architecture, resolve_auto_compute
 
@@ -13,6 +13,20 @@ CRISPASR_VERSION = "0.8.40"
 CRISPASR_RELEASE_BASE = (
     f"https://github.com/CrispStrobe/CrispASR/releases/download/v{CRISPASR_VERSION}"
 )
+
+
+def transcription_defaults(desired: DesiredComponentState | None) -> dict[str, str]:
+    """What was chosen when CrispASR was installed, for the programs that transcribe."""
+
+    if desired is None or not desired.present:
+        return {}
+    engine = str(desired.options.get("engine") or "").strip()
+    quantization = str(desired.quantization or desired.options.get("quantization") or "").strip()
+    chosen = {
+        "CRISPASR_DEFAULT_ENGINE": engine,
+        "CRISPASR_DEFAULT_QUANTIZATION": quantization,
+    }
+    return {name: value for name, value in chosen.items() if value}
 
 
 @dataclass(frozen=True, slots=True)

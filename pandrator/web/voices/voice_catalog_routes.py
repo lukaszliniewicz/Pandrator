@@ -25,7 +25,9 @@ from ..providers.speech_catalogue_access import (
     tts_revision_headers,
 )
 from ..settings.settings_policy import RevisionConflict
+from .remembered_voices import ServiceVoices
 from .voice_catalog import (
+    ServiceOffer,
     VoiceCatalogQuery,
     catalog_entries,
     catalog_models,
@@ -33,6 +35,7 @@ from .voice_catalog import (
     model_modes,
     query_catalog,
     safe_catalog_view,
+    service_voice_entries,
     supported_languages,
 )
 from .voice_catalog_metadata import catalog_overrides, update_catalog_metadata
@@ -140,6 +143,25 @@ def register_voice_catalog_routes(app, context):
                 database, services.paths, services.artifacts, workspace_id=proved.id
             )
 
+    def service_catalogue(workspace_id, settings, legacy, approved, *, include_previews=True):
+        if approved:
+            catalog, _ = services.tts_catalogue.snapshot(
+                refresh=False,
+                include_profiles=False,
+                workspace_id=workspace_id,
+                settings_snapshot=settings,
+                approved_only=True,
+                allow_host_adc=False,
+            )
+        else:
+            catalog, _ = services.tts_catalogue.internal_catalog(
+                workspace_id=workspace_id,
+                settings_snapshot=settings,
+                include_previews=include_previews,
+                allow_host_adc=legacy,
+            )
+        return catalog
+
     def snapshot(
         access,
         workspace_id=None,
@@ -165,22 +187,7 @@ def register_voice_catalog_routes(app, context):
                 )
                 collections = list_collections(session, workspace_id=proved.id)
                 overrides = catalog_overrides(session, workspace_id=proved.id)
-        if approved:
-            catalog, _ = services.tts_catalogue.snapshot(
-                refresh=False,
-                include_profiles=False,
-                workspace_id=proved.id,
-                settings_snapshot=settings,
-                approved_only=True,
-                allow_host_adc=False,
-            )
-        else:
-            catalog, _ = services.tts_catalogue.internal_catalog(
-                workspace_id=proved.id,
-                settings_snapshot=settings,
-                allow_host_adc=legacy,
-            )
-        catalog = safe_catalog_view(catalog)
+        catalog = safe_catalog_view(service_catalogue(proved.id, settings, legacy, approved))
         entries = (
             catalog_entries(voices, catalog, collections, overrides) if include_entries else []
         )
@@ -190,6 +197,65 @@ def register_voice_catalog_routes(app, context):
             collections if include_entries else [],
             catalog,
             (settings[1], settings[3]),
+        )
+
+    def remembered_entries(access, workspace_id, session_id, *, collection_id):
+        """As ``snapshot``, with the voices of the services as they were put together last."""
+
+        with database.snapshot_session() as session:
+            proved = proof(session, access, workspace_id, session_id)
+            collection_header(session, collection_id, proved.id)
+            legacy = credential_namespace(session, proved.id).legacy_host_access
+            approved = not legacy or installation_mode_in_session(session).enabled
+            settings = services.tts_catalogue._settings(db_session=session, workspace_id=proved.id)
+            voices = voice_payloads(
+                session,
+                services.paths,
+                voices_in_workspace(session, workspace_id=proved.id),
+                workspace_id=proved.id,
+            )
+            collections = list_collections(session, workspace_id=proved.id)
+            overrides = catalog_overrides(session, workspace_id=proved.id)
+
+        def build():
+            catalog = service_catalogue(
+                proved.id, settings, legacy, approved, include_previews=False
+            )
+            offer = ServiceOffer(safe_catalog_view(catalog)["services"])
+            return ServiceVoices(offer, service_voice_entries(offer))
+
+        def look():
+            catalogue = services.tts_catalogue
+            before = catalogue.askings_ended
+            voices = build()
+            # A service whose last answer is old is being asked since then, and
+            # may have answered already.
+            catalogue.wait_for_answers()
+            return voices if catalogue.askings_ended == before else build()
+
+        known = services.remembered_voices.read(
+            (proved.id, legacy, approved, settings[1], settings[3]),
+            build,
+            look,
+            lambda: services.changes.add(
+                session_id=None,
+                user_id=access.actor.user_id,
+                entities=("voices",),
+                workspace_id=proved.id,
+            ),
+        )
+        previews = [] if approved else services.tts_catalogue.previews(workspace_id=proved.id)
+        return (
+            proved,
+            catalog_entries(
+                voices,
+                {"previews": previews},
+                collections,
+                overrides,
+                offer=known.offer,
+                service_voices=known.entries,
+            ),
+            collections,
         )
 
     def preflight(access, workspace_id, *, collection_id=None):
@@ -254,7 +320,7 @@ def register_voice_catalog_routes(app, context):
         query = VoiceCatalogQuery.model_validate(request.args.to_dict())
         access = guards.access_context()
         maybe_initialize(access, query.workspace_id, query.session_id, query.collection_id)
-        proved, entries, collections, _, _ = snapshot(
+        proved, entries, collections = remembered_entries(
             access, query.workspace_id, query.session_id, collection_id=query.collection_id
         )
         query = query.model_copy(update={"workspace_id": proved.id})

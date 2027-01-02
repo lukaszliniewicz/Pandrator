@@ -51,13 +51,13 @@ def test_catalogue_previews_filter_owner_before_paths_or_metadata(
             metadata={"voice": f"{key}-remote-id", "preview_text": f"Private {key} text"},
         )
         identifiers[key] = artifact.id
-    alpha = catalogue._previews(workspace_id=harness.workspaces["alpha"])
-    beta = catalogue._previews(workspace_id=harness.workspaces["beta"])
+    alpha = catalogue.previews(workspace_id=harness.workspaces["alpha"])
+    beta = catalogue.previews(workspace_id=harness.workspaces["beta"])
     assert [row["artifact_id"] for row in alpha] == [identifiers["alpha"]]
     assert [row["artifact_id"] for row in beta] == [identifiers["beta"]]
     assert alpha[0]["preview_text"] == "Private alpha text"
     assert beta[0]["preview_text"] == "Private beta text"
-    assert catalogue._previews() == []
+    assert catalogue.previews() == []
 
 
 def test_remembered_google_voices_merge_only_into_the_selected_owner(
@@ -122,4 +122,4 @@ def test_preview_projection_rejects_archived_context(
     voice_harness: VoiceHarness, catalogue: TtsCatalogueService
 ) -> None:
     with pytest.raises(ValueError, match="inactive workspace"):
-        catalogue._previews(workspace_id=voice_harness.workspaces["archived"])
+        catalogue.previews(workspace_id=voice_harness.workspaces["archived"])

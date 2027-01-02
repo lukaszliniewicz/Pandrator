@@ -23,6 +23,7 @@ from ..components.audiocpp_first_sentence import (
     speech_check_request_language,
     speech_check_voice,
 )
+from ..components.crispasr import transcription_defaults
 from ..components.slots import active_component_path, component_pointer
 from ..control_files import atomic_json as _atomic_json
 from ..errors import CancellationRequested, ManagerError
@@ -913,17 +914,7 @@ class ServiceTasks(ComponentSourceTasks):
             if journal is None
             else journal.database_revision
         )
-        preferences: dict[str, str] = {}
-        crispasr = execution.plan.desired.get("crispasr")
-        if crispasr is not None and crispasr.present:
-            engine = str(crispasr.options.get("engine") or "").strip()
-            quantization = str(
-                crispasr.quantization or crispasr.options.get("quantization") or ""
-            ).strip()
-            if engine:
-                preferences["CRISPASR_DEFAULT_ENGINE"] = engine
-            if quantization:
-                preferences["CRISPASR_DEFAULT_QUANTIZATION"] = quantization
+        preferences = transcription_defaults(execution.plan.desired.get("crispasr"))
         try:
             specifications = self._application_runtime_specs(execution, preferences)
         except Exception as error:
@@ -1123,7 +1114,10 @@ class ServiceTasks(ComponentSourceTasks):
                 service.id in PANDRATOR_CORE_SERVICES and service.process is not None
                 for service in supervisor.snapshot()
             ):
-                for specification in self._application_runtime_specs(execution, {}):
+                chosen = execution.store.component_records().get("crispasr", (None, None))[0]
+                for specification in self._application_runtime_specs(
+                    execution, transcription_defaults(chosen)
+                ):
                     supervisor.replace_spec(specification)
             for service_id in PANDRATOR_SERVICE_START_ORDER:
                 if service_id in service_ids and supervisor.spec(service_id) is not None:
