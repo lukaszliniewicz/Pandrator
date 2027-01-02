@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -152,7 +153,7 @@ def _merge_gpu_devices(devices: list[dict[str, Any]], candidates: list[dict[str,
             matching["_bus_id"] = candidate["_bus_id"]
 
 
-def _probe_nvidia_smi() -> list[dict[str, Any]]:
+def _probe_nvidia_smi(environment: Mapping[str, str] | None = None) -> list[dict[str, Any]]:
     executable = shutil.which("nvidia-smi")
     if not executable:
         return []
@@ -163,6 +164,7 @@ def _probe_nvidia_smi() -> list[dict[str, Any]]:
                 "--query-gpu=name,memory.total,pci.bus_id,pci.device_id",
                 "--format=csv,noheader,nounits",
             ],
+            env=environment,
             capture_output=True,
             text=True,
             timeout=5,
@@ -190,14 +192,19 @@ def _probe_nvidia_smi() -> list[dict[str, Any]]:
         return []
 
 
-def _linux_pci_name(card: Path) -> str:
+def _linux_pci_name(card: Path, environment: Mapping[str, str] | None = None) -> str:
     executable = shutil.which("lspci")
     if not executable:
         return ""
     try:
         slot = (card / "device").resolve().name
         result = subprocess.run(
-            [executable, "-s", slot], capture_output=True, text=True, timeout=3, check=True
+            [executable, "-s", slot],
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=True,
         )
         match = re.search(
             r"(?:VGA compatible controller|3D controller|Display controller):\s*(.+?)(?:\s+\(rev [^)]+\))?$",
@@ -208,7 +215,9 @@ def _linux_pci_name(card: Path) -> str:
         return ""
 
 
-def _probe_linux_drm(root: Path | None = None) -> list[dict[str, Any]]:
+def _probe_linux_drm(
+    root: Path | None = None, environment: Mapping[str, str] | None = None
+) -> list[dict[str, Any]]:
     if not sys.platform.startswith("linux"):
         return []
     root = root or Path("/sys/class/drm")
@@ -230,7 +239,7 @@ def _probe_linux_drm(root: Path | None = None) -> list[dict[str, Any]]:
         except (OSError, ValueError):
             vram_bytes = 0
         vendor = _vendor_name(vendor_id)
-        name = _linux_pci_name(card) or f"{vendor} GPU ({_normalized_hex(device_id)})"
+        name = _linux_pci_name(card, environment) or f"{vendor} GPU ({_normalized_hex(device_id)})"
         devices.append(
             _device(
                 name,
@@ -426,7 +435,7 @@ def _memory_label_mb(value: object) -> int:
     return int(amount * 1024) if match.group(2).upper() == "GB" else int(amount)
 
 
-def _probe_macos_displays() -> list[dict[str, Any]]:
+def _probe_macos_displays(environment: Mapping[str, str] | None = None) -> list[dict[str, Any]]:
     if sys.platform != "darwin":
         return []
     executable = shutil.which("system_profiler")
@@ -435,6 +444,7 @@ def _probe_macos_displays() -> list[dict[str, Any]]:
     try:
         result = subprocess.run(
             [executable, "SPDisplaysDataType", "-json"],
+            env=environment,
             capture_output=True,
             text=True,
             timeout=10,
@@ -467,13 +477,18 @@ def _probe_macos_displays() -> list[dict[str, Any]]:
     return devices
 
 
-def _probe_vulkan() -> list[dict[str, Any]]:
+def _probe_vulkan(environment: Mapping[str, str] | None = None) -> list[dict[str, Any]]:
     executable = shutil.which("vulkaninfo")
     if not executable:
         return []
     try:
         result = subprocess.run(
-            [executable, "--summary"], capture_output=True, text=True, timeout=8, check=True
+            [executable, "--summary"],
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=8,
+            check=True,
         )
     except (OSError, subprocess.SubprocessError):
         return []
@@ -498,20 +513,26 @@ def _probe_vulkan() -> list[dict[str, Any]]:
     return devices
 
 
-def probe_gpu() -> dict[str, Any]:
+def probe_gpu(environment: Mapping[str, str] | None = None) -> dict[str, Any]:
+    """The cards, as the system's own programs and folders name them.
+
+    ``environment`` is for those programs; a packaged Manager has to give them
+    one without its own libraries.
+    """
+
     devices: list[dict[str, Any]] = []
     for candidates in (
-        _probe_nvidia_smi(),
-        _probe_linux_drm(),
+        _probe_nvidia_smi(environment),
+        _probe_linux_drm(environment=environment),
         _probe_windows_video_controllers(),
-        _probe_macos_displays(),
+        _probe_macos_displays(environment),
     ):
         _merge_gpu_devices(devices, candidates)
     # Linux DRM has reliable memory data while Vulkan usually provides the
     # friendlier marketing name. On Windows/macOS the native display APIs are
     # sufficient and avoid making every capability refresh wait on vulkaninfo.
     if sys.platform.startswith("linux") or not devices:
-        _merge_gpu_devices(devices, _probe_vulkan())
+        _merge_gpu_devices(devices, _probe_vulkan(environment))
 
     for device in devices:
         device.pop("_bus_id", None)

@@ -90,7 +90,7 @@ def _probe_recorded(nvidia_output, lspci, vulkan_output, cards):
             ),
             mock.patch.object(graphics_card.subprocess, "run", side_effect=fake_run),
             mock.patch.object(
-                graphics_card, "_probe_linux_drm", side_effect=lambda: real_drm(root)
+                graphics_card, "_probe_linux_drm", side_effect=lambda **_environment: real_drm(root)
             ),
         ):
             return graphics_card.probe_gpu()

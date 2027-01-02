@@ -14,6 +14,7 @@ import psutil
 
 from .context import WorkspaceLayout
 from .control_files import create_owner_record
+from .desktop import host_process_environment
 
 
 def _tray_instance_path(layout: WorkspaceLayout) -> Path:
@@ -137,6 +138,7 @@ def service_goes_on_without_its_tray(unit: str) -> bool:
     try:
         answer = subprocess.run(
             ["systemctl", "--user", "show", unit, "--property=ExitType", "--value"],
+            env=host_process_environment(),
             capture_output=True,
             text=True,
             encoding="utf-8",

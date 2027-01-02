@@ -7,7 +7,6 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 import webbrowser
 from collections.abc import Mapping
@@ -24,18 +23,23 @@ _HOST_LIBRARY_PATHS = (
 
 
 def _is_frozen_temporary_path(value: str) -> bool:
-    try:
-        selected = Path(value).expanduser().resolve(strict=False)
-        temporary = Path(tempfile.gettempdir()).resolve(strict=False)
-    except (OSError, RuntimeError, ValueError):
-        return False
-    return selected.parent == temporary and selected.name.startswith("_MEI")
+    """Whether a packaged program unpacked itself there.
+
+    Not only below this process's temporary folder: each packaged Manager has
+    one of its own, and a child inherits the paths of its parent.
+    """
+
+    return Path(value).name.startswith("_MEI")
 
 
 def host_process_environment(
     environment: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
     """Return an environment safe for host binaries and nested launchers.
+
+    Every program that is not the Manager's own needs it. ``systemctl`` of a
+    newer Linux, for one, ends at once when it finds the OpenSSL of the system
+    on which the Manager was packaged.
 
     PyInstaller prepends its extraction directory to ``LD_LIBRARY_PATH``.
     AppImage -> installed-launcher -> tray chains can preserve more than one

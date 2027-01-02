@@ -27,11 +27,12 @@ class HostDesktopLaunchTests(unittest.TestCase):
     def test_frozen_library_paths_are_removed_without_losing_host_paths(self):
         temporary = Path(tempfile.gettempdir())
         first = temporary / "_MEIfirst"
-        second = temporary / "_MEIsecond"
+        # Each packaged Manager unpacks itself into a folder of its own.
+        second = Path("/workspace/state/temp/process-1") / "_MEIsecond"
         host = temporary / "host-libraries"
         environment = {
             "LD_LIBRARY_PATH": os.pathsep.join((str(first), str(second))),
-            "LD_LIBRARY_PATH_ORIG": os.pathsep.join((str(first), str(host))),
+            "LD_LIBRARY_PATH_ORIG": os.pathsep.join((str(first), str(second), str(host))),
             "UNCHANGED": "yes",
             "_MEIPASS2": str(first),
             "PYTHONHOME": str(first),
