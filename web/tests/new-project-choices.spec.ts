@@ -25,6 +25,10 @@ test('subtitles burned into a new voiceover stay chosen when the video arrives',
   const next = wizard.getByRole('button', { name: 'Continue' });
   await expect(next).toBeDisabled();
   await wizard.getByLabel('Source file').setInputFiles(recording);
+  // Its answer moves the button below it.
+  await expect(
+    wizard.getByRole('status', { name: 'Transcription check' })
+  ).toContainText('No transcription engine');
   await next.click();
   await wizard.getByLabel(/Video subtitles/).selectOption('burned');
   await wizard.getByRole('button', { name: 'Review', exact: true }).click();
