@@ -170,6 +170,20 @@ def test_a_name_in_small_letters_is_the_same_speaker():
     assert _texts(_after(rows))[1:4] == ["Tonight we talk about", "Excuse me.", "bees and honey."]
 
 
+def test_what_is_known_from_the_recording_goes_when_the_row_no_longer_covers_it():
+    """A row can be shown longer than its words; shortened, it may end before them."""
+    passage = {"id": "p1", "text": "Good evening.", "speaker": "", "start_ms": 1000, "end_ms": 1900}
+    old = [Row("Good evening.", 0, 2000, "", "a")]
+    for start, end, spoken in [
+        (0, 500, (0, 500)),
+        (1950, 2000, (1950, 2000)),
+        (0, 1500, (1000, 1500)),
+    ]:
+        new = [Row("Good evening.", start, end, "", "", ("a",))]
+        (after,) = passages_for_rows([passage], old, new).passages
+        assert (after["start_ms"], after["end_ms"]) == spoken
+
+
 def test_two_voices_without_names_that_spoke_at_once_stay_as_they_were():
     passages = [
         _passage("p1", 0, 6000, "One two three four.", "", ["a", "c"]),
@@ -196,6 +210,7 @@ def test_two_voices_without_names_that_spoke_at_once_stay_as_they_were():
         ("ฉันรักแมวมากๆเพราะ ฉันรักแมวมากๆ เพราะ", ["ฉันรักแมวมากๆเพราะ ฉันรักแมวมากๆ", "เพราะ"]),
         ("今日は蜂の話です。", ["今日は蜂の\n話です。"]),
         ("Il y a 1\u202f000 abeilles ici.", ["Il y a 1\u202f000", "abeilles\nici."]),
+        ("Il y a 1\u202f000 abeilles.", ["Il y a 1", "000 abeilles."]),
     ],
     ids=[
         "Thai, divided",
@@ -203,6 +218,7 @@ def test_two_voices_without_names_that_spoke_at_once_stay_as_they_were():
         "Thai, the same words twice",
         "Japanese, lines",
         "a narrow space",
+        "a narrow space at the seam",
     ],
 )
 def test_a_sentence_keeps_its_own_spaces_however_it_is_divided(text, rows):

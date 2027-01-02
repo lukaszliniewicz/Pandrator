@@ -146,12 +146,8 @@ def joined_as_in(pieces: Iterable[str], known: str) -> str:
 
     def between(left: str, right: str, length: int) -> str | None:
         """The gap in ``known`` next to where the seam should be; words can stand there twice."""
-        near: list[tuple[int, str]] = []
-        for gap in ("", " "):
-            at = known.find(left + gap + right)
-            while at >= 0:
-                near.append((abs(at + len(left) - length), gap))
-                at = known.find(left + gap + right, at + 1)
+        seams = re.finditer(f"(?={re.escape(left)}(\\s*){re.escape(right)})", known)
+        near = [(abs(seam.start() + len(left) - length), seam[1]) for seam in seams]
         return min(near)[1] if near else None
 
     result = ""

@@ -109,6 +109,34 @@ test('a subtitle is divided at the times of its words where the recording has th
   await expect(field('3-start_ms')).toHaveValue('19100');
 });
 
+test('what is written while the places to divide are open is not lost', async ({
+  page
+}) => {
+  const { review } = await openReview(page);
+  const texts = review.getByLabel('Subtitle text');
+  await review
+    .getByRole('button', { name: 'Split', exact: true })
+    .first()
+    .click();
+  const where = review.getByLabel('Where to divide it');
+  await where.selectOption({ index: 1 });
+  await expect(
+    review.getByRole('button', { name: 'Apply split' })
+  ).toBeVisible();
+  await texts.first().fill('Good morning, dear listeners.');
+  await expect(review.getByRole('button', { name: 'Apply split' })).toHaveCount(
+    0
+  );
+  await where.selectOption(
+    (await where
+      .locator('option', { hasText: 'Good morning, | dear listeners.' })
+      .getAttribute('value'))!
+  );
+  await review.getByRole('button', { name: 'Apply split' }).click();
+  await expect(texts.first()).toHaveValue('Good morning,');
+  await expect(texts.nth(1)).toHaveValue('dear listeners.');
+});
+
 test('any subtitle can be divided, joined and broken into lines, and is saved like that', async ({
   page
 }, info) => {

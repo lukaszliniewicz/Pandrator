@@ -134,6 +134,14 @@ def counterparts(
             stretches = left
     for a, b, c, d in stretches:
         found.update(_by_text(old[a:b], new[c:d], a, c))
+    # A sentence that was moved past others is known by words that stand nowhere else.
+    in_old, in_new = Counter(old), Counter(new)
+    taken = {place for places in found.values() for place in places}
+    for index, text in enumerate(old):
+        if index not in found and in_old[text] == in_new[text] == 1:
+            place = new.index(text)
+            if place not in taken:
+                found[index] = (place,)
     return found
 
 

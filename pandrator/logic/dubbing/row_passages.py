@@ -325,14 +325,16 @@ def _window(
     if passage is not None:
         # What is known from the recording stays as long as it fits the rows.
         old_start, old_end = passage["start_ms"], passage["end_ms"]
+        begins_there = first.opens_row and old_start < opening.end_ms
+        ends_there = last.closes_row and old_end > closing.start_ms
         if (
-            _keeps_edge(shown and shown[0], opening, first.opens_row, "start_ms")
+            _keeps_edge(shown and shown[0], opening, begins_there, "start_ms")
             or not first.opens_row
             and opening.start_ms <= old_start < opening.end_ms
         ):
             start = old_start
         if (
-            _keeps_edge(shown and shown[1], closing, last.closes_row, "end_ms")
+            _keeps_edge(shown and shown[1], closing, ends_there, "end_ms")
             or not last.closes_row
             and closing.start_ms < old_end <= closing.end_ms
         ):

@@ -1034,11 +1034,22 @@
     )
   );
 
+  const splitState = ({ text, start_ms, end_ms }: Segment) =>
+    JSON.stringify([text, start_ms, end_ms]);
+  /** The text and the times that the places on offer were made for. */
+  let splitFor = '';
+  // Whoever goes on writing meanwhile gets the places of the new text.
+  $effect(() => {
+    if (splitSegment && splitState(splitSegment) !== splitFor)
+      void untrack(() => inspectSplit(splitSegment!));
+  });
+
   /** Places to divide it: at the times of its words, where they are known. */
   async function inspectSplit(segment: Segment) {
     const column = editColumn;
     if (!column) return;
     splitSegment = segment;
+    splitFor = splitState(segment);
     splitStartsTurn = false;
     selectedSplitBoundary = '';
     splitMeasured = false;
@@ -1064,7 +1075,12 @@
             expected_revision: column.revision,
             offset
           });
-        if (editArtifactId !== artifactId || splitSegment !== segment) return;
+        if (
+          editArtifactId !== artifactId ||
+          splitSegment !== segment ||
+          textUnsaved(segment)
+        )
+          return;
         for (const place of found.boundaries) {
           const at = offsetInRow(segment.text, place);
           if (at)

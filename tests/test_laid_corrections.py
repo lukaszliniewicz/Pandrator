@@ -162,6 +162,17 @@ def test_of_two_who_said_the_same_at_once_nobody_is_overwritten():
     assert laid.places == {0: 0}
 
 
+def test_a_sentence_that_was_moved_past_another_is_still_found():
+    laid = lay_corrections(
+        ["Hello.", "Goodbye."],
+        ["Goodbye.", "Hello."],
+        {0: "Hi!"},
+        [(0, 900), (1000, 1900)],
+        [(1000, 1900), (2000, 2900)],
+    )
+    assert laid.places == {0: 1}
+
+
 def test_a_space_more_is_no_correction():
     laid = lay_corrections(["Hello."], ["Hello."], {0: "Hello. "}, [(0, 900)], [(0, 900)])
     assert laid.already_there == {0: 0}

@@ -868,7 +868,7 @@ test('projects page launches creation and workspace source picker exposes every 
   page
 }) => {
   await signIn(page);
-  await page.getByRole('link', { name: 'Projects' }).click();
+  await page.getByRole('link', { name: 'Projects', exact: true }).click();
   await page.getByRole('button', { name: 'Add project' }).click();
   await expect(
     page.getByRole('heading', { name: 'What would you like to make?' })
