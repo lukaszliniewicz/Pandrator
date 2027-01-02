@@ -5,7 +5,7 @@ from __future__ import annotations
 from .catalog import ACTION_CATALOG, ActionCatalog, ActionSpec
 from .targets import TargetProfile, TargetRegistry
 
-__version__ = "0.9.19"
+__version__ = "0.9.20"
 MCP_CONTRACT_REVISION = "2026-12-31.1"
 
 __all__ = [
