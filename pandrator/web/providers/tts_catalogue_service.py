@@ -933,7 +933,7 @@ class TtsCatalogueService:
             service["api_base"] = str(managed["endpoint"]).rstrip("/")
         return summary
 
-    def _previews(self, *, workspace_id: str | None = None) -> list[dict[str, Any]]:
+    def previews(self, *, workspace_id: str | None = None) -> list[dict[str, Any]]:
         previews: list[dict[str, Any]] = []
         with self.database.session() as db_session:
             workspace = voice_creation_workspace(db_session, workspace_id=workspace_id)
@@ -1075,7 +1075,7 @@ class TtsCatalogueService:
             "default_revision": default_revision,
             "builtin_defaults": redact_inline_secrets(BUILTIN_DEFAULTS["tts"]),
             "services": redact_inline_secrets(services),
-            "previews": self._previews(workspace_id=workspace_id),
+            "previews": self.previews(workspace_id=workspace_id),
             "manager": manager,
         }
         if include_profiles:
@@ -1090,6 +1090,7 @@ class TtsCatalogueService:
         workspace_id: str | None = None,
         settings_snapshot: tuple[dict[str, Any], int, dict[str, Any], int] | None = None,
         approved_only: bool = False,
+        include_previews: bool = True,
         allow_host_adc: bool = True,
         before_io: Callable[[], None] | None = None,
     ) -> tuple[dict[str, Any], int]:
@@ -1119,7 +1120,11 @@ class TtsCatalogueService:
         return (
             {
                 "services": services,
-                "previews": self._previews(workspace_id=workspace_id) if not approved_only else [],
+                "previews": (
+                    self.previews(workspace_id=workspace_id)
+                    if include_previews and not approved_only
+                    else []
+                ),
             },
             revision,
         )

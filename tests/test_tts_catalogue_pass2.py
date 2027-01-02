@@ -89,7 +89,7 @@ class TtsCataloguePass2Tests(unittest.TestCase):
             }
         ]
         with mock.patch.object(
-            catalogue_service, "_previews", return_value=previews
+            catalogue_service, "previews", return_value=previews
         ) as preview_loader:
             full, revision = catalogue_service.snapshot()
             self.assertIn("profiles", full)
@@ -142,7 +142,7 @@ class TtsCataloguePass2Tests(unittest.TestCase):
                 side_effect=AssertionError("Profiles must not be loaded"),
             ) as profile_loader,
             mock.patch.object(
-                catalogue_service, "_previews", return_value=previews
+                catalogue_service, "previews", return_value=previews
             ) as preview_loader,
             mock.patch.object(
                 catalogue_service, "internal_catalog", wraps=catalogue_service.internal_catalog

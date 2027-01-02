@@ -472,7 +472,7 @@ def test_preview_projection_retains_latest_file_and_catalog_cursor_semantics(app
 
     event.listen(Artifact, "load", record_load)
     try:
-        previews = catalogue._previews()
+        previews = catalogue.previews()
     finally:
         event.remove(Artifact, "load", record_load)
     assert not loaded  # No whole ORM artifacts or metadata dictionaries loaded.
