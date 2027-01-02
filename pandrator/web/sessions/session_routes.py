@@ -530,7 +530,13 @@ def register_session_lifecycle_routes(
         except RevisionConflict as error:
             return error_response("revision_conflict", str(error), 409)
         except FileNotFoundError as error:
-            return error_response("checkpoint_missing", str(error), 409)
+            # The system's own message names the whole folder on the server.
+            missing = (
+                f"A file of this project is missing: {Path(error.filename).name}"
+                if error.filename
+                else str(error)
+            )
+            return error_response("checkpoint_missing", missing, 409)
         except ValueError as error:
             return error_response("validation_error", str(error), 422)
         except OSError as error:
