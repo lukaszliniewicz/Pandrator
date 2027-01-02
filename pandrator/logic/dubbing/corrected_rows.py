@@ -1,0 +1,118 @@
+"""Put the corrected words of a sentence into the rows that show it.
+
+The rows stay as somebody laid them out: where each begins and ends, and where
+its lines break. Only words change.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from difflib import SequenceMatcher
+
+from .text_units import fragment_separator
+from .words_in_rows import Word, words_of
+
+
+@dataclass(frozen=True, slots=True)
+class CorrectedRow:
+    #: Empty if nothing of the row is left.
+    text: str
+    #: Positions of the passages it shows; None for a row that did not change.
+    passages: tuple[int, ...] | None = None
+
+
+@dataclass(slots=True)
+class _Place:
+    """One word of a row, and what stands there after the correction."""
+
+    row: int
+    word: Word
+    passage: int
+    text: str
+
+
+def _changed_words(old: str, new: str) -> dict[int, str] | None:
+    """For positions of words in ``old`` what stands there in ``new``; None if it had none."""
+    before, after = words_of(old), words_of(new)
+    if not before:
+        return None
+    changed: dict[int, str] = {}
+    matcher = SequenceMatcher(
+        None,
+        [old[word.start : word.end] for word in before],
+        [new[word.start : word.end] for word in after],
+        autojunk=False,
+    )
+
+    def said(first: int, end: int) -> str:
+        return " ".join(new[after[first].start : after[end - 1].end].split()) if end > first else ""
+
+    for kind, old_start, old_end, new_start, new_end in matcher.get_opcodes():
+        if kind == "insert":
+            # An added word goes with the word before it, the first ones with the word after.
+            at = max(0, old_start - 1)
+            known = changed.get(at, old[before[at].start : before[at].end])
+            added = said(new_start, new_end)
+            pair = (known, added) if old_start else (added, known)
+            changed[at] = pair[0] + fragment_separator(*pair) + pair[1]
+        elif kind != "equal":
+            count, room = new_end - new_start, old_end - old_start
+            for offset in range(room):
+                changed[old_start + offset] = said(
+                    new_start + offset * count // room, new_start + (offset + 1) * count // room
+                )
+    return changed
+
+
+def _row_text(text: str, places: Sequence[_Place]) -> str:
+    result, end = "", 0
+    for place in places:
+        result += text[end : place.word.start] + place.text
+        end = place.word.end
+    lines = (result + text[end:]).split("\n")
+    return "\n".join(line for line in (" ".join(line.split()) for line in lines) if line)
+
+
+def correct_rows(
+    rows: Sequence[str], old: Sequence[str], new: Sequence[str]
+) -> list[CorrectedRow] | None:
+    """Rows that showed the passages ``old``, with the words of ``new``.
+
+    None if the rows do not show these passages word for word, one after the
+    other: then nobody can tell which word stands where.
+    """
+    places: list[_Place] = []
+    shown = [(row, word) for row, text in enumerate(rows) for word in words_of(text)]
+    for passage, (before, after) in enumerate(zip(old, new, strict=True)):
+        words = words_of(before)
+        first = len(places)
+        here = shown[first : first + len(words)]
+        if [word.key for _row, word in here] != [word.key for word in words]:
+            return None
+        places.extend(
+            _Place(row, word, passage, rows[row][word.start : word.end]) for row, word in here
+        )
+        if before == after:
+            continue
+        changed = _changed_words(before, after)
+        if changed is None:
+            return None
+        for position, text in changed.items():
+            places[first + position].text = text
+    if len(places) != len(shown):
+        return None
+
+    result: list[CorrectedRow] = []
+    for row, text in enumerate(rows):
+        own = [place for place in places if place.row == row]
+        if all(place.text == text[place.word.start : place.word.end] for place in own):
+            result.append(CorrectedRow(text))
+            continue
+        result.append(
+            CorrectedRow(
+                _row_text(text, own),
+                tuple(dict.fromkeys(place.passage for place in own if place.text)),
+            )
+        )
+    return result

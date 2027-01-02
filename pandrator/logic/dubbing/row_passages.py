@@ -15,16 +15,8 @@ from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from typing import Any
 
-import regex
-
 from .text_units import join_fragments
-
-# Scripts that write without spaces are compared letter by letter.
-_TOKENS = regex.compile(
-    r"[\p{Han}\p{Hiragana}\p{Katakana}\p{Thai}\p{Lao}\p{Khmer}\p{Myanmar}]\p{M}*"
-    r"|[^\s\p{Han}\p{Hiragana}\p{Katakana}\p{Thai}\p{Lao}\p{Khmer}\p{Myanmar}]+"
-)
-_LETTERS = regex.compile(r"[^\p{L}\p{N}]+")
+from .words_in_rows import Word, words_of
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,20 +50,13 @@ class RowPassages:
     owners: list[tuple[int, ...]]
 
 
-@dataclass(frozen=True, slots=True)
-class _Word:
-    key: str
-    start: int
-    end: int
-
-
 @dataclass(slots=True)
 class _Part:
     """The words of one passage within one row."""
 
     row: int
-    first: _Word
-    last: _Word
+    first: Word
+    last: Word
     opens_row: bool
     closes_row: bool
 
@@ -82,15 +67,6 @@ class _Found:
 
     passage: int | None
     parts: list[_Part] = field(default_factory=list)
-
-
-def _words(text: str) -> list[_Word]:
-    return [
-        _Word(
-            _LETTERS.sub("", match.group()).casefold() or match.group(), match.start(), match.end()
-        )
-        for match in _TOKENS.finditer(text)
-    ]
 
 
 def _aligned_owners(old: Sequence[tuple[str, int]], new: Sequence[str]) -> list[int | None]:
@@ -156,7 +132,7 @@ def _candidates(passages: Sequence[Mapping[str, Any]], rows: Sequence[Row]) -> l
 
 
 def _old_owners(
-    passages: Sequence[Mapping[str, Any]], rows: Sequence[Row], words: Sequence[Sequence[_Word]]
+    passages: Sequence[Mapping[str, Any]], rows: Sequence[Row], words: Sequence[Sequence[Word]]
 ) -> list[list[int | None]]:
     """For each word of the old rows the passage it belongs to."""
     passage_words: dict[int, list[str]] = {}
@@ -170,7 +146,7 @@ def _old_owners(
             for index in candidates:
                 if index not in passage_words:
                     passage_words[index] = [
-                        word.key for word in _words(str(passages[index]["text"]))
+                        word.key for word in words_of(str(passages[index]["text"]))
                     ]
             # What earlier rows have shown already is not looked for again.
             old = [
@@ -209,10 +185,10 @@ def _groups(
 
 def _new_owners(
     old: Sequence[Row],
-    old_words: Sequence[Sequence[_Word]],
+    old_words: Sequence[Sequence[Word]],
     old_owners: Sequence[Sequence[int | None]],
     new: Sequence[Row],
-    new_words: Sequence[Sequence[_Word]],
+    new_words: Sequence[Sequence[Word]],
 ) -> tuple[list[list[int | None]], set[int]]:
     """For each word of the new rows its passage, and the old rows that did not change."""
     old_ids = {row.id: index for index, row in enumerate(old) if row.id}
@@ -243,11 +219,19 @@ def _new_owners(
 
 
 def _found_passages(
-    rows: Sequence[Row], words: Sequence[Sequence[_Word]], owners: Sequence[Sequence[int | None]]
+    rows: Sequence[Row],
+    words: Sequence[Sequence[Word]],
+    owners: Sequence[Sequence[int | None]],
+    touched: set[int],
 ) -> list[_Found]:
-    """The passages in the order in which the rows show them, divided where the speaker changes."""
+    """The passages in the order in which the rows show them.
+
+    One is divided where somebody changed the speaker, and where the same speaker
+    says something new in the middle of it, which ``touched`` learns here.
+    """
     found: list[_Found] = []
     latest: dict[int, _Found] = {}
+    said_new: dict[str, int] = {}
     for index, (row, row_words, row_owners) in enumerate(zip(rows, words, owners, strict=True)):
         start = 0
         while start < len(row_words):
@@ -259,10 +243,18 @@ def _found_passages(
                 index, row_words[start], row_words[end], start == 0, end == len(row_words) - 1
             )
             known = latest.get(owner) if owner is not None else None
-            if known is None or rows[known.parts[-1].row].speaker != row.speaker:
+            if known is not None and owner is not None:
+                if said_new.get(row.speaker, -1) > known.parts[-1].row:
+                    touched.add(owner)
+                    known = None
+                elif owner in touched and rows[known.parts[-1].row].speaker != row.speaker:
+                    known = None
+            if known is None:
                 known = _Found(owner)
                 found.append(known)
-                if owner is not None:
+                if owner is None:
+                    said_new[row.speaker] = index
+                else:
                     latest[owner] = known
             known.parts.append(part)
             start = end + 1
@@ -331,7 +323,7 @@ def passages_for_rows(
     passages: Sequence[Mapping[str, Any]], old: Sequence[Row], new: Sequence[Row]
 ) -> RowPassages:
     """The passages of ``new``, made from those of ``old`` by what became of each word."""
-    of_text = {text: _words(text) for text in {row.text for row in (*old, *new)}}
+    of_text = {text: words_of(text) for text in {row.text for row in (*old, *new)}}
     old_words = [of_text[row.text] for row in old]
     new_words = [of_text[row.text] for row in new]
     old_owners = _old_owners(passages, old, old_words)
@@ -349,7 +341,7 @@ def passages_for_rows(
     of_row: list[list[int]] = [[] for _row in new]
     # For each row the end of the last passage that ends in it.
     ended: dict[int, int] = {}
-    for found in _found_passages(new, new_words, owners):
+    for found in _found_passages(new, new_words, owners, touched):
         for part in found.parts:
             if len(result) not in of_row[part.row]:
                 of_row[part.row].append(len(result))

@@ -17,6 +17,7 @@ from uuid import uuid4
 
 from sqlalchemy import func, select
 
+from pandrator.logic.dubbing.corrected_rows import correct_rows
 from pandrator.logic.dubbing.correction_splits import split_boundaries
 from pandrator.logic.dubbing.models import SubtitleSegment
 from pandrator.logic.dubbing.srt_utils import (
@@ -55,7 +56,7 @@ from ..db.models import (
 from ..db.temporal_overlap import overlap_indexes
 from ..settings.settings_policy import adapt_runtime_settings
 from ..settings.workspace_settings import WorkspaceSettingsService
-from .export_subtitles import subtitle_export_diagnostics
+from .export_subtitles import captions_exact, subtitle_export_diagnostics
 from .logical_passages import (
     attach_passages,
     load_timing_reference,
@@ -545,6 +546,8 @@ def _compose_canonical_display(
     prepared_by_id: Mapping[str, dict[str, Any]],
     segment_owners: Sequence[tuple[Segment, list[str]]],
     config: SubtitleFinalizationConfig,
+    *,
+    keep_rows: bool = False,
 ) -> list[dict[str, Any]]:
     """Build display cues for reviewed canonical passages.
 
@@ -554,6 +557,9 @@ def _compose_canonical_display(
     fits. Only groups whose timing, speaker, turn or membership changed are
     composed afresh, and those cues may borrow free time around them for their
     minimum duration or reading time.
+
+    ``keep_rows`` is for a text whose rows somebody laid out: corrected words
+    then go into the rows that showed the old ones, whatever their length.
     """
     order = {str(row["id"]): index for index, row in enumerate(source_rows)}
     source_by_id = {str(row["id"]): row for row in source_rows}
@@ -616,6 +622,29 @@ def _compose_canonical_display(
                 for segment, ids, text in carried
             )
             continue
+        if keep_rows and keepable and changes <= {"text", "speaker", "turn"}:
+            corrected = correct_rows(
+                [text for _segment, _ids, text in carried],
+                [str(source_by_id[row_id].get("text") or "") for row_id in passage_ids],
+                [str(row["text"]) for row in rows],
+            )
+            if corrected is not None:
+                cues.extend(
+                    {
+                        **_canonical_display_cue(
+                            [prepared_by_id[row_id] for row_id in ids]
+                            if row.passages is None
+                            else [rows[position] for position in row.passages],
+                            start_ms=int(segment.start_ms or 0),
+                            end_ms=int(segment.end_ms or 0),
+                            text=row.text,
+                        ),
+                        "_timing_kept": True,
+                    }
+                    for (segment, ids, _text), row in zip(carried, corrected, strict=True)
+                    if row.text
+                )
+                continue
         if keepable and changes == {"text"} and len(carried) == 1 and carried[0][1] == passage_ids:
             segment, _ids, previous_text = carried[0]
             text = wrap_subtitle_text(join_fragments(row["text"] for row in rows), config)
@@ -3012,6 +3041,7 @@ class SubtitleReviewService:
                 )
             ],
             finalization,
+            keep_rows=captions_exact(source),
         )
         return prepared, display_values, composition_settings
 

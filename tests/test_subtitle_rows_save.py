@@ -240,3 +240,36 @@ def test_a_save_on_an_older_version_is_refused_and_a_repeated_request_is_answere
     assert first.get_json() == second.get_json()
     film.headers["Idempotency-Key"] = "another-save"
     assert _save(film, before, 1, before.rows).status_code == 409
+
+
+def test_a_corrected_sentence_leaves_the_rows_of_others_alone(film):
+    """What somebody hands in speaks of sentences; the rows were laid out by hand."""
+    before = _read(film, film.first)
+    first, second, third = before.rows
+    saved = _save(film, before, 1, [{**first, "text": "Good\nevening and welcome."}, second, third])
+    between = _read(film, saved.get_json()["artifact_id"])
+    column = film.services.subtitle_review.review(film.project.id, [between.id])["columns"][0]
+    passages = [
+        {name: item[name] for name in ("id", "text", "speaker", "start_ms", "end_ms")}
+        for item in column["logical_passages"]
+    ]
+    passages[2]["text"] = "My guest keeps 40 hives."
+    answer = film.client.post(
+        f"/api/v1/sessions/{film.project.id}/subtitles/correction/passage-review",
+        json={
+            "source_artifact_id": between.id,
+            "expected_source_hash": between.hash,
+            "expected_composition_hash": column["composition_hash"],
+            "expected_revision": 2,
+            "passages": passages,
+        },
+        headers=film.headers,
+    )
+    assert answer.status_code == 201, answer.get_json()
+    after = _read(film, answer.get_json()["artifact_id"])
+    assert after.passages[2] == "My guest keeps 40 hives."
+    assert _plain(after.rows) == [
+        (0, 3000, "Good\nevening and welcome."),
+        (3000, 6000, "Tonight we talk about bees.\nMy guest keeps"),
+        (6000, 8000, "40 hives."),
+    ]

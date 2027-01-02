@@ -125,6 +125,19 @@ def test_a_speaker_who_takes_over_in_the_middle_divides_the_passage():
     assert [item["source_passage_ids"] for item in result.passages][1:3] == [["p2"], ["p2"]]
 
 
+def test_something_new_in_the_middle_of_a_sentence_divides_it():
+    """Otherwise the sentence would be spoken at the same time as what stands inside it."""
+    rows = _kept()
+    rows.insert(2, Row("Excuse me.", 5000, 5040, "Ada"))
+    result = _after(rows)
+    assert _texts(result)[1:4] == ["Tonight we talk about", "Excuse me.", "bees and honey."]
+    times = [(item["start_ms"], item["end_ms"]) for item in result.passages[1:4]]
+    assert times == [(3000, 5000), (5000, 5040), (5050, 6500)]
+    # Somebody else who speaks meanwhile divides nothing.
+    rows[2] = replace(rows[2], speaker="Ben")
+    assert "Tonight we talk about bees and honey." in _texts(_after(rows))
+
+
 def test_deleted_and_new_rows():
     rows = _kept()
     rows[3] = Row("The guest arrives.", 9500, 11000, "Ben")
