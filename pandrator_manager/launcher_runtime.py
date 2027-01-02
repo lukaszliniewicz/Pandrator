@@ -24,7 +24,7 @@ from packaging.version import InvalidVersion, Version
 from ._version import __version__
 from .auth import protect_path
 from .context import WorkspaceLayout
-from .control_files import atomic_json, is_link_or_junction
+from .control_files import atomic_json, is_link_or_junction, make_private_directory
 from .errors import ManagerError
 from .file_lock import FileLock
 from .tray_lifecycle import process_is_workspace_tray
@@ -75,7 +75,7 @@ def launcher_metadata_path(layout: WorkspaceLayout) -> Path:
 
 def _require_real_directory(path: Path, *, create: bool = False) -> Path:
     if create and not os.path.lexists(path):
-        path.mkdir(parents=True, mode=0o700)
+        make_private_directory(path)
     if not os.path.lexists(path) or is_link_or_junction(path) or not path.is_dir():
         raise ManagerError(
             "unsafe_stable_launcher",
@@ -599,7 +599,7 @@ def stage_cleanup_launcher(
         runtime.executable,
         description="cleanup launcher source",
     )
-    destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    make_private_directory(destination.parent)
     _require_real_directory(destination.parent)
     if os.path.lexists(destination):
         _require_regular_file(

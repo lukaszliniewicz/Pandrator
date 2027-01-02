@@ -130,6 +130,23 @@ def protect_path(path: Path, *, directory: bool = False) -> None:
         ) from error
 
 
+def make_private_directory(path: Path) -> None:
+    """Make a folder that only the person running the Manager may open.
+
+    On Windows a mode of 0o700 alone names the *owner*, and what a program makes
+    while it runs as administrator belongs to the group of administrators. The
+    same person's next ordinary start could then not open the folder.
+    """
+
+    try:
+        path.mkdir(parents=True, mode=0o700)
+    except FileExistsError:
+        if not path.is_dir():
+            raise
+        return
+    protect_path(path, directory=True)
+
+
 def atomic_write(path: Path, text: str, *, protect: bool = False) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     if protect:
