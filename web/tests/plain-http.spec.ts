@@ -221,7 +221,7 @@ test('subtitles can be saved over plain HTTP', async ({ page }) => {
   const saved = page.waitForResponse(
     (response) =>
       response.request().method() === 'POST' &&
-      response.url().endsWith('/review')
+      response.url().endsWith('/rows')
   );
   await review.getByRole('button', { name: /^Save/ }).click();
   expect((await saved).ok()).toBeTruthy();
