@@ -143,15 +143,25 @@ def joined_as_in(pieces: Iterable[str], known: str) -> str:
     """
     context = 12
     known = clean_text(known)
+
+    def between(left: str, right: str, length: int) -> str | None:
+        """The gap in ``known`` next to where the seam should be; words can stand there twice."""
+        near: list[tuple[int, str]] = []
+        for gap in ("", " "):
+            at = known.find(left + gap + right)
+            while at >= 0:
+                near.append((abs(at + len(left) - length), gap))
+                at = known.find(left + gap + right, at + 1)
+        return min(near)[1] if near else None
+
     result = ""
     for piece in pieces:
         text = clean_text(piece)
         if not text:
             continue
         if result:
-            left, right = result[-context:], text[:context]
-            between = next((gap for gap in ("", " ") if left + gap + right in known), None)
-            result += fragment_separator(result, text) if between is None else between
+            gap = between(result[-context:], text[:context], len(result))
+            result += fragment_separator(result, text) if gap is None else gap
         result += text
     return result
 

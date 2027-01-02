@@ -111,3 +111,19 @@ def test_added_words_bring_their_own_spaces(row, old, new, corrected):
     result = correct_rows([row], [old], [new])
     assert result is not None
     assert result[0].text == (corrected or new)
+
+
+@pytest.mark.parametrize(
+    ("rows", "old", "new", "corrected"),
+    [
+        (["ฉันรักแมว"], "ฉันรักแมว", "ฉัน รักแมว", ["ฉัน รักแมว"]),
+        (["ฉัน รักแมว"], "ฉัน รักแมว", "ฉันรักแมว", ["ฉันรักแมว"]),
+        (["ฉัน\nรัก", "แมว"], "ฉันรักแมว", "ฉัน รัก แมว", ["ฉัน\nรัก", "แมว"]),
+        (["1 000 ruches"], "1 000 ruches", "1\u202f000 ruches", ["1\u202f000 ruches"]),
+    ],
+    ids=["a space more", "a space less", "at a line break", "a narrow space"],
+)
+def test_a_correction_of_nothing_but_spaces_arrives(rows, old, new, corrected):
+    result = correct_rows(rows, [old], [new])
+    assert result is not None
+    assert [row.text for row in result] == corrected

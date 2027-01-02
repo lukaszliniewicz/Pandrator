@@ -221,6 +221,10 @@ def _new_owners(
     return owners, unchanged
 
 
+def _voice(row: Row) -> str:
+    return row.speaker.casefold()
+
+
 def _spoken_between(owners: Sequence[Sequence[int | None]]) -> set[tuple[int, int | None]]:
     """Pairs of passages of which the second is shown between two rows of the first."""
     runs = [owner for row in owners for owner, _words in groupby(row)]
@@ -253,6 +257,7 @@ def _found_passages(
     runs: list[tuple[int | None, str]] = []
     run_of: dict[int, int] = {}
     for index, (row, row_words, row_owners) in enumerate(zip(rows, words, owners, strict=True)):
+        voice = _voice(row)
         start = 0
         while start < len(row_words):
             owner = row_owners[start]
@@ -266,7 +271,7 @@ def _found_passages(
             if known is not None and owner is not None:
                 new_here = row.opens and start == 0 and known.parts[-1].row != index
                 interrupted = any(
-                    speaker == row.speaker
+                    speaker == voice
                     and other != owner
                     and (other is None or (owner, other) not in between_before)
                     for other, speaker in runs[run_of[owner] + 1 :]
@@ -274,7 +279,7 @@ def _found_passages(
                 if new_here or interrupted:
                     touched.add(owner)
                     known = None
-                elif owner in touched and rows[known.parts[-1].row].speaker != row.speaker:
+                elif owner in touched and _voice(rows[known.parts[-1].row]) != voice:
                     known = None
             if known is None:
                 known = _Found(owner)
@@ -284,7 +289,7 @@ def _found_passages(
             known.parts.append(part)
             if owner is not None:
                 run_of[owner] = len(runs)
-            runs.append((owner, row.speaker))
+            runs.append((owner, voice))
             start = end + 1
     return found
 
@@ -353,8 +358,9 @@ def _keep_apart(
     """
     latest: dict[str, int] = {}
     for index, passage in enumerate(result):
-        before = latest.get(rows[found[index].parts[0].row].speaker)
-        latest[rows[found[index].parts[0].row].speaker] = index
+        voice = _voice(rows[found[index].parts[0].row])
+        before = latest.get(voice)
+        latest[voice] = index
         if before is None or not {before, index} & changed:
             continue
         earlier = result[before]

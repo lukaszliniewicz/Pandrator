@@ -1180,12 +1180,19 @@
     const next = records[index + 1];
     if (next && canMergeNext(segment)) {
       checkpoint();
+      const divided = originIds(segment).find((id) =>
+        originIds(next).includes(id)
+      );
       const merged = {
         ...segment,
         id: undefined,
         draft_id: createId(),
         end_ms: next.end_ms,
-        text: joinedText(segment.text, next.text),
+        text: joinedText(
+          segment.text,
+          next.text,
+          divided && pristineTexts.get(divided)
+        ),
         origin_ids: [...new Set([...originIds(segment), ...originIds(next)])],
         source_passage_ids: Array.from(
           new Set([

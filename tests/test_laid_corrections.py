@@ -114,6 +114,32 @@ def test_a_sentence_of_the_same_words_is_told_apart_by_its_time():
     assert not laid.both_changed
 
 
+def test_a_sentence_that_now_reads_like_the_next_one_is_not_taken_for_it():
+    """Somebody else rewrote the first two, and the first now has the words of the second."""
+    times = [(0, 900), (1000, 1900), (2000, 2900)]
+    laid = lay_corrections(
+        ["Yes.", "No.", "Yes."], ["No.", "Maybe.", "Yes."], {1: "Never."}, times, times
+    )
+    assert not laid.places
+    assert laid.both_changed == [BothChanged(1, (1,), can_be_replaced=True)]
+
+
+def test_two_who_speak_at_once_are_told_apart_by_their_words():
+    laid = lay_corrections(
+        ["Good night."],
+        ["Bye!", "Good night."],
+        {0: "Good night, Ann."},
+        [(0, 900)],
+        [(0, 900)] * 2,
+    )
+    assert laid.places == {0: 1}
+
+
+def test_a_space_more_is_no_correction():
+    laid = lay_corrections(["Hello."], ["Hello."], {0: "Hello. "}, [(0, 900)], [(0, 900)])
+    assert laid.already_there == {0: 0}
+
+
 def test_where_not_even_the_time_tells_sentences_apart_a_person_is_asked():
     base = ["Hello.", "Goodbye."]
     present = ["Goodbye.", "Goodbye."]

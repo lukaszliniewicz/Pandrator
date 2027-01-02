@@ -97,4 +97,20 @@ test('the places of the server are found in a text with line breaks', () => {
     at(japanese, { after_word: 4, text_offset_utf16: 4 }),
     'の話です。'
   );
+  // Spaces beside the line break do not count either.
+  const spaced = '今日は \n  蜂の話です。';
+  assert.equal(
+    at(spaced, { after_word: 4, text_offset_utf16: 4 }),
+    'の話です。'
+  );
+  const korean = '안녕 \n 세상 모두';
+  assert.equal(at(korean, { after_word: 2, text_offset_utf16: 6 }), '모두');
+});
+
+test('halves of one saved subtitle are joined as they were', () => {
+  const saved = 'ฉันรักแมว และหมา';
+  assert.equal(joinedText('ฉัน', 'รักแมว และหมา', saved), saved);
+  assert.equal(joinedText('ฉันรักแมว', 'และหมา', saved), saved);
+  assert.equal(joinedText('ฉันรักแมว', 'และหมา'), saved);
+  assert.equal(joinedText('We', 'wait.', 'We wait.'), 'We wait.');
 });

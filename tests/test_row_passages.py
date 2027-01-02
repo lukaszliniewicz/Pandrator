@@ -164,6 +164,12 @@ def test_a_full_stop_before_a_bracket_stays_with_its_sentence():
     ]
 
 
+def test_a_name_in_small_letters_is_the_same_speaker():
+    rows = _kept()
+    rows.insert(2, Row("Excuse me.", 5000, 5040, "ada"))
+    assert _texts(_after(rows))[1:4] == ["Tonight we talk about", "Excuse me.", "bees and honey."]
+
+
 def test_two_voices_without_names_that_spoke_at_once_stay_as_they_were():
     passages = [
         _passage("p1", 0, 6000, "One two three four.", "", ["a", "c"]),
@@ -187,10 +193,17 @@ def test_two_voices_without_names_that_spoke_at_once_stay_as_they_were():
     [
         ("ฉันรักแมว และหมา", ["ฉันรัก", "แมว และหมา"]),
         ("ฉันรักแมว และหมา", ["ฉันรัก\nแมว และหมา"]),
+        ("ฉันรักแมวมากๆเพราะ ฉันรักแมวมากๆ เพราะ", ["ฉันรักแมวมากๆเพราะ ฉันรักแมวมากๆ", "เพราะ"]),
         ("今日は蜂の話です。", ["今日は蜂の\n話です。"]),
         ("Il y a 1\u202f000 abeilles ici.", ["Il y a 1\u202f000", "abeilles\nici."]),
     ],
-    ids=["Thai, divided", "Thai, lines", "Japanese, lines", "a narrow space"],
+    ids=[
+        "Thai, divided",
+        "Thai, lines",
+        "Thai, the same words twice",
+        "Japanese, lines",
+        "a narrow space",
+    ],
 )
 def test_a_sentence_keeps_its_own_spaces_however_it_is_divided(text, rows):
     passages = [_passage("p1", 0, 4000, text, cues=["a"])]

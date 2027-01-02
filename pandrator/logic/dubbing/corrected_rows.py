@@ -30,15 +30,21 @@ class _Place:
     word: Word
     passage: int
     text: str
+    #: What stands before it in its line, if the correction changed that.
+    gap: str | None = None
 
 
-def _changed_words(old: str, new: str) -> dict[int, str] | None:
-    """For positions of words in ``old`` what stands there in ``new``; None if it had none."""
-    new = clean_text(new)
+def _changed_words(old: str, new: str) -> tuple[dict[int, str], dict[int, str]] | None:
+    """For positions of words in ``old`` what stands there and before them in ``new``.
+
+    None if it had no words.
+    """
+    old, new = clean_text(old), clean_text(new)
     before, after = words_of(old), words_of(new)
     if not before:
         return None
     changed: dict[int, str] = {}
+    gaps: dict[int, str] = {}
     matcher = SequenceMatcher(
         None,
         [old[word.start : word.end] for word in before],
@@ -68,13 +74,20 @@ def _changed_words(old: str, new: str) -> dict[int, str] | None:
                 changed[old_start + offset] = said(
                     new_start + offset * count // room, new_start + (offset + 1) * count // room
                 )
-    return changed
+        for offset in range(old_end - old_start if kind == "equal" else kind == "replace"):
+            at, position = old_start + offset, new_start + offset
+            if at and position and old[before[at - 1].end : before[at].start] != gap(position):
+                gaps[at] = gap(position)
+    return changed, gaps
 
 
 def _row_text(text: str, places: Sequence[_Place]) -> str:
     result, end = "", 0
     for place in places:
-        result += text[end : place.word.start] + place.text
+        before = text[end : place.word.start]
+        if end and place.gap is not None and "\n" not in before:
+            before = place.gap
+        result += before + place.text
         end = place.word.end
     lines = (result + text[end:]).split("\n")
     return "\n".join(line for line in (" ".join(split_words(line)) for line in lines) if line)
@@ -104,20 +117,28 @@ def correct_rows(
         changed = _changed_words(before, after)
         if changed is None:
             return None
-        for position, text in changed.items():
+        for position, text in changed[0].items():
             places[first + position].text = text
+        for position, gap in changed[1].items():
+            places[first + position].gap = gap
     if len(places) != len(shown):
         return None
 
     result: list[CorrectedRow] = []
     for row, text in enumerate(rows):
         own = [place for place in places if place.row == row]
-        if all(place.text == text[place.word.start : place.word.end] for place in own):
+        corrected = text
+        if any(
+            place.gap is not None or place.text != text[place.word.start : place.word.end]
+            for place in own
+        ):
+            corrected = _row_text(text, own)
+        if corrected == text:
             result.append(CorrectedRow(text))
             continue
         result.append(
             CorrectedRow(
-                _row_text(text, own),
+                corrected,
                 tuple(dict.fromkeys(place.passage for place in own if place.text)),
             )
         )

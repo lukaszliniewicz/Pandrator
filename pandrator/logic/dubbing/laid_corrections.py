@@ -110,23 +110,30 @@ def counterparts(
     """For each piece of ``base`` the pieces of ``present`` that hold its words now."""
     old = [_plain(text) for text in base]
     new = [_plain(text) for text in present]
-    if base_times is None or present_times is None:
-        return _by_text(old, new, 0, 0)
-    # The same words at the same time are the same piece; only what is left needs a guess.
     found: dict[int, tuple[int, ...]] = {}
-    for kind, old_start, old_end, new_start, new_end in SequenceMatcher(
-        None,
-        list(zip(old, base_times, strict=True)),
-        list(zip(new, present_times, strict=True)),
-        autojunk=False,
-    ).get_opcodes():
-        if kind == "equal":
-            for offset in range(old_end - old_start):
-                found[old_start + offset] = (new_start + offset,)
-        else:
-            found.update(
-                _by_text(old[old_start:old_end], new[new_start:new_end], old_start, new_start)
-            )
+    stretches = [(0, len(old), 0, len(new))]
+    if base_times is not None and present_times is not None:
+        # What is said at the same time is the same piece, whatever it reads now.
+        # Two people may speak at once, so those of the same words come first.
+        for old_keys, new_keys in (
+            (
+                list(zip(old, base_times, strict=True)),
+                list(zip(new, present_times, strict=True)),
+            ),
+            (base_times, present_times),
+        ):
+            left = []
+            for a, b, c, d in stretches:
+                matcher = SequenceMatcher(None, old_keys[a:b], new_keys[c:d], autojunk=False)
+                for kind, old_start, old_end, new_start, new_end in matcher.get_opcodes():
+                    if kind == "equal":
+                        for offset in range(old_end - old_start):
+                            found[a + old_start + offset] = (c + new_start + offset,)
+                    else:
+                        left.append((a + old_start, a + old_end, c + new_start, c + new_end))
+            stretches = left
+    for a, b, c, d in stretches:
+        found.update(_by_text(old[a:b], new[c:d], a, c))
     return found
 
 
@@ -161,12 +168,11 @@ def lay_corrections(
         one_for_one = len(found) == 1 and shown_by[found[0]] == 1
         if one_for_one:
             now = new[found[0]]
-            if now == old[index]:
-                if not doubtful(index, found[0]):
-                    result.places[index] = found[0]
-                    continue
-            elif now == _plain(text):
+            if now == _plain(text):
                 result.already_there[index] = found[0]
+                continue
+            if now == old[index] and not doubtful(index, found[0]):
+                result.places[index] = found[0]
                 continue
         result.both_changed.append(BothChanged(index, found, one_for_one))
     return result

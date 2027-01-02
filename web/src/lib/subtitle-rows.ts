@@ -67,13 +67,22 @@ export function offsetInRow(
   const flat = joinLines(text);
   let at = 0;
   for (let position = 0; position < place.text_offset_utf16; position += 1) {
-    while (text[at] === '\n' && flat[position] !== ' ') at += 1;
+    // A line break stands for a space, or together with those around it for nothing.
+    if (flat[position] === ' ') while (/\s/.test(text[at + 1] ?? '')) at += 1;
+    else
+      while (/\s/.test(text[at] ?? '') && text[at] !== flat[position]) at += 1;
     at += 1;
   }
   return at;
 }
 
-/** Two rows as one. Its lines are divided anew when it is saved. */
-export function joinedText(left: string, right: string) {
-  return joinLines(`${left}\n${right}`);
+/**
+ * Two rows as one. Its lines are divided anew when it is saved. Halves of one
+ * saved text get back what stood between them, which in Thai can be nothing.
+ */
+export function joinedText(left: string, right: string, saved = '') {
+  const halves = joinLines(left) + joinLines(right);
+  return joinLines(saved).includes(halves)
+    ? halves
+    : joinLines(`${left}\n${right}`);
 }
