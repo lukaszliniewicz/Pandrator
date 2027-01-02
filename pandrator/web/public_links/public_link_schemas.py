@@ -101,14 +101,19 @@ class PublicReviewQuery(BaseModel):
     limit: int = Field(default=50, ge=1, le=100)
 
 
+SegmentId = Annotated[str, Field(min_length=1, max_length=36)]
+
+
 class TranslationChange(_StrictRequest):
-    segment_id: str = Field(min_length=1, max_length=36)
+    segment_id: SegmentId
     text: str = Field(min_length=1, max_length=20_000)
 
 
 class PublicTranslationSubmissionRequest(_StrictRequest):
     expected_source_hash: str = Field(min_length=1, max_length=128)
-    changes: list[TranslationChange] = Field(min_length=1, max_length=5000)
+    changes: list[TranslationChange] = Field(
+        max_length=5000, description="Empty if everything was read and nothing has to change."
+    )
     reviewer_label: str | None = Field(default=None, max_length=80)
 
 
@@ -139,6 +144,16 @@ class SubmissionAcceptRequest(_StrictRequest):
     expected_source_hash: str = Field(min_length=1, max_length=128)
     expected_document_revision: int = Field(ge=1)
     expected_selected_artifact_id: UuidString
+    keep: list[SegmentId] = Field(
+        default_factory=list,
+        max_length=5000,
+        description="Undecided sentences that stay as they are in the present version.",
+    )
+    take: list[SegmentId] = Field(
+        default_factory=list,
+        max_length=5000,
+        description="Undecided sentences that get the words that were handed in.",
+    )
 
 
 class SubmissionRejectRequest(_StrictRequest):
@@ -285,6 +300,18 @@ class SubmissionChangeDetail(BaseModel):
     after: str
 
 
+class LaidSubmissionChange(SubmissionChangeDetail):
+    state: Literal["free", "already_there", "both_changed", "no_place"] | None = Field(
+        default=None,
+        description=(
+            "How the change meets the present version: nobody else touched the sentence, it reads "
+            "like this already, somebody else has changed it as well, or it is gone, divided or "
+            "joined. Null once the submission is settled."
+        ),
+    )
+    present: str | None = Field(default=None, description="What the sentence reads now.")
+
+
 class LinkSubmissionDetailResponse(BaseModel):
     submission: LinkSubmissionSummary
     project_id: UuidString
@@ -293,7 +320,10 @@ class LinkSubmissionDetailResponse(BaseModel):
     document_revision: int = Field(ge=1)
     target_composition_hash: str
     selected_artifact_id: UuidString | None
-    changes: list[SubmissionChangeDetail]
+    selected_hash: str | None = None
+    selected_revision: int | None = None
+    undecided: list[str] = Field(description="Sentences that need a decision before accepting.")
+    changes: list[LaidSubmissionChange]
     total: int = Field(ge=0)
     offset: int = Field(ge=0)
     limit: int = Field(ge=1, le=100)

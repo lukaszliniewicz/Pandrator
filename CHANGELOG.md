@@ -3,6 +3,26 @@
 What changed for people who use Pandrator. Every release has its own notes, with the downloads, on
 [GitHub Releases](https://github.com/lukaszliniewicz/Pandrator/releases); this page keeps the last versions.
 
+## [0.23.6](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.23.6)
+
+### Updating
+
+- **Versions.** Pandrator 0.23.6 and MCP 0.9.20. Manager 0.9.48 has not changed.
+- **The database** does not change if you come from 0.23.3 or later.
+
+### Subtitles
+
+- **Every subtitle can be changed.** Until now, a quarter to a half of the subtitles of a recording could not be split, joined or timed, because each one was part of a longer sentence. Now you can split between any two words, join neighbours of one speaker, move the times and delete, everywhere.
+- **What you save is what you export**, line breaks and times included, also in the picture of a film. Before, an export laid the lines out once more. If you correct a sentence under **Spoken passages** later, or accept somebody's correction, the subtitles keep their places and only the words change.
+- **Lay out again**, in the tools of the review, divides the whole text anew by your line length and reading speed. It asks first, and the version before stays in the list. If you change a limit, the subtitles that exceed it are marked, and nothing is moved.
+- Nothing changes for your present projects until you save subtitles in them.
+
+### Checking by link
+
+- **Several people can check one text at the same time.** Until now the first corrections that were accepted, or any change of your own, shut out everybody else's. Now each corrected sentence is laid on the text as it is today. Only where two people changed the same sentence differently do you see both and choose.
+- **"Nothing to correct" can be handed in.** Somebody who reads everything and finds no mistake can now tell you so.
+- A link no longer closes because you changed a setting or saved a newer version.
+
 ## [0.23.5](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.23.5)
 
 ### Updating

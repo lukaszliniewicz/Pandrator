@@ -225,6 +225,32 @@ def test_defaults_and_reject_review_keep_requests_minimal() -> None:
         )
 
 
+def test_decisions_on_sentences_are_sent_with_an_acceptance_only() -> None:
+    client = Recorder()
+    accepting = {
+        "submission_id": "submission-one",
+        "action": "accept",
+        "expected_revision": 1,
+        "expected_source_hash": "a" * 64,
+        "expected_document_revision": 7,
+        "expected_selected_artifact_id": "artifact-one",
+        "idempotency_key": _IDEMPOTENCY_UUID,
+    }
+    client.public_link_request("review_link_submission", {**accepting, "take": ["p000002"]})
+    assert client.calls[-1]["body"]["take"] == ["p000002"]
+    assert "keep" not in client.calls[-1]["body"]
+    with pytest.raises(ValidationError):
+        ReviewLinkSubmissionInput.model_validate(
+            {
+                "submission_id": "submission-one",
+                "action": "reject",
+                "expected_revision": 1,
+                "idempotency_key": _IDEMPOTENCY_UUID,
+                "keep": ["p000002"],
+            }
+        )
+
+
 def test_create_returns_the_server_url_once_without_rewriting_it() -> None:
     response = {"id": "link-one", "url": "https://example.invalid/one-time-link/REDACTED"}
     client = Recorder(response)
@@ -379,6 +405,26 @@ def test_list_and_detail_pagination_bounds_are_strict() -> None:
 def test_request_body_serializer_enforces_eight_kibibytes() -> None:
     with pytest.raises(ValueError, match="8 KiB"):
         _request_body({"bounded": "x" * (8 * 1024)})
+
+
+def test_decisions_on_many_sentences_fit_into_one_request() -> None:
+    """Pandrator wants all of them at once, so they cannot be sent in parts."""
+    recorder = Recorder()
+    take = [f"p{number:06d}" for number in range(5000)]
+    recorder.public_link_request(
+        "review_link_submission",
+        {
+            "submission_id": "submission-one",
+            "action": "accept",
+            "expected_revision": 1,
+            "expected_source_hash": "a" * 64,
+            "expected_document_revision": 2,
+            "expected_selected_artifact_id": "artifact-one",
+            "take": take,
+            "idempotency_key": _IDEMPOTENCY_UUID,
+        },
+    )
+    assert recorder.calls[0]["body"]["take"] == take
 
 
 def test_invalid_actions_and_arguments_fail_before_transport() -> None:

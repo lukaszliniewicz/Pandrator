@@ -283,6 +283,10 @@ def test_an_older_manager_is_known_by_its_command_when_the_clock_was_corrected(l
     )
     try:
         process = psutil.Process(older.pid)
+        # On a busy Linux a process that has just started has no command line yet.
+        deadline = time.monotonic() + 30
+        while "daemon" not in process.cmdline() and time.monotonic() < deadline:
+            time.sleep(0.01)
         record = _older_record(
             _own_identity(pid=older.pid, create_time=process.create_time() - 2.0)
         )

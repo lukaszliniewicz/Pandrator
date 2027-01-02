@@ -673,6 +673,7 @@ test('keeps the rejection note while paging one submission and clears it for ano
   const firstId = '44444444-4444-4444-8444-444444444441';
   const secondId = '44444444-4444-4444-8444-444444444442';
   const targetId = '33333333-3333-4333-8333-333333333331';
+  let selected = { revision: 2, present: 'What Ann wrote first' };
   const summary = (id: string, label: string) => ({
     submission_id: id,
     status: 'pending',
@@ -716,7 +717,9 @@ test('keeps the rejection note while paging one submission and clears it for ano
       start_ms: 0,
       end_ms: 1000,
       before: `Before ${offset + index}`,
-      after: `After ${offset + index}`
+      after: `After ${offset + index}`,
+      state: index === 1 ? 'both_changed' : 'free',
+      present: index === 1 ? selected.present : `Before ${index}`
     }));
     return route.fulfill({
       json: {
@@ -727,6 +730,9 @@ test('keeps the rejection note while paging one submission and clears it for ano
         document_revision: 1,
         target_composition_hash: TARGET_HASH,
         selected_artifact_id: targetId,
+        selected_hash: 'b'.repeat(64),
+        selected_revision: selected.revision,
+        undecided: ['segment-1', 'segment-51'],
         changes,
         total: 75,
         offset,
@@ -755,6 +761,54 @@ test('keeps the rejection note while paging one submission and clears it for ano
   await page.getByRole('button', { name: 'Back to submissions' }).click();
   await page.getByRole('button', { name: 'Review changes' }).nth(1).click();
   await expect(note).toHaveValue('');
+
+  // Two sentences were changed by somebody else as well: each waits for a choice.
+  const accept = page.getByRole('button', {
+    name: 'Accept and use reviewed subtitles'
+  });
+  const choose = async () => {
+    await expect(
+      page.getByText(selected.present, { exact: true })
+    ).toBeVisible();
+    await expect(accept).toBeDisabled();
+    await page.getByRole('radio', { name: 'Use this correction' }).check();
+    await expect(accept).toBeDisabled();
+    await page
+      .getByRole('button', { name: 'Keep the present text for the rest' })
+      .click();
+  };
+  await choose();
+  await page.route(/\/link-submissions\/[^/]+\/accept$/, (route) => {
+    if (selected.revision === 3)
+      return route.fulfill({ json: summary(secondId, 'Reviewer B') });
+    selected = { revision: 3, present: 'What Ann wrote then' };
+    return route.fulfill({
+      status: 409,
+      json: {
+        error: {
+          code: 'submission_source_conflict',
+          message: 'It has changed.'
+        }
+      }
+    });
+  });
+  await accept.click();
+  // Ann has changed the sentence again, so what was chosen before says nothing about it.
+  await expect(page.getByText('It has changed.')).toBeVisible();
+  await expect(
+    page.getByRole('radio', { name: 'Use this correction' })
+  ).not.toBeChecked();
+  await choose();
+  const sent = page.waitForRequest((request) =>
+    request.url().endsWith(`/link-submissions/${secondId}/accept`)
+  );
+  await accept.click();
+  expect((await sent).postDataJSON()).toMatchObject({
+    expected_source_hash: 'b'.repeat(64),
+    expected_document_revision: 3,
+    take: ['segment-1'],
+    keep: ['segment-51']
+  });
   const finalSettings = await (
     await page.request.get('/api/v1/admin/public-sharing')
   ).json();
@@ -807,7 +861,7 @@ test('shows the stale-target warning before review and at submission and shows t
     }
   });
   const warning =
-    'This subtitle has changed since this link was made. Your corrections may not apply.';
+    'Somebody has changed this translation since your link was made. Send your corrections all the same: the project editor sees both texts where they differ.';
   await expect(
     page.getByRole('alert').filter({ hasText: warning })
   ).toBeVisible();
@@ -937,7 +991,11 @@ test('the list of links says which ones still work, and why the others do not', 
       response,
       json: {
         ...status,
-        public_links: { ...status.public_links, enabled: true }
+        public_links: {
+          ...status.public_links,
+          configured: true,
+          enabled: true
+        }
       }
     });
   });
@@ -984,7 +1042,11 @@ test('the list of links says which ones still work, and why the others do not', 
       'X-CSRF-Token': auth.csrf_token,
       'Idempotency-Key': crypto.randomUUID()
     },
-    data: { name: 'Links', workflow_kind: 'audiobook', source_language: 'en' }
+    data: {
+      name: `Links ${crypto.randomUUID()}`,
+      workflow_kind: 'audiobook',
+      source_language: 'en'
+    }
   });
   const { id } = await created.json();
   await page.goto(`/sessions/${id}`);

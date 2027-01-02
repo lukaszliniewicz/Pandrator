@@ -514,7 +514,7 @@
             "type": "string"
           },
           "application_version": {
-            "default": "0.23.5",
+            "default": "0.23.6",
             "title": "Application Version",
             "type": "string"
           },
@@ -6373,6 +6373,104 @@
         "title": "JobCreate",
         "type": "object"
       },
+      "LaidSubmissionChange": {
+        "properties": {
+          "after": {
+            "title": "After",
+            "type": "string"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Before"
+          },
+          "end_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Ms"
+          },
+          "ordinal": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ordinal"
+          },
+          "present": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "What the sentence reads now.",
+            "title": "Present"
+          },
+          "segment_id": {
+            "title": "Segment Id",
+            "type": "string"
+          },
+          "start_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Ms"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "free",
+                  "already_there",
+                  "both_changed",
+                  "no_place"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "How the change meets the present version: nobody else touched the sentence, it reads like this already, somebody else has changed it as well, or it is gone, divided or joined. Null once the submission is settled.",
+            "title": "State"
+          }
+        },
+        "required": [
+          "segment_id",
+          "ordinal",
+          "start_ms",
+          "end_ms",
+          "before",
+          "after"
+        ],
+        "title": "LaidSubmissionChange",
+        "type": "object"
+      },
       "LastLibraryBackup": {
         "additionalProperties": false,
         "properties": {
@@ -6731,7 +6829,7 @@
         "properties": {
           "changes": {
             "items": {
-              "$ref": "#/components/schemas/SubmissionChangeDetail"
+              "$ref": "#/components/schemas/LaidSubmissionChange"
             },
             "title": "Changes",
             "type": "array"
@@ -6773,6 +6871,30 @@
             ],
             "title": "Selected Artifact Id"
           },
+          "selected_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Selected Hash"
+          },
+          "selected_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Selected Revision"
+          },
           "source_unavailable": {
             "default": false,
             "title": "Source Unavailable",
@@ -6800,6 +6922,14 @@
             "minimum": 0,
             "title": "Total",
             "type": "integer"
+          },
+          "undecided": {
+            "description": "Sentences that need a decision before accepting.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Undecided",
+            "type": "array"
           }
         },
         "required": [
@@ -6810,6 +6940,7 @@
           "document_revision",
           "target_composition_hash",
           "selected_artifact_id",
+          "undecided",
           "changes",
           "total",
           "offset",
@@ -12269,11 +12400,11 @@
         "additionalProperties": false,
         "properties": {
           "changes": {
+            "description": "Empty if everything was read and nothing has to change.",
             "items": {
               "$ref": "#/components/schemas/TranslationChange"
             },
             "maxItems": 5000,
-            "minItems": 1,
             "title": "Changes",
             "type": "array"
           },
@@ -16978,6 +17109,28 @@
             "minLength": 1,
             "title": "Expected Source Hash",
             "type": "string"
+          },
+          "keep": {
+            "description": "Undecided sentences that stay as they are in the present version.",
+            "items": {
+              "maxLength": 36,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 5000,
+            "title": "Keep",
+            "type": "array"
+          },
+          "take": {
+            "description": "Undecided sentences that get the words that were handed in.",
+            "items": {
+              "maxLength": 36,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 5000,
+            "title": "Take",
+            "type": "array"
           }
         },
         "required": [
@@ -17250,6 +17403,47 @@
         "title": "SubtitleEvidenceResolveRequest",
         "type": "object"
       },
+      "SubtitleLayoutRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "expected_composition_hash": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Expected Composition Hash",
+            "type": "string"
+          },
+          "expected_revision": {
+            "minimum": 0,
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "expected_source_hash": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Expected Source Hash",
+            "type": "string"
+          },
+          "source_artifact_id": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Source Artifact Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_artifact_id",
+          "expected_source_hash",
+          "expected_revision",
+          "expected_composition_hash"
+        ],
+        "title": "SubtitleLayoutRequest",
+        "type": "object"
+      },
       "SubtitlePassageInput": {
         "additionalProperties": false,
         "properties": {
@@ -17445,6 +17639,141 @@
           "segments"
         ],
         "title": "SubtitleReviewRequest",
+        "type": "object"
+      },
+      "SubtitleRowInput": {
+        "additionalProperties": false,
+        "description": "One subtitle as it is to be shown.",
+        "properties": {
+          "end_ms": {
+            "exclusiveMinimum": 0,
+            "title": "End Ms",
+            "type": "integer"
+          },
+          "evidence_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Evidence Ids",
+            "type": "array"
+          },
+          "origin_ids": {
+            "description": "The rows of the version named in source_artifact_id that this one was made from: one for a row that was kept, moved or changed, and for each half of a divided one; several for joined rows; none for a new row.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Origin Ids",
+            "type": "array"
+          },
+          "review_note": {
+            "default": "",
+            "maxLength": 4000,
+            "title": "Review Note",
+            "type": "string"
+          },
+          "review_state": {
+            "default": "clear",
+            "enum": [
+              "clear",
+              "uncertain"
+            ],
+            "title": "Review State",
+            "type": "string"
+          },
+          "speaker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Speaker"
+          },
+          "start_ms": {
+            "minimum": 0,
+            "title": "Start Ms",
+            "type": "integer"
+          },
+          "starts_new_turn": {
+            "default": false,
+            "description": "A new utterance begins with this row.",
+            "title": "Starts New Turn",
+            "type": "boolean"
+          },
+          "text": {
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          },
+          "uncertain_source_cue_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 20,
+            "title": "Uncertain Source Cue Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "start_ms",
+          "end_ms",
+          "text"
+        ],
+        "title": "SubtitleRowInput",
+        "type": "object"
+      },
+      "SubtitleRowsRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "break_long_lines": {
+            "default": false,
+            "description": "Divide the text of a new or changed row into lines where it has no line break of its own and is longer than the project's line length.",
+            "title": "Break Long Lines",
+            "type": "boolean"
+          },
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "expected_revision": {
+            "minimum": 0,
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "expected_source_hash": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Expected Source Hash",
+            "type": "string"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/SubtitleRowInput"
+            },
+            "minItems": 1,
+            "title": "Rows",
+            "type": "array"
+          },
+          "source_artifact_id": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Source Artifact Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_artifact_id",
+          "expected_source_hash",
+          "expected_revision",
+          "rows"
+        ],
+        "title": "SubtitleRowsRequest",
         "type": "object"
       },
       "SubtitleSegmentInput": {
@@ -40538,6 +40867,80 @@
         ]
       }
     },
+    "/api/v1/sessions/{sessionId}/subtitles/{stage}/layout": {
+      "post": {
+        "operationId": "laySubtitlesOutAgain",
+        "parameters": [
+          {
+            "description": "Automation principals require it; browser writes may omit it. Use it for safe retries.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 8,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "sessionId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "stage",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubtitleLayoutRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The rows can be laid out again (dry_run)"
+          },
+          "201": {
+            "description": "All rows laid out by the present limits"
+          },
+          "409": {
+            "description": "Source, limits or revision conflict"
+          },
+          "422": {
+            "description": "A passage that cannot be laid out"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.write"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.write"
+        ]
+      }
+    },
     "/api/v1/sessions/{sessionId}/subtitles/{stage}/passage-review": {
       "post": {
         "operationId": "saveSubtitlePassageReview",
@@ -40657,6 +41060,80 @@
           },
           "409": {
             "description": "Revision conflict"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.write"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.write"
+        ]
+      }
+    },
+    "/api/v1/sessions/{sessionId}/subtitles/{stage}/rows": {
+      "post": {
+        "operationId": "saveSubtitleRows",
+        "parameters": [
+          {
+            "description": "Automation principals require it; browser writes may omit it. Use it for safe retries.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 8,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "sessionId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "stage",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubtitleRowsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The rows can be saved (dry_run)"
+          },
+          "201": {
+            "description": "Rows saved exactly as they were sent"
+          },
+          "409": {
+            "description": "Source or revision conflict"
+          },
+          "422": {
+            "description": "A row that cannot be shown"
           }
         },
         "security": [

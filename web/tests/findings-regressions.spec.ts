@@ -336,7 +336,7 @@ test('earlier subtitle columns are read-only until used as the output, and stale
   await page.route(`**${endpoint}/subtitle-evidence?*`, (route) =>
     route.fulfill({ json: { session_id: session.id, items: [] } })
   );
-  await page.route(`**${endpoint}/subtitles/translation/review`, (route) =>
+  await page.route(`**${endpoint}/subtitles/translation/rows`, (route) =>
     route.fulfill({
       status: 409,
       json: {

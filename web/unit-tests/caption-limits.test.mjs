@@ -49,6 +49,22 @@ test('fast, long and short captions are named; a limit that is just met is not',
   assert.equal(findCaptionProblems([caption('x', 0.1)], undefined).size, 0);
 });
 
+test('line breaks count only where the export keeps them', () => {
+  const captions = [
+    caption('word '.repeat(13) + '\nend', 8),
+    caption('one\ntwo\nthree', 8),
+    caption('one\ntwo', 8),
+    caption('word '.repeat(13), 8)
+  ];
+  assert.equal(findCaptionProblems(captions, limits).size, 0);
+  const found = findCaptionProblems(captions, limits, true);
+  assert.deepEqual([...found.keys()], [0, 1]);
+  assert.equal(
+    captionProblemText(found.get(0), limits),
+    'Its line breaks do not fit: at most 2 lines of 60 characters.'
+  );
+});
+
 test('the words name the limit', () => {
   assert.equal(
     captionProblemText({ speed: 46.9, tooLong: true }, limits),

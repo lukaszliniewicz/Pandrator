@@ -538,6 +538,8 @@ def test_operator_review_routes_require_project_scopes_and_idempotency_keys(http
         "expected_source_hash": "b" * 64,
         "expected_document_revision": 4,
         "expected_selected_artifact_id": project_id,
+        "keep": [],
+        "take": [],
         "idempotency_key": key,
     }
     _assert_private_response(accepted)

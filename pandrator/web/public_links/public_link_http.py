@@ -158,6 +158,8 @@ _SESSION_RULES: dict[str, frozenset[str]] = {
     "/subtitles/review": frozenset({"GET"}),
     "/subtitles/<stage>/review": frozenset({"POST"}),
     "/subtitles/<stage>/passage-review": frozenset({"POST"}),
+    "/subtitles/<stage>/rows": frozenset({"POST"}),
+    "/subtitles/<stage>/layout": frozenset({"POST"}),
     "/subtitles/split-boundaries": frozenset({"POST"}),
     "/subtitle-evidence": frozenset({"GET", "POST"}),
     "/subtitle-evidence/<evidence_id>/resolve": frozenset({"POST"}),
