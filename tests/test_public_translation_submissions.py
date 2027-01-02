@@ -290,7 +290,7 @@ def test_guest_target_lifecycle_and_project_denied(case, target_change):
             case.service.preview(case.guest, case.link_id)
 
 
-@pytest.mark.parametrize("kind", ["unknown", "duplicate", "noop", "empty", "long", "bytes", "many"])
+@pytest.mark.parametrize("kind", ["unknown", "duplicate", "noop", "long", "bytes", "many"])
 def test_invalid_sparse_changes(case, kind):
     item = case.service.preview(case.guest, case.link_id)["items"][0]
     changes = [{"segment_id": item["id"], "text": "New"}]
@@ -300,8 +300,6 @@ def test_invalid_sparse_changes(case, kind):
         changes *= 2
     elif kind == "noop":
         changes[0]["text"] = item["text"]
-    elif kind == "empty":
-        changes = []
     elif kind == "long":
         changes[0]["text"] = "x" * 20001
     elif kind == "bytes":
@@ -371,7 +369,7 @@ def test_ordinary_permissions_and_retained_review_after_revoke_and_feature_off(c
     assert _accept(case, saved)["status"] == "accepted"
 
 
-@pytest.mark.parametrize("change", ["hash", "head", "selection", "composition", "payload_revision"])
+@pytest.mark.parametrize("change", ["hash", "head", "selection", "payload_revision"])
 def test_accept_stale_source_conflicts_leave_pending_and_files_unchanged(case, change):
     saved = _save(case)
     with case.database.immediate_session() as session:
@@ -386,15 +384,6 @@ def test_accept_stale_source_conflicts_leave_pending_and_files_unchanged(case, c
             document.active_revision_id = None
         elif change == "selection":
             session.get(SessionStageSelection, (case.target.id, "translate")).artifact_id = None
-    if change == "composition":
-        settings = WorkspaceSettingsService(case.database)
-        current = settings.get(case.target.id, "subtitles")
-        settings.patch(
-            case.target.id,
-            "subtitles",
-            current["revision"],
-            {"max_chars_per_line": 37},
-        )
     before = _state(case)
     with pytest.raises((PublicLinkError, RuntimeError)):
         _accept(
@@ -457,18 +446,121 @@ def test_publication_rollback_and_postcommit_failure_cleanup(case):
     assert _accept(case, saved)["accepted_artifact_id"] == artifact.id
 
 
-def test_guest_can_submit_against_retained_historical_base_but_accept_conflicts(case):
-    saved = _save(case)
-    _accept(case, saved)
-    preview = case.service.preview(case.guest, case.link_id)
-    assert preview["target_artifact_id"] == case.artifact.id
-    assert preview["items"][0]["text"] == "Pierwsza kwestia."
-    retained = _save(case)
+def _hand_in(case, *changes, **more):
+    """Somebody corrects sentences of the version the link shows: (number, text)."""
+    items = case.service.preview(case.guest, case.link_id)["items"]
+    return _save(
+        case,
+        changes=[{"segment_id": items[number]["id"], "text": text} for number, text in changes],
+        **more,
+    )
+
+
+def _accept_now(case, saved, **more):
+    """As the page does: on the version that the detail of the hand-in shows."""
+    detail = case.service.get_submission(case.owner, saved["submission_id"])
+    return _accept(
+        case,
+        saved,
+        expected_source_hash=detail["selected_hash"],
+        expected_document_revision=detail["selected_revision"],
+        expected_selected_artifact_id=detail["selected_artifact_id"],
+        **more,
+    )
+
+
+def _texts(case):
+    selected = _state(case)[1]
+    return [
+        item["text"]
+        for item in case.review.review(case.target.id, [selected])["columns"][0]["logical_passages"]
+    ]
+
+
+def test_two_volunteers_correct_one_film_and_both_count(case):
+    first = _hand_in(case, (0, "Pierwsza kwestia!"), reviewer_label="Ola")
+    _accept_now(case, first)
+    # The second one still saw the first version, and the settings have changed as well.
+    second = _hand_in(case, (1, "Druga kwestia!"), reviewer_label="Jan")
+    settings = WorkspaceSettingsService(case.database)
+    settings.patch(
+        case.target.id,
+        "subtitles",
+        settings.get(case.target.id, "subtitles")["revision"],
+        {"max_chars_per_line": 37},
+    )
+    detail = case.service.get_submission(case.owner, second["submission_id"])
+    assert [(item["state"], item["present"]) for item in detail["changes"]] == [
+        ("free", "Druga kwestia.")
+    ]
+    assert detail["undecided"] == []
+    _accept_now(case, second)
+    assert _texts(case) == ["Pierwsza kwestia!", "Druga kwestia!"]
+
+
+def test_an_editor_who_saw_an_older_version_is_asked_to_look_again(case):
+    first, second = _hand_in(case, (0, "Pierwsza kwestia!")), _hand_in(case, (1, "Druga!"))
+    _accept(case, first)
     before = _state(case)
-    assert case.service.get_submission(case.owner, retained["submission_id"])["changes"]
-    with pytest.raises(PublicLinkError):
-        _accept(case, retained)
+    with pytest.raises(PublicLinkError, match="submission source conflict"):
+        _accept(case, second)
     assert _state(case) == before
+
+
+@pytest.mark.parametrize(
+    ("decision", "text"), [("keep", "Pierwsza kwestia!"), ("take", "Kwestia pierwsza.")]
+)
+def test_a_sentence_that_two_have_changed_waits_for_a_decision(case, decision, text):
+    _accept_now(case, _hand_in(case, (0, "Pierwsza kwestia!")))
+    other = _hand_in(case, (0, "Kwestia pierwsza."), (1, "Kwestia druga."))
+    detail = case.service.get_submission(case.owner, other["submission_id"])
+    assert [(item["state"], item["present"]) for item in detail["changes"]] == [
+        ("both_changed", "Pierwsza kwestia!"),
+        ("free", "Druga kwestia."),
+    ]
+    with pytest.raises(PublicLinkError) as refused:
+        _accept_now(case, other)
+    assert refused.value.code == "submission_undecided"
+    _accept_now(case, other, **{decision: detail["undecided"]})
+    assert _texts(case) == [text, "Kwestia druga."]
+
+
+def test_only_sentences_without_a_decision_can_be_decided(case):
+    saved = _hand_in(case, (0, "Pierwsza kwestia!"))
+    segment = case.service.get_submission(case.owner, saved["submission_id"])["changes"][0]
+    for decision in ({"take": [segment["segment_id"]]}, {"keep": ["unknown"]}):
+        with pytest.raises(PublicLinkError) as refused:
+            _accept_now(case, saved, **decision)
+        assert refused.value.code == "invalid_decisions"
+
+
+@pytest.mark.parametrize("changes", [[], [(0, "Pierwsza kwestia!")]], ids=["read", "already"])
+def test_what_changes_nothing_is_accepted_without_a_new_version(case, changes):
+    _accept_now(case, _hand_in(case, (0, "Pierwsza kwestia!")))
+    saved = _hand_in(case, *changes, reviewer_label="Ola")
+    assert saved["change_count"] == len(changes)
+    before = _state(case)
+    key = str(uuid4())
+    accepted = _accept_now(case, saved, idempotency_key=key)
+    assert accepted["status"] == "accepted"
+    assert accepted["accepted_artifact_id"] == before[1]
+    assert _accept_now_again(case, saved, before, key) == accepted
+    assert _state(case) == before
+
+
+def _accept_now_again(case, saved, state, key):
+    with case.database.snapshot_session() as session:
+        present = session.get(Artifact, state[1])
+        revision = session.get(DocumentRevision, present.metadata_json["revision_id"])
+        seen = (present.content_hash, revision.revision_number, present.id)
+    return _accept(
+        case,
+        saved,
+        expected_source_hash=seen[0],
+        expected_document_revision=seen[1],
+        expected_selected_artifact_id=seen[2],
+        idempotency_key=key,
+    )
 
 
 @pytest.mark.parametrize("race", ["selection", "operator_membership"])

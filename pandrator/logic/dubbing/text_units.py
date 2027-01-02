@@ -135,6 +135,33 @@ def split_words(text: str) -> list[str]:
     return [word for word in _WORD_SPACE.split(str(text or "")) if word]
 
 
+def joined_as_in(pieces: Iterable[str], known: str) -> str:
+    """Join pieces of a text with what stood between them in ``known``.
+
+    Thai and others put a space between phrases and none between words, so the
+    letters alone do not say whether one belongs at a seam.
+    """
+    context = 12
+    known = clean_text(known)
+
+    def between(left: str, right: str, length: int) -> str | None:
+        """The gap in ``known`` next to where the seam should be; words can stand there twice."""
+        seams = re.finditer(f"(?={re.escape(left)}(\\s*){re.escape(right)})", known)
+        near = [(abs(seam.start() + len(left) - length), seam[1]) for seam in seams]
+        return min(near)[1] if near else None
+
+    result = ""
+    for piece in pieces:
+        text = clean_text(piece)
+        if not text:
+            continue
+        if result:
+            gap = between(result[-context:], text[:context], len(result))
+            result += fragment_separator(result, text) if gap is None else gap
+        result += text
+    return result
+
+
 def clean_text(value: object) -> str:
     """Flatten presentation line breaks without romanizing or changing script."""
     text = _INLINE_SPACE.sub(" ", str(value or ""))

@@ -121,7 +121,8 @@ export const publicLinkApi = {
     detail: SubmissionDetail,
     action: 'accept' | 'reject',
     attempt: ApiMutationAttempt,
-    note?: string | null
+    note?: string | null,
+    decided: Record<string, 'keep' | 'take'> = {}
   ) => {
     const id = detail.submission.submission_id;
     const trimmed = action === 'reject' ? note?.trim() : undefined;
@@ -129,9 +130,11 @@ export const publicLinkApi = {
       expected_revision: detail.submission.revision,
       ...(action === 'accept'
         ? {
-            expected_source_hash: detail.target_hash,
-            expected_document_revision: detail.document_revision,
-            expected_selected_artifact_id: detail.selected_artifact_id
+            expected_source_hash: detail.selected_hash,
+            expected_document_revision: detail.selected_revision,
+            expected_selected_artifact_id: detail.selected_artifact_id,
+            keep: detail.undecided.filter((id) => decided[id] === 'keep'),
+            take: detail.undecided.filter((id) => decided[id] === 'take')
           }
         : {}),
       ...(trimmed ? { note: trimmed } : {})

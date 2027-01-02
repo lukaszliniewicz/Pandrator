@@ -768,8 +768,8 @@ export type SubtitleSegment = {
   turn_id?: string | null;
   starts_new_turn?: boolean;
   source_passage_ids?: string[];
-  origin_segment_id?: string | null;
-  split_boundary_id?: string | null;
+  /** Browser-only: the saved rows that a split or joined one was made from. */
+  origin_ids?: string[];
   ordinal: number;
   start_ms: number;
   end_ms: number;
@@ -970,6 +970,8 @@ export type SubtitleReviewColumn = {
   composition_hash?: string;
   composition_settings?: Record<string, unknown>;
   limits?: CaptionLimits;
+  /** An export keeps these rows, line breaks and times as they stand. */
+  captions_exact?: boolean;
 };
 
 /** What an export holds the captions of one version to. */

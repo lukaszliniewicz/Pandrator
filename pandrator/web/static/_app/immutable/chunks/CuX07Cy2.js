@@ -1,1 +1,0 @@
-import{x as i,y as n,a as c,b as s,o as v,t as p,j as x,f as _}from"./Dcdqx8FK.js";var d=_('<p role="alert" class="mt-3 text-sm text-[var(--danger)]"> </p>');function h(o,t){var e=i(),m=n(e);{var f=a=>{var r=d(),l=v(r,!0);p(()=>x(l,t.message)),s(a,r)};c(m,a=>{t.message&&a(f)})}s(o,e)}export{h as D};

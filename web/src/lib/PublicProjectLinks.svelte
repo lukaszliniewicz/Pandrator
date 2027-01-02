@@ -2,7 +2,7 @@
   import { apiTimestamp } from './run-metrics';
   import { onMount, untrack } from 'svelte';
   import ReviewWorkspace from './ReviewWorkspace.svelte';
-  import { ApiMutationAttempt, createId, apiJson } from './api';
+  import { ApiError, ApiMutationAttempt, createId, apiJson } from './api';
   import {
     publicLinkApi,
     type ListedProjectLink,
@@ -37,6 +37,9 @@
   let detail = $state<SubmissionDetail>();
   let detailId = $state('');
   let rejectNote = $state('');
+  // What to do with sentences that somebody else has changed as well.
+  let decided = $state<Record<string, 'keep' | 'take'>>({});
+  const open = $derived((detail?.undecided ?? []).filter((id) => !decided[id]));
   let status = $state('pending');
   let offset = $state(0);
   let mode = $state<ProjectLink['mode']>('review_translation');
@@ -74,6 +77,10 @@
     return apiTimestamp(link.expires_at) < Date.now()
       ? WHY_ENDED.expired
       : `Expires ${new Date(apiTimestamp(link.expires_at)).toLocaleString()}`;
+  }
+  function handedIn(changes: number): string {
+    if (!changes) return 'Read, nothing to correct';
+    return changes === 1 ? '1 change' : `${changes} changes`;
   }
   function reviewAccess(link: ListedProjectLink) {
     const shown = [
@@ -186,8 +193,16 @@
     error = '';
     try {
       const next = await publicLinkApi.submission(id, at);
-      detail = next;
       if (detailId !== id) rejectNote = '';
+      // A choice holds for the text on which it was made.
+      if (
+        detailId !== id ||
+        next.selected_artifact_id !== detail?.selected_artifact_id ||
+        next.selected_hash !== detail?.selected_hash ||
+        next.selected_revision !== detail?.selected_revision
+      )
+        decided = {};
+      detail = next;
       detailId = id;
     } catch (caught) {
       error = errorMessage(caught);
@@ -204,17 +219,22 @@
         detail,
         action,
         decision,
-        action === 'reject' ? rejectNote : undefined
+        action === 'reject' ? rejectNote : undefined,
+        decided
       );
       notice =
         action === 'accept'
-          ? 'Corrections accepted as a new reviewed translation and selected for output.'
+          ? 'Corrections accepted. Exports and voiceovers use the corrected translation from now on.'
           : 'Submission rejected; the project translation is unchanged.';
       rejectNote = '';
       await load();
       detail = await publicLinkApi.submission(detailId, detail.offset);
     } catch (caught) {
-      error = errorMessage(caught);
+      const reason = errorMessage(caught);
+      // Somebody saved meanwhile: show what the text reads now before asking again.
+      if (caught instanceof ApiError && caught.status === 409)
+        await inspect(detailId, detail.offset);
+      error = reason;
     } finally {
       busy = false;
     }
@@ -434,8 +454,8 @@
         disabled={busy}>Back to submissions</button
       >
       <p class="mt-4 text-sm">
-        {detail.submission.change_count} changes · {detail.submission.status} · Reviewer
-        label: {detail.submission.reviewer_label || 'Not supplied'} (unverified)
+        {handedIn(detail.submission.change_count)} · {detail.submission.status} ·
+        Reviewer label: {detail.submission.reviewer_label || 'Not supplied'} (unverified)
       </p>
       {#if detail.submission.status === 'rejected' && detail.submission.rejection_note}
         <p class="mt-2 text-sm">
@@ -447,13 +467,30 @@
           The pinned source is unavailable. Saved corrections remain visible;
           acceptance is blocked.
         </p>
-      {:else if detail.selected_artifact_id !== detail.target_artifact_id}<p
+      {:else if detail.submission.status === 'pending' && !detail.selected_artifact_id}<p
           role="status"
           class="mt-3 text-sm"
         >
-          The selected translation has changed. Compare these corrections with
-          the current version before applying them manually.
-        </p>{/if}
+          This language has no translation in use at the moment. Choose one in
+          the project before you accept corrections.
+        </p>
+      {:else if detail.undecided.length}<div role="status" class="mt-3 text-sm">
+          <p>
+            {detail.undecided.length === 1
+              ? 'One sentence has'
+              : `${detail.undecided.length} sentences have`} been changed by somebody
+            else as well. Choose which text stays{open.length
+              ? ` (${open.length} to go)`
+              : ''}. All other corrections fit the present translation.
+          </p>
+          {#if open.length}<button
+              class="btn btn-sm btn-secondary mt-2"
+              disabled={busy}
+              onclick={() => {
+                for (const id of open) decided[id] = 'keep';
+              }}>Keep the present text for the rest</button
+            >{/if}
+        </div>{/if}
       <div class="mt-4 space-y-3">
         {#each detail.changes as change (change.segment_id)}<article
             class="rounded-xl border border-[var(--line)] p-3"
@@ -465,7 +502,7 @@
             </h3>
             <div class="grid gap-3 md:grid-cols-2">
               <div>
-                <h4 class="muted text-xs font-semibold">Pinned translation</h4>
+                <h4 class="muted text-xs font-semibold">What they read</h4>
                 <pre
                   class="mt-1 whitespace-pre-wrap break-words text-sm">{change.before ??
                     'Source unavailable'}</pre>
@@ -478,30 +515,67 @@
                   class="mt-1 whitespace-pre-wrap break-words text-sm">{change.after}</pre>
               </div>
             </div>
+            {#if change.state === 'already_there'}<p class="muted mt-3 text-sm">
+                The present translation reads like this already.
+              </p>
+            {:else if change.state === 'both_changed' || change.state === 'no_place'}<fieldset
+                class="mt-3 border-t border-[var(--line)] pt-3 text-sm"
+                disabled={busy}
+              >
+                <legend class="sr-only"
+                  >Passage {(change.ordinal ?? 0) + 1}: which text stays</legend
+                >
+                <h4 class="muted text-xs font-semibold">It now reads</h4>
+                <pre
+                  class="mt-1 whitespace-pre-wrap break-words text-sm">{change.present ||
+                    'This sentence is no longer there.'}</pre>
+                {#if change.state === 'no_place'}<p class="muted mt-2">
+                    It was removed, divided or joined, so the correction has to
+                    be made by hand if you want it.
+                  </p>{/if}
+                <div class="mt-2 flex flex-wrap gap-4">
+                  <label class="flex items-center gap-2"
+                    ><input
+                      type="radio"
+                      value="keep"
+                      name={`stays-${change.segment_id}`}
+                      bind:group={decided[change.segment_id]}
+                    />Keep the present text</label
+                  >{#if change.state === 'both_changed'}<label
+                      class="flex items-center gap-2"
+                      ><input
+                        type="radio"
+                        value="take"
+                        name={`stays-${change.segment_id}`}
+                        bind:group={decided[change.segment_id]}
+                      />Use this correction</label
+                    >{/if}
+                </div>
+              </fieldset>{/if}
           </article>{/each}
       </div>
-      <nav
-        class="mt-4 flex justify-end gap-3"
-        aria-label="Submitted correction pages"
-      >
-        <span class="mr-auto text-sm"
-          >{detail.offset + 1}–{Math.min(
-            detail.offset + detail.limit,
-            detail.total
-          )} of {detail.total}</span
-        ><button
-          class="btn btn-secondary"
-          disabled={busy || detail.offset === 0}
-          onclick={() =>
-            void inspect(detailId, Math.max(0, detail!.offset - 50))}
-          >Previous</button
-        ><button
-          class="btn btn-secondary"
-          disabled={busy || detail.offset + detail.limit >= detail.total}
-          onclick={() => void inspect(detailId, detail!.offset + 50)}
-          >Next</button
+      {#if detail.total}<nav
+          class="mt-4 flex justify-end gap-3"
+          aria-label="Submitted correction pages"
         >
-      </nav>
+          <span class="mr-auto text-sm"
+            >{detail.offset + 1}–{Math.min(
+              detail.offset + detail.limit,
+              detail.total
+            )} of {detail.total}</span
+          ><button
+            class="btn btn-secondary"
+            disabled={busy || detail.offset === 0}
+            onclick={() =>
+              void inspect(detailId, Math.max(0, detail!.offset - 50))}
+            >Previous</button
+          ><button
+            class="btn btn-secondary"
+            disabled={busy || detail.offset + detail.limit >= detail.total}
+            onclick={() => void inspect(detailId, detail!.offset + 50)}
+            >Next</button
+          >
+        </nav>{/if}
       {#if detail.submission.status === 'pending'}<div
           class="mt-6 flex flex-wrap gap-3 border-t border-[var(--line)] pt-4"
         >
@@ -519,17 +593,21 @@
             class="btn btn-primary"
             disabled={busy ||
               detail.source_unavailable ||
-              detail.selected_artifact_id !== detail.target_artifact_id}
+              !detail.selected_artifact_id ||
+              open.length > 0}
             onclick={() => void decide('accept')}
-            >Accept and use reviewed subtitles</button
+            >{detail.total
+              ? 'Accept and use reviewed subtitles'
+              : 'Mark as read'}</button
           ><button
             class="btn btn-secondary"
             disabled={busy}
             onclick={() => void decide('reject')}>Reject submission</button
           >
           <p class="muted w-full text-sm">
-            Acceptance saves a new immutable translation revision and selects it
-            for output. Intervening project changes cause a conflict.
+            {detail.total
+              ? 'The corrections go into the translation as it is now. The version before them stays in the project.'
+              : 'They read the whole text and found nothing to correct. The translation stays as it is.'}
           </p>
         </div>{/if}
     {:else}
@@ -560,7 +638,7 @@
                   'Translation review'}</strong
               >
               <p class="muted text-sm">
-                {submission.change_count} changes · {new Date(
+                {handedIn(submission.change_count)} · {new Date(
                   apiTimestamp(submission.created_at)
                 ).toLocaleString()} · {submission.status}
               </p>

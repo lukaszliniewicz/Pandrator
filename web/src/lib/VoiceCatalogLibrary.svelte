@@ -278,18 +278,27 @@
 
   let firstLook = true;
   let loadedFor = '';
-  let loadedQuery = '';
+  let loadedTyping = '';
+  /** What the list that is shown was asked for. */
+  let shownFor = $state('');
+  /** What is typed letter by letter; everything else is chosen. */
+  const typed = $derived(JSON.stringify([query, accent, tag]));
   let underWay: Promise<void> | undefined;
   /** Shown until the list could be read again. */
   let readAgainError = '';
   function load(cursor?: string): Promise<void> {
     return (underWay = readPage(cursor));
   }
+  /** What is asked for now. The page knows by it when the filters have changed. */
+  function wantedPage(cursor?: string) {
+    loadedFor = JSON.stringify(parameters);
+    loadedTyping = typed;
+    return { ...parameters, limit: 100, cursor };
+  }
   async function readPage(cursor?: string): Promise<void> {
     const ticket = ++sequence;
-    const request = { ...parameters, limit: 100, cursor };
-    loadedFor = JSON.stringify(parameters);
-    loadedQuery = query;
+    const request = wantedPage(cursor);
+    const asked = loadedFor;
     loading = true;
     error = '';
     try {
@@ -311,8 +320,12 @@
         cursor && page && !result.cursor_reset
           ? { ...result, items: [...page.items, ...result.items] }
           : result;
+      shownFor = asked;
     } catch (caught) {
-      if (alive && ticket === sequence) error = errorMessage(caught);
+      if (alive && ticket === sequence) {
+        error = errorMessage(caught);
+        loadedFor = '';
+      }
     } finally {
       if (alive && ticket === sequence) loading = false;
     }
@@ -324,7 +337,8 @@
     const open = page?.items.length ?? 0;
     if (!open) return load();
     const ticket = ++sequence;
-    const request = { ...parameters, limit: 100 };
+    const request = wantedPage();
+    const asked = loadedFor;
     const current = () => alive && ticket === sequence;
     try {
       let result = await voiceLibraryApi.query(request, scope);
@@ -340,17 +354,20 @@
       }
       if (!current()) return;
       page = { ...result, items, cursor_reset: page?.cursor_reset };
+      shownFor = asked;
       if (error === readAgainError) error = '';
       readAgainError = '';
     } catch (caught) {
-      if (current()) error = readAgainError = errorMessage(caught);
+      if (!current()) return;
+      error = readAgainError = errorMessage(caught);
+      loadedFor = '';
     }
   }
   $effect(() => {
     const wanted = JSON.stringify(parameters);
     if (!initialized || wanted === loadedFor) return;
     // Only typing asks for several lists in a row.
-    const wait = query === loadedQuery ? 0 : 200;
+    const wait = typed === loadedTyping ? 0 : 200;
     const timeout = setTimeout(() => void load(), wait);
     return () => clearTimeout(timeout);
   });
@@ -1700,7 +1717,7 @@
         </div>
         {#if page?.next_cursor}<button
             class="btn mt-5 w-full"
-            disabled={loading}
+            disabled={loading || JSON.stringify(parameters) !== shownFor}
             onclick={() => void load(page?.next_cursor ?? undefined)}
             >Load more voices</button
           >{/if}
