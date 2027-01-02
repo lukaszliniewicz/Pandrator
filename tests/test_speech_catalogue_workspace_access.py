@@ -234,7 +234,7 @@ def test_noninitial_personal_and_team_approved_metadata(case, catalogue, monkeyp
 
     monkeypatch.setattr(catalogue_module, "resolve_provider_credentials", forbidden)
     monkeypatch.setattr(catalogue_module, "list_tts_provider_profiles", forbidden)
-    monkeypatch.setattr(catalogue.service, "_previews", forbidden)
+    monkeypatch.setattr(catalogue.service, "previews", forbidden)
     monkeypatch.setattr(catalogue.service, "_cached_native_discovery", forbidden)
     monkeypatch.setattr(
         "pandrator.web.providers.stt_providers.provider_credential_status", forbidden
@@ -574,7 +574,7 @@ def test_member_capture_sql_is_fixed_without_private_builders(
         raise AssertionError("Member must not resolve credentials or query private cache/previews")
 
     monkeypatch.setattr(catalogue_module, "resolve_provider_credentials", forbidden)
-    monkeypatch.setattr(catalogue.service, "_previews", forbidden)
+    monkeypatch.setattr(catalogue.service, "previews", forbidden)
     monkeypatch.setattr(catalogue.service, "_cached_native_discovery", forbidden)
 
     def measure():
@@ -1080,7 +1080,7 @@ def test_summary_payload_get_is_safe_for_manager_and_member_and_bounded(
     for name in ("resolve_provider_credentials", "list_tts_provider_profiles"):
         monkeypatch.setattr(catalogue_module, name, forbidden)
     for name in (
-        "_previews",
+        "previews",
         "_cached_native_discovery",
         "_apply_health_observations",
         "_merge_remembered_google_voices",

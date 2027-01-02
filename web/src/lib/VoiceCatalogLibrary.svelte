@@ -277,6 +277,7 @@
 
   let firstLook = true;
   let loadedFor = '';
+  let loadedQuery = '';
   let underWay: Promise<void> | undefined;
   /** Shown until the list could be read again. */
   let readAgainError = '';
@@ -287,6 +288,7 @@
     const ticket = ++sequence;
     const request = { ...parameters, limit: 100, cursor };
     loadedFor = JSON.stringify(parameters);
+    loadedQuery = query;
     loading = true;
     error = '';
     try {
@@ -346,7 +348,9 @@
   $effect(() => {
     const wanted = JSON.stringify(parameters);
     if (!initialized || wanted === loadedFor) return;
-    const timeout = setTimeout(() => void load(), 220);
+    // Only typing asks for several lists in a row.
+    const wait = query === loadedQuery ? 0 : 200;
+    const timeout = setTimeout(() => void load(), wait);
     return () => clearTimeout(timeout);
   });
   async function savedVoice(id: string) {
@@ -477,7 +481,12 @@
       defaultKind = 'provider';
     kind = defaultKind;
     initialized = true;
-    void refreshAuxiliary().catch((caught) => (error = errorMessage(caught)));
+    // The voices first: what the filters and the default need takes the server longer.
+    void load()
+      .then(async () => {
+        if (alive) await refreshAuxiliary();
+      })
+      .catch((caught) => (error = errorMessage(caught)));
     if (initialVoice)
       void voiceLibraryApi
         .query({ query: initialVoice, kind: 'managed', limit: 1 }, scope)

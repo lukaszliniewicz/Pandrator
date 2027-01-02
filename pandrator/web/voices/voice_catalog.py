@@ -523,57 +523,46 @@ def _provider_profile(
     return category, description, profile
 
 
-def catalog_entries(
+class ServiceOffer:
+    """The services of a catalogue and what is worked out from each, once for all readers."""
+
+    def __init__(self, services: list[dict[str, Any]]) -> None:
+        self.services = services
+        self._models: dict[str, list[dict[str, Any]]] = {}
+        self._listed: dict[str, list[str]] = {}
+        self._modes: dict[tuple[str, str], dict[str, Any]] = {}
+        self._languages: dict[tuple[str, str], list[str]] = {}
+
+    def models(self, service: dict[str, Any]) -> list[dict[str, Any]]:
+        service_id = str(service["id"])
+        if service_id not in self._models:
+            self._models[service_id] = catalog_models(service)
+        return self._models[service_id]
+
+    def listed(self, service: dict[str, Any]) -> list[str]:
+        service_id = str(service["id"])
+        if service_id not in self._listed:
+            self._listed[service_id] = listed_models(service)
+        return self._listed[service_id]
+
+    def modes(self, service: dict[str, Any], model: dict[str, Any]) -> dict[str, Any]:
+        key = (str(service["id"]), str(model["id"]))
+        if key not in self._modes:
+            self._modes[key] = model_modes(service, model)
+        return dict(self._modes[key])
+
+    def languages(self, service: dict[str, Any], model: dict[str, Any]) -> list[str]:
+        key = (str(service["id"]), str(model["id"]))
+        if key not in self._languages:
+            self._languages[key] = supported_languages(service, model)
+        return list(self._languages[key])
+
+
+def _managed_entries(
+    offer: ServiceOffer,
     managed: list[dict[str, Any]],
-    catalog: dict[str, Any],
-    collections: list[dict[str, Any]],
-    overrides: dict[str, dict[str, Any]] | None = None,
+    memberships: dict[str, list[dict[str, str]]],
 ) -> list[dict[str, Any]]:
-    """Normalize saved and provider voices without exposing provider secrets."""
-    services = catalog.get("services") or []
-    previews = {}
-    for preview in catalog.get("previews", []):
-        previews.setdefault(
-            (preview.get("service_id"), preview.get("model"), preview.get("voice")),
-            preview.get("artifact_id"),
-        )
-    memberships: dict[str, list[dict[str, str]]] = {}
-    for collection in collections:
-        for member in collection.get("members", []):
-            memberships.setdefault(member["key"], []).append(
-                {"id": collection["id"], "name": collection["name"]}
-            )
-    # One build of each service's model projections for the whole page of
-    # entries, with no cache surviving this call.
-    model_cache: dict[str, list[dict[str, Any]]] = {}
-    listed_cache: dict[str, list[str]] = {}
-    modes_cache: dict[tuple[str, str], dict[str, Any]] = {}
-    languages_cache: dict[tuple[str, str], list[str]] = {}
-
-    def models_for(service: dict[str, Any]) -> list[dict[str, Any]]:
-        service_id = str(service["id"])
-        if service_id not in model_cache:
-            model_cache[service_id] = catalog_models(service)
-        return model_cache[service_id]
-
-    def listed_for(service: dict[str, Any]) -> list[str]:
-        service_id = str(service["id"])
-        if service_id not in listed_cache:
-            listed_cache[service_id] = listed_models(service)
-        return listed_cache[service_id]
-
-    def modes_for(service: dict[str, Any], model: dict[str, Any]) -> dict[str, Any]:
-        key = (str(service["id"]), str(model["id"]))
-        if key not in modes_cache:
-            modes_cache[key] = model_modes(service, model)
-        return dict(modes_cache[key])
-
-    def languages_for(service: dict[str, Any], model: dict[str, Any]) -> list[str]:
-        key = (str(service["id"]), str(model["id"]))
-        if key not in languages_cache:
-            languages_cache[key] = supported_languages(service, model)
-        return list(languages_cache[key])
-
     entries = []
     for voice in managed:
         ref = VoiceReference(kind="managed", voice_id=voice["id"])
@@ -591,10 +580,10 @@ def catalog_entries(
                 }
             ]
         compatibility = []
-        for service in services:
+        for service in offer.services:
             registration = (metadata.get("providers") or {}).get(service["id"]) or {}
-            for model in models_for(service):
-                modes = modes_for(service, model)
+            for model in offer.models(service):
+                modes = offer.modes(service, model)
                 google_design = (
                     service["id"] in {"gemini", "vertex_ai"}
                     and model["id"] in GOOGLE_VOICE_DESIGN_MODELS
@@ -625,7 +614,7 @@ def catalog_entries(
                             and status != "scope_mismatch",
                             voice=registration.get("voice_id"),
                             modes=modes,
-                            languages=languages_for(service, model),
+                            languages=offer.languages(service, model),
                         )
                     )
                     continue
@@ -657,7 +646,7 @@ def catalog_entries(
                     if service.get("available") is True
                     else "unknown"
                 )
-                if status == "ready" and model["id"] not in listed_for(service):
+                if status == "ready" and model["id"] not in offer.listed(service):
                     provenance = service.get("catalogue")
                     complete = (
                         isinstance(provenance, dict)
@@ -687,7 +676,7 @@ def catalog_entries(
                         },
                         voice=registration.get("voice_id"),
                         modes=modes,
-                        languages=languages_for(service, model),
+                        languages=offer.languages(service, model),
                     )
                 )
         entries.append(
@@ -721,9 +710,16 @@ def catalog_entries(
                 "bundled": bool(voice.get("bundled")),
             }
         )
-    for service in services:
-        for model in models_for(service):
-            modes = modes_for(service, model)
+    return entries
+
+
+def service_voice_entries(offer: ServiceOffer) -> list[dict[str, Any]]:
+    """The voices of the services, without what a workspace has added to them."""
+
+    entries = []
+    for service in offer.services:
+        for model in offer.models(service):
+            modes = offer.modes(service, model)
             if not modes["prebuilt"] and not modes["cloning"]:
                 continue
             catalogues = service.get("voice_catalogues") or {}
@@ -759,7 +755,7 @@ def catalog_entries(
                 )
                 key = canonical_voice_key(ref)
                 category, description, profile = _provider_profile(service, model, voice, metadata)
-                languages = languages_for(service, model)
+                languages = offer.languages(service, model)
                 if metadata.get("pandrator_preset") and metadata.get("supported_languages"):
                     languages = [
                         language
@@ -771,35 +767,26 @@ def catalog_entries(
                             for supported in languages
                         )
                     ]
-                override = (overrides or {}).get(key) or {}
-                if override.get("profile") is not None:
-                    profile = normalized_profile(override["profile"])
                 status = (
                     "ready"
-                    if service.get("available") is True and model["id"] in listed_for(service)
+                    if service.get("available") is True and model["id"] in offer.listed(service)
                     else "unavailable"
                     if service.get("available") is False
                     else "unknown"
                 )
-                preview = previews.get((service["id"], model["id"], voice))
                 entries.append(
                     {
                         "key": key,
                         "reference": ref.model_dump(exclude_none=True),
                         "id": voice,
                         "kind": "provider",
-                        "name": override.get("name")
-                        or metadata.get("display_name")
-                        or metadata.get("name")
-                        or voice,
-                        "description": override.get("description")
-                        if override.get("description") is not None
-                        else description,
-                        "voice_category": override.get("voice_category") or category,
+                        "name": metadata.get("display_name") or metadata.get("name") or voice,
+                        "description": description,
+                        "voice_category": category,
                         "profile": profile,
                         "origin": "builtin" if modes["prebuilt"] else "unknown",
-                        "revision": override.get("revision", 0),
-                        "collections": memberships.get(key, []),
+                        "revision": 0,
+                        "collections": [],
                         "compatibility": [
                             _compatibility_payload(
                                 service,
@@ -813,12 +800,78 @@ def catalog_entries(
                                 languages=languages,
                             )
                         ],
-                        "preview_artifact_id": preview,
-                        "created_at": override.get("created_at"),
-                        "updated_at": override.get("updated_at"),
+                        "preview_artifact_id": None,
+                        "created_at": None,
+                        "updated_at": None,
                         "bundled": False,
                     }
                 )
+    return entries
+
+
+def _with_additions(
+    entry: dict[str, Any],
+    override: dict[str, Any] | None,
+    collections: list[dict[str, str]] | None,
+    preview: str | None,
+) -> dict[str, Any]:
+    if not override and not collections and preview is None:
+        return entry
+    override = override or {}
+    added = {**entry, "collections": collections or [], "preview_artifact_id": preview}
+    for name in ("name", "voice_category"):
+        added[name] = override.get(name) or entry[name]
+    if override.get("description") is not None:
+        added["description"] = override["description"]
+    if override.get("profile") is not None:
+        added["profile"] = normalized_profile(override["profile"])
+    added["revision"] = override.get("revision", 0)
+    for name in ("created_at", "updated_at"):
+        added[name] = override.get(name)
+    return added
+
+
+def catalog_entries(
+    managed: list[dict[str, Any]],
+    catalog: dict[str, Any],
+    collections: list[dict[str, Any]],
+    overrides: dict[str, dict[str, Any]] | None = None,
+    *,
+    offer: ServiceOffer | None = None,
+    service_voices: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Normalize saved and provider voices without exposing provider secrets.
+
+    Readers share the entries of ``service_voices`` and must not change them.
+    """
+    if offer is None:
+        offer = ServiceOffer(catalog.get("services") or [])
+    if service_voices is None:
+        service_voices = service_voice_entries(offer)
+    previews = {}
+    for preview in catalog.get("previews", []):
+        previews.setdefault(
+            (preview.get("service_id"), preview.get("model"), preview.get("voice")),
+            preview.get("artifact_id"),
+        )
+    memberships: dict[str, list[dict[str, str]]] = {}
+    for collection in collections:
+        for member in collection.get("members", []):
+            memberships.setdefault(member["key"], []).append(
+                {"id": collection["id"], "name": collection["name"]}
+            )
+    overrides = overrides or {}
+    entries = _managed_entries(offer, managed, memberships)
+    for entry in service_voices:
+        reference, key = entry["reference"], entry["key"]
+        entries.append(
+            _with_additions(
+                entry,
+                overrides.get(key),
+                memberships.get(key),
+                previews.get((reference["service_id"], reference["model"], entry["id"])),
+            )
+        )
     return entries
 
 

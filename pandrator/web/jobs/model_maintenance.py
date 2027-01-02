@@ -175,7 +175,9 @@ def _has_begun(
 ) -> bool:
     """Whether the operation has begun to change an engine, by its journal.
 
-    Until then it only downloads and unpacks.
+    Until then it only downloads and unpacks. A change that has been undone no
+    longer counts: Pandrator starts again, and its paused narration with it, while
+    the rest of the operation is still being undone.
     """
 
     try:
@@ -190,10 +192,13 @@ def _has_begun(
         if "no such" not in str(error):
             raise
         return True
+    states = [
+        journal.get(task.get("id")) for task in engines if task.get("kind") not in PREPARING_KINDS
+    ]
     return any(
-        journal.get(task.get("id")) not in {("pending", 0), ("skipped", 0)}
-        for task in engines
-        if task.get("kind") not in PREPARING_KINDS
+        state is None
+        or (state[0] != "rolled_back" and state not in {("pending", 0), ("skipped", 0)})
+        for state in states
     )
 
 

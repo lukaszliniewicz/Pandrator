@@ -182,6 +182,9 @@ class ModelMaintenanceGuardTests(unittest.TestCase):
                 # It is at work on its first change, or was interrupted in it.
                 self.assertTrue(refused(stop, "running", 1, *speaks))
                 self.assertTrue(refused(stop, "pending", 1, *speaks))
+                # It is as it was, while something else is still being undone. A
+                # narration that was paused for the change goes on now or never.
+                self.assertFalse(refused(stop, "rolled_back", 1, *speaks))
                 self.assertFalse(refused(stop, "running", 1, *elsewhere))
                 self.assertFalse(refused(stop, "running", 1, "sound.mix", "session:1"))
                 # An export can run a program of audio.cpp, and does not say so.

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import hashlib
 import hmac
@@ -135,7 +136,9 @@ def make_private_directory(path: Path) -> None:
 
     On Windows a mode of 0o700 alone names the *owner*, and what a program makes
     while it runs as administrator belongs to the group of administrators. The
-    same person's next ordinary start could then not open the folder.
+    same person's next ordinary start could then not open the folder. One that
+    could not be given to the person is not left behind, as the next attempt
+    would take it for a finished one.
     """
 
     try:
@@ -144,7 +147,12 @@ def make_private_directory(path: Path) -> None:
         if not path.is_dir():
             raise
         return
-    protect_path(path, directory=True)
+    try:
+        protect_path(path, directory=True)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            path.rmdir()
+        raise
 
 
 def atomic_write(path: Path, text: str, *, protect: bool = False) -> None:

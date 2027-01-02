@@ -143,6 +143,8 @@ class TtsCatalogueService:
         # which of them are being asked again.
         self._answers_guard = Lock()
         self._asking: dict[str, Thread] = {}
+        #: How many askings in the background have ended.
+        self.askings_ended = 0
         # Each time the services are asked gets a number; per connection, the
         # number of the latest asking whose answer is kept, for its health and for
         # its models apart: an asking may end between the two.
@@ -326,6 +328,7 @@ class TtsCatalogueService:
             finally:
                 with self._answers_guard:
                     self._asking.pop(key, None)
+                    self.askings_ended += 1
 
         for service, key in due:
             service_id = normalize_service_id(service.get("id") or service.get("name"))
@@ -429,6 +432,15 @@ class TtsCatalogueService:
             self._native_discovery.move_to_end(key)
             while len(self._native_discovery) > 64:
                 self._native_discovery.popitem(last=False)
+
+    def wait_for_answers(self, seconds: float = 60.0) -> None:
+        """Wait for the services being asked in the background."""
+
+        with self._answers_guard:
+            asking = list(self._asking.values())
+        end = monotonic() + seconds
+        for thread in asking:
+            thread.join(timeout=max(0.0, end - monotonic()))
 
     def close(self) -> None:
         """Stop asking services again, and retire the manager bridge created here."""
@@ -933,7 +945,7 @@ class TtsCatalogueService:
             service["api_base"] = str(managed["endpoint"]).rstrip("/")
         return summary
 
-    def _previews(self, *, workspace_id: str | None = None) -> list[dict[str, Any]]:
+    def previews(self, *, workspace_id: str | None = None) -> list[dict[str, Any]]:
         previews: list[dict[str, Any]] = []
         with self.database.session() as db_session:
             workspace = voice_creation_workspace(db_session, workspace_id=workspace_id)
@@ -1075,7 +1087,7 @@ class TtsCatalogueService:
             "default_revision": default_revision,
             "builtin_defaults": redact_inline_secrets(BUILTIN_DEFAULTS["tts"]),
             "services": redact_inline_secrets(services),
-            "previews": self._previews(workspace_id=workspace_id),
+            "previews": self.previews(workspace_id=workspace_id),
             "manager": manager,
         }
         if include_profiles:
@@ -1090,6 +1102,7 @@ class TtsCatalogueService:
         workspace_id: str | None = None,
         settings_snapshot: tuple[dict[str, Any], int, dict[str, Any], int] | None = None,
         approved_only: bool = False,
+        include_previews: bool = True,
         allow_host_adc: bool = True,
         before_io: Callable[[], None] | None = None,
     ) -> tuple[dict[str, Any], int]:
@@ -1119,7 +1132,11 @@ class TtsCatalogueService:
         return (
             {
                 "services": services,
-                "previews": self._previews(workspace_id=workspace_id) if not approved_only else [],
+                "previews": (
+                    self.previews(workspace_id=workspace_id)
+                    if include_previews and not approved_only
+                    else []
+                ),
             },
             revision,
         )

@@ -3,6 +3,32 @@
 What changed for people who use Pandrator. Every release has its own notes, with the downloads, on
 [GitHub Releases](https://github.com/lukaszliniewicz/Pandrator/releases); this page keeps the last versions.
 
+## [0.23.5](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.23.5)
+
+### Updating
+
+- **Versions.** Pandrator 0.23.5, Manager 0.9.48 and MCP 0.9.19, which has not changed.
+- **The database** does not change if you come from 0.23.3 or 0.23.4.
+
+### Voices
+
+- **The list of voices comes at once.** Every opening and every typed letter used to put all speech services together again, with some three thousand voices. Pandrator now answers with what it last knew, and looks at the services again in the background. If something has changed there, the open page shows it by itself. Only the first look after a start, or after a change of the speech settings, takes as long as before.
+
+### Cutting a recording
+
+- **No click where two pieces meet.** The sound fades for a hundredth of a second on both sides of a cut. Picture, sound and subtitles stay exactly in step.
+
+### The Manager
+
+- **On newer Linux systems, such as Fedora 44, the Manager can talk to the system again.** It handed its own libraries to the system's programs, and some of them ended at once. That is why the tray icon was never renewed after an update there, and why Pandrator stopped when the icon's service was restarted. Some graphics cards could go unrecognised for the same reason.
+- **On Windows, a Manager that once ran as administrator no longer locks you out.** Its next ordinary start ended with "Access is denied". New folders now belong to you in any case. An old one is mended when the Manager runs as administrator once more, and the message says so.
+- **Finish undoing** leaves nothing behind: a paused narration goes on, the transcription engine you chose at its installation counts at once, and if Pandrator does not start again by itself, the page says so.
+- **The assistant server starts** also when the Manager was just changing something while Pandrator was opened.
+
+### Also
+
+- If a project cannot be copied because a file is missing, the message names the file and no longer the folder on the server.
+
 ## [0.23.4](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.23.4)
 
 ### Updating
@@ -15,12 +41,12 @@ What changed for people who use Pandrator. Every release has its own notes, with
 - **Speech goes on while the Manager downloads.** A new speech model, or an update of Pandrator, used to stop the service first and fetch gigabytes afterwards. Now everything is fetched and prepared beside your work. Then the Manager waits until the narration has finished, and the service is away for the change alone. If you cancel during the wait, nothing was stopped.
 - **An operation that was interrupted ends well.** After a power cut, a restart or a full disk it goes on where it stopped, or puts everything back as it was. What cannot be put back at once, because another program holds a file for example, is named, and **Finish undoing** does the rest later.
 - **An update never leaves the old version running.** That could happen when an assistant began it, or with "Update all".
-- **The tray icon follows its Manager** after an update, also where the Manager cannot restart it. Until now an old icon could stay until the next login, and with this one update, from 0.9.46, it still can.
+- **The tray icon follows its Manager** after an update, also where the Manager cannot restart it. Until now an old icon could stay until the next login, and with this one update, from 0.9.46, it still can. (On newer Linux systems, such as Fedora 44, this holds only from 0.23.5 on.)
 
 ### The Manager
 
 - **One Manager at a time.** After sleep or a corrected clock a second one could start beside the first, and an update could stop for the same reason.
-- **On Linux, Pandrator and its narration go on when the icon's service is restarted** or the icon fails. **Quit tray** in its menu does what it did before: on older systems, such as Ubuntu 22.04, it ends both.
+- **On Linux, Pandrator and its narration go on when the icon's service is restarted** or the icon fails. **Quit tray** in its menu does what it did before: on older systems, such as Ubuntu 22.04, it ends both. (On newer systems, such as Fedora 44, all of this holds only from 0.23.5 on.)
 - **The tray and an open Manager page cost next to nothing.** Each used to read about 42 MB a minute from the Manager, even when nobody looked; now it is less than 20 kB.
 - **"Check" offers a repair only where one helps.** A stopped service gets **Start**, a part that is damaged gets **Review repair**, and everything else gets one sentence that says what to do.
 - **Removing Pandrator** first looks whether something of it still runs, says what that is, and removes nothing until it has ended.
