@@ -130,6 +130,9 @@ def test_line_breaks_that_a_sentence_was_saved_with_do_not_confuse_its_words():
         (["大 阪府"], "大 阪府", "東京都", ["東京都"]),
         (["a b c"], "a b c", "x y\u202fz", ["x y\u202fz"]),
         (["w a b"], "w a b", "w\u202fx", ["w\u202fx"]),
+        (["東 京 大"], "東 京 大", "東大", ["東大"]),
+        (["1\u202f000", "ruches"], "1\u202f000 ruches", "ruches", ["", "ruches"]),
+        (["1\u202f000 ruches"], "1\u202f000 ruches", "000 ruches", ["000 ruches"]),
         (["1 000 ruches"], "1 000 ruches", "1\u202f000 ruches", ["1\u202f000 ruches"]),
     ],
     ids=[
@@ -140,6 +143,9 @@ def test_line_breaks_that_a_sentence_was_saved_with_do_not_confuse_its_words():
         "gone in a new word",
         "a narrow space in new words",
         "fewer words",
+        "a word less in Japanese",
+        "a whole row less",
+        "half a number less",
         "a narrow space",
     ],
 )

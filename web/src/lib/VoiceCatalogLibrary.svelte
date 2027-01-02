@@ -278,7 +278,9 @@
 
   let firstLook = true;
   let loadedFor = '';
-  let loadedTyping = $state('');
+  let loadedTyping = '';
+  /** What the list that is shown was asked for. */
+  let shownFor = $state('');
   /** What is typed letter by letter; everything else is chosen. */
   const typed = $derived(JSON.stringify([query, accent, tag]));
   let underWay: Promise<void> | undefined;
@@ -296,6 +298,7 @@
   async function readPage(cursor?: string): Promise<void> {
     const ticket = ++sequence;
     const request = wantedPage(cursor);
+    const asked = loadedFor;
     loading = true;
     error = '';
     try {
@@ -317,6 +320,7 @@
         cursor && page && !result.cursor_reset
           ? { ...result, items: [...page.items, ...result.items] }
           : result;
+      shownFor = asked;
     } catch (caught) {
       if (alive && ticket === sequence) {
         error = errorMessage(caught);
@@ -334,6 +338,7 @@
     if (!open) return load();
     const ticket = ++sequence;
     const request = wantedPage();
+    const asked = loadedFor;
     const current = () => alive && ticket === sequence;
     try {
       let result = await voiceLibraryApi.query(request, scope);
@@ -349,10 +354,13 @@
       }
       if (!current()) return;
       page = { ...result, items, cursor_reset: page?.cursor_reset };
+      shownFor = asked;
       if (error === readAgainError) error = '';
       readAgainError = '';
     } catch (caught) {
-      if (current()) error = readAgainError = errorMessage(caught);
+      if (!current()) return;
+      error = readAgainError = errorMessage(caught);
+      loadedFor = '';
     }
   }
   $effect(() => {
@@ -1709,7 +1717,7 @@
         </div>
         {#if page?.next_cursor}<button
             class="btn mt-5 w-full"
-            disabled={loading || typed !== loadedTyping}
+            disabled={loading || JSON.stringify(parameters) !== shownFor}
             onclick={() => void load(page?.next_cursor ?? undefined)}
             >Load more voices</button
           >{/if}

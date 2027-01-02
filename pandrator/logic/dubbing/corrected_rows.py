@@ -79,8 +79,9 @@ def _changed_words(old: str, new: str) -> tuple[dict[int, str], dict[int, str]] 
             for offset in range(room):
                 at, position = old_start + offset, new_start + offset * count // room
                 changed[at] = said(position, new_start + (offset + 1) * count // room)
-                if count and at and position:
-                    gaps[at] = gap(position) if changed[at] else ""
+                # A word that is gone takes the space before it along.
+                if at:
+                    gaps[at] = gap(position) if changed[at] and position else ""
         else:
             for at, position in zip(
                 range(old_start, old_end), range(new_start, new_end), strict=True
@@ -96,10 +97,14 @@ def _row_text(text: str, places: Sequence[_Place]) -> str:
         before = text[end : place.word.start]
         if end and place.gap is not None and "\n" not in before:
             before = place.gap
+        if end and not result.strip():
+            before = ""
         result += before + place.text
         end = place.word.end
     lines = (result + text[end:]).split("\n")
-    return "\n".join(line for line in (" ".join(split_words(line)) for line in lines) if line)
+    return "\n".join(
+        line for line in (" ".join(split_words(line)) for line in lines) if line.strip()
+    )
 
 
 def correct_rows(
