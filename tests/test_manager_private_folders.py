@@ -70,7 +70,7 @@ def test_who_may_not_write_there_is_told_what_to_do(tmp_path):
         pytest.raises(PermissionError, match="Run as administrator") as refused,
     ):
         temporary._new_process_folder(layout)
-    assert str(root) in str(refused.value)
+    assert refused.value.filename == str(root)
 
 
 def test_the_clean_up_before_it_does_not_stand_in_the_way(tmp_path, monkeypatch):
