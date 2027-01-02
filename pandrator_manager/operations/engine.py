@@ -1291,8 +1291,15 @@ class OperationEngine:
             try:
                 self.task_handler.start_application_again(execution, again)
             except Exception:
-                # It can be opened by hand; what was undone stays undone.
+                # What was undone stays undone.
                 logging.exception("Pandrator did not start again after the undoing.")
+                by_hand = "Pandrator did not start again by itself: open it from the Manager."
+                failure = kept.get("failure")
+                if isinstance(failure, dict):
+                    said = str(failure.get("explanation") or "").strip()
+                    kept = {"failure": {**failure, "explanation": f"{said} {by_hand}".strip()}}
+                else:
+                    operation.error_message = f"{operation.error_message} {by_hand}".strip()
         operation.current_task_id = None
         operation.finished_at = self._now()
         operation.updated_at = operation.finished_at

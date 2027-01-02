@@ -14,6 +14,7 @@ from packaging.version import Version
 
 from ._version import __version__
 from .components import ComponentRegistry, builtin_registry
+from .components.crispasr import transcription_defaults
 from .components.host import compute_choices, detect_compute
 from .computer import ComputerProbe
 from .context import ManagerContext, WorkspaceLayout
@@ -177,18 +178,9 @@ class ManagerApplication:
         the same persisted desired state.
         """
 
-        desired = self.store.component_records().get("crispasr", (None, None))[0]
-        if desired is None or not desired.present:
-            return {}
-        options = desired.options or {}
-        environment: dict[str, str] = {}
-        engine = str(options.get("engine") or "").strip()
-        quantization = str(desired.quantization or options.get("quantization") or "").strip()
-        if engine:
-            environment["CRISPASR_DEFAULT_ENGINE"] = engine
-        if quantization:
-            environment["CRISPASR_DEFAULT_QUANTIZATION"] = quantization
-        return environment
+        return transcription_defaults(
+            self.store.component_records().get("crispasr", (None, None))[0]
+        )
 
     def status(self) -> ManagerStatus:
         active = self.store.list_operations(active_only=True, limit=1)

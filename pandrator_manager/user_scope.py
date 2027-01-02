@@ -19,6 +19,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from .context import WorkspaceLayout
+from .desktop import host_process_environment
 from .tray_lifecycle import service_goes_on_without_its_tray
 
 _LOGGER = logging.getLogger(__name__)
@@ -63,6 +64,7 @@ def _systemctl(*arguments: str) -> str:
     try:
         answer = subprocess.run(
             ["systemctl", "--user", *arguments],
+            env=host_process_environment(),
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,

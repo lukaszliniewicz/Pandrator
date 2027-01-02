@@ -356,7 +356,7 @@ def test_the_computer_is_described(application):
 def test_a_slow_probe_is_not_waited_for_longer_than_five_seconds(tmp_path):
     release = threading.Event()
 
-    def slow():
+    def slow(_environment):
         release.wait(120)
         return {"devices": []}
 

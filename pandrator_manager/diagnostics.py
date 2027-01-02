@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ._version import __version__
+from .desktop import host_process_environment
 from .launcher_runtime import launcher_metadata_path
 from .network import load_network_configuration
 from .redaction import DiagnosticRedactor
@@ -345,6 +346,7 @@ def _ffmpeg_version(layout) -> dict[str, Any]:
     try:
         result = subprocess.run(
             [executable, "-version"],
+            env=host_process_environment(),
             capture_output=True,
             text=True,
             timeout=2,

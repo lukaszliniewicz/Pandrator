@@ -474,6 +474,13 @@ class WebSessionForkTests(unittest.TestCase):
         self.assertIn("correction file is missing", answer.get_json()["error"]["message"])
         self.assertEqual(before, self._folders())
 
+        gone = FileNotFoundError(2, "No such file or directory", "/home/somebody/data/talk.srt")
+        with mock.patch.object(
+            fork_file_preparation._PreparedForkFiles, "materialize", side_effect=gone
+        ):
+            message = self._branch().get_json()["error"]["message"]
+        self.assertEqual("A file of this project is missing: talk.srt", message)
+
 
 if __name__ == "__main__":
     unittest.main()

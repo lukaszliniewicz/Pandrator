@@ -57,6 +57,7 @@ from .subtitles.subtitle_review import SubtitleReviewService
 from .subtitles.subtitle_review_mutations import SubtitleReviewMutationService
 from .transcription.quick_transcription import QuickTranscriptionService
 from .voices.pronunciations import PronunciationLibrary
+from .voices.remembered_voices import RememberedVoices
 from .workflow.running_work import RunningWork
 from .workflow.workflow_handlers import WorkflowHandlers
 from .workflow.workflow_plans import WorkflowExecutionPlanService
@@ -83,6 +84,7 @@ class ApplicationServices:
     quick_transcriptions: QuickTranscriptionService
     work: WorkService
     changes: ChangeFeed
+    remembered_voices: RememberedVoices
     identity: ApplicationIdentityService
     sessions: SessionService
     session_forks: SessionForkService
@@ -310,6 +312,7 @@ class ApplicationServices:
                 jobs=jobs,
                 work=work,
                 changes=ChangeFeed(),
+                remembered_voices=RememberedVoices(looks_again=background_checkpoints),
                 quick_transcriptions=quick_transcriptions,
                 identity=identity,
                 sessions=sessions,
@@ -372,6 +375,7 @@ class ApplicationServices:
                 "Cannot retire application resources while maintenance is still active."
             )
         try:
+            self.remembered_voices.close()
             self.tts_catalogue.close()
             self.tts_providers.close()
         finally:

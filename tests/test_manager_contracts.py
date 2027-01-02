@@ -14,6 +14,7 @@ from pandrator_manager import __version__
 from pandrator_manager._version import __version__ as leaf_version
 from pandrator_manager.autostart import LinuxSystemdAutostart
 from pandrator_manager.context import WorkspaceLayout
+from pandrator_manager.desktop import host_process_environment
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 
@@ -117,7 +118,7 @@ def test_package_import_is_lazy_and_convenience_exports_are_actual_bindings(tmp_
 def test_legacy_version_matches_leaf_and_manager_project_version():
     with (REPOSITORY / "pandrator_manager" / "pyproject.toml").open("rb") as handle:
         project = tomllib.load(handle)
-    assert __version__ == leaf_version == project["project"]["version"] == "0.9.47"
+    assert __version__ == leaf_version == project["project"]["version"] == "0.9.48"
 
 
 @pytest.mark.parametrize("executable", [None, ""])
@@ -149,6 +150,7 @@ def test_systemctl_preserves_process_options_and_state_normalization(tmp_path):
             shell=False,
             timeout=60,
             check=False,
+            env=host_process_environment(),
         )
     with patch(
         "pandrator_manager.autostart.subprocess.run",
@@ -164,4 +166,5 @@ def test_systemctl_preserves_process_options_and_state_normalization(tmp_path):
             shell=False,
             timeout=15,
             check=False,
+            env=host_process_environment(),
         )

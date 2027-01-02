@@ -420,7 +420,9 @@ class SessionForkService:
         ]
         for artifact, path in checkpoint_sources if prepared_files is None else []:
             if not path.is_file():
-                raise FileNotFoundError(f"The {artifact.role} checkpoint file is missing: {path}")
+                raise FileNotFoundError(
+                    f"The {artifact.role} checkpoint file is missing: {path.name}"
+                )
             if artifact.content_hash and sha256_file(path) != artifact.content_hash:
                 raise ValueError(f"The {artifact.role} checkpoint content hash changed.")
 
@@ -760,7 +762,7 @@ class SessionForkService:
                     shared_path = self.paths.managed_path(original.relative_path)
                     if not shared_path.is_file():
                         raise FileNotFoundError(
-                            f"Referenced source media file is missing: {shared_path}"
+                            f"Referenced source media file is missing: {shared_path.name}"
                         )
                     if original.content_hash and sha256_file(shared_path) != original.content_hash:
                         raise ValueError(f"Referenced source media hash changed: {original.id}")
@@ -794,7 +796,7 @@ class SessionForkService:
                     original_path = self.paths.managed_path(original.relative_path)
                     if not original_path.is_file():
                         raise FileNotFoundError(
-                            f"Referenced fork artifact file is missing: {original_path}"
+                            f"Referenced fork artifact file is missing: {original_path.name}"
                         )
                     if (
                         original.content_hash

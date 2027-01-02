@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .context import WorkspaceLayout
+from .desktop import host_process_environment
 from .launcher_runtime import installed_launcher
 
 START_AT_LOGIN_SETTING = "start_at_login"
@@ -319,6 +320,7 @@ class LinuxSystemdAutostart:
             raise RuntimeError("systemctl is unavailable.")
         subprocess.run(
             [executable, "--user", *arguments],
+            env=host_process_environment(),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -351,6 +353,7 @@ class LinuxSystemdAutostart:
         try:
             result = subprocess.run(
                 [executable, "--user", action, self.unit_name],
+                env=host_process_environment(),
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,

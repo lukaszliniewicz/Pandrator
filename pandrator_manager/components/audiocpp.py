@@ -20,6 +20,7 @@ from ..audio_cpp_packages import (
     AudioCppModelPackage as AudioCppModelPackage,
 )
 from ..context import ManagerContext
+from ..desktop import host_process_environment
 from ..models import ComputeVariant
 from ..sizes import unpacked_archive_bytes
 from .host import (
@@ -358,7 +359,7 @@ def list_devices(
         completed = subprocess.run(
             [str(executable), "--list-devices", "--json"],
             cwd=str(cwd),
-            env=dict(environment) if environment is not None else None,
+            env=host_process_environment(environment),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,

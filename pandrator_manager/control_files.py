@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import hashlib
 import hmac
@@ -128,6 +129,30 @@ def protect_path(path: Path, *, directory: bool = False) -> None:
             "update this path. Previously damaged permissions may need "
             "targeted recovery; no broad access was granted."
         ) from error
+
+
+def make_private_directory(path: Path) -> None:
+    """Make a folder that only the person running the Manager may open.
+
+    On Windows a mode of 0o700 alone names the *owner*, and what a program makes
+    while it runs as administrator belongs to the group of administrators. The
+    same person's next ordinary start could then not open the folder. One that
+    could not be given to the person is not left behind, as the next attempt
+    would take it for a finished one.
+    """
+
+    try:
+        path.mkdir(parents=True, mode=0o700)
+    except FileExistsError:
+        if not path.is_dir():
+            raise
+        return
+    try:
+        protect_path(path, directory=True)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            path.rmdir()
+        raise
 
 
 def atomic_write(path: Path, text: str, *, protect: bool = False) -> None:
