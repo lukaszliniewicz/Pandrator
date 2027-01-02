@@ -193,6 +193,32 @@ class ApplicationRuntimeTests(unittest.TestCase):
                     thread.join(30)
             self.assertIs(PANDRATOR_MCP_SERVICE not in supervisor.running, stopped)
 
+    def test_the_assistant_server_waits_for_a_change_of_an_installation(self):
+        supervisor = self._running_supervisor()
+        supervisor.specs[PANDRATOR_MCP_SERVICE] = supervisor.specs[
+            PANDRATOR_API_SERVICE
+        ].model_copy(update={"service_id": PANDRATOR_MCP_SERVICE})
+        runtime = self._runtime(supervisor)
+        asked_again = threading.Event()
+        changing = [mock.Mock(id="operation-1"), mock.Mock(id="operation-1"), None]
+
+        def operation(_store):
+            if len(changing) == 1:
+                asked_again.set()
+            return changing.pop(0)
+
+        with (
+            mock.patch.object(runtime_module, "operation_that_changes", operation),
+            mock.patch.object(runtime_module, "MCP_RETRY_SECONDS", 0.01),
+        ):
+            runtime._mcp_asked = asked = object()
+            runtime._start_mcp_afterwards(asked)
+            self.assertTrue(asked_again.wait(30))
+            for thread in threading.enumerate():
+                if thread.name == "pandrator-manager-mcp-start":
+                    thread.join(30)
+        self.assertIn(PANDRATOR_MCP_SERVICE, supervisor.running)
+
     def test_opening_does_not_wait_for_the_assistant_server(self):
         release = threading.Event()
         self.addCleanup(release.set)

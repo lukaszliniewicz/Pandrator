@@ -44,6 +44,9 @@ from .runtime_specs import (
 from .state.store import RESTART_MEMORY, SERVICE_RESTARTED
 from .supervisor import READ_WAIT_SECONDS, ProcessSupervisor
 
+# How often the assistant server asks whether an installation has been changed.
+MCP_RETRY_SECONDS = 5.0
+
 
 def browser_handoff_url(
     response: requests.Response,
@@ -475,17 +478,26 @@ class ApplicationRuntime:
     def _start_mcp_afterwards(self, asked: object) -> None:
         """Start the optional MCP server without keeping a person from Pandrator."""
 
-        def run() -> None:
+        def start() -> bool:
+            """False while the Manager changes an installation."""
+
             # Held like any other change, so a stop that came first is seen.
             with self.exclusive:
                 if self.shutdown_event.is_set() or self._mcp_asked is not asked:
-                    return
+                    return True
                 try:
                     with self.lifecycle("start"):
                         if self.snapshot()["worker_running"]:
                             self.start_mcp_if_available()
-                except Exception:
+                except Exception as error:
+                    if getattr(error, "code", None) == "maintenance_in_progress":
+                        return False
                     logging.warning("Pandrator MCP was not started.", exc_info=True)
+            return True
+
+        def run() -> None:
+            while not start():
+                self.shutdown_event.wait(MCP_RETRY_SECONDS)
 
         threading.Thread(target=run, name="pandrator-manager-mcp-start", daemon=True).start()
 

@@ -338,7 +338,7 @@ class WorkGoesOnTests(unittest.TestCase):
         specs = mock.patch.object(
             FilesystemTaskHandler, "_application_runtime_specs", side_effect=programs
         )
-        specs.start()
+        specified = specs.start()
         self.addCleanup(specs.stop)
         install = self._submit(OperationKind.INSTALL, component="pandrator")
         self._engine()._execute(install)
@@ -390,6 +390,34 @@ class WorkGoesOnTests(unittest.TestCase):
             assert spec is not None
             self.assertEqual(str(first), spec.cwd)
         self.assertNotIn("starts_again", self._operation(update).recovery)
+
+        # It starts with what was chosen for transcription, and says when it does not start.
+        execution = mock.Mock(supervisor=self.supervisor, context=self.application.context)
+        chosen = DesiredComponentState(quantization="q5", options={"engine": "parakeet"})
+        execution.store.component_records.return_value = {"crispasr": (chosen, None)}
+        for service in services:
+            self.supervisor.stop(service)
+        handler.start_application_again(execution, services)
+        self.assertEqual(
+            {"CRISPASR_DEFAULT_ENGINE": "parakeet", "CRISPASR_DEFAULT_QUANTIZATION": "q5"},
+            specified.call_args.args[1],
+        )
+        undone = self._operation(update)
+        for failure in ({"explanation": "The disk is full.", "retry": True}, None):
+            undone.recovery = {"starts_again": list(services)}
+            if failure is not None:
+                undone.recovery["failure"] = failure
+            execution = mock.Mock(supervisor=self.supervisor)
+            with (
+                self.subTest(failure=failure),
+                mock.patch.object(handler, "start_application_again", side_effect=OSError("no")),
+                mock.patch.object(engine.store, "operation_tasks", return_value=[]),
+                mock.patch.object(handler, "finalize"),
+            ):
+                engine._rollback(execution, undone, RuntimeError("it broke"), cancelled=False)
+                ended = self._operation(update)
+                told = ended.recovery.get("failure", {}).get("explanation", ended.error_message)
+                self.assertRegex(told, "^(The disk is full|it broke).* did not start again by")
 
     def test_nothing_starts_while_the_journal_cannot_be_read(self) -> None:
         store = self.application.store
