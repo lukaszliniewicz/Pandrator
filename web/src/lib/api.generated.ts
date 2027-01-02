@@ -4391,6 +4391,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/subtitles/{stage}/layout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["laySubtitlesOutAgain"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/subtitles/{stage}/passage-review": {
         parameters: {
             query?: never;
@@ -12768,6 +12784,22 @@ export interface components {
              */
             text?: string | null;
         };
+        /** SubtitleLayoutRequest */
+        SubtitleLayoutRequest: {
+            /**
+             * Dry Run
+             * @default false
+             */
+            dry_run?: boolean;
+            /** Expected Composition Hash */
+            expected_composition_hash: string;
+            /** Expected Revision */
+            expected_revision: number;
+            /** Expected Source Hash */
+            expected_source_hash: string;
+            /** Source Artifact Id */
+            source_artifact_id: string;
+        };
         /** SubtitlePassageInput */
         SubtitlePassageInput: {
             /**
@@ -12889,6 +12921,12 @@ export interface components {
             speaker?: string | null;
             /** Start Ms */
             start_ms: number;
+            /**
+             * Starts New Turn
+             * @description A new utterance begins with this row.
+             * @default false
+             */
+            starts_new_turn?: boolean;
             /** Text */
             text: string;
             /** Uncertain Source Cue Ids */
@@ -12896,6 +12934,12 @@ export interface components {
         };
         /** SubtitleRowsRequest */
         SubtitleRowsRequest: {
+            /**
+             * Break Long Lines
+             * @description Divide the text of a new or changed row into lines where it has no line break of its own and is longer than the project's line length.
+             * @default false
+             */
+            break_long_lines?: boolean;
             /**
              * Dry Run
              * @default false
@@ -26947,6 +26991,55 @@ export interface operations {
                 content?: never;
             };
             /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    laySubtitlesOutAgain: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Automation principals require it; browser writes may omit it. Use it for safe retries. */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                sessionId: string;
+                stage: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubtitleLayoutRequest"];
+            };
+        };
+        responses: {
+            /** @description The rows can be laid out again (dry_run) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description All rows laid out by the present limits */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Source, limits or revision conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A passage that cannot be laid out */
             422: {
                 headers: {
                     [name: string]: unknown;

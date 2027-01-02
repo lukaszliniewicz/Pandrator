@@ -15,6 +15,7 @@ from ..http.route_context import RouteContext
 from ..http.schemas import (
     SubtitleEvidenceCreateRequest,
     SubtitleEvidenceResolveRequest,
+    SubtitleLayoutRequest,
     SubtitlePassageReviewRequest,
     SubtitleReviewRequest,
     SubtitleRowsRequest,
@@ -89,7 +90,10 @@ def register_subtitle_review_routes(app: DomainBlueprints, context: RouteContext
         session_id: str,
         stage: str,
         request_model: type[
-            SubtitleReviewRequest | SubtitlePassageReviewRequest | SubtitleRowsRequest
+            SubtitleReviewRequest
+            | SubtitlePassageReviewRequest
+            | SubtitleRowsRequest
+            | SubtitleLayoutRequest
         ],
     ):
         payload = request_model.model_validate(request.get_json(silent=True) or {})
@@ -109,6 +113,14 @@ def register_subtitle_review_routes(app: DomainBlueprints, context: RouteContext
                 )
             elif isinstance(payload, SubtitleRowsRequest):
                 result = mutations.save_rows(
+                    session_id,
+                    stage,
+                    payload,
+                    principal=principal,
+                    idempotency_key=idempotency_key,
+                )
+            elif isinstance(payload, SubtitleLayoutRequest):
+                result = mutations.lay_out_again(
                     session_id,
                     stage,
                     payload,
@@ -151,6 +163,11 @@ def register_subtitle_review_routes(app: DomainBlueprints, context: RouteContext
     @require_scope("app.write")
     def subtitle_save_rows(session_id: str, stage: str):
         return save_subtitle_mutation(session_id, stage, SubtitleRowsRequest)
+
+    @app.post("/api/v1/sessions/<session_id>/subtitles/<stage>/layout")
+    @require_scope("app.write")
+    def subtitle_lay_out_again(session_id: str, stage: str):
+        return save_subtitle_mutation(session_id, stage, SubtitleLayoutRequest)
 
     @app.post("/api/v1/sessions/<session_id>/subtitle-evidence")
     @context.guards.require_scope("app.run")

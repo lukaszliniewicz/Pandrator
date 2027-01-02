@@ -6,7 +6,14 @@ Large review windows keep their content in the center and put secondary controls
 
 In **Compare and refine**, use Tools to choose the editable revision, add comparison revisions, filter cues and search or replace text. The heading identifies what you are editing and whether it is the project's selected captions. Choosing an editable revision does not change the project's output selection.
 
-**Display cues** edit subtitle presentation. **Spoken passages** edit spoken text, speaker and passage timing. Saving creates a new revision. The review retains your query, page and comparison context when tools collapse. Recheck audio opens the selected cue's evidence tools beside the table; generating evidence and accepting its text are separate actions.
+**Display cues** are the subtitles as people will see them. Each one can be divided, joined with the next, moved in time, given another speaker or deleted. What you save is what an export shows, line breaks and times included. Only a changed subtitle without a line break of its own is broken into lines if it is too long for one.
+
+- **Split** offers every place between two words. Where the recording has times for the words, the halves take them; elsewhere, as in a translation, the time is worked out from the length of the text, and you can change it afterwards.
+- **Merge next** joins two subtitles of the same speaker.
+- **Lay out again**, in the tools, divides the whole text anew by the project's line length and reading speed. Splits, joins, line breaks and times set by hand go; the present version stays in the list of versions.
+- A line length or reading speed that you change later marks the subtitles that exceed it under **Hard to read**. It changes none of them.
+
+**Spoken passages** edit spoken text, speaker and passage timing. Saving creates a new revision. The review retains your query, page and comparison context when tools collapse. Recheck audio opens the selected cue's evidence tools beside the table; generating evidence and accepting its text are separate actions.
 
 Audio and video keep their playback state when tools collapse. The compact source transport remains available beside the editor. Open the media controls for the video picture, seeking and other playback options.
 

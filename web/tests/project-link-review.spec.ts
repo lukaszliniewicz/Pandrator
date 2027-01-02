@@ -718,7 +718,7 @@ test('keeps the rejection note while paging one submission and clears it for ano
       before: `Before ${offset + index}`,
       after: `After ${offset + index}`,
       state: index === 1 ? 'both_changed' : 'free',
-      present: index === 1 ? 'Changed by somebody else' : `Before ${index}`
+      present: index === 1 ? 'What Ann wrote' : `Before ${index}`
     }));
     return route.fulfill({
       json: {
@@ -765,7 +765,7 @@ test('keeps the rejection note while paging one submission and clears it for ano
   const accept = page.getByRole('button', {
     name: 'Accept and use reviewed subtitles'
   });
-  await expect(page.getByText('Changed by somebody else')).toBeVisible();
+  await expect(page.getByText('What Ann wrote')).toBeVisible();
   await expect(accept).toBeDisabled();
   await page.getByRole('radio', { name: 'Use this correction' }).check();
   await expect(accept).toBeDisabled();

@@ -1,6 +1,17 @@
 <script lang="ts">
   import { projectLinkUrl } from './project-link-context';
-  import { captionProblemText, findCaptionProblems } from './caption-limits';
+  import {
+    captionProblemText,
+    findCaptionProblems,
+    joinLines
+  } from './caption-limits';
+  import ChoiceDialog from './ChoiceDialog.svelte';
+  import {
+    joinedText,
+    originIds,
+    splitPlaces,
+    type SplitPlace
+  } from './subtitle-rows';
   import { errorMessage } from './errors';
   import { followPreparation } from './job-following';
   import {
@@ -158,7 +169,6 @@
     conflict = false;
     if (saving || !edits.undo()) return;
     splitSegment = null;
-    splitInspection = null;
   }
 
   function openEvidence(item: Segment) {
@@ -231,13 +241,14 @@
   let videoPreview = $state<HTMLVideoElement>();
   let captionsUrl = $state('');
   let splitSegment = $state<Segment | null>(null);
-  let splitInspection = $state<SubtitleSplitInspection | null>(null);
+  let splitMeasured = $state(false);
+  let splitChoices = $state<SplitPlace[]>([]);
   let splitLoading = $state(false);
   let selectedSplitBoundary = $state('');
+  let askToLayOut = $state(false);
   let splitLeft = $state('');
   let splitRight = $state('');
   let splitStartsTurn = $state(false);
-  let splitError = $state('');
   let reviewTime = $state(0);
   let mediaPlaying = $state(false);
   $effect(() => {
@@ -323,7 +334,11 @@
     findCueTimingOverlaps(editColumn?.segments ?? [])
   );
   const captionProblems = $derived(
-    findCaptionProblems(editColumn?.segments ?? [], editColumn?.limits)
+    findCaptionProblems(
+      editColumn?.segments ?? [],
+      editColumn?.limits,
+      editColumn?.captions_exact
+    )
   );
   const editMode = $derived(payload?.edit_mode ?? 'display');
   const passages = $derived(editColumn?.logical_passages ?? []);
@@ -527,12 +542,6 @@
     candidate: SubtitleEvidenceCandidate,
     requestId: string
   ) {
-    if (!canEdit(segment, 'text')) {
-      error =
-        segment.edit_capabilities?.reason ||
-        'Edit the spoken passage before applying this evidence.';
-      return;
-    }
     checkpoint();
     if (candidate.text?.trim()) segment.text = candidate.text.trim();
     segment.review_state = 'clear';
@@ -661,35 +670,20 @@
     return records && index >= 0 ? records[index + 1] : undefined;
   }
 
-  function canEdit(
-    segment: Segment,
-    action: keyof NonNullable<Segment['edit_capabilities']>
-  ) {
-    return segment.edit_capabilities?.[action] === true;
-  }
-
   function canMergeNext(segment: Segment) {
     const next = nextSegment(segment);
     return (
       Boolean(next) &&
-      canEdit(segment, 'merge') &&
-      Boolean(next && canEdit(next, 'merge')) &&
-      !segment.origin_segment_id &&
-      !next?.origin_segment_id &&
-      !next?.starts_new_turn &&
-      (segment.turn_id ?? null) === (next?.turn_id ?? null) &&
       speakerLabel(segment.speaker).toLocaleLowerCase() ===
         speakerLabel(next?.speaker).toLocaleLowerCase()
     );
   }
 
   function mergeTitle(segment: Segment) {
-    if (!nextSegment(segment)) return 'There is no following cue';
-    if (segment.origin_segment_id || nextSegment(segment)?.origin_segment_id)
-      return 'Save the split before merging again';
+    if (!nextSegment(segment)) return 'There is no following subtitle';
     return canMergeNext(segment)
-      ? 'Merge with the next cue'
-      : 'Separate utterances or speakers cannot be merged';
+      ? 'Join with the next subtitle'
+      : 'Two speakers cannot share one subtitle';
   }
 
   function previousColumnText(row: Row) {
@@ -718,7 +712,6 @@
   ) {
     loading = true;
     splitSegment = null;
-    splitInspection = null;
     error = '';
     try {
       const [nextPayload, nextCatalog, nextWorkflow] = await Promise.all([
@@ -835,17 +828,7 @@
 
   function mayPutBack(change: ReviewChange) {
     const target = asideTarget(change);
-    if (!change.after || !target || isPutBack(change, target)) return false;
-    if (change.unit === 'passage') return true;
-    const cue = target as Segment;
-    return (
-      (change.before?.text === change.after?.text || canEdit(cue, 'text')) &&
-      (change.before?.speaker === change.after?.speaker ||
-        canEdit(cue, 'speaker')) &&
-      ((change.before?.start_ms === change.after?.start_ms &&
-        change.before?.end_ms === change.after?.end_ms) ||
-        canEdit(cue, 'display_timing'))
-    );
+    return Boolean(change.after && target && !isPutBack(change, target));
   }
 
   const openAside = $derived(
@@ -1049,92 +1032,131 @@
     )
   );
 
-  async function inspectSplit(segment: Segment, offset = 0) {
+  /** Places to divide it: at the times of its words, where they are known. */
+  async function inspectSplit(segment: Segment) {
     const column = editColumn;
-    if (!column || !segment.id) return;
+    if (!column) return;
     splitSegment = segment;
-    splitInspection = null;
-    splitLoading = true;
-    splitError = '';
-    const selectedArtifact = column.artifact_id;
     splitStartsTurn = false;
+    selectedSplitBoundary = '';
+    splitMeasured = false;
+    splitChoices = splitPlaces(segment);
+    // Word times belong to the saved text, and to a subtitle of one passage.
+    if (
+      !segment.id ||
+      textUnsaved(segment) ||
+      segment.edit_capabilities?.ownership !== 'exact'
+    )
+      return;
+    const artifactId = column.artifact_id;
+    splitLoading = true;
     try {
-      const inspection = await sessionApi.subtitleSplitBoundaries(sessionId, {
-        source_artifact_id: column.artifact_id,
-        segment_id: segment.id,
-        expected_revision: column.revision,
-        offset
-      });
-      if (editArtifactId !== selectedArtifact || splitSegment !== segment)
-        return;
-      splitInspection = inspection;
-      selectedSplitBoundary = '';
-      if (splitInspection.status === 'unavailable')
-        splitError =
-          splitInspection.reason ?? 'No verified split boundary is available.';
-    } catch (caught) {
-      splitError = errorMessage(caught);
+      const measured: SplitPlace[] = [];
+      let offset: number | null = 0;
+      while (offset !== null) {
+        const found: SubtitleSplitInspection =
+          await sessionApi.subtitleSplitBoundaries(sessionId, {
+            source_artifact_id: artifactId,
+            segment_id: segment.id,
+            expected_revision: column.revision,
+            offset
+          });
+        if (editArtifactId !== artifactId || splitSegment !== segment) return;
+        for (const place of found.boundaries)
+          if (Number.isInteger(place.text_offset_utf16))
+            measured.push({
+              id: place.id,
+              offset: place.text_offset_utf16 as number,
+              left_end_ms: place.left_end_ms,
+              right_start_ms: place.right_start_ms
+            });
+        offset = found.next_offset;
+      }
+      if (measured.length) {
+        splitChoices = measured;
+        splitMeasured = true;
+        selectedSplitBoundary = '';
+      }
+    } catch {
+      // The places worked out from the text are good enough to go on.
     } finally {
-      splitLoading = false;
+      if (splitSegment === segment) splitLoading = false;
     }
   }
 
   function chooseSplitBoundary() {
-    const anchor = splitInspection?.boundaries.find(
+    const place = splitChoices.find(
       (value) => value.id === selectedSplitBoundary
     );
-    if (!anchor || !splitSegment) return;
-    if (Number.isInteger(anchor.text_offset_utf16)) {
-      const offset = anchor.text_offset_utf16 as number;
-      splitLeft = splitSegment.text.slice(0, offset).trim();
-      splitRight = splitSegment.text.slice(offset).trim();
-      return;
-    }
-    const words = splitSegment.text.trim().split(/\s+/);
-    splitLeft = words.slice(0, anchor.after_word).join(' ');
-    splitRight = words.slice(anchor.after_word).join(' ');
+    if (!place || !splitSegment) return;
+    splitLeft = joinLines(splitSegment.text.slice(0, place.offset));
+    splitRight = joinLines(splitSegment.text.slice(place.offset));
   }
 
   function applySplit() {
     const segment = splitSegment;
-    const anchor = splitInspection?.boundaries.find(
+    const place = splitChoices.find(
       (value) => value.id === selectedSplitBoundary
     );
     const records = editColumn?.segments;
-    if (
-      !segment?.id ||
-      !anchor ||
-      !records ||
-      !splitLeft.trim() ||
-      !splitRight.trim()
-    )
-      return;
+    if (!segment || !place || !records) return;
+    if (!splitLeft.trim() || !splitRight.trim()) return;
     const index = stageIndex(segment);
     if (index < 0) return;
     checkpoint();
     const shared = {
       ...segment,
       id: undefined,
-      origin_segment_id: segment.id,
-      split_boundary_id: anchor.id
+      origin_ids: originIds(segment)
     };
     const first = {
       ...shared,
       draft_id: createId(),
       text: splitLeft.trim(),
-      end_ms: anchor.left_end_ms
+      end_ms: place.left_end_ms
     };
     const second = {
       ...shared,
       draft_id: createId(),
       text: splitRight.trim(),
-      start_ms: anchor.right_start_ms,
+      start_ms: place.right_start_ms,
       starts_new_turn: splitStartsTurn
     };
     records.splice(index, 1, first, second);
     replaceInRows(segment, [first, second]);
     splitSegment = null;
-    splitInspection = null;
+  }
+
+  /** The way back from rows divided by hand. It is a version of its own. */
+  async function layOutAgain() {
+    const column = editColumn;
+    if (!column?.composition_hash || saving) return;
+    saving = true;
+    error = '';
+    conflict = false;
+    try {
+      const result = await sessionApi.laySubtitlesOutAgain(
+        sessionId,
+        column.stage,
+        {
+          source_artifact_id: column.artifact_id,
+          expected_revision: column.revision,
+          expected_source_hash: column.source_content_hash || '',
+          expected_composition_hash: column.composition_hash,
+          dry_run: false
+        },
+        createId()
+      );
+      const ids = selectedArtifactIds.map((id) =>
+        id === column.artifact_id ? result.artifact_id : id
+      );
+      askToLayOut = false;
+      if (await load(ids, true, 'display', result.artifact_id)) await onsaved();
+    } catch (caught) {
+      error = errorMessage(caught);
+    } finally {
+      saving = false;
+    }
   }
 
   function mergeNext(segment: Segment) {
@@ -1150,15 +1172,14 @@
         id: undefined,
         draft_id: createId(),
         end_ms: next.end_ms,
-        text: `${segment.text} ${next.text}`.trim(),
+        text: joinedText(segment.text, next.text),
+        origin_ids: [...new Set([...originIds(segment), ...originIds(next)])],
         source_passage_ids: Array.from(
           new Set([
             ...(segment.source_passage_ids ?? []),
             ...(next.source_passage_ids ?? [])
           ])
         ),
-        origin_segment_id: undefined,
-        split_boundary_id: undefined,
         uncertain_source_cue_ids: Array.from(
           new Set([
             ...(segment.uncertain_source_cue_ids ?? []),
@@ -1187,7 +1208,6 @@
   }
 
   function removeSegment(segment: Segment) {
-    if (!canEdit(segment, 'delete')) return;
     const records = editColumn?.segments;
     const index = stageIndex(segment);
     if (records && index >= 0) {
@@ -1205,11 +1225,7 @@
     if (!records) return;
     checkpoint();
     for (const update of updates) {
-      if (records[update.index] && canEdit(records[update.index], 'text'))
-        records[update.index].text = update.text;
-      else
-        error =
-          'Some matching cues combine spoken passages. Edit those passages separately; their text was kept.';
+      if (records[update.index]) records[update.index].text = update.text;
     }
   }
 
@@ -1424,20 +1440,18 @@
               },
               saveKey
             )
-          : await sessionApi.saveSubtitleReview(
+          : await sessionApi.saveSubtitleRows(
               sessionId,
               column.stage,
               {
                 source_artifact_id: column.artifact_id,
                 expected_revision: column.revision,
-                expected_source_hash: column.source_content_hash,
-                segments: column.segments.map((item) => ({
-                  id: item.id,
-                  turn_id: item.turn_id,
-                  source_passage_ids: item.source_passage_ids ?? [],
+                expected_source_hash: column.source_content_hash || '',
+                break_long_lines: true,
+                dry_run: false,
+                rows: column.segments.map((item) => ({
+                  origin_ids: originIds(item),
                   starts_new_turn: item.starts_new_turn ?? false,
-                  origin_segment_id: item.origin_segment_id,
-                  split_boundary_id: item.split_boundary_id,
                   start_ms: item.start_ms,
                   end_ms: item.end_ms,
                   text: item.text,
@@ -1869,8 +1883,14 @@
       <p class="muted text-xs">
         {editMode === 'passages'
           ? 'Edit spoken text, timing and speaker here. Saving rebuilds display cues inside each passage’s timing window using the current subtitle limits.'
-          : 'Display cues control subtitle presentation. Edit a combined cue’s spoken text and speaker in Spoken passages.'}
+          : 'What you save here is what an export shows, line breaks and times included.'}
       </p>
+      {#if editMode === 'display' && !readOnlyVersion && editColumn?.captions_exact && editColumn.composition_hash}<button
+          disabled={saving}
+          onclick={() => requestLeave(() => (askToLayOut = true))}
+          class="rounded-xl border border-[var(--line)] px-3 py-2 text-sm font-semibold"
+          >Lay out again…</button
+        >{/if}
       <button
         onclick={() => {
           toolsOpen = false;
@@ -2158,38 +2178,34 @@
       class="mx-5 mt-4 rounded-xl border border-[var(--line)] bg-[var(--paper)] p-4 sm:mx-7"
     >
       <div class="flex items-center justify-between">
-        <strong class="text-sm">Split at a source-word boundary</strong><button
+        <strong class="text-sm">Divide this subtitle</strong><button
           onclick={() => (splitSegment = null)}
           aria-label="Close split preview"><X size={16} /></button
         >
       </div>
       {#if splitLoading}<p class="muted mt-2 text-xs" role="status">
-          Checking word timing…
-        </p>{/if}
-      {#if splitError}<p class="mt-2 text-xs text-[var(--danger)]" role="alert">
-          {splitError}
-        </p>{/if}
-      {#if splitInspection?.boundaries.length}<label class="mt-3 block text-xs"
-          >Boundary<select
+          Looking for the times of its words…
+        </p>{:else if !splitChoices.length}<p
+          class="muted mt-2 text-xs"
+          role="status"
+        >
+          It has one word, or is too short to be divided.
+        </p>{:else}<label class="mt-3 block text-xs"
+          >Where<select
             bind:value={selectedSplitBoundary}
             onchange={chooseSplitBoundary}
             class="input mt-1 w-full"
-            ><option value="">Choose a verified boundary</option
-            >{#each splitInspection.boundaries as anchor}<option
-                value={anchor.id}
-                >{anchor.left_text} | {anchor.right_text} · {(
-                  anchor.left_end_ms / 1000
-                ).toFixed(2)}s</option
+            ><option value="">Choose a place</option
+            >{#each splitChoices as place (place.id)}<option value={place.id}
+                >{joinLines(splitSegment.text.slice(0, place.offset))} | {joinLines(
+                  splitSegment.text.slice(place.offset)
+                )} · {(place.left_end_ms / 1000).toFixed(2)}s</option
               >{/each}</select
           ></label
-        >{/if}
-      {#if splitInspection?.next_offset != null}<button
-          class="mt-2 text-xs underline"
-          onclick={() =>
-            splitSegment &&
-            inspectSplit(splitSegment, splitInspection?.next_offset ?? 0)}
-          >More boundaries</button
-        >{/if}
+        >{#if !splitMeasured}<p class="muted mt-2 text-xs">
+            The times are worked out from the length of the text. You can change
+            them afterwards.
+          </p>{/if}{/if}
       {#if selectedSplitBoundary}<div class="mt-3 grid gap-3 sm:grid-cols-2">
           <label class="text-xs"
             >First part<textarea
@@ -2469,16 +2485,12 @@
                                   item.starts_new_turn =
                                     event.currentTarget.checked;
                                 }}
-                                disabled={!canEdit(item, 'start_new_utterance')}
                               /> Start a new utterance here</label
                             >{/if}
-                          {#if column.artifact_id === editArtifactId && item.edit_capabilities?.reason}
-                            <p class="muted mb-2 text-xs" role="note">
-                              {item.edit_capabilities.reason}
-                            </p>
+                          {#if column.artifact_id === editArtifactId && ['combined', 'fragment'].includes(item.edit_capabilities?.ownership ?? '')}
                             <details class="muted mb-2 text-xs">
                               <summary class="cursor-pointer"
-                                >Spoken passage context</summary
+                                >The whole sentence</summary
                               >
                               {#each item.owned_passages ?? [] as passage (passage.id)}
                                 <p class="mt-2 whitespace-pre-wrap">
@@ -2492,7 +2504,7 @@
                               {/each}
                             </details>
                           {/if}
-                          {#if column.artifact_id === editArtifactId && canEdit(item, 'speaker')}
+                          {#if column.artifact_id === editArtifactId}
                             <label class="muted mb-2 block text-xs"
                               >Speaker
                               <input
@@ -2519,7 +2531,6 @@
                                 >Start ms<input
                                   type="number"
                                   onfocus={enterField}
-                                  disabled={!canEdit(item, 'display_timing')}
                                   data-review-focus={`cue-${stageIndex(item)}-start_ms`}
                                   aria-invalid={refusedKeys.get(
                                     recordKey(item)
@@ -2531,7 +2542,6 @@
                                 >End ms<input
                                   type="number"
                                   onfocus={enterField}
-                                  disabled={!canEdit(item, 'display_timing')}
                                   data-review-focus={`cue-${stageIndex(item)}-end_ms`}
                                   aria-invalid={refusedKeys.get(
                                     recordKey(item)
@@ -2543,7 +2553,6 @@
                             </div>
                             <textarea
                               onfocus={enterField}
-                              readonly={!canEdit(item, 'text')}
                               aria-label="Subtitle text"
                               data-review-focus={`cue-${stageIndex(item)}-text`}
                               aria-invalid={refusedKeys.get(recordKey(item)) ===
@@ -2570,15 +2579,7 @@
                                 ><Play size={13} /> Play</button
                               ><button
                                 onclick={() => inspectSplit(item)}
-                                disabled={!item.id ||
-                                  splitLoading ||
-                                  textUnsaved(item) ||
-                                  !canEdit(item, 'split')}
-                                title={!canEdit(item, 'split')
-                                  ? item.edit_capabilities?.reason
-                                  : textUnsaved(item)
-                                    ? 'Save your text changes first'
-                                    : 'Choose a verified word boundary'}
+                                title="Divide it into two subtitles"
                                 class="flex items-center gap-1 rounded-lg border border-[var(--line)] px-2 py-1 text-xs"
                                 ><Scissors size={13} /> Split</button
                               ><button
@@ -2589,8 +2590,6 @@
                                 ><Merge size={13} /> Merge next</button
                               ><button
                                 onclick={() => removeSegment(item)}
-                                disabled={!canEdit(item, 'delete')}
-                                title={item.edit_capabilities?.reason}
                                 class="flex items-center gap-1 rounded-lg border border-[var(--danger)]/40 px-2 py-1 text-xs text-[var(--danger)]"
                                 ><Trash2 size={13} /> Delete</button
                               >
@@ -2622,6 +2621,20 @@
   </div>
   <GuidedTour tourId="subtitle-review" steps={tourSteps} bind:open={tourOpen} />
 </ReviewWorkspace>
+{#if askToLayOut}<ChoiceDialog
+    title="Lay out all subtitles again?"
+    description="The text is divided into subtitles anew, by the line length and reading speed of this project. Subtitles that were divided, joined, moved or broken into lines by hand lose that. The present version stays in the list of versions."
+    choices={[
+      {
+        label: 'Lay out again',
+        primary: true,
+        onselect: () => void layOutAgain()
+      }
+    ]}
+    oncancel={() => (askToLayOut = false)}
+    busy={saving}
+    {error}
+  />{/if}
 {#if pendingLeave}<UnsavedChangesDialog
     onsave={saveAndLeave}
     ondiscard={discardAndLeave}

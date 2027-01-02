@@ -273,3 +273,61 @@ def test_a_corrected_sentence_leaves_the_rows_of_others_alone(film):
         (3000, 6000, "Tonight we talk about bees.\nMy guest keeps"),
         (6000, 8000, "40 hives."),
     ]
+
+
+def test_a_row_can_open_a_new_utterance_in_the_middle_of_a_sentence(film):
+    before = _read(film, film.first)
+    rows = [*before.rows[:2], {**before.rows[2], "starts_new_turn": True}]
+    after = _read(film, _save(film, before, 1, rows).get_json()["artifact_id"])
+    assert after.passages[2:] == ["My guest keeps", "forty hives."]
+    with film.services.database.session() as session:
+        passages = stored_passages(session.get(Artifact, after.id))
+    turns = [passage.get("turn_id") or "" for passage in passages]
+    assert turns[0] == turns[1] == turns[2] != turns[3]
+
+
+def test_laid_out_again_the_rows_follow_the_limits(film):
+    """The way back from rows that somebody has saved."""
+    before = _read(film, film.first)
+    rows = [{**before.rows[0], "text": "Good\nevening\nand welcome."}, *before.rows[1:]]
+    saved = _read(film, _save(film, before, 1, rows).get_json()["artifact_id"])
+    column = film.services.subtitle_review.review(film.project.id, [saved.id])["columns"][0]
+    answer = film.client.post(
+        f"/api/v1/sessions/{film.project.id}/subtitles/correction/layout",
+        json={
+            "source_artifact_id": saved.id,
+            "expected_source_hash": saved.hash,
+            "expected_revision": 2,
+            "expected_composition_hash": column["composition_hash"],
+        },
+        headers=film.headers,
+    )
+    assert answer.status_code == 201, answer.get_json()
+    after = _read(film, answer.get_json()["artifact_id"])
+    assert after.passages == [text for text, *_rest in PASSAGES]
+    assert [row["text"] for row in after.rows] == [text for text, *_rest in PASSAGES]
+    assert not after.exact
+
+
+def test_a_long_row_without_a_line_break_gets_one_if_the_caller_asks(film):
+    """A text field wraps what somebody types, so nobody sees that the break is missing."""
+    before = _read(film, film.first)
+    long = (
+        "Good evening and a very warm welcome to everybody who has come out tonight "
+        "in spite of all this rain."
+    )
+    rows = [{**before.rows[0], "text": long}, *before.rows[1:]]
+    exact = _read(film, _save(film, before, 1, rows).get_json()["artifact_id"])
+    assert exact.rows[0]["text"] == long
+
+    # Nobody touched the first one now, so it stays; the last one is new.
+    rows = [*exact.rows[:-1], {**exact.rows[-1], "text": long}]
+    after = _read(
+        film, _save(film, exact, 2, rows, break_long_lines=True).get_json()["artifact_id"]
+    )
+    assert after.rows[0]["text"] == long
+    assert after.rows[-1]["text"].count("\n") == 1
+    assert after.rows[-1]["text"].replace("\n", " ") == long
+    own = [{**after.rows[0], "text": "Good\nevening."}, *after.rows[1:]]
+    kept = _read(film, _save(film, after, 3, own, break_long_lines=True).get_json()["artifact_id"])
+    assert kept.rows[0]["text"] == "Good\nevening."

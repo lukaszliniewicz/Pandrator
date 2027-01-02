@@ -17403,6 +17403,47 @@
         "title": "SubtitleEvidenceResolveRequest",
         "type": "object"
       },
+      "SubtitleLayoutRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "expected_composition_hash": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Expected Composition Hash",
+            "type": "string"
+          },
+          "expected_revision": {
+            "minimum": 0,
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "expected_source_hash": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Expected Source Hash",
+            "type": "string"
+          },
+          "source_artifact_id": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Source Artifact Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_artifact_id",
+          "expected_source_hash",
+          "expected_revision",
+          "expected_composition_hash"
+        ],
+        "title": "SubtitleLayoutRequest",
+        "type": "object"
+      },
       "SubtitlePassageInput": {
         "additionalProperties": false,
         "properties": {
@@ -17658,6 +17699,12 @@
             "title": "Start Ms",
             "type": "integer"
           },
+          "starts_new_turn": {
+            "default": false,
+            "description": "A new utterance begins with this row.",
+            "title": "Starts New Turn",
+            "type": "boolean"
+          },
           "text": {
             "minLength": 1,
             "title": "Text",
@@ -17683,6 +17730,12 @@
       "SubtitleRowsRequest": {
         "additionalProperties": false,
         "properties": {
+          "break_long_lines": {
+            "default": false,
+            "description": "Divide the text of a new or changed row into lines where it has no line break of its own and is longer than the project's line length.",
+            "title": "Break Long Lines",
+            "type": "boolean"
+          },
           "dry_run": {
             "default": false,
             "title": "Dry Run",
@@ -40811,6 +40864,80 @@
         ],
         "x-required-scopes": [
           "app.read"
+        ]
+      }
+    },
+    "/api/v1/sessions/{sessionId}/subtitles/{stage}/layout": {
+      "post": {
+        "operationId": "laySubtitlesOutAgain",
+        "parameters": [
+          {
+            "description": "Automation principals require it; browser writes may omit it. Use it for safe retries.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 8,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "sessionId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "stage",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubtitleLayoutRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The rows can be laid out again (dry_run)"
+          },
+          "201": {
+            "description": "All rows laid out by the present limits"
+          },
+          "409": {
+            "description": "Source, limits or revision conflict"
+          },
+          "422": {
+            "description": "A passage that cannot be laid out"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.write"
+            ]
+          }
+        ],
+        "x-required-scopes": [
+          "app.write"
         ]
       }
     },

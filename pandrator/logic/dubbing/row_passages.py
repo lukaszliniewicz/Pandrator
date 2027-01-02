@@ -32,6 +32,8 @@ class Row:
     origins: tuple[str, ...] = ()
     #: For a row of the old text: the passages it is known to show.
     passage_ids: tuple[str, ...] = ()
+    #: Whether a new utterance begins with this row, which ends the sentence before it.
+    opens: bool = False
 
     def shows_the_same_as(self, other: Row) -> bool:
         return (self.text, self.start_ms, self.end_ms, self.speaker) == (
@@ -226,8 +228,9 @@ def _found_passages(
 ) -> list[_Found]:
     """The passages in the order in which the rows show them.
 
-    One is divided where somebody changed the speaker, and where the same speaker
-    says something new in the middle of it, which ``touched`` learns here.
+    One is divided where somebody changed the speaker, where a new utterance
+    begins, and where the same speaker says something new in the middle of it,
+    which ``touched`` learns here.
     """
     found: list[_Found] = []
     latest: dict[int, _Found] = {}
@@ -244,7 +247,8 @@ def _found_passages(
             )
             known = latest.get(owner) if owner is not None else None
             if known is not None and owner is not None:
-                if said_new.get(row.speaker, -1) > known.parts[-1].row:
+                new_here = row.opens and start == 0 and known.parts[-1].row != index
+                if new_here or said_new.get(row.speaker, -1) > known.parts[-1].row:
                     touched.add(owner)
                     known = None
                 elif owner in touched and rows[known.parts[-1].row].speaker != row.speaker:
@@ -312,6 +316,35 @@ def _window(
     return start, max(end, start + 1)
 
 
+def _keep_apart(
+    found: Sequence[_Found],
+    result: Sequence[dict[str, Any]],
+    changed: set[int],
+    rows: Sequence[Row],
+) -> None:
+    """Rows that follow each other show sentences that are spoken one after the other.
+
+    The recording can have a sentence begin before its row, so that a row
+    somebody made longer would end within it. What changed gives way.
+    """
+    latest: dict[str, int] = {}
+    for index, passage in enumerate(result):
+        before = latest.get(rows[found[index].parts[0].row].speaker)
+        latest[rows[found[index].parts[0].row].speaker] = index
+        if before is None or not {before, index} & changed:
+            continue
+        earlier = result[before]
+        in_turn = (
+            rows[found[before].parts[-1].row].end_ms <= rows[found[index].parts[0].row].start_ms
+        )
+        if not in_turn or passage["start_ms"] >= earlier["end_ms"]:
+            continue
+        if before in changed and earlier["start_ms"] < passage["start_ms"]:
+            earlier["end_ms"] = passage["start_ms"]
+        elif index in changed and earlier["end_ms"] < passage["end_ms"]:
+            passage["start_ms"] = earlier["end_ms"]
+
+
 def _text(found: _Found, rows: Sequence[Row]) -> str:
     return join_fragments(
         " ".join(rows[part.row].text[part.first.start : part.last.end].split())
@@ -341,7 +374,9 @@ def passages_for_rows(
     of_row: list[list[int]] = [[] for _row in new]
     # For each row the end of the last passage that ends in it.
     ended: dict[int, int] = {}
-    for found in _found_passages(new, new_words, owners, touched):
+    changed: set[int] = set()
+    all_found = _found_passages(new, new_words, owners, touched)
+    for found in all_found:
         for part in found.parts:
             if len(result) not in of_row[part.row]:
                 of_row[part.row].append(len(result))
@@ -359,6 +394,7 @@ def passages_for_rows(
             ended.get(first.row, 0),
         )
         ended[last.row] = end
+        changed.add(len(result))
         result.append(
             {
                 **(source or {}),
@@ -369,4 +405,5 @@ def passages_for_rows(
                 "source_passage_ids": [source["id"]] if source is not None else [],
             }
         )
+    _keep_apart(all_found, result, changed, new)
     return RowPassages(result, [tuple(indexes) for indexes in of_row])

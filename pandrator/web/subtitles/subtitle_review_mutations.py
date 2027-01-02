@@ -13,6 +13,7 @@ from ..accounts.auth import Principal
 from ..db.database import Database
 from ..http.idempotency import IdempotencyService
 from ..http.schemas import (
+    SubtitleLayoutRequest,
     SubtitlePassageReviewRequest,
     SubtitleReviewRequest,
     SubtitleRowsRequest,
@@ -22,7 +23,7 @@ from .subtitle_review import (
     SubtitleReviewService,
     cleanup_review_publications,
 )
-from .subtitle_rows import prepare_rows
+from .subtitle_rows import prepare_layout, prepare_rows
 from .subtitle_translation_import import (
     prepare_translation_import,
     publish_translation_import,
@@ -179,6 +180,39 @@ class SubtitleReviewMutationService:
                 [item.model_dump() for item in payload.rows],
                 source_artifact_id=payload.source_artifact_id,
                 expected_source_hash=payload.expected_source_hash,
+                break_long_lines=payload.break_long_lines,
+                dry_run=payload.dry_run,
+                attribution=attribution_from_principal(principal),
+            ),
+        )
+
+    def lay_out_again(
+        self,
+        session_id: str,
+        stage: str,
+        payload: SubtitleLayoutRequest,
+        *,
+        principal: Principal,
+        idempotency_key: str | None,
+    ) -> SubtitleMutationResult:
+        return self._save(
+            operation_id="laySubtitlesOutAgain",
+            principal=principal,
+            idempotency_key=idempotency_key,
+            request_payload={
+                "session_id": session_id,
+                "stage": stage,
+                **payload.model_dump(mode="json", exclude={"dry_run"}),
+            },
+            dry_run=payload.dry_run,
+            prepare=lambda: prepare_layout(
+                self.review,
+                session_id,
+                stage,
+                payload.expected_revision,
+                source_artifact_id=payload.source_artifact_id,
+                expected_source_hash=payload.expected_source_hash,
+                expected_composition_hash=payload.expected_composition_hash,
                 dry_run=payload.dry_run,
                 attribution=attribution_from_principal(principal),
             ),

@@ -8,15 +8,24 @@ included, and the passages underneath are worked out from it
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from typing import Any
 
 from sqlalchemy import select
 
 from pandrator.logic.dubbing.row_passages import Row, passages_for_rows
 from pandrator.logic.dubbing.srt_utils import split_speaker_label
+from pandrator.logic.dubbing.subtitle_finalization import (
+    SubtitleFinalizationConfig,
+    wrap_subtitle_text,
+)
 
+from ..access.contracts import ProjectAction
+from ..access.current_session_policy import require_current_session_access
 from ..db.models import Artifact, Segment
+from .export_subtitles import captions_exact
 from .logical_passages import passage_review_metadata, source_passages
 from .subtitle_review import PreparedSubtitleReview, SubtitleReviewService
 
@@ -54,6 +63,22 @@ def _require_showable(rows: Sequence[Row]) -> None:
         latest[row.speaker.casefold()] = (number, row)
 
 
+def _with_line_breaks(
+    rows: Sequence[Row], kept: Mapping[str, str], config: SubtitleFinalizationConfig
+) -> list[Row]:
+    """Divide what is too long for one line and was written without a break.
+
+    A text field wraps what somebody types, so a missing line break is seldom
+    a decision. One that is there is.
+    """
+    return [
+        row
+        if "\n" in row.text or [kept.get(origin) for origin in row.origins] == [row.text]
+        else replace(row, text=wrap_subtitle_text(row.text, config))
+        for row in rows
+    ]
+
+
 def _review_of(values: Mapping[str, Any]) -> tuple[Any, ...]:
     return (
         str(values.get("review_state") or "clear"),
@@ -61,6 +86,31 @@ def _review_of(values: Mapping[str, Any]) -> tuple[Any, ...]:
         list(values.get("evidence_ids") or []),
         list(values.get("uncertain_source_cue_ids") or []),
     )
+
+
+def _with_new_utterances(
+    passages: list[dict[str, Any]],
+    rows: Sequence[Row],
+    owners: Sequence[tuple[int, ...]],
+    seed: str,
+) -> None:
+    """A passage that opens an utterance, and those after it, get a turn of their own."""
+    first_row: dict[int, int] = {}
+    for number, shown in enumerate(owners):
+        for index in shown:
+            first_row.setdefault(index, number)
+    turn: str | None = None
+    followed: str | None = None
+    for index, passage in enumerate(passages):
+        known = str(passage.get("turn_id") or "")
+        if known != followed:
+            turn, followed = None, known
+        number = first_row.get(index)
+        if number is not None and rows[number].opens and owners[number][0] == index:
+            digest = hashlib.sha256(f"rows:{seed}:{passage['id']}".encode()).hexdigest()
+            turn = f"turn-{digest[:24]}"
+        if turn is not None:
+            passage["turn_id"] = turn
 
 
 def prepare_rows(
@@ -72,11 +122,13 @@ def prepare_rows(
     *,
     source_artifact_id: str,
     expected_source_hash: str,
+    break_long_lines: bool = False,
     dry_run: bool = False,
     attribution: dict[str, Any] | None = None,
 ) -> PreparedSubtitleReview | dict[str, Any]:
     """Prepare a revision that holds exactly these rows, for ``publish_prepared_review_in_session``."""
     with review.database.snapshot_session() as session:
+        require_current_session_access(session, session_id, ProjectAction.EDIT)
         source = session.get(Artifact, source_artifact_id)
         if source is None or source.session_id != session_id:
             raise KeyError(source_artifact_id)
@@ -99,6 +151,7 @@ def prepare_rows(
                 int(value["end_ms"]),
                 str(value.get("speaker") or "").strip(),
                 origins=tuple(value.get("origin_ids") or ()),
+                opens=bool(value.get("starts_new_turn")),
             )
             for value in values
         ]
@@ -106,7 +159,15 @@ def prepare_rows(
         unknown = {origin for row in rows for origin in row.origins} - set(saved)
         if unknown:
             raise ValueError("A row names a row that is not in the version it was made from.")
-        made = passages_for_rows(passages, [_saved_row(segment) for segment in segments], rows)
+        before_rows = [_saved_row(segment) for segment in segments]
+        if break_long_lines:
+            rows = _with_line_breaks(
+                rows,
+                # A file that is already exported as it stands keeps what nobody touched.
+                {row.id: row.text for row in before_rows} if captions_exact(source) else {},
+                review.line_limits_in_session(session, source, segments),
+            )
+        made = passages_for_rows(passages, before_rows, rows)
         ids = [f"p{number:06d}" for number in range(1, len(made.passages) + 1)]
         # What somebody noted on a row belongs to the passages it shows.
         noted: dict[int, list[Mapping[str, Any]]] = {}
@@ -127,6 +188,7 @@ def prepare_rows(
             }
             for index, passage in enumerate(made.passages)
         ]
+        _with_new_utterances(logical, rows, made.owners, f"{source.id}:{source.content_hash}")
         return review.prepare_review(
             session_id,
             stage,
@@ -149,3 +211,36 @@ def prepare_rows(
             attribution=attribution,
             _passages_of_rows=logical,
         )
+
+
+def prepare_layout(
+    review: SubtitleReviewService,
+    session_id: str,
+    stage: str,
+    expected_revision: int,
+    *,
+    source_artifact_id: str,
+    expected_source_hash: str,
+    expected_composition_hash: str,
+    dry_run: bool = False,
+    attribution: dict[str, Any] | None = None,
+) -> PreparedSubtitleReview | dict[str, Any]:
+    """Lay all rows out anew by the present limits; what somebody set by hand goes."""
+    with review.database.snapshot_session() as session:
+        require_current_session_access(session, session_id, ProjectAction.EDIT)
+        source = session.get(Artifact, source_artifact_id)
+        if source is None or source.session_id != session_id:
+            raise KeyError(source_artifact_id)
+        values = [dict(passage) for passage in source_passages(session, source)]
+    return review.prepare_passage_review(
+        session_id,
+        stage,
+        expected_revision,
+        values,
+        source_artifact_id=source_artifact_id,
+        expected_source_hash=expected_source_hash,
+        expected_composition_hash=expected_composition_hash,
+        dry_run=dry_run,
+        attribution=attribution,
+        lay_out_again=True,
+    )

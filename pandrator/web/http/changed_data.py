@@ -49,6 +49,7 @@ _ROUTES: dict[tuple[str, ...], tuple[str, ...]] = {
         f"POST {_SESSION}/subtitles/<stage>/review",
         f"POST {_SESSION}/subtitles/<stage>/passage-review",
         f"POST {_SESSION}/subtitles/<stage>/rows",
+        f"POST {_SESSION}/subtitles/<stage>/layout",
         f"POST {_SESSION}/subtitle-evidence/<evidence_id>/resolve",
         f"PUT {_SESSION}/media-edit",
         f"PATCH {_SESSION}/media-edit/boundary",

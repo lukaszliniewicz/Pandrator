@@ -548,6 +548,7 @@ def _compose_canonical_display(
     config: SubtitleFinalizationConfig,
     *,
     keep_rows: bool = False,
+    lay_out_again: bool = False,
 ) -> list[dict[str, Any]]:
     """Build display cues for reviewed canonical passages.
 
@@ -560,6 +561,7 @@ def _compose_canonical_display(
 
     ``keep_rows`` is for a text whose rows somebody laid out: corrected words
     then go into the rows that showed the old ones, whatever their length.
+    ``lay_out_again`` keeps none.
     """
     order = {str(row["id"]): index for index, row in enumerate(source_rows)}
     source_by_id = {str(row["id"]): row for row in source_rows}
@@ -600,13 +602,17 @@ def _compose_canonical_display(
             *(_passage_changes(row, source_by_id[str(row["id"])]) for row in rows)
         )
         carried = [(segment, ids, _speaker_and_text(segment)[1]) for segment, ids in segments]
-        keepable = bool(carried) and all(
-            segment.start_ms is not None
-            and segment.end_ms is not None
-            and segment.end_ms > segment.start_ms
-            and text.strip()
-            and len({str(prepared_by_id[row_id]["speaker"]).casefold() for row_id in ids}) == 1
-            for segment, ids, text in carried
+        keepable = (
+            not lay_out_again
+            and bool(carried)
+            and all(
+                segment.start_ms is not None
+                and segment.end_ms is not None
+                and segment.end_ms > segment.start_ms
+                and text.strip()
+                and len({str(prepared_by_id[row_id]["speaker"]).casefold() for row_id in ids}) == 1
+                for segment, ids, text in carried
+            )
         )
         if keepable and not changes:
             cues.extend(
@@ -1087,16 +1093,22 @@ def translation_sources(session, artifacts: Sequence[Any]) -> dict[str, str]:
     return sources
 
 
+def _caption_config(
+    composition_settings: dict[str, Any], language: str | None, records: Sequence[Segment]
+) -> SubtitleFinalizationConfig:
+    return SubtitleFinalizationConfig.from_settings(
+        adapt_runtime_settings("subtitles", composition_settings),
+        language=language or "",
+        text=" ".join(item.text or "" for item in records),
+    )
+
+
 def _caption_limits(
     composition_settings: dict[str, Any], language: str | None, records: Sequence[Segment]
 ) -> dict[str, Any]:
     """The limits an export holds these captions to, for the marks in the review."""
 
-    config = SubtitleFinalizationConfig.from_settings(
-        adapt_runtime_settings("subtitles", composition_settings),
-        language=language or "",
-        text=" ".join(item.text or "" for item in records),
-    )
+    config = _caption_config(composition_settings, language, records)
     return {
         "max_chars_per_second": config.max_chars_per_second,
         "max_chars_per_line": config.max_chars_per_line,
@@ -1223,6 +1235,18 @@ class SubtitleReviewService:
                 source_window={"start_ms": owned[0]["start_ms"], "end_ms": owned[0]["end_ms"]},
             )
             return result
+
+    def line_limits_in_session(
+        self, session, source: Artifact, records: Sequence[Segment]
+    ) -> SubtitleFinalizationConfig:
+        """The project's present limits for the lines of this text."""
+        resolved, _hash = WorkspaceSettingsService(self.database).resolve_in_session(
+            session, str(source.session_id), sections=["subtitles"]
+        )
+        document = session.get(Document, str((source.metadata_json or {}).get("document_id") or ""))
+        return _caption_config(
+            dict(resolved.get("subtitles") or {}), document.language if document else None, records
+        )
 
     def _source_file_witness(self, source: Artifact) -> tuple[int, ...] | None:
         if not source.content_hash:
@@ -1709,6 +1733,7 @@ class SubtitleReviewService:
                         "composition_hash": composition_hash,
                         "composition_settings": copy_json(composition_settings),
                         "limits": _caption_limits(composition_settings, document.language, records),
+                        "captions_exact": captions_exact(artifact),
                         "source_media_artifact_id": source_media_artifact_id,
                         "source_media_mime_type": source_media_mime_type,
                         "source_media_kind": source_media_kind,
@@ -1849,6 +1874,7 @@ class SubtitleReviewService:
         _prepared_composition_settings: dict[str, Any] | None = None,
         _prepared_composition_hash: str | None = None,
         _passages_of_rows: list[dict[str, Any]] | None = None,
+        _lay_out_again: bool = False,
     ) -> PreparedSubtitleReview | dict[str, Any]:
         stored_attribution = validate_attribution(attribution) if attribution is not None else None
         revision_reviewed = (
@@ -2472,8 +2498,9 @@ class SubtitleReviewService:
             if _prepared_canonical is not None and settings_hash != composition_hash:
                 raise RuntimeError("Subtitle composition settings changed; refresh the review.")
 
-        rows_are_exact = _passages_of_rows is not None or bool(
-            ((source_values or {}).get("metadata_json") or {}).get("captions_exact")
+        rows_are_exact = _passages_of_rows is not None or (
+            not _lay_out_again
+            and bool(((source_values or {}).get("metadata_json") or {}).get("captions_exact"))
         )
         content = compose_srt(
             [
@@ -2787,6 +2814,7 @@ class SubtitleReviewService:
         dry_run: bool = False,
         attribution: dict[str, Any] | None = None,
         reviewed_override: bool | None = None,
+        lay_out_again: bool = False,
     ) -> PreparedSubtitleReview | dict[str, Any]:
         with self.database.snapshot_session() as session:
             require_current_session_access(session, session_id, ProjectAction.EDIT)
@@ -2799,6 +2827,7 @@ class SubtitleReviewService:
                 source_artifact_id=source_artifact_id,
                 expected_source_hash=expected_source_hash,
                 expected_composition_hash=expected_composition_hash,
+                lay_out_again=lay_out_again,
             )
             return self.prepare_review(
                 session_id,
@@ -2814,6 +2843,7 @@ class SubtitleReviewService:
                 _prepared_canonical=rows,
                 _prepared_composition_settings=settings,
                 _prepared_composition_hash=expected_composition_hash,
+                _lay_out_again=lay_out_again,
             )
 
     def _prepare_passage_review(
@@ -2827,6 +2857,7 @@ class SubtitleReviewService:
         source_artifact_id: str,
         expected_source_hash: str,
         expected_composition_hash: str,
+        lay_out_again: bool = False,
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
         require_current_session_access(session, session_id, ProjectAction.EDIT)
         if stage not in STAGE_ORDER:
@@ -3042,6 +3073,7 @@ class SubtitleReviewService:
             ],
             finalization,
             keep_rows=captions_exact(source),
+            lay_out_again=lay_out_again,
         )
         return prepared, display_values, composition_settings
 

@@ -9,6 +9,8 @@ export type CaptionProblem = {
   tooLong?: true;
   /** It is gone before it can be seen. */
   tooShort?: true;
+  /** One of its own lines is too long, or there are too many of them. */
+  badLines?: true;
 };
 
 const CJK =
@@ -60,7 +62,8 @@ function separator(left: string, right: string) {
   return UNSPACED.test(seam) || CJK_PUNCTUATION.test(seam) ? '' : ' ';
 }
 
-function joinLines(text: string) {
+/** The text without its line breaks, joined as its language writes it. */
+export function joinLines(text: string) {
   const parts: string[] = [];
   let previous = '';
   for (const line of text.split('\n')) {
@@ -73,13 +76,28 @@ function joinLines(text: string) {
   return parts.join('');
 }
 
+function fitsItsLines(text: string, limits: CaptionLimits) {
+  const lines = text.split('\n').map(withoutOuterSpace).filter(Boolean);
+  // One line without a break of its own is divided when it is saved.
+  if (lines.length < 2) return true;
+  const wide = limits.wide_characters || CJK.test(text);
+  return (
+    lines.length <= limits.max_lines &&
+    lines.every(
+      (line) => characterCount(line, wide) <= limits.max_chars_per_line
+    )
+  );
+}
+
 /**
  * Which captions are over the limits, by their place in the list. Line breaks
- * do not count: an export lays the lines out itself.
+ * count only where the export keeps them (`exact`); otherwise it lays the
+ * lines out itself.
  */
 export function findCaptionProblems(
   captions: readonly Caption[],
-  limits: CaptionLimits | undefined
+  limits: CaptionLimits | undefined,
+  exact = false
 ) {
   const problems = new Map<number, CaptionProblem>();
   if (!limits) return problems;
@@ -96,6 +114,8 @@ export function findCaptionProblems(
     if (speed > limits.max_chars_per_second) problem.speed = speed;
     if (count > limits.max_chars_per_line * limits.max_lines)
       problem.tooLong = true;
+    else if (exact && !fitsItsLines(caption.text, limits))
+      problem.badLines = true;
     if (duration < limits.min_duration_ms) problem.tooShort = true;
     if (Object.keys(problem).length) problems.set(index, problem);
   }
@@ -114,6 +134,10 @@ export function captionProblemText(
   if (problem.tooLong)
     said.push(
       `Too long for ${limits.max_lines === 1 ? 'one line' : `${limits.max_lines} lines`} of ${limits.max_chars_per_line} characters.`
+    );
+  if (problem.badLines)
+    said.push(
+      `Its line breaks do not fit: at most ${limits.max_lines === 1 ? 'one line' : `${limits.max_lines} lines`} of ${limits.max_chars_per_line} characters.`
     );
   if (problem.tooShort)
     said.push(

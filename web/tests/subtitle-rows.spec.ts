@@ -1,0 +1,136 @@
+import { expect, test, type Page } from '@playwright/test';
+
+// With the real server: what stands on the page is what an export contains.
+async function signIn(page: Page) {
+  await page.goto('/');
+  await page.getByLabel('Owner password').fill('pandrator-e2e');
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+  const closeTour = page.getByRole('button', { name: 'Close tour' });
+  if (await closeTour.isVisible()) await closeTour.click();
+}
+
+const long =
+  'The harbour master explained at some length why the ferry could not possibly leave before the fog had lifted.';
+const srt = ['Good morning. The boat', 'is late.', 'We wait here.', 'Again.']
+  .map(
+    (text, index) =>
+      `${index + 1}\n00:00:${String(index * 8).padStart(2, '0')},000 --> 00:00:${String(index * 8 + 6).padStart(2, '0')},000\n${text}\n`
+  )
+  .join('\n');
+
+test('any subtitle can be divided, joined and broken into lines, and is saved like that', async ({
+  page
+}, info) => {
+  await signIn(page);
+  const { csrf_token } = await (
+    await page.request.get('/api/v1/auth/status')
+  ).json();
+  const headers = { 'X-CSRF-Token': csrf_token };
+  const created = await page.request.post('/api/v1/sessions', {
+    headers,
+    data: {
+      name: `Rows as they are ${crypto.randomUUID()}`,
+      workflow_kind: 'subtitles'
+    }
+  });
+  const id = (await created.json()).id as string;
+  const endpoint = `/api/v1/sessions/${id}`;
+  const upload = await page.request.post('/api/v1/uploads', {
+    headers,
+    multipart: {
+      session_id: id,
+      purpose: 'source',
+      file: {
+        name: 'harbour.srt',
+        mimeType: 'application/x-subrip',
+        buffer: Buffer.from(srt)
+      }
+    }
+  });
+  expect(upload.ok(), await upload.text()).toBeTruthy();
+  const newest = async () => {
+    const { items } = await (
+      await page.request.get(`${endpoint}/subtitles/catalog`)
+    ).json();
+    const { artifact_id } = items.reduce(
+      (best: { revision: number }, item: { revision: number }) =>
+        item.revision > best.revision ? item : best
+    );
+    const { columns } = await (
+      await page.request.get(
+        `${endpoint}/subtitles/review?artifact_id=${artifact_id}`
+      )
+    ).json();
+    return columns[0] as {
+      artifact_id: string;
+      captions_exact: boolean;
+      segments: { text: string; start_ms: number; end_ms: number }[];
+    };
+  };
+  const first = await newest();
+  await page.goto(`/sessions/${id}/text?review=${first.artifact_id}`);
+  const review = page.getByRole('dialog', { name: 'Compare and refine' });
+  const texts = review.getByLabel('Subtitle text');
+  await expect(texts).toHaveCount(4);
+
+  // Divide the first one after the sentence, join the rest of it with the next.
+  await review
+    .getByRole('button', { name: 'Split', exact: true })
+    .first()
+    .click();
+  const place = review.getByLabel('Where', { exact: true });
+  await place.selectOption(
+    (await place
+      .locator('option', { hasText: 'Good morning. | The boat' })
+      .getAttribute('value'))!
+  );
+  await expect(review.getByLabel('Second part', { exact: true })).toHaveValue(
+    'The boat'
+  );
+  await review.getByRole('button', { name: 'Apply split' }).click();
+  await expect(texts).toHaveCount(5);
+  await review.getByRole('button', { name: 'Merge next' }).nth(1).click();
+  await expect(texts).toHaveCount(4);
+  await expect(texts.nth(1)).toHaveValue('The boat is late.');
+
+  await texts.nth(2).fill('We\nwait here.');
+  await texts.nth(3).fill(long);
+  const end = review.locator('[data-review-focus="cue-2-end_ms"]');
+  await end.fill('21500');
+  await page.screenshot({ path: info.outputPath('rows.png') });
+  await review.getByRole('button', { name: 'Save revision' }).click();
+  await expect(
+    review.getByText('Saved. Exports use this version.')
+  ).toBeVisible();
+
+  const saved = await newest();
+  expect(saved.captions_exact).toBe(true);
+  const [one, two, three, four] = saved.segments;
+  expect([one.text, two.text, three.text]).toEqual([
+    'Good morning.',
+    'The boat is late.',
+    'We\nwait here.'
+  ]);
+  expect(one.end_ms).toBe(two.start_ms);
+  expect([two.end_ms, three.end_ms]).toEqual([14000, 21500]);
+  expect(four.text.split('\n')).toHaveLength(2);
+  expect(four.text.replace('\n', ' ')).toBe(long);
+
+  // The way back: the program divides the text again, and says what goes.
+  await review.getByRole('button', { name: 'Tools', exact: true }).click();
+  await review.getByRole('button', { name: 'Lay out again…' }).click();
+  const question = page.getByRole('alertdialog', {
+    name: 'Lay out all subtitles again?'
+  });
+  await question.getByRole('button', { name: 'Lay out again' }).click();
+  await expect(question).toHaveCount(0);
+  await expect(
+    review.getByRole('button', { name: 'Lay out again…' })
+  ).toHaveCount(0);
+  const again = await newest();
+  expect(again.captions_exact).toBe(false);
+  expect(again.segments.map((item) => item.text.replace('\n', ' '))).toContain(
+    'We wait here.'
+  );
+});

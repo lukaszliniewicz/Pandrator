@@ -1622,6 +1622,30 @@ def build_openapi_document() -> dict:
                     ],
                 }
             },
+            "/api/v1/sessions/{sessionId}/subtitles/{stage}/layout": {
+                "post": {
+                    "operationId": "laySubtitlesOutAgain",
+                    "requestBody": {
+                        "required": True,
+                        "content": {
+                            "application/json": {
+                                "schema": {"$ref": "#/components/schemas/SubtitleLayoutRequest"}
+                            }
+                        },
+                    },
+                    "responses": {
+                        "200": {"description": "The rows can be laid out again (dry_run)"},
+                        "201": {"description": "All rows laid out by the present limits"},
+                        "409": {"description": "Source, limits or revision conflict"},
+                        "422": {"description": "A passage that cannot be laid out"},
+                    },
+                    "security": [
+                        {"cookieAuth": []},
+                        {"bearerToken": []},
+                        {"nativeOAuth": ["app.write"]},
+                    ],
+                }
+            },
             "/api/v1/sessions/{sessionId}/subtitles/catalog": {
                 "get": {
                     "operationId": "listSubtitleReviewArtifacts",
@@ -4192,6 +4216,7 @@ def build_openapi_document() -> dict:
         ("/api/v1/sessions/{sessionId}/subtitles/{stage}/review", "post"),
         ("/api/v1/sessions/{sessionId}/subtitles/{stage}/passage-review", "post"),
         ("/api/v1/sessions/{sessionId}/subtitles/{stage}/rows", "post"),
+        ("/api/v1/sessions/{sessionId}/subtitles/{stage}/layout", "post"),
         ("/api/v1/sessions/{sessionId}/subtitle-evidence", "post"),
         (
             "/api/v1/sessions/{sessionId}/subtitle-evidence/{evidenceId}/resolve",

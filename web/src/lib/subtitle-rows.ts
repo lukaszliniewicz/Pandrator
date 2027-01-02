@@ -1,0 +1,59 @@
+import type { SubtitleSegment } from './api-models';
+import { characterCount, joinLines } from './caption-limits';
+
+/** Where one subtitle can be divided, and when the second half begins. */
+export type SplitPlace = {
+  id: string;
+  /** Counted in UTF-16 units of the text, as JavaScript slices it. */
+  offset: number;
+  left_end_ms: number;
+  right_start_ms: number;
+};
+
+/** The rows of the saved version that this one was made from. */
+export function originIds(segment: SubtitleSegment) {
+  return segment.id ? [segment.id] : (segment.origin_ids ?? []);
+}
+
+const MIN_HALF_MS = 100;
+const OPENING = /[("'“‘«‹„‚¿¡[{「『（【《〈]*$/u;
+
+/**
+ * Every place between two words, with a time worked out from the share of the
+ * letters: for texts whose words have no times, a translation for one.
+ */
+export function splitPlaces(
+  segment: Pick<SubtitleSegment, 'text' | 'start_ms' | 'end_ms'>
+): SplitPlace[] {
+  const { text, start_ms, end_ms } = segment;
+  const length = end_ms - start_ms;
+  const whole = characterCount(text);
+  if (!(length >= 2 * MIN_HALF_MS) || !whole) return [];
+  const places: SplitPlace[] = [];
+  const words = new Intl.Segmenter(undefined, { granularity: 'word' });
+  for (const { index, isWordLike } of words.segment(text)) {
+    if (!isWordLike) continue;
+    // A bracket or quotation mark goes with the word it opens.
+    const offset = index - text.slice(0, index).match(OPENING)![0].length;
+    const left = text.slice(0, offset).trim();
+    if (!left || places.at(-1)?.offset === offset) continue;
+    const share = characterCount(left) / whole;
+    const at = Math.round(start_ms + length * share);
+    const time = Math.min(
+      Math.max(at, start_ms + MIN_HALF_MS),
+      end_ms - MIN_HALF_MS
+    );
+    places.push({
+      id: `share-${offset}`,
+      offset,
+      left_end_ms: time,
+      right_start_ms: time
+    });
+  }
+  return places;
+}
+
+/** Two rows as one. Its lines are divided anew when it is saved. */
+export function joinedText(left: string, right: string) {
+  return joinLines(`${left}\n${right}`);
+}

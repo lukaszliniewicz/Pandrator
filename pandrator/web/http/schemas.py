@@ -475,10 +475,21 @@ class SubtitleRowInput(StrictModel):
     end_ms: int = Field(gt=0)
     text: str = Field(min_length=1)
     speaker: str | None = None
+    starts_new_turn: StrictBool = Field(
+        default=False, description="A new utterance begins with this row."
+    )
     review_state: Literal["clear", "uncertain"] = "clear"
     review_note: str = Field(default="", max_length=4000)
     evidence_ids: list[str] = Field(default_factory=list, max_length=20)
     uncertain_source_cue_ids: list[int] = Field(default_factory=list, max_length=20)
+
+
+class SubtitleLayoutRequest(StrictModel):
+    source_artifact_id: str = Field(min_length=1, max_length=80)
+    expected_source_hash: str = Field(min_length=1, max_length=128)
+    expected_revision: int = Field(ge=0)
+    expected_composition_hash: str = Field(min_length=1, max_length=128)
+    dry_run: StrictBool = False
 
 
 class SubtitleRowsRequest(StrictModel):
@@ -486,6 +497,13 @@ class SubtitleRowsRequest(StrictModel):
     expected_source_hash: str = Field(min_length=1, max_length=128)
     expected_revision: int = Field(ge=0)
     rows: list[SubtitleRowInput] = Field(min_length=1)
+    break_long_lines: StrictBool = Field(
+        default=False,
+        description=(
+            "Divide the text of a new or changed row into lines where it has no line break "
+            "of its own and is longer than the project's line length."
+        ),
+    )
     dry_run: StrictBool = False
 
 
@@ -1255,6 +1273,7 @@ SCHEMA_MODELS = {
         SubtitleReviewRequest,
         SubtitlePassageInput,
         SubtitlePassageReviewRequest,
+        SubtitleLayoutRequest,
         SubtitleRowInput,
         SubtitleRowsRequest,
         SubtitleEvidenceCreateRequest,

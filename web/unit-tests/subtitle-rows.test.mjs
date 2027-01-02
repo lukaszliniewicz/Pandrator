@@ -1,0 +1,71 @@
+import assert from 'node:assert/strict';
+import { Buffer } from 'node:buffer';
+import { test } from 'node:test';
+import { build } from 'esbuild';
+
+const bundle = await build({
+  entryPoints: ['src/lib/subtitle-rows.ts'],
+  bundle: true,
+  write: false,
+  format: 'esm',
+  platform: 'node'
+});
+const { joinedText, originIds, splitPlaces } = await import(
+  `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`
+);
+
+const halves = (text, place) => [
+  text.slice(0, place.offset).trim(),
+  text.slice(place.offset).trim()
+];
+
+test('a subtitle can be divided between any two words, in time with its letters', () => {
+  const text = 'One two, (three) four';
+  const places = splitPlaces({ text, start_ms: 1000, end_ms: 3100 });
+  assert.deepEqual(
+    places.map((place) => halves(text, place)),
+    [
+      ['One', 'two, (three) four'],
+      ['One two,', '(three) four'],
+      ['One two, (three)', 'four']
+    ]
+  );
+  const times = places.map((place) => place.right_start_ms);
+  assert.deepEqual(times, [1300, 1800, 2600]);
+  assert.ok(
+    places.every((place) => place.left_end_ms === place.right_start_ms)
+  );
+});
+
+test('quotation marks go with their word, and languages without spaces are divided too', () => {
+  const quoted = 'Er sagt „ja“ und geht';
+  assert.ok(
+    splitPlaces({ text: quoted, start_ms: 0, end_ms: 2000 }).some(
+      (place) => halves(quoted, place)[1] === '„ja“ und geht'
+    )
+  );
+  const japanese = '今日は天気がいいです';
+  const places = splitPlaces({ text: japanese, start_ms: 0, end_ms: 2000 });
+  assert.ok(places.length > 1);
+  for (const place of places)
+    assert.equal(halves(japanese, place).join(''), japanese);
+});
+
+test('one word, or no time for two halves, cannot be divided', () => {
+  assert.deepEqual(
+    splitPlaces({ text: 'Hello.', start_ms: 0, end_ms: 900 }),
+    []
+  );
+  assert.deepEqual(
+    splitPlaces({ text: 'One two', start_ms: 0, end_ms: 150 }),
+    []
+  );
+});
+
+test('joined subtitles lose their line breaks and remember where they came from', () => {
+  assert.equal(joinedText('One\ntwo', 'three'), 'One two three');
+  assert.equal(joinedText('今日は', '天気'), '今日は天気');
+  assert.deepEqual(originIds({ id: 'a', origin_ids: ['b'] }), ['a']);
+  assert.deepEqual(originIds({ origin_ids: ['a', 'b'] }), ['a', 'b']);
+  assert.deepEqual(originIds({}), []);
+});

@@ -138,6 +138,18 @@ def test_something_new_in_the_middle_of_a_sentence_divides_it():
     assert "Tonight we talk about bees and honey." in _texts(_after(rows))
 
 
+def test_a_longer_row_does_not_reach_into_a_sentence_that_began_before_its_own_row():
+    passages = [
+        _passage("p1", 0, 2000, "One two.", cues=["a"]),
+        _passage("p2", 2500, 5000, "Three.", cues=["b"]),
+    ]
+    rows = [Row("One two.", 0, 2000, "Ada", "a"), Row("Three.", 3000, 5000, "Ada", "b")]
+    longer, second = _kept(rows)
+    result = passages_for_rows(passages, rows, [replace(longer, end_ms=2900), second])
+    times = [(item["start_ms"], item["end_ms"]) for item in result.passages]
+    assert times == [(0, 2500), (2500, 5000)]
+
+
 def test_deleted_and_new_rows():
     rows = _kept()
     rows[3] = Row("The guest arrives.", 9500, 11000, "Ben")

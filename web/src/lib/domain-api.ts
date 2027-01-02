@@ -81,6 +81,14 @@ import type {
   WorkflowSnapshot
 } from './api-models';
 
+/** The version that a save of subtitles made. */
+type SavedSubtitleRevision = {
+  artifact_id: string;
+  document_id: string;
+  revision_id: string;
+  revision: number;
+};
+
 export const mediaEditApi = {
   state: (sessionId: string, signal?: AbortSignal) =>
     apiJson<MediaEditState>(`/sessions/${sessionId}/media-edit`, { signal }),
@@ -1072,18 +1080,47 @@ export const sessionApi = {
     typedApiJson<
       '/api/v1/sessions/{sessionId}/subtitles/{stage}/review',
       'post',
-      {
-        artifact_id: string;
-        document_id: string;
-        revision_id: string;
-        revision: number;
-      }
+      SavedSubtitleRevision
     >('/api/v1/sessions/{sessionId}/subtitles/{stage}/review', 'post', {
       path: { sessionId, stage },
       body,
       ...(idempotencyKey
         ? { headers: { 'Idempotency-Key': idempotencyKey } }
         : {})
+    }),
+  /** Save the rows exactly as they are shown; an export keeps them so. */
+  saveSubtitleRows: (
+    sessionId: string,
+    stage: string,
+    body: ApiSchema<'SubtitleRowsRequest'>,
+    idempotencyKey?: string
+  ) =>
+    typedApiJson<
+      '/api/v1/sessions/{sessionId}/subtitles/{stage}/rows',
+      'post',
+      SavedSubtitleRevision
+    >('/api/v1/sessions/{sessionId}/subtitles/{stage}/rows', 'post', {
+      path: { sessionId, stage },
+      body,
+      ...(idempotencyKey
+        ? { headers: { 'Idempotency-Key': idempotencyKey } }
+        : {})
+    }),
+  /** Divide the whole text into rows anew, by the project's present limits. */
+  laySubtitlesOutAgain: (
+    sessionId: string,
+    stage: string,
+    body: ApiSchema<'SubtitleLayoutRequest'>,
+    idempotencyKey: string
+  ) =>
+    typedApiJson<
+      '/api/v1/sessions/{sessionId}/subtitles/{stage}/layout',
+      'post',
+      SavedSubtitleRevision
+    >('/api/v1/sessions/{sessionId}/subtitles/{stage}/layout', 'post', {
+      path: { sessionId, stage },
+      body,
+      headers: { 'Idempotency-Key': idempotencyKey }
     }),
   saveSubtitlePassageReview: (
     sessionId: string,
