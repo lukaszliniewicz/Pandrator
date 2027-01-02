@@ -950,7 +950,8 @@ class ServiceRecoveryTests(unittest.TestCase):
             self.addCleanup(pause.stop)
 
     def _ended(self, application, operation_id) -> OperationState:
-        deadline = time.monotonic() + 30
+        # A full disk refuses twelve times here, which took 21 s on a slow computer.
+        deadline = time.monotonic() + 120
         while True:
             # SQLite can refuse a reader while another connection closes the file.
             with contextlib.suppress(sqlite3.OperationalError):

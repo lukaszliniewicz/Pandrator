@@ -265,7 +265,9 @@ jobs:
     if: ${{ (github.base_ref == '' || github.base_ref == 'main') && !needs.passed-before.outputs.run }}
     name: E2E (${{ matrix.os }}, ${{ matrix.browser }}, ${{ matrix.shard }}/${{ matrix.count }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # Ten minutes of tests. The rest is for a day on which Ubuntu's package
+    # server sends 130 kB a second (12 minutes for the browser, 1 January 2027).
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
