@@ -915,9 +915,8 @@ class PublicTranslationReviewService:
             if replayed is not None:
                 return replayed
             already_accepted = self._decision(row, "accepted", expected_revision)
-            if not already_accepted:
-                present = self._seen_version(session, link, *seen)
-        if already_accepted:
+            present = None if already_accepted else self._seen_version(session, link, *seen)
+        if present is None:
             with self.database.immediate_session() as session:
                 row, link = self._submission(session, context, submission_id, ProjectAction.EDIT)
                 reservation = self._begin_idempotency(
