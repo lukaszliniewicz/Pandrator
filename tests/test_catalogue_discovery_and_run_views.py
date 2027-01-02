@@ -193,6 +193,29 @@ def test_native_discovery_survives_read_failure_expiry_and_config_changes(app_ca
     assert len(catalogue._native_discovery) == 64
 
 
+def test_the_list_of_voices_is_put_together_again_for_an_answer_that_came_at_once(
+    app_case, monkeypatch
+):
+    """It came while the list was put together, before anybody waited for it."""
+    client, _headers, services = app_case
+    catalogue, remembered = services["tts_catalogue"], services["services"].remembered_voices
+    monkeypatch.setattr(remembered, "_looks_again", True)
+    monkeypatch.setattr(remembered, "_pause_seconds", 0)
+    read, lists = catalogue.internal_catalog, []
+
+    def put_together(**request):
+        lists.append(catalogue.askings_ended)
+        if len(lists) == 2:
+            catalogue.askings_ended += 1
+        return read(**request)
+
+    monkeypatch.setattr(catalogue, "internal_catalog", put_together)
+    assert client.get("/api/v1/voice-catalog").status_code == 200
+    remembered.close()
+    # For the answer, for the look after it, and once more with what came in between.
+    assert lists == [0, 0, 1]
+
+
 @pytest.fixture
 def answering(app_case, monkeypatch):
     """A connected speech service with a voice, asked once at the clock's 100."""

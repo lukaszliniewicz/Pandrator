@@ -143,6 +143,8 @@ class TtsCatalogueService:
         # which of them are being asked again.
         self._answers_guard = Lock()
         self._asking: dict[str, Thread] = {}
+        #: How many askings in the background have ended.
+        self.askings_ended = 0
         # Each time the services are asked gets a number; per connection, the
         # number of the latest asking whose answer is kept, for its health and for
         # its models apart: an asking may end between the two.
@@ -326,6 +328,7 @@ class TtsCatalogueService:
             finally:
                 with self._answers_guard:
                     self._asking.pop(key, None)
+                    self.askings_ended += 1
 
         for service, key in due:
             service_id = normalize_service_id(service.get("id") or service.get("name"))
@@ -430,15 +433,14 @@ class TtsCatalogueService:
             while len(self._native_discovery) > 64:
                 self._native_discovery.popitem(last=False)
 
-    def wait_for_answers(self, seconds: float = 60.0) -> bool:
-        """Wait for the services being asked in the background; False if there are none."""
+    def wait_for_answers(self, seconds: float = 60.0) -> None:
+        """Wait for the services being asked in the background."""
 
         with self._answers_guard:
             asking = list(self._asking.values())
         end = monotonic() + seconds
         for thread in asking:
             thread.join(timeout=max(0.0, end - monotonic()))
-        return bool(asking)
 
     def close(self) -> None:
         """Stop asking services again, and retire the manager bridge created here."""

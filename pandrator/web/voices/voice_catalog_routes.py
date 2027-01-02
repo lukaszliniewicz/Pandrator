@@ -225,9 +225,13 @@ def register_voice_catalog_routes(app, context):
             return ServiceVoices(offer, service_voice_entries(offer))
 
         def look():
+            catalogue = services.tts_catalogue
+            before = catalogue.askings_ended
             voices = build()
-            # A service whose last answer is old is being asked right now.
-            return build() if services.tts_catalogue.wait_for_answers() else voices
+            # A service whose last answer is old is being asked since then, and
+            # may have answered already.
+            catalogue.wait_for_answers()
+            return voices if catalogue.askings_ended == before else build()
 
         known = services.remembered_voices.read(
             (proved.id, legacy, approved, settings[1], settings[3]),

@@ -166,7 +166,8 @@ def test_health_observation_identity_changes_with_credential_and_is_bounded(
 
 def test_who_wants_the_new_answers_can_wait_for_them(catalogue_case):
     catalogue, _services = catalogue_case
-    assert catalogue.wait_for_answers() is False
+    catalogue.wait_for_answers()
+    assert catalogue.askings_ended == 0
     go_on, answered = threading.Event(), []
 
     def ask(**_request):
@@ -181,7 +182,9 @@ def test_who_wants_the_new_answers_can_wait_for_them(catalogue_case):
             allow_host_adc=False,
         )
         threading.Timer(0.05, go_on.set).start()
-        assert catalogue.wait_for_answers() is True
+        catalogue.wait_for_answers()
+    # Counted, so that an answer which came before the waiting began is seen too.
+    assert catalogue.askings_ended == 1
     assert answered == ["fixture-provider"]
 
 
