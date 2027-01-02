@@ -12,12 +12,17 @@ from ..access.current_session_policy import require_current_session_access
 from ..accounts.auth import Principal
 from ..db.database import Database
 from ..http.idempotency import IdempotencyService
-from ..http.schemas import SubtitlePassageReviewRequest, SubtitleReviewRequest
+from ..http.schemas import (
+    SubtitlePassageReviewRequest,
+    SubtitleReviewRequest,
+    SubtitleRowsRequest,
+)
 from .subtitle_attribution import attribution_from_principal
 from .subtitle_review import (
     SubtitleReviewService,
     cleanup_review_publications,
 )
+from .subtitle_rows import prepare_rows
 from .subtitle_translation_import import (
     prepare_translation_import,
     publish_translation_import,
@@ -143,6 +148,38 @@ class SubtitleReviewMutationService:
                 source_artifact_id=payload.source_artifact_id,
                 expected_source_hash=payload.expected_source_hash,
                 expected_composition_hash=payload.expected_composition_hash,
+                attribution=attribution_from_principal(principal),
+            ),
+        )
+
+    def save_rows(
+        self,
+        session_id: str,
+        stage: str,
+        payload: SubtitleRowsRequest,
+        *,
+        principal: Principal,
+        idempotency_key: str | None,
+    ) -> SubtitleMutationResult:
+        return self._save(
+            operation_id="saveSubtitleRows",
+            principal=principal,
+            idempotency_key=idempotency_key,
+            request_payload={
+                "session_id": session_id,
+                "stage": stage,
+                **payload.model_dump(mode="json", exclude={"dry_run"}),
+            },
+            dry_run=payload.dry_run,
+            prepare=lambda: prepare_rows(
+                self.review,
+                session_id,
+                stage,
+                payload.expected_revision,
+                [item.model_dump() for item in payload.rows],
+                source_artifact_id=payload.source_artifact_id,
+                expected_source_hash=payload.expected_source_hash,
+                dry_run=payload.dry_run,
                 attribution=attribution_from_principal(principal),
             ),
         )

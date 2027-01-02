@@ -1819,6 +1819,7 @@ class SubtitleReviewService:
         _prepared_canonical: list[dict[str, Any]] | None = None,
         _prepared_composition_settings: dict[str, Any] | None = None,
         _prepared_composition_hash: str | None = None,
+        _passages_of_rows: list[dict[str, Any]] | None = None,
     ) -> PreparedSubtitleReview | dict[str, Any]:
         stored_attribution = validate_attribution(attribution) if attribution is not None else None
         revision_reviewed = (
@@ -1886,7 +1887,7 @@ class SubtitleReviewService:
                     )
                 )[:20],
             }
-            if _prepared_canonical is not None:
+            if _prepared_canonical is not None or _passages_of_rows is not None:
                 normalized_segment["_canonical_passage_ids"] = [
                     str(value).strip() for value in item.get("_canonical_passage_ids") or []
                 ]
@@ -2168,7 +2169,9 @@ class SubtitleReviewService:
                     for item in normalized
                 ):
                     raise ValueError("Split boundary requires origin_segment_id.")
-                if _prepared_canonical is not None:
+                if _passages_of_rows is not None:
+                    logical_rows = _passages_of_rows
+                elif _prepared_canonical is not None:
                     logical_rows = _merge_prepared_canonical_rows(source_rows, _prepared_canonical)
                     canonical_ids = {str(row["id"]) for row in logical_rows}
                     if any(
@@ -2264,7 +2267,7 @@ class SubtitleReviewService:
                 [(item["start_ms"], item["end_ms"]) for item in normalized],
             )
             for index, reviewed in enumerate(normalized, start=1):
-                if _prepared_canonical is not None:
+                if _prepared_canonical is not None or _passages_of_rows is not None:
                     continue
                 # Genuine crosstalk can make an existing cue overlap another speaker.
                 # Preserve that inherited overlap when the reviewed cue keeps the same
@@ -2440,6 +2443,9 @@ class SubtitleReviewService:
             if _prepared_canonical is not None and settings_hash != composition_hash:
                 raise RuntimeError("Subtitle composition settings changed; refresh the review.")
 
+        rows_are_exact = _passages_of_rows is not None or bool(
+            ((source_values or {}).get("metadata_json") or {}).get("captions_exact")
+        )
         content = compose_srt(
             [
                 SubtitleSegment(
@@ -2483,6 +2489,8 @@ class SubtitleReviewService:
             # a person stands behind it as reviewed (see reviewed_for).
             "reviewed": revision_reviewed,
             "saved_review": True,
+            # Rows that somebody saved are exported as they are, and so is what is made of them.
+            **({"captions_exact": True} if rows_are_exact else {}),
             "has_speaker_metadata": bool(speakers),
             "speaker_count": len(speakers),
             "uncertain_segment_count": sum(
