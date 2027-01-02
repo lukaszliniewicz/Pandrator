@@ -72,6 +72,16 @@ class ReviewLinkSubmissionInput(PublicLinkToolInput):
     expected_selected_artifact_id: _Identifier | None = None
     idempotency_key: str = Field(pattern=_UUID)
     note: str | None = Field(default=None, max_length=2000)
+    keep: list[_Identifier] = Field(
+        default_factory=list,
+        max_length=5000,
+        description="Undecided sentences that stay as they are in the present translation.",
+    )
+    take: list[_Identifier] = Field(
+        default_factory=list,
+        max_length=5000,
+        description="Undecided sentences that get the words that were handed in.",
+    )
 
     @model_validator(mode="after")
     def validate_review_guards(self) -> ReviewLinkSubmissionInput:
@@ -88,6 +98,8 @@ class ReviewLinkSubmissionInput(PublicLinkToolInput):
                 raise ValueError("Accepting a submission does not take a rejection note.")
         elif any(name in self.model_fields_set for name in guarded_fields):
             raise ValueError("Rejecting a submission does not accept source guards.")
+        elif self.keep or self.take:
+            raise ValueError("Rejecting a submission does not take decisions on sentences.")
         return self
 
 

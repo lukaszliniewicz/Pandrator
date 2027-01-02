@@ -462,7 +462,7 @@ def register_public_link_routes(
     @safe_errors
     def link_submission_accept(submission_id: str):
         submission_id = parse_uuid(submission_id)
-        payload = parse_json(SubmissionAcceptRequest, 8 * 1024)
+        payload = parse_json(SubmissionAcceptRequest, 256 * 1024)
         key = idempotency_key()
         return jsonify(
             reviews.accept(
@@ -473,6 +473,8 @@ def register_public_link_routes(
                 expected_document_revision=payload.expected_document_revision,
                 expected_selected_artifact_id=parse_uuid(payload.expected_selected_artifact_id),
                 idempotency_key=key,
+                keep=payload.keep,
+                take=payload.take,
             )
         )
 

@@ -21,14 +21,16 @@ class BothChanged:
     base: int
     #: Where its words are now; empty if the piece is gone.
     present: tuple[int, ...]
+    #: Whether one piece has taken its place, so that the correction can still replace it.
+    can_be_replaced: bool = False
 
 
 @dataclass(slots=True)
 class LaidCorrections:
-    #: What to write, by position in the present version.
-    texts: dict[int, str] = field(default_factory=dict)
-    #: Positions in the base of corrections that the present version has already.
-    already_there: list[int] = field(default_factory=list)
+    #: Corrections that count, as positions in the base and in the present version.
+    places: dict[int, int] = field(default_factory=dict)
+    #: The same for corrections that the present version has already.
+    already_there: dict[int, int] = field(default_factory=dict)
     both_changed: list[BothChanged] = field(default_factory=list)
 
 
@@ -98,13 +100,14 @@ def lay_corrections(
     result = LaidCorrections()
     for index, text in sorted(corrections.items()):
         found = places.get(index, ())
-        if len(found) == 1 and shown_by[found[0]] == 1:
+        one_for_one = len(found) == 1 and shown_by[found[0]] == 1
+        if one_for_one:
             now = _plain(present[found[0]])
             if now == _plain(text):
-                result.already_there.append(index)
+                result.already_there[index] = found[0]
                 continue
             if now == _plain(base[index]):
-                result.texts[found[0]] = text
+                result.places[index] = found[0]
                 continue
-        result.both_changed.append(BothChanged(index, found))
+        result.both_changed.append(BothChanged(index, found, one_for_one))
     return result

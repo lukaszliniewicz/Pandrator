@@ -87,6 +87,8 @@ class ApplicationPublicLinkMethods(ApplicationRequests):
                     body[name] = values[name]
             if values["note"] is not None:
                 body["note"] = values["note"]
+            # Only when needed, since an older Pandrator does not know these fields.
+            body.update({name: values[name] for name in ("keep", "take") if values[name]})
 
         if body is not None:
             body = _request_body(body)

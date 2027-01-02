@@ -71,14 +71,14 @@ _DETAILS = (
         "Compare submitted translation corrections",
         "app.write",
         "GET",
-        "Inspect bounded before/after passage corrections and the pinned artifact/hash/revision. Page through changes before deciding. A source_unavailable result preserves submitted text but cannot be accepted. This read does not change project output.",
+        "Inspect bounded before/after passage corrections, and for each how it meets the present translation (state, present). selected_artifact_id, selected_hash and selected_revision name that translation. undecided lists sentences that somebody else has changed as well: ask the person which text stays. Without changes the reviewer read everything and found nothing to correct. Page through changes before deciding. A source_unavailable result preserves submitted text but cannot be accepted. This read does not change project output.",
     ),
     (
         "review_link_submission",
         "Accept or reject translation corrections",
         "app.write",
         "POST",
-        "Explicitly accept or reject a submission with its expected revision and a stable idempotency key. Acceptance requires the inspected source hash, document revision and selected artifact, creates one immutable reviewed translation and selects it for output. Intervening project changes cause a conflict and leave the submission pending. Rejection changes only its disposition. Link visitors cannot perform this action.",
+        "Explicitly accept or reject a submission with its expected revision and a stable idempotency key. Acceptance requires selected_hash as expected_source_hash, selected_revision as expected_document_revision and selected_artifact_id from the inspected detail, puts the corrections into the present translation and selects the result for output. Every sentence in undecided has to be named in keep (the present text stays) or take (the correction replaces it; not for state no_place). A save in between causes a conflict and leaves the submission pending: inspect it again. Rejection changes only its disposition. Link visitors cannot perform this action.",
     ),
 )
 

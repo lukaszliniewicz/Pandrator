@@ -4423,6 +4423,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/subtitles/{stage}/rows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["saveSubtitleRows"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/transcription-readiness": {
         parameters: {
             query?: never;
@@ -8612,6 +8628,33 @@ export interface components {
              */
             session_id?: string | null;
         };
+        /** LaidSubmissionChange */
+        LaidSubmissionChange: {
+            /** After */
+            after: string;
+            /** Before */
+            before: string | null;
+            /** End Ms */
+            end_ms: number | null;
+            /** Ordinal */
+            ordinal: number | null;
+            /**
+             * Present
+             * @description What the sentence reads now.
+             * @default null
+             */
+            present?: string | null;
+            /** Segment Id */
+            segment_id: string;
+            /** Start Ms */
+            start_ms: number | null;
+            /**
+             * State
+             * @description How the change meets the present version: nobody else touched the sentence, it reads like this already, somebody else has changed it as well, or it is gone, divided or joined. Null once the submission is settled.
+             * @default null
+             */
+            state?: ("free" | "already_there" | "both_changed" | "no_place") | null;
+        };
         /** LastLibraryBackup */
         LastLibraryBackup: {
             /** Bytes */
@@ -8745,7 +8788,7 @@ export interface components {
         /** LinkSubmissionDetailResponse */
         LinkSubmissionDetailResponse: {
             /** Changes */
-            changes: components["schemas"]["SubmissionChangeDetail"][];
+            changes: components["schemas"]["LaidSubmissionChange"][];
             /** Document Revision */
             document_revision: number;
             /** Limit */
@@ -8756,6 +8799,16 @@ export interface components {
             project_id: string;
             /** Selected Artifact Id */
             selected_artifact_id: string | null;
+            /**
+             * Selected Hash
+             * @default null
+             */
+            selected_hash?: string | null;
+            /**
+             * Selected Revision
+             * @default null
+             */
+            selected_revision?: number | null;
             /**
              * Source Unavailable
              * @default false
@@ -8770,6 +8823,11 @@ export interface components {
             target_hash: string;
             /** Total */
             total: number;
+            /**
+             * Undecided
+             * @description Sentences that need a decision before accepting.
+             */
+            undecided: string[];
         };
         /** LinkSubmissionSummary */
         LinkSubmissionSummary: {
@@ -10830,7 +10888,10 @@ export interface components {
         };
         /** PublicTranslationSubmissionRequest */
         PublicTranslationSubmissionRequest: {
-            /** Changes */
+            /**
+             * Changes
+             * @description Empty if everything was read and nothing has to change.
+             */
             changes: components["schemas"]["TranslationChange"][];
             /** Expected Source Hash */
             expected_source_hash: string;
@@ -12603,6 +12664,16 @@ export interface components {
             expected_selected_artifact_id: string;
             /** Expected Source Hash */
             expected_source_hash: string;
+            /**
+             * Keep
+             * @description Undecided sentences that stay as they are in the present version.
+             */
+            keep?: string[];
+            /**
+             * Take
+             * @description Undecided sentences that get the words that were handed in.
+             */
+            take?: string[];
         };
         /** SubmissionChangeDetail */
         SubmissionChangeDetail: {
@@ -12785,6 +12856,59 @@ export interface components {
              * @default null
              */
             translation_of_artifact_id?: string | null;
+        };
+        /**
+         * SubtitleRowInput
+         * @description One subtitle as it is to be shown.
+         */
+        SubtitleRowInput: {
+            /** End Ms */
+            end_ms: number;
+            /** Evidence Ids */
+            evidence_ids?: string[];
+            /**
+             * Origin Ids
+             * @description The rows of the version named in source_artifact_id that this one was made from: one for a row that was kept, moved or changed, and for each half of a divided one; several for joined rows; none for a new row.
+             */
+            origin_ids?: string[];
+            /**
+             * Review Note
+             * @default
+             */
+            review_note?: string;
+            /**
+             * Review State
+             * @default clear
+             * @enum {string}
+             */
+            review_state?: "clear" | "uncertain";
+            /**
+             * Speaker
+             * @default null
+             */
+            speaker?: string | null;
+            /** Start Ms */
+            start_ms: number;
+            /** Text */
+            text: string;
+            /** Uncertain Source Cue Ids */
+            uncertain_source_cue_ids?: number[];
+        };
+        /** SubtitleRowsRequest */
+        SubtitleRowsRequest: {
+            /**
+             * Dry Run
+             * @default false
+             */
+            dry_run?: boolean;
+            /** Expected Revision */
+            expected_revision: number;
+            /** Expected Source Hash */
+            expected_source_hash: string;
+            /** Rows */
+            rows: components["schemas"]["SubtitleRowInput"][];
+            /** Source Artifact Id */
+            source_artifact_id: string;
         };
         /** SubtitleSegmentInput */
         SubtitleSegmentInput: {
@@ -26901,6 +27025,55 @@ export interface operations {
             };
             /** @description Revision conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    saveSubtitleRows: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Automation principals require it; browser writes may omit it. Use it for safe retries. */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                sessionId: string;
+                stage: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubtitleRowsRequest"];
+            };
+        };
+        responses: {
+            /** @description The rows can be saved (dry_run) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Rows saved exactly as they were sent */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Source or revision conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A row that cannot be shown */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

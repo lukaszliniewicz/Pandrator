@@ -31,7 +31,7 @@
     submission_signature: string;
   };
   const staleWarning =
-    'This subtitle has changed since this link was made. Your corrections may not apply.';
+    'Somebody has changed this translation since your link was made. Send your corrections all the same: the project editor sees both texts where they differ.';
 
   let preview = $state<PublicReview>();
   // The file it began with, so that turning a page does not stop the video.
@@ -398,8 +398,10 @@
       loading = false;
     }
   }
-  async function save(): Promise<boolean> {
-    if (!preview || !changes.length || saving || importing) return false;
+  /** Without changes it says that everything was read and nothing has to change. */
+  async function save(nothingToCorrect = false): Promise<boolean> {
+    if (!preview || saving || importing) return false;
+    if (nothingToCorrect ? changes.length : !changes.length) return false;
     saving = true;
     error = '';
     try {
@@ -423,8 +425,9 @@
       );
       removeStoredDraft(page.params.id!, preview.target_artifact_id);
       for (const item of accepted) originals[item.segment_id] = item.text;
-      notice =
-        'Corrections submitted for review. The selected project subtitles have not changed.';
+      notice = nothingToCorrect
+        ? 'Sent: you have read the translation and found nothing to correct.'
+        : 'Corrections submitted for review. The selected project subtitles have not changed.';
       submitted = true;
       attempt = new ApiMutationAttempt();
       submissionKey = createId();
@@ -548,7 +551,11 @@
             : importing
               ? 'Loading corrections…'
               : `Submit corrections${changes.length ? ` (${changes.length})` : ''}`}</button
-        >{/if}
+        >{#if preview && !changes.length}<button
+            class="btn btn-secondary"
+            onclick={() => void save(true)}
+            disabled={saving || importing}>Nothing to correct</button
+          >{/if}{/if}
     </div>
     {#if preview && !preview.target_is_head}<p
         role="alert"
@@ -626,7 +633,9 @@
     >
       <h2 class="text-lg font-semibold">Your latest submission</h2>
       <p class="muted mt-1 text-sm">
-        {latestSubmission.submission.change_count} passages · Status:
+        {latestSubmission.submission.change_count
+          ? `${latestSubmission.submission.change_count} passages`
+          : 'Read, nothing to correct'} · Status:
         {latestSubmission.submission.status} · {new Date(
           apiTimestamp(latestSubmission.submission.created_at)
         ).toLocaleString()}
@@ -661,8 +670,8 @@
   {#if submitted}<section class="surface rounded-xl p-6">
       <h2 class="text-xl font-semibold">Review submitted</h2>
       <p class="muted mt-2">
-        A project editor can inspect, accept or reject your corrections. You can
-        leave this review or close the window.
+        The project editor sees what you have sent. You can leave this review or
+        close the window.
       </p>
     </section>{/if}
   {#if preview && !submitted}{#if video}<div>

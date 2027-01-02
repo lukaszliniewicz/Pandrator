@@ -25,7 +25,7 @@ def _with(**changes):
 def test_corrections_are_taken_over_where_nobody_else_changed_anything():
     present = ["An opening nobody had seen.", *_with(at1="Tonight we speak about bees.")]
     laid = lay_corrections(TEXT, present, {0: "Good evening, and welcome.", 4: "Yes, indeed."})
-    assert laid.texts == {1: "Good evening, and welcome.", 5: "Yes, indeed."}
+    assert laid.places == {0: 1, 4: 5}
     assert not laid.both_changed
     assert not laid.already_there
 
@@ -33,8 +33,8 @@ def test_corrections_are_taken_over_where_nobody_else_changed_anything():
 def test_the_same_correction_twice_is_there_already():
     better = "He has done so since 1984."
     laid = lay_corrections(TEXT, _with(at5="He has done\nso since 1984."), {5: better})
-    assert laid.already_there == [5]
-    assert not laid.texts
+    assert laid.already_there == {5: 5}
+    assert not laid.places
     assert not laid.both_changed
 
 
@@ -44,14 +44,14 @@ def test_two_different_corrections_of_one_sentence_wait_for_a_person_and_hold_no
         _with(at3="My guest keeps fifty hives."),
         {3: "My guest looks after forty hives.", 5: "He has done so since 1984."},
     )
-    assert laid.both_changed == [BothChanged(3, (3,))]
-    assert laid.texts == {5: "He has done so since 1984."}
+    assert laid.both_changed == [BothChanged(3, (3,), can_be_replaced=True)]
+    assert laid.places == {5: 5}
 
 
 def test_a_sentence_written_anew_is_found_where_it_stood():
     present = _with(at3="Something else altogether.")
     laid = lay_corrections(TEXT, present, {3: "My guest keeps 40 hives."})
-    assert laid.both_changed == [BothChanged(3, (3,))]
+    assert laid.both_changed == [BothChanged(3, (3,), can_be_replaced=True)]
 
 
 @pytest.mark.parametrize(
@@ -69,7 +69,7 @@ def test_a_sentence_written_anew_is_found_where_it_stood():
 def test_a_sentence_that_was_deleted_divided_or_joined_waits_for_a_person(present, places):
     laid = lay_corrections(TEXT, present, {3: "My guest keeps 40 hives."})
     assert laid.both_changed == [BothChanged(3, places)]
-    assert not laid.texts
+    assert not laid.places
 
 
 def test_the_order_in_which_hand_ins_are_taken_over_does_not_matter():
@@ -84,8 +84,8 @@ def test_the_order_in_which_hand_ins_are_taken_over_does_not_matter():
         for hand_in in order:
             laid = lay_corrections(TEXT, present, hand_in)
             assert not laid.both_changed
-            for place, text in laid.texts.items():
-                present[place] = text
+            for index, place in laid.places.items():
+                present[place] = hand_in[index]
         results.add(tuple(present))
     assert results == {
         (

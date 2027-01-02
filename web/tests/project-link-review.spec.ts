@@ -716,7 +716,9 @@ test('keeps the rejection note while paging one submission and clears it for ano
       start_ms: 0,
       end_ms: 1000,
       before: `Before ${offset + index}`,
-      after: `After ${offset + index}`
+      after: `After ${offset + index}`,
+      state: index === 1 ? 'both_changed' : 'free',
+      present: index === 1 ? 'Changed by somebody else' : `Before ${index}`
     }));
     return route.fulfill({
       json: {
@@ -727,6 +729,9 @@ test('keeps the rejection note while paging one submission and clears it for ano
         document_revision: 1,
         target_composition_hash: TARGET_HASH,
         selected_artifact_id: targetId,
+        selected_hash: 'b'.repeat(64),
+        selected_revision: 3,
+        undecided: ['segment-1', 'segment-51'],
         changes,
         total: 75,
         offset,
@@ -755,6 +760,31 @@ test('keeps the rejection note while paging one submission and clears it for ano
   await page.getByRole('button', { name: 'Back to submissions' }).click();
   await page.getByRole('button', { name: 'Review changes' }).nth(1).click();
   await expect(note).toHaveValue('');
+
+  // Two sentences were changed by somebody else as well: each waits for a choice.
+  const accept = page.getByRole('button', {
+    name: 'Accept and use reviewed subtitles'
+  });
+  await expect(page.getByText('Changed by somebody else')).toBeVisible();
+  await expect(accept).toBeDisabled();
+  await page.getByRole('radio', { name: 'Use this correction' }).check();
+  await expect(accept).toBeDisabled();
+  await page
+    .getByRole('button', { name: 'Keep the present text for the rest' })
+    .click();
+  const sent = page.waitForRequest((request) =>
+    request.url().endsWith(`/link-submissions/${secondId}/accept`)
+  );
+  await page.route(/\/link-submissions\/[^/]+\/accept$/, (route) =>
+    route.fulfill({ json: summary(secondId, 'Reviewer B') })
+  );
+  await accept.click();
+  expect((await sent).postDataJSON()).toMatchObject({
+    expected_source_hash: 'b'.repeat(64),
+    expected_document_revision: 3,
+    take: ['segment-1'],
+    keep: ['segment-51']
+  });
   const finalSettings = await (
     await page.request.get('/api/v1/admin/public-sharing')
   ).json();
@@ -807,7 +837,7 @@ test('shows the stale-target warning before review and at submission and shows t
     }
   });
   const warning =
-    'This subtitle has changed since this link was made. Your corrections may not apply.';
+    'Somebody has changed this translation since your link was made. Send your corrections all the same: the project editor sees both texts where they differ.';
   await expect(
     page.getByRole('alert').filter({ hasText: warning })
   ).toBeVisible();
