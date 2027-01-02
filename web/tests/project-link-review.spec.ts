@@ -991,7 +991,11 @@ test('the list of links says which ones still work, and why the others do not', 
       response,
       json: {
         ...status,
-        public_links: { ...status.public_links, enabled: true }
+        public_links: {
+          ...status.public_links,
+          configured: true,
+          enabled: true
+        }
       }
     });
   });
@@ -1038,7 +1042,11 @@ test('the list of links says which ones still work, and why the others do not', 
       'X-CSRF-Token': auth.csrf_token,
       'Idempotency-Key': crypto.randomUUID()
     },
-    data: { name: 'Links', workflow_kind: 'audiobook', source_language: 'en' }
+    data: {
+      name: `Links ${crypto.randomUUID()}`,
+      workflow_kind: 'audiobook',
+      source_language: 'en'
+    }
   });
   const { id } = await created.json();
   await page.goto(`/sessions/${id}`);
