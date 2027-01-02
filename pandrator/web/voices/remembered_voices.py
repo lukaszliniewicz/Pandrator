@@ -71,36 +71,38 @@ class RememberedVoices:
         self,
         key: Hashable,
         build: Callable[[], ServiceVoices],
+        look: Callable[[], ServiceVoices],
         announce: Callable[[], None],
     ) -> ServiceVoices:
-        """The last answer for ``key``; only the first one has to wait for ``build``."""
+        """The last answer for ``key``; only the first one has to wait, for ``build``.
+
+        ``look`` runs in the background after every answer, and may take its time.
+        """
 
         if not self._looks_again:
             return build()
         with self._guard:
             known = self._kept.get(key)
-            if known is not None:
-                self._kept.move_to_end(key)
-                self._look_again(key, build, announce)
-        if known is not None:
-            return known
-        voices = build()
-        self._keep(key, voices)
+        fresh = build() if known is None else None
+        with self._guard:
+            # Somebody else may have kept a newer one meanwhile, or pushed this one out.
+            voices = self._kept.get(key) or fresh or known
+            assert voices is not None
+            self._keep(key, voices)
+            self._look_again(key, voices.digest, look, announce)
         return voices
 
-    def _keep(self, key: Hashable, voices: ServiceVoices) -> bool:
-        with self._guard:
-            before = self._kept.get(key)
-            self._kept[key] = voices
-            self._kept.move_to_end(key)
-            while len(self._kept) > KEPT:
-                self._kept.popitem(last=False)
-            return before is not None and before.digest != voices.digest
+    def _keep(self, key: Hashable, voices: ServiceVoices) -> None:
+        self._kept[key] = voices
+        self._kept.move_to_end(key)
+        while len(self._kept) > KEPT:
+            self._kept.popitem(last=False)
 
     def _look_again(
         self,
         key: Hashable,
-        build: Callable[[], ServiceVoices],
+        answered: str,
+        look: Callable[[], ServiceVoices],
         announce: Callable[[], None],
     ) -> None:
         if self._closed.is_set():
@@ -111,7 +113,7 @@ class RememberedVoices:
         self._looking[key] = False
         thread = Thread(
             target=self._look,
-            args=(key, build, announce),
+            args=(key, answered, look, announce),
             name="voices-of-the-services",
             daemon=True,
         )
@@ -121,7 +123,8 @@ class RememberedVoices:
     def _look(
         self,
         key: Hashable,
-        build: Callable[[], ServiceVoices],
+        answered: str,
+        look: Callable[[], ServiceVoices],
         announce: Callable[[], None],
     ) -> None:
         ended = False
@@ -129,7 +132,12 @@ class RememberedVoices:
             while not ended and not self._closed.wait(self._pause_seconds):
                 with self._guard:
                     self._looking[key] = False
-                if self._keep(key, build()):
+                voices = look()
+                with self._guard:
+                    self._keep(key, voices)
+                # Compared with the answer, which others may have pushed out meanwhile.
+                if voices.digest != answered:
+                    answered = voices.digest
                     announce()
                 with self._guard:
                     # What was asked for during this look may have come too early for it.

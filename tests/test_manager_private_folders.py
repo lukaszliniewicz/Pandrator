@@ -25,6 +25,15 @@ def test_a_new_folder_is_given_to_the_person_and_an_old_one_is_left_alone(tmp_pa
         control_files.make_private_directory(tmp_path / "file")
 
 
+def test_a_folder_that_could_not_be_given_to_the_person_is_not_left(tmp_path):
+    with (
+        mock.patch.object(control_files, "protect_path", side_effect=RuntimeError("no")),
+        pytest.raises(RuntimeError),
+    ):
+        control_files.make_private_directory(tmp_path / "private")
+    assert not (tmp_path / "private").exists()
+
+
 @pytest.mark.skipif(os.name != "nt", reason="access lists of Windows")
 def test_windows_names_the_person_and_not_the_owner(tmp_path):
     folder = tmp_path / "private"
@@ -62,3 +71,26 @@ def test_who_may_not_write_there_is_told_what_to_do(tmp_path):
     ):
         temporary._new_process_folder(layout)
     assert str(root) in str(refused.value)
+
+
+def test_the_clean_up_before_it_does_not_stand_in_the_way(tmp_path, monkeypatch):
+    """It looks into the folder first, and may not either."""
+    layout = WorkspaceLayout.from_value(tmp_path / "workspace")
+    root = temporary.temporary_root(layout)
+    root.mkdir(parents=True)
+    listed = Path.iterdir
+
+    def refuse(path: Path):
+        if path == root:
+            raise PermissionError(13, "Access is denied")
+        return listed(path)
+
+    monkeypatch.setattr(Path, "iterdir", refuse)
+    monkeypatch.setattr(temporary.sys, "frozen", True, raising=False)
+    with (
+        mock.patch.object(temporary, "protect_path", side_effect=RuntimeError("not yours")),
+        mock.patch.object(temporary, "make_private_directory") as make,
+        pytest.raises(PermissionError, match="Run as administrator"),
+    ):
+        make.side_effect = [None, PermissionError(13, "Access is denied")]
+        temporary.packaged_process_environment(layout, {})

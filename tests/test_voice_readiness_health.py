@@ -1,5 +1,5 @@
 import threading
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -162,6 +162,27 @@ def test_health_observation_identity_changes_with_credential_and_is_bounded(
     catalogue._remember_health_observations(services, keys, [() for _ in keys])
     assert len(catalogue._health_observations) == 128
     assert "health-0" not in catalogue._health_observations
+
+
+def test_who_wants_the_new_answers_can_wait_for_them(catalogue_case):
+    catalogue, _services = catalogue_case
+    assert catalogue.wait_for_answers() is False
+    go_on, answered = threading.Event(), []
+
+    def ask(**_request):
+        assert go_on.wait(30)
+        answered.append("fixture-provider")
+
+    with patch.object(catalogue, "_build_services", side_effect=ask):
+        catalogue._ask_again(
+            [({"id": "fixture-provider"}, "key")],
+            workspace_id=None,
+            settings=({}, 1, {}, 1),
+            allow_host_adc=False,
+        )
+        threading.Timer(0.05, go_on.set).start()
+        assert catalogue.wait_for_answers() is True
+    assert answered == ["fixture-provider"]
 
 
 def _managed_voice(identifier, *, sample_count, registration=None):

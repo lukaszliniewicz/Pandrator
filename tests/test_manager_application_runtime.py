@@ -202,7 +202,8 @@ class ApplicationRuntimeTests(unittest.TestCase):
         asked_again = threading.Event()
         changing = [mock.Mock(id="operation-1"), mock.Mock(id="operation-1"), None]
 
-        def operation(_store):
+        def operation(store):
+            self.assertIs(store, self.application.store)
             if len(changing) == 1:
                 asked_again.set()
             return changing.pop(0)

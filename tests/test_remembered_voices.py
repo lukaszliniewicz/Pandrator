@@ -41,19 +41,25 @@ def remembered():
     memory.close()
 
 
-def test_the_second_answer_does_not_wait_and_a_change_is_told(remembered):
+def _read(remembered, *names, look=None, key="here", told=pytest.fail):
+    return _names(
+        remembered.read(key, lambda: _offer(*names), look or (lambda: _offer(*names)), told)
+    )
+
+
+def test_an_answer_does_not_wait_for_the_look_and_a_change_is_told(remembered):
     told, go_on = threading.Event(), threading.Event()
 
     def slowly():
         assert go_on.wait(PATIENCE)
         return _offer("Ada", "Bea")
 
-    assert _names(remembered.read("here", lambda: _offer("Ada"), told.set)) == ["Ada"]
-    assert _names(remembered.read("here", slowly, told.set)) == ["Ada"]
+    for _ in range(3):
+        assert _read(remembered, "Ada", look=slowly, told=told.set) == ["Ada"]
     assert not told.is_set()
     go_on.set()
     assert told.wait(PATIENCE)
-    assert _names(remembered.read("here", slowly, told.set)) == ["Ada", "Bea"]
+    assert _read(remembered, "Ada", look=slowly, told=told.set) == ["Ada", "Bea"]
 
 
 def test_a_question_during_a_look_is_followed_by_another_look(remembered):
@@ -70,13 +76,27 @@ def test_a_question_during_a_look_is_followed_by_another_look(remembered):
             return _offer("Ada")
         return _offer("Ada", "Bea")
 
-    remembered.read("here", lambda: _offer("Ada"), told.set)
-    remembered.read("here", look, told.set)
+    _read(remembered, "Ada", look=look, told=told.set)
     assert within.wait(PATIENCE)
-    remembered.read("here", look, told.set)
+    _read(remembered, "Ada", look=look, told=told.set)
     go_on.set()
     assert told.wait(PATIENCE)
     assert len(looks) == 2
+
+
+def test_a_change_is_told_although_others_have_pushed_the_answer_out(remembered):
+    told, go_on = threading.Event(), threading.Event()
+
+    def slowly():
+        assert go_on.wait(PATIENCE)
+        return _offer("Bea")
+
+    _read(remembered, "Ada", look=slowly, told=told.set)
+    for number in range(KEPT):
+        _read(remembered, "Ada", key=number)
+    assert "here" not in remembered._kept
+    go_on.set()
+    assert told.wait(PATIENCE)
 
 
 def test_the_time_of_an_answer_is_no_change_and_a_service_that_ended_is_one():
@@ -91,28 +111,25 @@ def test_a_look_that_fails_leaves_the_last_answer(remembered, caplog):
         failed.set()
         raise RuntimeError("the Manager does not answer")
 
-    remembered.read("here", lambda: _offer("Ada"), pytest.fail)
-    remembered.read("here", fail, pytest.fail)
+    _read(remembered, "Ada", look=fail)
     assert failed.wait(PATIENCE)
     for thread in list(remembered._threads):
         thread.join(PATIENCE)
     told = threading.Event()
-    assert _names(remembered.read("here", lambda: _offer("Bea"), told.set)) == ["Ada"]
+    assert _read(remembered, "Nobody", look=lambda: _offer("Bea"), told=told.set) == ["Ada"]
     assert told.wait(PATIENCE)
 
 
 def test_each_workspace_and_each_state_of_the_settings_has_its_own(remembered):
     for number in range(KEPT + 2):
-        voices = remembered.read(number, lambda number=number: _offer(str(number)), pytest.fail)
-        assert _names(voices) == [str(number)]
+        assert _read(remembered, str(number), key=number) == [str(number)]
     assert len(remembered._kept) == KEPT
 
 
 def test_nothing_is_remembered_where_nothing_may_run_in_the_background():
     memory = RememberedVoices(looks_again=False)
     for name in ("Ada", "Bea"):
-        voices = memory.read("here", lambda name=name: _offer(name), pytest.fail)
-        assert _names(voices) == [name]
+        assert _read(memory, name, look=pytest.fail) == [name]
 
 
 def test_what_a_workspace_adds_does_not_reach_the_shared_voices():

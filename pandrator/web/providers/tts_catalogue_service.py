@@ -430,6 +430,16 @@ class TtsCatalogueService:
             while len(self._native_discovery) > 64:
                 self._native_discovery.popitem(last=False)
 
+    def wait_for_answers(self, seconds: float = 60.0) -> bool:
+        """Wait for the services being asked in the background; False if there are none."""
+
+        with self._answers_guard:
+            asking = list(self._asking.values())
+        end = monotonic() + seconds
+        for thread in asking:
+            thread.join(timeout=max(0.0, end - monotonic()))
+        return bool(asking)
+
     def close(self) -> None:
         """Stop asking services again, and retire the manager bridge created here."""
 

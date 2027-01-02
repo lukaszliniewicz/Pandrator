@@ -224,9 +224,15 @@ def register_voice_catalog_routes(app, context):
             offer = ServiceOffer(safe_catalog_view(catalog)["services"])
             return ServiceVoices(offer, service_voice_entries(offer))
 
+        def look():
+            voices = build()
+            # A service whose last answer is old is being asked right now.
+            return build() if services.tts_catalogue.wait_for_answers() else voices
+
         known = services.remembered_voices.read(
             (proved.id, legacy, approved, settings[1], settings[3]),
             build,
+            look,
             lambda: services.changes.add(
                 session_id=None,
                 user_id=access.actor.user_id,

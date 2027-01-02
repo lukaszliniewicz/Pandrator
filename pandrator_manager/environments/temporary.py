@@ -103,7 +103,12 @@ def cleanup_process_temporaries(layout: WorkspaceLayout) -> list[Path]:
     if not root.is_dir():
         return []
     removed: list[Path] = []
-    for child in root.iterdir():
+    try:
+        children = list(root.iterdir())
+    except OSError:
+        # Whoever may not look into it is told what to do when a folder is made there.
+        return []
+    for child in children:
         if child.is_symlink() or not child.is_dir():
             continue
         try:
