@@ -278,7 +278,9 @@
 
   let firstLook = true;
   let loadedFor = '';
-  let loadedQuery = '';
+  let loadedTyping = '';
+  /** What is typed letter by letter; everything else is chosen. */
+  const typed = $derived(JSON.stringify([query, accent, tag]));
   let underWay: Promise<void> | undefined;
   /** Shown until the list could be read again. */
   let readAgainError = '';
@@ -289,7 +291,7 @@
     const ticket = ++sequence;
     const request = { ...parameters, limit: 100, cursor };
     loadedFor = JSON.stringify(parameters);
-    loadedQuery = query;
+    loadedTyping = typed;
     loading = true;
     error = '';
     try {
@@ -350,7 +352,7 @@
     const wanted = JSON.stringify(parameters);
     if (!initialized || wanted === loadedFor) return;
     // Only typing asks for several lists in a row.
-    const wait = query === loadedQuery ? 0 : 200;
+    const wait = typed === loadedTyping ? 0 : 200;
     const timeout = setTimeout(() => void load(), wait);
     return () => clearTimeout(timeout);
   });
