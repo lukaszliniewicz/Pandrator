@@ -10,7 +10,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 
-from .text_units import clean_text, split_words
+from .text_units import clean_text, fragment_separator, split_words
 from .words_in_rows import Word, words_of
 
 
@@ -39,7 +39,6 @@ def _changed_words(old: str, new: str) -> tuple[dict[int, str], dict[int, str]] 
 
     None if it had no words.
     """
-    old, new = clean_text(old), clean_text(new)
     before, after = words_of(old), words_of(new)
     if not before:
         return None
@@ -55,9 +54,16 @@ def _changed_words(old: str, new: str) -> tuple[dict[int, str], dict[int, str]] 
     def said(first: int, end: int) -> str:
         return clean_text(new[after[first].start : after[end - 1].end]) if end > first else ""
 
+    def between(text: str, words: Sequence[Word], position: int) -> str:
+        left, right = words[position - 1], words[position]
+        gap = text[left.end : right.start]
+        if "\n" in gap:
+            return fragment_separator(text[left.start : left.end], text[right.start : right.end])
+        return gap
+
     def gap(position: int) -> str:
         """What stands before a word of the new text: a space, or nothing in Thai or Japanese."""
-        return new[after[position - 1].end : after[position].start]
+        return between(new, after, position)
 
     for kind, old_start, old_end, new_start, new_end in matcher.get_opcodes():
         if kind == "insert":
@@ -76,7 +82,7 @@ def _changed_words(old: str, new: str) -> tuple[dict[int, str], dict[int, str]] 
                 )
         for offset in range(old_end - old_start if kind == "equal" else kind == "replace"):
             at, position = old_start + offset, new_start + offset
-            if at and position and old[before[at - 1].end : before[at].start] != gap(position):
+            if at and position and between(old, before, at) != gap(position):
                 gaps[at] = gap(position)
     return changed, gaps
 

@@ -149,7 +149,8 @@ def lay_corrections(
     shown_by = Counter(place for found in places.values() for place in found)
     old = [_plain(text) for text in base]
     new = [_plain(text) for text in present]
-    often = {text for texts in (old, new) for text, count in Counter(texts).items() if count > 1}
+    in_old, in_new = Counter(old), Counter(new)
+    often = {text for counts in (in_old, in_new) for text, count in counts.items() if count > 1}
 
     def same(index: int, place: int) -> bool:
         return places.get(index) == (place,) and old[index] == new[place]
@@ -168,6 +169,11 @@ def lay_corrections(
         one_for_one = len(found) == 1 and shown_by[found[0]] == 1
         if one_for_one:
             now = new[found[0]]
+            if now != old[index] and in_old[old[index]] == in_new[old[index]] == 1:
+                # Its time and its words point to two places, so neither may be overwritten.
+                places_now = tuple(sorted((found[0], new.index(old[index]))))
+                result.both_changed.append(BothChanged(index, places_now))
+                continue
             if now == _plain(text):
                 result.already_there[index] = found[0]
                 continue

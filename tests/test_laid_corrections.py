@@ -121,7 +121,22 @@ def test_a_sentence_that_now_reads_like_the_next_one_is_not_taken_for_it():
         ["Yes.", "No.", "Yes."], ["No.", "Maybe.", "Yes."], {1: "Never."}, times, times
     )
     assert not laid.places
-    assert laid.both_changed == [BothChanged(1, (1,), can_be_replaced=True)]
+    assert laid.both_changed == [BothChanged(1, (0, 1))]
+
+
+@pytest.mark.parametrize("correction", ["Hello.", "Farewell."])
+def test_a_text_moved_by_just_one_sentence_leaves_the_choice_to_a_person(correction):
+    """Each sentence now stands at the time of the one after it."""
+    laid = lay_corrections(
+        ["Hello.", "Goodbye."],
+        ["Hello.", "Goodbye."],
+        {1: correction},
+        [(0, 900), (1000, 1900)],
+        [(1000, 1900), (2000, 2900)],
+    )
+    assert not laid.places
+    assert not laid.already_there
+    assert laid.both_changed == [BothChanged(1, (0, 1))]
 
 
 def test_two_who_speak_at_once_are_told_apart_by_their_words():

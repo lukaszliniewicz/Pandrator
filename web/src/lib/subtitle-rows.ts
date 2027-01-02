@@ -68,8 +68,7 @@ export function offsetInRow(
   let at = 0;
   for (let position = 0; position < place.text_offset_utf16; position += 1) {
     // A line break stands for a space, or together with those around it for nothing.
-    if (flat[position] === ' ') while (/\s/.test(text[at + 1] ?? '')) at += 1;
-    else
+    if (flat[position] !== ' ')
       while (/\s/.test(text[at] ?? '') && text[at] !== flat[position]) at += 1;
     at += 1;
   }

@@ -113,6 +113,13 @@ def test_added_words_bring_their_own_spaces(row, old, new, corrected):
     assert result[0].text == (corrected or new)
 
 
+def test_line_breaks_that_a_sentence_was_saved_with_do_not_confuse_its_words():
+    text = "「Yes!」\n「No!」"
+    result = correct_rows([text], [text], ["「Yes!」\n「Maybe!」"])
+    assert result is not None
+    assert result[0].text == "「Yes!」\n「Maybe!」"
+
+
 @pytest.mark.parametrize(
     ("rows", "old", "new", "corrected"),
     [

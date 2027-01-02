@@ -103,6 +103,8 @@ test('the places of the server are found in a text with line breaks', () => {
     at(spaced, { after_word: 4, text_offset_utf16: 4 }),
     'の話です。'
   );
+  const wide = '今日は \u3000蜂の話です。';
+  assert.equal(at(wide, { after_word: 4, text_offset_utf16: 6 }), 'の話です。');
   const korean = '안녕 \n 세상 모두';
   assert.equal(at(korean, { after_word: 2, text_offset_utf16: 6 }), '모두');
 });
